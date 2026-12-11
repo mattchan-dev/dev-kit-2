@@ -200,9 +200,9 @@ class ParseTest(unittest.TestCase):
 
 
 class SeparationTest(unittest.TestCase):
-    @unittest.skipUnless(can_sudo_nobody(), "needs `sudo -n -u nobody`")
     def test_the_runner_user_cannot_read_the_reviewer_users_logins(self):
         from kit import hostsetup
+        self.assertTrue(can_sudo_nobody(), "this test needs `sudo -n -u nobody` to act as another OS user")
         home = tempfile.mkdtemp(prefix="kit-reviewer-home-")
         try:
             logins = os.path.join(home, ".claude.json")
