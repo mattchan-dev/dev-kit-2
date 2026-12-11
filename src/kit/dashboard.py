@@ -243,8 +243,8 @@ def queue_body(name: str, queue: Dict[str, Any]) -> str:
     esc = _esc
     busy, slots, waiting = len(queue["holders"]), queue["slots"], len(queue["waiters"])
     out = ["<h2>%s</h2><div class=desc>%s</div>" % (esc(name), esc(QUEUE_BLURB.get(name, ""))),
-           "<div><span class='pill %s'>%d/%d busy</span><span class='pill %s'>%d waiting</span></div>"
-           % ("warn" if busy >= slots else "ok" if busy else "", busy, slots, "warn" if waiting else "", waiting)]
+           "<div><span class='%s'>%d/%d busy</span><span class='%s'>%d waiting</span></div>"
+           % ("pill warn" if busy >= slots else "pill ok" if busy else "pill", busy, slots, "pill warn" if waiting else "pill", waiting)]
     for h in queue["holders"]:
         out.append("<div class=row><div class=cmd>%s</div><div class=dim>&#9654; running %ss &middot; %s</div></div>"
                    % (esc(h["command"]), esc(h["seconds"]), esc(h["by"])))
@@ -270,8 +270,8 @@ def host_body(data: Dict[str, Any], token: str) -> str:
     swap = health_data.get("swap")
     if swap:
         used = swap.get("used") or 0
-        out.append("<div class=%s>Swap %d MB used of %d MB</div>" % ("bad" if used > 4096 else "warn" if used > 1024 else "",
-                                                                    used, swap.get("total") or 0))
+        level = "bad" if used > 4096 else "warn" if used > 1024 else ""
+        out.append("<div%s>Swap %d MB used of %d MB</div>" % (" class=" + level if level else "", used, swap.get("total") or 0))
     sims = health_data.get("simulators")
     out.append("<div>%s</div>" % ("Simulators: none (no Xcode)" if sims is None else "Booted simulators: %d" % len(sims)))
     out += ["<div class=dim>&bull; %s</div>" % esc(name) for name in sims or []]
@@ -345,13 +345,15 @@ def repo_view_html(repo: Dict[str, Any], name: str = "") -> str:
                                      ("bad", "<b>Not compliant</b>: %s to-do items left." % esc(todos)))]
     parts.append("<table><tr><th>PR</th><th>Full check</th><th>Failing</th><th>Flaky</th><th>Peer review</th>"
                  "<th>Waiting in the sign-off box</th></tr>")
-    for pr in (repo.get("last_poll") or {}).get("prs", []):
-        verdict = ("ok", "passed, certified") if pr["certificate"] else (("warn", "passed") if pr["ok"] else ("bad", "failed"))
+    joined = lambda pr, key, sep: esc(sep.join(str(x) for x in pr.get(key) or []) or "-")
+    for pr in (repo.get("last_poll") or {}).get("prs") or []:
+        if not isinstance(pr, dict):
+            continue
+        verdict = ("ok", "passed, certified") if pr.get("certificate") else (("warn", "passed") if pr.get("ok") else ("bad", "failed"))
         parts.append("<tr><td>#%s <a href='https://github.com/%s/pull/%s' target=_blank rel=noreferrer>%s</a></td>"
                      "<td><span class='pill %s'>%s</span></td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
-                         esc(pr["pr"]), esc(name), esc(pr["pr"]), esc(pr["title"]), verdict[0], verdict[1],
-                         esc(", ".join(pr["failing"]) or "-"), esc(", ".join(pr["flaky"]) or "-"), esc(", ".join(pr["reviews"]) or "-"),
-                         esc("; ".join(pr["sign_off"]) or "-")))
+                         esc(pr.get("pr", "?")), esc(name), esc(pr.get("pr", "")), esc(pr.get("title", "")), verdict[0], verdict[1],
+                         joined(pr, "failing", ", "), joined(pr, "flaky", ", "), joined(pr, "reviews", ", "), joined(pr, "sign_off", "; ")))
     parts.append("</table>")
     stats = repo.get("stats") or {}
     if stats:
@@ -376,7 +378,12 @@ def make_handler(token: str):
             return
 
         def do_POST(self) -> None:
-            length = min(int(self.headers.get("Content-Length") or 0), 4096)
+            try:
+                length = min(max(int(self.headers.get("Content-Length") or 0), 0), 4096)
+            except ValueError:
+                self.send_response(400)
+                self.end_headers()
+                return
             form = urllib.parse.parse_qs(self.rfile.read(length).decode("utf-8", "replace"))
             given = form.get("token", [""])[0]
             name = form.get("to", [""])[0]
@@ -411,7 +418,7 @@ def make_handler(token: str):
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
-                                                        "connect-src 'self'; form-action 'self'")
+                                                        "connect-src 'self'; form-action 'self'; frame-ancestors 'none'")
             self.end_headers()
             self.wfile.write(body)
     return Handler
@@ -428,10 +435,15 @@ def port_in_use(port: int) -> bool:
         return sock.connect_ex(("127.0.0.1", port)) == 0
 
 
+def local_get(url: str, timeout: float):
+    """GET a 127.0.0.1 address directly: an http_proxy in the environment must never see the token or answer for us."""
+    return urllib.request.build_opener(urllib.request.ProxyHandler({})).open(url, timeout=timeout)
+
+
 def is_dashboard(port: int) -> bool:
     """True when what answers on this port is a kit dashboard (it answers a request without the token with 403 `token needed`)."""
     try:
-        urllib.request.urlopen("http://127.0.0.1:%d/" % port, timeout=3)
+        local_get("http://127.0.0.1:%d/" % port, 3)
     except urllib.error.HTTPError as exc:
         return exc.code == 403 and exc.read(64) == b"token needed"
     except (OSError, ValueError):
@@ -458,7 +470,7 @@ def usable_url(path: str, port: int) -> Optional[str]:
         return None
     url = local_url(port, found.group(1))
     try:
-        urllib.request.urlopen(url, timeout=5).read(1)
+        local_get(url, 5).read(1)
     except (OSError, ValueError):
         return None
     return url
@@ -483,7 +495,7 @@ def open_running(port: int, opener: Callable[[str], bool] = webbrowser.open) -> 
     return 0
 
 
-def serve(port: int, bind: str = "0.0.0.0", on_ready: Optional[Callable[[str], None]] = None) -> None:
+def serve(port: int, bind: str = "127.0.0.1", on_ready: Optional[Callable[[str], None]] = None) -> None:
     try:  # bind first: a taken port must not rewrite the token or the bookmark of the dashboard already running
         server = http.server.ThreadingHTTPServer((bind, port), http.server.BaseHTTPRequestHandler)
     except OSError as exc:

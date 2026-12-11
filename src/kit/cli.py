@@ -83,10 +83,19 @@ def main(argv: List[str]) -> int:
         return int(result or 0)
     except KeyboardInterrupt:
         return 130
-    except BrokenPipeError:
-        return 1
-    except Exception as exc:  # no command ever shows a traceback: one plain line and the command to run (KIT_DEBUG=1 shows it)
+    except BrokenPipeError:  # the reader went away (`kit stats | head`): not a failure
+        quiet_stdout()
+        return 0
+    except Exception as exc:  # one plain line and the command to run; a kit bug also leaves its trace (friendly.report)
         if os.environ.get("KIT_DEBUG"):
             raise
-        print("kit %s: %s" % (cmd.name, friendly.explain(exc, list(argv))), file=sys.stderr)
-        return 1
+        return friendly.report(exc, cmd.name, list(argv))
+
+
+def quiet_stdout() -> None:
+    """Point stdout at /dev/null so Python's exit flush cannot raise BrokenPipeError again."""
+    try:
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(devnull, sys.stdout.fileno())
+    except (OSError, ValueError, AttributeError):
+        pass

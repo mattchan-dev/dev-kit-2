@@ -4,13 +4,15 @@ met. Plus stats in refs/kit/status."""
 import json
 import os
 import tempfile
+import threading
 import time
 import unittest
+from unittest import mock
 
 from harness import SandboxTest, git
 from test_doors_review import FAKE_REVIEWER
 
-from kit import automation
+from kit import automation, errors, runner
 from kit.settings import load_text
 
 FEATURES = ('feature "greets the user"  proof="python3 app/main.py | grep -q hello"  required=yes\n'
@@ -19,9 +21,22 @@ FEATURES = ('feature "greets the user"  proof="python3 app/main.py | grep -q hel
 GLOSSARY = "# Glossary\n\n- **greets the user**: says hello.\n- **shows the about page**: about text.\n"
 
 
+TRUSTED = 'reviewer  test  run="sh x.sh"  trusted=yes\n'
+
+
 def read_state(sb):
     with open(sb.state) as handle:
         return json.load(handle)
+
+
+def seed_streak(sb, count, host="wsl-a"):
+    """Start the Gatekeeper's state with `count` certified merges, so a test needs one real merge to reach the floor of 5."""
+    folder = os.path.join(sb.dir, "hosts", host, "state", "org_app")
+    os.makedirs(folder, exist_ok=True)
+    now = time.time()
+    with open(os.path.join(folder, "state.json"), "w") as handle:
+        json.dump({"verdicts": {}, "reverted": [], "reported": [],
+                   "merges": [{"pr": 900 + i, "at": now - 1000 + i, "opened": now - 2000} for i in range(count)]}, handle)
 
 
 class ScheduledRunsTest(SandboxTest):
@@ -74,10 +89,12 @@ class HungMaintenanceBotTest(SandboxTest):
         sb = self.sb
         tip = sb.main_tip()
         started = time.time()
+        squat = sb.fake("mallory").open_issue("org/app", "kit maintenance bot stuck failed", "an outsider's issue with the same title")
         out = sb.kit_run(["runner", "maintenance", "--repo", "org/app", "--now"], sb.dir, "kit-gatekeeper[bot]").stdout
         self.assertLess(time.time() - started, 30, "the bot's process group was stopped at timeout=")
         bot = json.loads([l for l in out.splitlines() if l.startswith("{")][-1])
         self.assertIn("FAILED", bot["line"])
+        self.assertNotEqual(bot["report"], squat, "a report never goes into an issue an outsider opened")
         issue = [i for i in read_state(sb)["issues"] if i["number"] == bot["report"]][0]
         self.assertIn("timeout=2s", issue["body"])
         self.assertEqual(sb.main_tip(), tip)
@@ -91,9 +108,10 @@ class AutoMergeTest(SandboxTest):
         self.tool = tempfile.mktemp(prefix="kit-fake-reviewer-", suffix=".sh")
         with open(self.tool, "w") as handle:
             handle.write(FAKE_REVIEWER)
-        self.extra_settings = ('option   auto-merge-min-prs  1\n'
+        self.extra_settings = ('option   auto-merge  on\noption   auto-merge-min-prs  5\n'
                                'reviewer  test  run="sh %s"  session=json:session_id  trusted=yes\n' % self.tool)
         super().setUp()
+        seed_streak(self.sb, 4)
         self.sb.kit_run(["peer-review", "--test", "test", "--repo", "org/app"], self.sb.dir, "kit-gatekeeper[bot]")
 
     def tearDown(self):
@@ -119,8 +137,14 @@ class AutoMergeTest(SandboxTest):
         result = sb.poll()
         self.assertTrue(result["auto_merge"], result)
         self.assertIn(second, result["merged"], result)
+        outsider = sb.fake("mallory")
+        fake_issue = outsider.open_issue("org/app", "kit: door requests", "")
+        outsider.add_comment("org/app", fake_issue, "kit door used 0123456789ab")
         gh = sb.fake("agent")
-        issue = gh.find_issue("org/app", "kit: door requests") or gh.open_issue("org/app", "kit: door requests", "")
+        issue = gh.find_issue("org/app", "kit: door requests", ["agent", "owner"]) or gh.open_issue("org/app", "kit: door requests", "")
+        self.assertNotEqual(issue, fake_issue)
+        outsider.add_comment("org/app", issue, "kit door used 0123456789ab")
+        self.assertTrue(sb.poll()["auto_merge"], "an outsider's doors issue or `kit door used` line counts for nothing")
         gh.add_comment("org/app", issue, "kit door used 0123456789ab")
         third = self.pr("three", {"app/three.py": "C = 3\n"})
         result = sb.poll()
@@ -140,7 +164,7 @@ class AutoMergeTest(SandboxTest):
         self.assertNotIn(number, result["merged"])
         self.assertIn("owner-only files", json.dumps(result.get("waiting")))
         status = json.loads(git(["show", "refs/kit/status:status.json"], sb.base))
-        self.assertEqual(status["stats"]["merges"], 1)
+        self.assertEqual(status["stats"]["merges"], 5, "4 seeded + 1 real")
         self.assertTrue(status["auto_merge"]["on"])
         view = os.path.join(sb.dir, "view.html")
         git(["fetch", "-q", "upstream"], sb.agent)
@@ -155,11 +179,12 @@ class AutoMergeTest(SandboxTest):
 
 class ConditionTest(unittest.TestCase):
     def setUp(self):
-        self.settings = load_text("option auto-merge-min-prs 2\n")
+        self.settings = load_text("option auto-merge on\noption auto-merge-min-prs 5\n" + TRUSTED)
         now = time.time()
         self.now = now
         self.audit = {"ok": True, "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 3600)), "repos": {}}
-        self.state = {"merges": [{"pr": 1, "at": now - 100, "opened": now - 200}, {"pr": 2, "at": now - 50, "opened": now - 90}]}
+        self.state = {"merges": [{"pr": 1, "at": now - 100, "opened": now - 200}, {"pr": 2, "at": now - 50, "opened": now - 90}]
+                      + [{"pr": 3 + i, "at": now - 40 + i, "opened": now - 90} for i in range(3)]}
 
     def status(self, **change):
         args = dict(settings=self.settings, state=self.state, audit=self.audit, slips=[], todos=0)
@@ -174,11 +199,31 @@ class ConditionTest(unittest.TestCase):
                        {"state": dict(self.state, events=[{"kind": "owner-override", "commit": "y", "at": self.now - 60}])},
                        {"slips": ["0123456789ab"]}, {"todos": 1}):
             self.assertFalse(self.status(**change)["on"], change)
-        self.assertFalse(automation.auto_merge_status(load_text("option auto-merge off\noption auto-merge-min-prs 2\n"), self.state,
+        self.assertFalse(automation.auto_merge_status(load_text("option auto-merge off\n" + TRUSTED), self.state,
                                                       self.audit, [], 0, now=self.now)["on"], "the Owner can turn it off")
+        future = dict(self.audit, time=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.now + 86400)))
+        self.assertFalse(self.status(audit=future)["on"], "a future-dated audit is not fresh")
+
+    def test_auto_merge_is_opt_in(self):
+        status = self.status(settings=load_text("option auto-merge-min-prs 5\n" + TRUSTED))
+        self.assertTrue(all(c["ok"] for c in status["conditions"]))
+        self.assertFalse(status["on"], "off until the Owner sets `option auto-merge on`")
+        self.assertIn("option auto-merge on", automation.render_auto_merge(status)[0])
+
+    def test_no_trusted_reviewer_keeps_it_off(self):
+        for rows in ("", 'reviewer  test  run="sh x.sh"  trusted=no\n'):
+            status = self.status(settings=load_text("option auto-merge on\noption auto-merge-min-prs 5\n" + rows))
+            self.assertFalse(status["on"], rows)
+            self.assertIn("a trusted peer reviewer is set up", [c["name"] for c in status["conditions"] if not c["ok"]])
+
+    def test_min_prs_parses_safely_with_a_floor_of_five(self):
+        for value, want in (("1", 5), ("0", 5), ("-3", 5), ("twenty", 20), ("", 20), ("7", 7)):
+            self.assertEqual(automation.min_prs(load_text("option auto-merge-min-prs %s\n" % value if value else "")), want, value)
+        self.assertFalse(self.status(settings=load_text("option auto-merge on\noption auto-merge-min-prs 1\n" + TRUSTED),
+                                     state={"merges": self.state["merges"][:1]})["on"], "one merge never reaches the floor")
 
     def test_stats(self):
-        state = dict(self.state, verdicts={"a": {"ok": True, "seconds": 10}, "b": {"ok": False, "seconds": 20}})
+        state = dict(merges=self.state["merges"][:2], verdicts={"a": {"ok": True, "seconds": 10}, "b": {"ok": False, "seconds": 20}})
         found = automation.stats(state)
         self.assertEqual((found["merges"], found["full_checks_passed"], found["mean_full_check_s"], found["mean_pr_to_main_s"]),
                          (2, 1, 15.0, 70.0))
@@ -188,7 +233,139 @@ class ConditionTest(unittest.TestCase):
                     {"author": "agent", "body": "kit door used aaaaaaaaaaaa", "created_at": 2},
                     {"author": "agent", "body": "kit door used bbbbbbbbbbbb", "created_at": 3},
                     {"author": "owner", "body": "kit door yes bbbbbbbbbbbb", "created_at": 4}]
-        self.assertEqual(automation.door_slips(comments, "owner"), ["bbbbbbbbbbbb"])
+        self.assertEqual(automation.door_slips(comments, "owner", ["owner", "agent"]), ["bbbbbbbbbbbb"])
+
+    def test_door_used_lines_from_outsiders_do_not_count(self):
+        comments = [{"author": "mallory", "body": "kit door used cccccccccccc", "created_at": 1},
+                    {"author": "mallory", "body": "kit door yes dddddddddddd", "created_at": 2},
+                    {"author": "agent", "body": "kit door used dddddddddddd", "created_at": 3}]
+        self.assertEqual(automation.door_slips(comments, "owner", ["owner", "agent", "kit-gatekeeper[bot]"]), ["dddddddddddd"])
+
+
+def bare_workspace(root):
+    """A Workspace with only its state folder: enough for state.json, no clone."""
+    ws = runner.Workspace.__new__(runner.Workspace)
+    ws.root = root
+    return ws
+
+
+class StateRaceTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.ws = bare_workspace(self.dir)
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def test_a_slow_poll_does_not_wipe_a_revert_or_a_bot_stamp_recorded_meanwhile(self):
+        ws = self.ws
+        inside = threading.Event()
+
+        def slow_verdict(state):  # the poll's write, landing while a sweep and a maintenance run want to write too
+            inside.set()
+            time.sleep(0.5)
+            state.setdefault("verdicts", {})["1:base:head"] = {"ok": True}
+
+        poll = threading.Thread(target=ws.update_state, args=(slow_verdict,))
+        poll.start()
+        inside.wait(5)
+        others = [threading.Thread(target=ws.update_state, args=(lambda s: automation.record_event(s, "revert", "abc"),)),
+                  threading.Thread(target=ws.update_state, args=(lambda s: s.setdefault("bots", {}).__setitem__("refresh", 123.0),))]
+        for t in others:
+            t.start()
+        for t in [poll] + others:
+            t.join(10)
+        state = ws.load_state()
+        self.assertEqual(state["verdicts"], {"1:base:head": {"ok": True}})
+        self.assertEqual([e["kind"] for e in state["events"]], ["revert"])
+        self.assertEqual(state["bots"], {"refresh": 123.0})
+
+    def test_concurrent_writers_lose_no_update(self):
+        def bump(state):
+            state["n"] = state.get("n", 0) + 1
+
+        threads = [threading.Thread(target=lambda: [self.ws.update_state(bump) for _ in range(25)]) for _ in range(8)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(30)
+        self.assertEqual(self.ws.load_state()["n"], 200)
+        self.assertEqual([n for n in os.listdir(self.dir) if n.endswith(".tmp")], [])
+
+
+class BotIsolationTest(unittest.TestCase):
+    def test_one_failing_bot_is_reported_stamped_and_the_rest_still_run(self):
+        from kit import scheduled
+        folder = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(folder, ignore_errors=True))
+        ws = bare_workspace(folder)
+        settings = load_text('maintenance  a  run="x"  every=daily\nmaintenance  b  run="y"  every=daily\n')
+        calls = []
+
+        def run_bot(_ws, row, _user):
+            calls.append(row.name)
+            if row.name == "a":
+                raise errors.KitError("the bot's change holds a secret; nothing pushed")
+            return {"bot": row.name, "pr": None, "line": "%s: nothing to change" % row.name}
+
+        with mock.patch.object(scheduled, "run_bot", side_effect=run_bot), mock.patch.object(scheduled, "report", return_value=41):
+            out = scheduled.maintenance(ws, settings, None)
+        self.assertEqual(calls, ["a", "b"])
+        self.assertEqual([o["line"] for o in out], ["a: FAILED (issue #41)", "b: nothing to change"])
+        self.assertEqual(sorted(ws.load_state()["bots"]), ["a", "b"], "a failed bot is stamped too, so it is not retried every run")
+
+
+class RepoIsolationTest(unittest.TestCase):
+    def test_one_failing_repo_does_not_stop_the_others(self):
+        from kit import autocmd, commands, friendly
+        done = []
+
+        def workspace(repo, _gh, _host):
+            if repo == "org/broken":
+                raise errors.KitError("org/broken has no main branch")
+            ws = mock.Mock(repo=repo)
+            return ws
+
+        with mock.patch.object(autocmd.hostmod, "load"), mock.patch.object(autocmd.github, "for_role"), \
+                mock.patch.object(commands, "host_repos", return_value=["org/broken", "org/app"]), \
+                mock.patch.object(autocmd, "Workspace", side_effect=workspace), \
+                mock.patch.object(friendly, "report", return_value=1) as reported:
+            code = autocmd._each_repo(mock.Mock(), lambda ws, settings, user: done.append(ws.repo))
+        self.assertEqual((code, done), (1, ["org/app"]))
+        self.assertIn("org/broken", reported.call_args[0][1])
+
+
+class MergeGateTest(unittest.TestCase):
+    """runner.merge() never auto-merges a PR that neither the Owner nor a trusted reviewer approved."""
+
+    def ws(self, reviews):
+        pr = {"number": 7, "head_sha": "h" * 40, "author": "agent"}
+        ws = mock.Mock()
+        ws.tip.return_value = "b" * 40
+        ws.gh.get_pr.return_value = pr
+        ws.gh.reviews.return_value = []
+        ws.load_state.return_value = {"verdicts": {}, "reviews": {runner.review_key(pr, "b" * 40): reviews}}
+        return ws
+
+    def merge(self, reviews):
+        settings = load_text("role owner github=owner\nrole agent github=agent\n")
+        record = {"ok": True, "sign_off": [], "tree": "t" * 40, "base": "b" * 40}
+        return runner.merge(self.ws(reviews), 7, settings, record, {"on": True})
+
+    def test_auto_merge_without_a_counting_review_is_refused(self):
+        with self.assertRaises(errors.KitError) as caught:
+            self.merge([])
+        self.assertIn("neither the Owner's approval nor an approving review", str(caught.exception))
+        advisory = [{"tool": "x", "head": "h" * 40, "base": "b" * 40, "verdict": "approve", "counts": False}]
+        with self.assertRaises(errors.KitError):
+            self.merge(advisory)
+
+    def test_a_counting_review_passes_that_gate(self):
+        good = [{"tool": "x", "head": "h" * 40, "base": "b" * 40, "verdict": "approve", "counts": True}]
+        with self.assertRaises(Exception) as caught:  # the mock workspace stops it at a later step
+            self.merge(good)
+        self.assertNotIn("neither the Owner's approval", str(caught.exception))
 
 
 if __name__ == "__main__":

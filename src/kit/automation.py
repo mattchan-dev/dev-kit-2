@@ -1,13 +1,15 @@
 """Release 4: stats, auto-merge per project, and the scheduled runs (nightly, release run, maintenance bots).
 
-Auto-merge turns on for a project only while all four hold (and the Owner has not set `option auto-merge off`):
-  1. protected main verified: the latest permission audit is clean and under two days old;
-  2. at least `auto-merge-min-prs` (default 20) PRs merged with a pass certificate since the last revert or
-     owner-override push (each one restarts the count);
-  3. nothing went through a one-way door without the Owner's yes for that request;
-  4. the project is compliant: its migration to-do list (kit-todo) is empty.
-Even then owner-only-file changes, PRs with sign-off lines still open, and PRs without a counting peer review (when
-trusted reviewers exist) wait for the Owner.
+Auto-merge is opt-in: it is on for a project only when the Owner set `option auto-merge on` and all five hold:
+  1. protected main verified: the latest permission audit is clean, under two days old and not dated in the future;
+  2. at least `auto-merge-min-prs` (default 20, never under 5) PRs merged with a pass certificate since the last revert
+     or owner-override push (each one restarts the count);
+  3. nothing went through a one-way door without the Owner's yes for that request (only the Owner's, the Agent's and
+     the Gatekeeper's comments count);
+  4. the project is compliant: its migration to-do list (kit-todo) is empty;
+  5. a trusted peer reviewer (`reviewer ... trusted=yes`) is set up.
+Even then owner-only-file changes, PRs with sign-off lines still open, and PRs without a counting peer review wait
+for the Owner: auto-merge never merges a change that neither the Owner nor a trusted reviewer approved.
 
 Scheduled runs open a PR or post a report; none merges anything.
 """
@@ -22,6 +24,7 @@ from kit.settings import Settings, parse_rows
 
 AUDIT_MAX_AGE_S = 2 * 86400
 MIN_PRS = 20
+MIN_PRS_FLOOR = 5
 
 
 def epoch(value: Any) -> float:
@@ -66,10 +69,13 @@ def streak(state: Dict[str, Any]) -> int:
     return sum(1 for m in state.get("merges", []) if m["at"] > last)
 
 
-def door_slips(comments: List[Dict[str, Any]], owner: str) -> List[str]:
-    """One-way requests that were used without an earlier `kit door yes <id>` from the Owner."""
+def door_slips(comments: List[Dict[str, Any]], owner: str, trusted: List[str]) -> List[str]:
+    """One-way requests that were used without an earlier `kit door yes <id>` from the Owner. Only `kit door used`
+    lines from trusted authors (Owner, Agent, Gatekeeper) count: anyone can comment on a public repo's issue."""
     slips = []
     for index, comment in enumerate(comments):
+        if comment.get("author") not in trusted:
+            continue
         match = doors.USED.search(comment["body"])
         if not match:
             continue
@@ -84,27 +90,49 @@ def todo_count(todo_text: Optional[str]) -> int:
     return sum(1 for row in parse_rows(todo_text or "", "kit-todo") if row.kind == "todo")
 
 
+def min_prs(settings: Settings) -> int:
+    """`option auto-merge-min-prs N`: a bad value falls back to the default; it never goes under MIN_PRS_FLOOR."""
+    try:
+        need = int(settings.option("auto-merge-min-prs", str(MIN_PRS)))
+    except ValueError:
+        need = MIN_PRS
+    return max(need, MIN_PRS_FLOOR)
+
+
+def audit_detail(audit: Optional[Dict[str, Any]], age: Optional[float]) -> Tuple[bool, str]:
+    if not audit:
+        return False, "no permission audit yet"
+    fresh = age is not None and 0 <= age < AUDIT_MAX_AGE_S
+    words = "latest audit is clean" if audit.get("ok") else "the latest audit flags extra writers"
+    if age is not None and age < 0:
+        words += "; and its time is in the future"
+    elif not fresh:
+        words += "; and it is over two days old"
+    return bool(audit.get("ok") and fresh), words
+
+
 def auto_merge_status(settings: Settings, state: Dict[str, Any], audit: Optional[Dict[str, Any]], slips: List[str],
                       todos: int, now: Optional[float] = None) -> Dict[str, Any]:
     now = time.time() if now is None else now
-    need = int(settings.option("auto-merge-min-prs", str(MIN_PRS)))
-    audit_age = now - epoch((audit or {}).get("time")) if audit else None
+    need = min_prs(settings)
+    audit_ok, audit_words = audit_detail(audit, now - epoch(audit.get("time")) if audit else None)
+    trusted = [row.name for row in settings.of("reviewer") if row.opts.get("trusted") == "yes"]
     conditions = [
-        ("protected main verified", bool(audit and audit.get("ok") and audit_age is not None and audit_age < AUDIT_MAX_AGE_S),
-         "no permission audit yet" if not audit else ("latest audit is clean" if audit.get("ok") else "the latest audit flags extra writers")
-         + ("" if audit_age is None or audit_age < AUDIT_MAX_AGE_S else "; and it is over two days old")),
+        ("protected main verified", audit_ok, audit_words),
         ("%d certified PRs, none reverted" % need, streak(state) >= need,
          "%d merged since the last revert or owner-override push" % streak(state)),
         ("nothing through a one-way door without a yes", not slips, "slipped: %s" % ", ".join(slips) if slips else "none"),
         ("compliant (to-do list empty)", todos == 0, "%d to-do items left" % todos),
+        ("a trusted peer reviewer is set up", bool(trusted), ", ".join(trusted) if trusted else "no `reviewer ... trusted=yes` row"),
     ]
-    off = settings.option("auto-merge", "") == "off"
-    return {"on": all(ok for _, ok, _ in conditions) and not off, "owner_off": off,
+    enabled = settings.option("auto-merge", "") == "on"
+    return {"on": enabled and all(ok for _, ok, _ in conditions), "enabled": enabled,
             "conditions": [{"name": n, "ok": ok, "detail": d} for n, ok, d in conditions]}
 
 
 def render_auto_merge(status: Dict[str, Any]) -> List[str]:
-    lines = ["Auto-merge: %s" % ("ON" if status["on"] else "off" + (" (the Owner turned it off)" if status.get("owner_off") else ""))]
+    lines = ["Auto-merge: %s" % ("ON" if status["on"] else "off" + ("" if status.get("enabled") else
+                                                                    " (opt-in: the Owner turns it on with `option auto-merge on`)"))]
     lines += ["- %s %s: %s" % ("ok  " if c["ok"] else "MISS", c["name"], c["detail"]) for c in status["conditions"]]
     return lines
 

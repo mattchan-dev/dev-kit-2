@@ -1,7 +1,7 @@
 # src
 
 covers: src/
-fingerprint: src/=68fa818aaa55e200f3108f92670d2eefe61176bc
+fingerprint: src/=fb369b5a8085562c2818c0aa70194ebfa47fc942
 
 The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9+, standard library only).
 
@@ -13,5 +13,5 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 - Host: `host.py` (reads `/etc/kit/host`), `hostsetup.py` (`kit host setup` for macOS, Linux and WSL2), `queues.py` (machine-wide express / standard / heavy queues), `dashboard.py` (dark card page that polls `/status.json`; `kit dashboard` opens the one already running; the service runs `--serve`).
 - Proof (release 2): `proofs.py` (feature and property rows, retry once, required or advisory, evidence collection and the PR comment), `proofcmd.py` (`kit test-drive`, `kit verify`, `kit flaky`, `kit report tests`, `kit ios ...`), `layout.py` (iOS layout rules, ported from 1.x), `appcmd.py` (`kit app create` by GitHub's App manifest flow, `kit host set-app`).
 - Doors and review (release 3): `doors.py` (door rows with their locked command, the Owner's yes read from the "kit: door requests" issue), `review.py` (reviewer rows, fresh-session check, trust bound to command and version, last-line verdict, skip agreement notes, per-row timeout, merge rule), `reviewcmd.py` (`kit door`, `kit peer-review`). `runas.shared_dir` makes folders under /tmp that the runner and reviewer users can read.
-- Automation (release 4): `automation.py` (stats, the four auto-merge conditions, door slips), `scheduled.py` (nightly run, release run, maintenance bots; each opens a PR or a report and merges nothing), `autocmd.py` (`kit runner nightly/release-run/maintenance`, `kit stats`); the repo view lives in `dashboard.py`.
+- Automation (release 4): `automation.py` (stats, the opt-in auto-merge and its five conditions, door slips from trusted authors only), `scheduled.py` (nightly run, release run, maintenance bots; each opens a PR or a report and merges nothing), `autocmd.py` (`kit runner nightly/release-run/maintenance`, `kit stats`); the repo view lives in `dashboard.py`.
 - Projects: `install.py` + `templates.py` (`kit install`), `prcmd.py` (`kit pr`), `changelog_cmd.py`, `upgrade.py`, `audit.py` (permission audit).

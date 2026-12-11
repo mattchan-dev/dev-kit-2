@@ -7,7 +7,9 @@ import sys
 import tempfile
 import time
 import unittest
+import urllib.error
 import urllib.request
+from unittest import mock
 
 import harness
 
@@ -56,6 +58,20 @@ class RenderTest(unittest.TestCase):
         for card_id, body in dashboard.cards(DATA, "tok").items():
             self.assertIn(body, self.page, card_id)
 
+    def test_a_malformed_status_does_not_break_the_repo_view(self):
+        for prs in ([{"pr": 1}], [{}], ["junk"], None, [{"pr": 2, "failing": None, "reviews": [3], "sign_off": "x"}]):
+            page = dashboard.repo_view_html({"repo": "org/app", "last_poll": {"prs": prs}})
+            self.assertIn("<table>", page)
+        self.assertNotIn("class=>", self.page)
+        self.assertNotIn("class='pill '", self.page)
+
+    def test_the_dashboard_listens_on_this_machine_only_by_default(self):
+        import inspect
+        from kit import cli, commands
+        self.assertIs(cli.COMMANDS["dashboard"].handler, commands.cmd_dashboard)
+        self.assertEqual(inspect.signature(dashboard.serve).parameters["bind"].default, "127.0.0.1")
+        self.assertEqual(cli.COMMANDS["dashboard"].parser().parse_args([]).bind, "127.0.0.1")
+
     def test_the_standalone_repo_view_is_styled_and_complete(self):
         page = dashboard.repo_view_page(DATA["repos"][0])
         self.assertIn("<style>", page)
@@ -88,6 +104,15 @@ class LiveTest(unittest.TestCase):
         self.assertEqual(sorted(k for k in status["cards"]), ["host", "queue-express", "queue-heavy", "queue-standard", "repos"])
         page = urllib.request.urlopen(url, timeout=10)
         self.assertIn("default-src 'none'", page.headers["Content-Security-Policy"])
+        self.assertIn("frame-ancestors 'none'", page.headers["Content-Security-Policy"])
+        bad = urllib.request.Request("http://127.0.0.1:%d/switch" % port, data=b"token=x", headers={"Content-Length": "nope"})
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            urllib.request.urlopen(bad, timeout=10)
+        self.assertEqual(caught.exception.code, 400)
+        self.assertTrue(dashboard.is_dashboard(port))
+        with mock.patch.dict(os.environ, {"http_proxy": "http://127.0.0.1:9", "HTTP_PROXY": "http://127.0.0.1:9", "no_proxy": "", "NO_PROXY": ""}):
+            self.assertTrue(dashboard.is_dashboard(port), "local checks never go through a proxy")
+            self.assertEqual(dashboard.usable_url(url_file, port), url)
         self.assertIn("#0d1117", page.read().decode())
         with self.assertRaises(urllib.error.HTTPError) as caught:
             urllib.request.urlopen("http://127.0.0.1:%d/status.json" % port, timeout=10)

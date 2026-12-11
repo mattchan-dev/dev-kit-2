@@ -49,8 +49,9 @@ no-skip  in={code_scope}
 # maintenance bots: routine chores run by the Runner host as the runner user; a change becomes a PR (never merged by the bot)
 # maintenance  refresh-data  run="python3 scripts/refresh.py"  every=daily  title="refresh data"
 
-# auto-merge turns on by itself once its four conditions hold (see `kit stats`); the Owner can keep it off:
-# option   auto-merge  off
+# auto-merge is opt-in: once the Owner turns it on it merges only while its five conditions hold (see `kit stats`),
+# including a trusted reviewer row; auto-merge-min-prs is never under 5:
+# option   auto-merge  on
 # option   auto-merge-min-prs  20
 
 # options

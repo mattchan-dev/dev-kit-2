@@ -118,7 +118,7 @@ class GatekeeperCommandsTest(Dir):
         exc = PermissionError(13, "Permission denied", "/Users/kit-gatekeeper/.kit")
         with mock.patch.object(friendly, "INSTALLED_PYZ", installed), mock.patch.object(friendly, "getpass") as gp, \
                 mock.patch.object(friendly, "kit_users", return_value=USERS):
-            gp.getuser.return_value = "matt"
+            gp.getuser.return_value = "alice"
             text = friendly.explain(exc, ["audit"])
         self.assertIn("needs the kit-gatekeeper user", text)
         self.assertIn("sudo -u kit-gatekeeper -H python3 %s audit" % installed, text)
@@ -158,12 +158,114 @@ class GatekeeperCommandsTest(Dir):
             FileNotFoundError(2, "No such file or directory", "git"): "`git` is not installed",
             FileNotFoundError(2, "No such file or directory", "/nope/x"): "no such file or folder: /nope/x",
             OSError(errno.EADDRINUSE, "Address already in use"): "port is already in use",
-            ValueError("bad"): "cannot read",
+            ValueError("bad"): "internal error in kit (ValueError: bad). This is a kit bug",
+            KeyError("k"): "KIT_DEBUG=1",
             RuntimeError("boom"): "KIT_DEBUG=1",
         }
         for exc, words in cases.items():
             self.assertIn(words, friendly.explain(exc, ["x"]))
         self.assertIn("sudo", friendly.explain(errors.NeedsUser("needs root"), ["x"]))
+
+
+class ErrorLayerTest(Dir):
+    """Unattended runs (launchd, systemd) keep the real trace of a kit bug; every message is scrubbed."""
+    TOKEN = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3"
+
+    class Pipe:  # stderr of a launchd job: not a terminal
+        def __init__(self, tty=False):
+            self.text, self.tty = "", tty
+
+        def write(self, text):
+            self.text += text
+
+        def flush(self):
+            pass
+
+        def isatty(self):
+            return self.tty
+
+    def report(self, exc, tty=False):
+        stream = self.Pipe(tty)
+        with mock.patch.object(friendly, "log_dirs", return_value=[os.path.join(self.dir, "state")]):
+            try:
+                raise exc
+            except Exception as caught:
+                code = friendly.report(caught, "runner poll", ["runner", "poll"], stream)
+        return code, stream.text, os.path.join(self.dir, "state", "last-error.log")
+
+    def test_every_message_is_scrubbed(self):
+        for exc in (errors.KitError("push failed with " + self.TOKEN), RuntimeError("token " + self.TOKEN),
+                    OSError(5, "I/O error " + self.TOKEN)):
+            text = friendly.explain(exc, ["x"])
+            self.assertNotIn(self.TOKEN, text, exc)
+
+    def test_a_kit_bug_off_a_terminal_prints_the_scrubbed_trace_and_writes_last_error_log(self):
+        code, text, log = self.report(KeyError("missing " + self.TOKEN))
+        self.assertEqual(code, 1)
+        self.assertIn("internal error in kit (KeyError", text)
+        self.assertIn(TRACE, text)
+        self.assertIn("Full trace: " + log, text)
+        self.assertNotIn(self.TOKEN, text)
+        with open(log) as handle:
+            logged = handle.read()
+        self.assertIn(TRACE, logged)
+        self.assertIn("kit runner poll", logged)
+        self.assertNotIn(self.TOKEN, logged)
+        self.assertEqual(os.stat(log).st_mode & 0o777, 0o600)
+
+    def test_on_a_terminal_the_bug_is_one_message_and_the_log(self):
+        _, text, log = self.report(KeyError("k"), tty=True)
+        self.assertNotIn(TRACE, text)
+        self.assertTrue(os.path.exists(log))
+
+    def test_an_environment_problem_stays_plain_but_is_logged(self):
+        _, text, log = self.report(FileNotFoundError(2, "No such file or directory", "/nope/x"))
+        self.assertNotIn(TRACE, text)
+        self.assertIn("no such file or folder: /nope/x", text)
+        self.assertTrue(os.path.exists(log))
+
+    def test_a_kit_error_writes_no_log(self):
+        _, text, log = self.report(errors.KitError("PR #3 waits for the Owner"))
+        self.assertEqual(text, "kit runner poll: PR #3 waits for the Owner\n")
+        self.assertFalse(os.path.exists(log))
+
+    def test_the_log_falls_back_when_the_state_folder_is_not_writable(self):
+        locked = os.path.join(self.dir, "locked")
+        os.mkdir(locked, 0o500)
+        self.addCleanup(os.chmod, locked, 0o700)
+        if os.access(locked, os.W_OK):
+            return  # running as root: nothing is read-only
+        path = friendly.write_error_log("trace", [os.path.join(locked, "state"), os.path.join(self.dir, "home")])
+        self.assertEqual(path, os.path.join(self.dir, "home", "last-error.log"))
+        self.assertEqual(friendly.write_error_log("trace", [os.path.join(locked, "state")]), "")
+
+    def test_cli_main_reports_bugs_and_exits_quietly_on_a_broken_pipe(self):
+        def boom(_args):
+            raise ValueError("bad")
+
+        def pipe(_args):
+            raise BrokenPipeError()
+
+        stream = self.Pipe()
+        with mock.patch.dict(cli.COMMANDS, {"zz-bug": cli.Command("zz-bug", "s", "kit zz-bug", [], boom, False),
+                                            "zz-pipe": cli.Command("zz-pipe", "s", "kit zz-pipe", [], pipe, False)}), \
+                mock.patch.object(friendly, "log_dirs", return_value=[self.dir]), mock.patch.object(cli, "quiet_stdout"), \
+                mock.patch.dict(os.environ, {"KIT_DEBUG": ""}), mock.patch("sys.stderr", stream):
+            self.assertEqual(cli.main(["zz-bug"]), 1)
+            self.assertEqual(cli.main(["zz-pipe"]), 0)
+        self.assertIn("internal error in kit (ValueError: bad)", stream.text)
+        self.assertIn(TRACE, stream.text)
+        self.assertNotIn("Check the file or setting you passed", stream.text)
+
+    def test_the_retry_hint_names_only_the_gatekeeper_never_a_sandbox_user(self):
+        with mock.patch.object(friendly, "kit_users", return_value=USERS), mock.patch.object(friendly, "getpass") as gp, \
+                mock.patch.object(friendly, "homes_of", side_effect=lambda user: ["/home/" + user]):
+            gp.getuser.return_value = "alice"
+            self.assertEqual(friendly.kit_user_owning("/home/kit-gatekeeper/.kit/state"), "kit-gatekeeper")
+            self.assertIsNone(friendly.kit_user_owning("/home/kit-runner/work"))
+            self.assertIsNone(friendly.kit_user_owning("/home/kit-reviewer/x"))
+            text = friendly.explain(PermissionError(13, "Permission denied", "/home/kit-runner/work"), ["audit"])
+        self.assertNotIn("sudo -u kit-runner", text)
 
 
 class UnreadableFolderTest(Dir):

@@ -13,8 +13,9 @@ import shutil
 import stat
 import sys
 import tempfile
+import threading
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from kit import VERSION, automation, certs, hosts, checks, errors, generate, github, gitutil, host as hostmod, lockfile, preflight, proofs, queues, review, runas, secretguard, doors
 from kit.settings import Settings, load_text
@@ -98,22 +99,30 @@ class Workspace:
         return history
 
     def record_merged_proofs(self, record: Dict[str, Any]) -> None:
-        state = self.load_state()
-        history = state.get("proof_history")
-        if history is None:
-            history = self.proof_history()
-        for item in record.get("proofs") or []:
-            if not item.get("skipped"):
-                history.append({"feature": item["feature"], "ok": item["ok"], "retried": item.get("retried", False),
-                                "pr": record.get("pr"), "at": time.time()})
-        state["proof_history"] = proofs.cap_history(history)
-        self.save_state(state)
+        def change(state: Dict[str, Any]) -> None:
+            history = state.get("proof_history")
+            if history is None:
+                history = self.proof_history()
+            for item in record.get("proofs") or []:
+                if not item.get("skipped"):
+                    history.append({"feature": item["feature"], "ok": item["ok"], "retried": item.get("retried", False),
+                                    "pr": record.get("pr"), "at": time.time()})
+            state["proof_history"] = proofs.cap_history(history)
+        self.update_state(change)
 
-    def save_state(self, state: Dict[str, Any]) -> None:
-        tmp = self.state_path("state.json.tmp")
-        with open(tmp, "w") as handle:
-            json.dump(state, handle, indent=1, sort_keys=True)
-        os.replace(tmp, self.state_path("state.json"))
+    def update_state(self, change: Callable[[Dict[str, Any]], Any]) -> Any:
+        """The one way to change state.json: under an exclusive lock, re-read it, apply change(state), write it back
+        atomically. Callers never write back a copy they loaded earlier, so a slow run (a poll in a full check) cannot
+        wipe what another run (sweep, maintenance) recorded meanwhile. change must not call update_state itself."""
+        with open(self.state_path("state.json.lock"), "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            state = self.load_state()
+            result = change(state)
+            tmp = self.state_path("state.json.%d.%d.tmp" % (os.getpid(), threading.get_ident()))
+            with open(tmp, "w") as handle:
+                json.dump(state, handle, indent=1, sort_keys=True)
+            os.replace(tmp, self.state_path("state.json"))
+            return result
 
     @contextlib.contextmanager
     def worktree(self, name: str, commit: str):
@@ -408,9 +417,7 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
             if row.name in finished:
                 continue
             results.append(review.safe_review(row, pr, packet, tool_runner, tested, isolated, base))
-            state = ws.load_state()
-            state.setdefault("reviews", {})[key] = results
-            ws.save_state(state)
+            ws.update_state(lambda state: state.setdefault("reviews", {}).__setitem__(key, list(results)))
     finally:
         shutil.rmtree(packet, ignore_errors=True)
     ws.gh.upsert_comment(ws.repo, pr["number"], review.MARKER, review.render(results, pr["head_sha"]))
@@ -475,9 +482,12 @@ def post_sign_off(gh: github.GitHub, repo: str, pr: Dict[str, Any], record: Dict
 
 
 def auto_merge_status(ws: Workspace, settings: Settings) -> Dict[str, Any]:
+    """Only the Owner's, the Agent's and the Gatekeeper's issue and comments count: on a public repo anyone can open a
+    `kit: door requests` issue or post a `kit door used` line."""
     owner = settings.role_login("owner")
-    issue = ws.gh.find_issue(ws.repo, doors.ISSUE_TITLE)
-    slips = automation.door_slips(ws.gh.list_comments(ws.repo, issue), owner) if issue else []
+    authors = allowed_authors(settings, ws.gh)
+    issue = ws.gh.find_issue(ws.repo, doors.ISSUE_TITLE, authors)
+    slips = automation.door_slips(ws.gh.list_comments(ws.repo, issue), owner, authors) if issue else []
     try:
         with open(os.path.join(ws.host.state_dir(), "audit.json")) as handle:
             audit = json.load(handle)
@@ -497,18 +507,20 @@ def merge(ws: Workspace, number: int, settings: Settings, record: Optional[Dict[
     owner = settings.role_login("owner")
     if not owner:
         raise errors.KitError("kit-settings has no `role owner github=<login>` row; nobody can approve merges")
-    state = ws.load_state()
-    record = record or state["verdicts"].get("%d:%s:%s" % (number, base, pr["head_sha"]))
+    record = record or ws.load_state().get("verdicts", {}).get("%d:%s:%s" % (number, base, pr["head_sha"]))
     if not record or not record.get("ok"):
         raise errors.KitError("PR #%d has no passing full check on the current %s (%s) and head; the runner checks it next poll"
                               % (number, ws.target, base[:10]))
     approved = owner_approved(gh, ws.repo, pr, owner)
+    reviews = reviews_for(ws, pr, base)
     if not approved:
         if not (auto and auto.get("on")):
             raise errors.KitError("PR #%d waits for the Owner's approval on head %s" % (number, pr["head_sha"][:10]))
         if owner_files_in(record):
             raise errors.KitError("PR #%d changes owner-only files; those never auto-merge, so it waits for the Owner" % number)
-    reviews = reviews_for(ws, pr, base)
+        if not review.counting(reviews, pr["head_sha"], base):
+            raise errors.KitError("PR #%d has neither the Owner's approval nor an approving review from a trusted reviewer; "
+                                  "auto-merge never merges an unreviewed change" % number)
     problem = review.merge_problem(reviews, pr["head_sha"], settings, owner_files_in(record), base)
     if problem:
         raise errors.KitError("PR #%d: peer review: %s" % (number, problem))
@@ -533,9 +545,7 @@ def merge(ws: Workspace, number: int, settings: Settings, record: Optional[Dict[
     ws.push("%s:refs/heads/%s" % (commit, ws.target))
     if isinstance(gh, github.FakeGitHub):
         gh.close_pr(ws.repo, number, merged=True)
-    state = ws.load_state()
-    automation.record_merge(state, pr, record, auto=not approved)
-    ws.save_state(state)
+    ws.update_state(lambda state: automation.record_merge(state, pr, record, auto=not approved))
     return commit
 
 
@@ -555,6 +565,8 @@ def auto_revert(ws: Workspace, settings: Settings, state: Dict[str, Any]) -> Lis
     keys = ws.host_keys(tip)
     owner = settings.role_login("owner")
     actions = []
+    state.setdefault("reverted", [])
+    state.setdefault("reported", [])
     commits = gitutil.out(["rev-list", "--first-parent", "--reverse", "%s..%s" % (start, tip)], cwd=ws.git_dir).split()
     for commit in commits:
         if commit in state["reverted"] or commit in state["reported"]:
@@ -638,9 +650,7 @@ def poll(repo: str, host: hostmod.Host, gh: Optional[github.GitHub] = None, judg
             summary["actions"].append("handed over to %s" % registry.get("draining_to"))
         summary["standby"] = True
         return summary
-    state = ws.load_state()
-    summary["actions"] = auto_revert(ws, settings, state)
-    ws.save_state(state)
+    summary["actions"] = ws.update_state(lambda state: auto_revert(ws, settings, state))
     auto = auto_merge_status(ws, settings)
     summary["auto_merge"] = auto["on"]
     authors = allowed_authors(settings, gh)
@@ -657,13 +667,12 @@ def poll(repo: str, host: hostmod.Host, gh: Optional[github.GitHub] = None, judg
             ws.fetch()
             base = ws.tip()
             key = "%d:%s:%s" % (pr["number"], base, pr["head_sha"])
-            state = ws.load_state()
-            record = state["verdicts"].get(key)
+            record = ws.load_state().get("verdicts", {}).get(key)
             if record is None:
                 same_user = host.row("runner").get("mode") == "same-user"
                 record = supervise(ws, pr, base, settings, None if same_user else host.users().get("runner"))
-                state["verdicts"][key] = record
-                ws.save_state(state)
+                fresh = record  # supervise() takes minutes: patch only this verdict into the state as it is now
+                ws.update_state(lambda state: state.setdefault("verdicts", {}).__setitem__(key, fresh))
                 post_comments(gh, repo, pr, record, owner, ws)
                 summary["checked"].append({"pr": pr["number"], "ok": record["ok"]})
             reviews: List[Dict[str, Any]] = []

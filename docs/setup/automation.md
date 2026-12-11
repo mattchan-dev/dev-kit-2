@@ -24,11 +24,12 @@ The dashboard (`kit dashboard`) opens in your browser (the background service se
 
 ## Auto-merge
 
-Auto-merge turns on for a project by itself while all four conditions hold, and off again as soon as one fails:
+Auto-merge is opt-in. It stays off until the Owner adds `option auto-merge on` to `kit-settings`; after that it is on only while all five conditions hold, and off again as soon as one fails:
 
-1. **Protected main verified**: the latest `kit audit` is clean and under two days old.
-2. **20 certified PRs, none reverted**: at least `auto-merge-min-prs` (default 20) PRs merged with a pass certificate since the last revert or `owner-override` push. Each one restarts the count.
-3. **Nothing through a one-way door without a yes**: every `kit door used <id>` in the doors issue has an earlier `kit door yes <id>` from the Owner.
+1. **Protected main verified**: the latest `kit audit` is clean, under two days old and not dated in the future.
+2. **20 certified PRs, none reverted**: at least `auto-merge-min-prs` (default 20, never under 5; a value that is not a number counts as 20) PRs merged with a pass certificate since the last revert or `owner-override` push. Each one restarts the count.
+3. **Nothing through a one-way door without a yes**: every `kit door used <id>` in the doors issue has an earlier `kit door yes <id>` from the Owner. Only the doors issue and comments from the Owner, the Agent and the Gatekeeper count; anyone else's are ignored (on a public repo anyone can comment).
 4. **Compliant**: the migration to-do list (`kit-todo`) is empty.
+5. **A trusted peer reviewer is set up**: at least one `reviewer ... trusted=yes` row.
 
-While it is on, a PR with a passing full check merges without the Owner's approval only if it also has nothing waiting in its sign-off box (skips accepted by a trusted reviewer, no waivers, no new to-dos) and a counting peer review when trusted reviewers exist. Owner-only file changes never auto-merge. The Owner can keep it off with `option auto-merge off` in `kit-settings`.
+While it is on, a PR with a passing full check merges without the Owner's approval only if it also has an approving review from a trusted reviewer in a fresh session and nothing waiting in its sign-off box (skips accepted by a trusted reviewer, no waivers, no new to-dos). Auto-merge never merges a change that neither the Owner nor a trusted reviewer approved. Owner-only file changes never auto-merge. To turn it off again, remove the row or set `option auto-merge off`.

@@ -138,9 +138,8 @@ def cmd_runner_sweep(args) -> int:
         if registry.get("active") not in (None, host.name()):
             print("%s: standby host; the active host (%s) sweeps" % (repo, registry.get("active")))
             continue
-        state = ws.load_state()
-        actions = runner.auto_revert(ws, ws.settings_at(ws.tip()), state)
-        ws.save_state(state)
+        settings = ws.settings_at(ws.tip())
+        actions = ws.update_state(lambda state: runner.auto_revert(ws, settings, state))
         print("%s: %s" % (repo, "; ".join(actions) or "every commit has a pass certificate"))
     return 0
 
@@ -360,7 +359,7 @@ def cmd_queue(args) -> int:
 
 
 @command("dashboard", "Open the read-only live dashboard (token-protected); serves it first when nothing is serving yet", "kit dashboard --port 8765",
-         [opt("--port", type=int, default=8765), opt("--bind", default="0.0.0.0"),
+         [opt("--port", type=int, default=8765), opt("--bind", default="127.0.0.1", help="address to listen on (default: this machine only; 0.0.0.0 serves the LAN)"),
           opt("--serve", action="store_true", help="only serve, never open a browser (what the background service runs)"),
           opt("--repo-view", metavar="FILE", help="write this repo's view (from refs/kit/status) to FILE as HTML and exit")],
          runnable_example=False)

@@ -66,7 +66,10 @@ def commit_and_open(ws: Workspace, wt: str, branch: str, title: str, summary: st
 
 
 def report(ws: Workspace, title: str, body: str) -> int:
-    existing = ws.gh.find_issue(ws.repo, title)
+    """Add to the open issue with this title, or open one. Only an issue the Owner, the Agent or the Gatekeeper opened
+    counts: on a public repo an outsider could open one first and swallow the reports."""
+    from kit.runner import allowed_authors
+    existing = ws.gh.find_issue(ws.repo, title, allowed_authors(ws.settings_at(ws.tip()), ws.gh))
     if existing:
         ws.gh.add_comment(ws.repo, existing, secretguard.scrub(body))
         return existing
@@ -133,11 +136,23 @@ def maintenance(ws: Workspace, settings: Settings, runner_user: Optional[str], o
             continue
         if not force and not automation.due(state, row.name, row.opts.get("every", "daily")):
             continue
-        out.append(run_bot(ws, row, runner_user))
-        state = ws.load_state()
-        state.setdefault("bots", {})[row.name] = time.time()
-        ws.save_state(state)
+        try:
+            out.append(run_bot(ws, row, runner_user))
+        except (errors.KitError, subprocess.SubprocessError, OSError) as exc:  # one broken bot never stops the others
+            out.append(bot_failed(ws, row, "", str(exc)))
+        name = row.name
+        ws.update_state(lambda fresh: fresh.setdefault("bots", {}).__setitem__(name, time.time()))
     return out
+
+
+def bot_failed(ws: Workspace, row, commit: str, what: str) -> Dict[str, Any]:
+    try:
+        number = report(ws, "kit maintenance bot %s failed" % row.name,
+                        "`%s` failed%s.\n\n```\n%s\n```" % (row.opts["run"], " on `%s`" % commit[:12] if commit else "", what[-3000:]))
+    except (errors.KitError, subprocess.SubprocessError, OSError) as exc:
+        return {"bot": row.name, "report": None,
+                "line": secretguard.scrub("%s: FAILED (%s; the report issue could not be opened: %s)" % (row.name, what[-200:], exc))}
+    return {"bot": row.name, "report": number, "line": "%s: FAILED (issue #%d)" % (row.name, number)}
 
 
 def bot_timeout(row) -> float:
@@ -162,14 +177,17 @@ def run_bot(ws: Workspace, row, runner_user: Optional[str]) -> Dict[str, Any]:
             code, output = run(row.opts["run"], "", source, limit)
         except subprocess.TimeoutExpired:
             code, output = 124, "ran past timeout=%gs; the bot and everything it started were stopped" % limit
-        patch = run("git add -A && git -c core.quotepath=off diff --cached --binary HEAD", "", source, limit)[1] if code == 0 else ""
+        patch = ""
+        if code == 0:
+            try:
+                patch = run("git add -A && git -c core.quotepath=off diff --cached --binary HEAD", "", source, limit)[1]
+            except subprocess.TimeoutExpired:
+                code, output = 124, "reading the bot's change ran past timeout=%gs and was stopped" % limit
     finally:
         runner.cleanup()
         shutil.rmtree(drop, ignore_errors=True)
     if code != 0:
-        number = report(ws, "kit maintenance bot %s failed" % row.name,
-                        "`%s` exited %d on `%s`.\n\n```\n%s\n```" % (row.opts["run"], code, candidate.commit[:12], output[-3000:]))
-        return {"bot": row.name, "report": number, "line": "%s: FAILED (issue #%d)" % (row.name, number)}
+        return bot_failed(ws, row, candidate.commit, "exited %d\n%s" % (code, output))
     if not patch.strip():
         return {"bot": row.name, "pr": None, "line": "%s: nothing to change" % row.name}
     branch = "kit/bot-%s" % row.name
