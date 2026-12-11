@@ -1,0 +1,12 @@
+{
+ "active": "mac",
+ "epoch": 1,
+ "hosts": {
+  "mac": {
+   "added": 1796974751.5453691,
+   "os": "darwin"
+  }
+ },
+ "state": "active",
+ "updated": 1796974751.5454059
+}
