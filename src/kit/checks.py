@@ -11,14 +11,14 @@ import subprocess
 import time
 from typing import Callable, Dict, List, Optional, Set
 
-from kit import errors, generate, gitutil, overview, preflight, queues, rules, secretguard
+from kit import errors, generate, gitutil, overview, preflight, proofs, queues, rules, secretguard
 from kit.settings import Row, Settings, parse_rows
 
-BUILTIN = ("settings", "secrets", "rules", "overview", "docs", "commits", "preflight")
+BUILTIN = ("settings", "secrets", "rules", "overview", "docs", "commits", "preflight", "proofs")
 DEFAULT_LEVELS = [
     Row("level", ["instant"], {"checks": "settings,secrets,rules", "queue": "express", "trigger": "any"}, 0, "default"),
     Row("level", ["quick-check"], {"checks": "instant,overview,docs,commits,preflight,@standard", "queue": "standard", "trigger": "any"}, 0, "default"),
-    Row("level", ["full-check"], {"checks": "quick-check,@all", "queue": "heavy", "trigger": "runner"}, 0, "default"),
+    Row("level", ["full-check"], {"checks": "quick-check,@all,proofs", "queue": "heavy", "trigger": "runner"}, 0, "default"),
 ]
 REQUIRED_DOCS = ["README.md", "AGENTS.md", "PREFLIGHT.md", "docs/STATUS.md", "docs/CHANGELOG.md", "docs/BACKLOG.md",
                  "docs/GLOSSARY.md", "docs/CODE_OVERVIEW.md"]
@@ -31,7 +31,10 @@ class Context:
 
     def __init__(self, root: str, settings: Settings, base: Optional[str], head: str = "HEAD", pr_body: Optional[str] = None,
                  role: str = "agent", working: bool = True, all_files: bool = False, preflight_text: Optional[str] = None,
-                 fingerprint_treeish: Optional[str] = None, edit_head: Optional[str] = None):
+                 fingerprint_treeish: Optional[str] = None, edit_head: Optional[str] = None,
+                 proof_runner: Optional[proofs.Runner] = None, evidence_root: Optional[str] = None,
+                 history: Optional[List[Dict[str, object]]] = None, only: Optional[List[str]] = None,
+                 seed: Optional[int] = None):
         self.root = root
         self.settings = settings
         self.base = base
@@ -43,6 +46,11 @@ class Context:
         self.preflight_text = preflight_text
         self.fingerprint_treeish = fingerprint_treeish
         self.edit_head = edit_head or head
+        self.proof_runner = proof_runner
+        self.evidence_root = evidence_root or os.path.join(root, proofs.EVIDENCE_DIR)
+        self.history = history or []
+        self.only = only
+        self.seed = seed
         self._changed: Optional[Set[str]] = None
 
     def changed(self) -> Set[str]:
@@ -64,7 +72,9 @@ class Context:
 
 
 class Result:
-    def __init__(self, name: str, ok: bool, lines: List[str], advisory: bool = False, seconds: float = 0.0, queue: str = ""):
+    def __init__(self, name: str, ok: bool, lines: List[str], advisory: bool = False, seconds: float = 0.0, queue: str = "",
+                 data: Optional[object] = None):
+        self.data = data
         self.name = name
         self.ok = ok
         self.lines = lines
@@ -74,7 +84,7 @@ class Result:
 
     def to_dict(self) -> Dict[str, object]:
         return {"name": self.name, "ok": self.ok, "advisory": self.advisory, "seconds": round(self.seconds, 2),
-                "queue": self.queue, "lines": [secretguard.scrub(l) for l in self.lines][:200]}
+                "queue": self.queue, "lines": [secretguard.scrub(l) for l in self.lines][:200], "data": self.data}
 
 
 def levels(settings: Settings) -> Dict[str, Row]:
@@ -125,7 +135,18 @@ def run_builtin(name: str, ctx: Context) -> Result:
     advisory = False
     if name == "settings":
         lines += ["warning: " + w for w in ctx.settings.warnings]
-        ok = True
+        found = proofs.problems(ctx.settings, ctx.root)
+        lines += found
+        ok = not found
+    elif name == "proofs":
+        runner = ctx.proof_runner or local_proof_runner(ctx.root)
+        results = proofs.run_all(ctx.settings, runner, ctx.evidence_root, ctx.history, ctx.only, ctx.seed)
+        if ctx.role == "agent":
+            dirty = bool([p for p in gitutil.working_changes(ctx.root) if not p.startswith(".kit/")])
+            proofs.save_summary(ctx.evidence_root, results, gitutil.rev("HEAD", cwd=ctx.root) or "", dirty)
+        failed = proofs.failed_required(results, runner_side=ctx.role == "runner")
+        return Result(name, not failed, proofs.verdict_lines(results) or ["no feature proofs yet (`feature` rows)"],
+                      False, time.time() - started, "heavy", results)
     elif name == "secrets":
         values = secretguard.local_values(ctx.root) if ctx.role == "agent" else {}
         found = []
@@ -229,6 +250,13 @@ def local_project_runner(root: str) -> ProjectRunner:
     def run(row: Row, queue: str, _cap: Optional[float]) -> queues.RunResult:
         return queues.run(queue, ["/bin/sh", "-c", row.opts["run"]], check=row.name,
                           rerun_safe=row.opts.get("rerun-safe") == "yes", cwd=root)
+    return run
+
+
+def local_proof_runner(root: str) -> proofs.Runner:
+    def run(line: str, label: str):
+        outcome = queues.run("heavy", ["/bin/sh", "-c", line], check=label, cwd=root)
+        return outcome.code, outcome.output
     return run
 
 

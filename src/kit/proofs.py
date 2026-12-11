@@ -1,0 +1,301 @@
+"""Feature proofs, property tests and their evidence (release 2).
+
+kit-settings rows:
+    feature   "sign in"  proof="sh tests/proofs/sign_in.sh"  [required=yes]  [suite=app]  [needs=macos]
+    property  "parser round trip"  run="python3 tests/prop_parse.py"  [runs=200]  [required=yes]
+    verify    driver=tests/verify.sh
+    option    proof-min-runs  50
+    option    proof-max-retries  2%
+
+A proof is a command that shows a feature working the way a user would use it. It runs from the repo root with:
+    KIT_EVIDENCE_DIR  a folder for screenshots (.png/.jpg), video (.mp4/.mov), diagrams (.mmd/.svg) and logs (.log/.txt)
+    KIT_FEATURE       the feature's name
+    KIT_VERIFY        the shared verify driver (absolute path), when a `verify` row names one
+    KIT_SEED, KIT_RUNS  for `property` rows: the seed to generate inputs from, and how many cases to try
+Exit 0 means the feature works. A failing proof is retried once and the retry is recorded.
+
+Required or advisory: a proof is required when the Owner marks it `required=yes`, or once it has `proof-min-runs` green
+runs on the target with under `proof-max-retries` retries (history from merged full checks, kept in refs/kit/status).
+Otherwise its failure is a note, not a red PR. Existing tests wrapped as `check` rows are required from day one.
+"""
+import json
+import os
+import random
+import shlex
+import shutil
+import sys
+import time
+from typing import Any, Callable, Dict, List, Optional
+
+from kit import errors, secretguard
+from kit.settings import Row, Settings
+
+EVIDENCE_DIR = ".kit/evidence"
+IMAGE = (".png", ".jpg", ".jpeg", ".gif")
+VIDEO = (".mp4", ".mov", ".webm")
+DIAGRAM = (".mmd", ".svg")
+TEXT = (".log", ".txt", ".md", ".json", ".mmd")
+MAX_FILE = 5 * 1024 * 1024
+MAX_TOTAL = 20 * 1024 * 1024
+
+
+class Proof:
+    def __init__(self, row: Row):
+        self.row = row
+        self.name = row.name
+        self.kind = row.kind
+        self.command = row.opts.get("proof") if row.kind == "feature" else row.opts.get("run")
+        self.owner_required = row.opts.get("required") == "yes"
+        self.suite = row.opts.get("suite", "")
+        self.needs = row.opts.get("needs", "")
+        self.runs = int(row.opts.get("runs", "100"))
+
+    def slug(self) -> str:
+        return "".join(c if c.isalnum() else "-" for c in self.name.lower()).strip("-") or "proof"
+
+
+def all_proofs(settings: Settings) -> List[Proof]:
+    return [Proof(r) for r in settings.of("feature") + settings.of("property")]
+
+
+def problems(settings: Settings, root: str) -> List[str]:
+    """Settings mistakes the quick check reports: a proof with no command, a missing driver, a feature not in the glossary."""
+    found = []
+    glossary_path = os.path.join(root, "docs", "GLOSSARY.md")
+    glossary = open(glossary_path, encoding="utf-8").read().lower() if os.path.isfile(glossary_path) else ""
+    for proof in all_proofs(settings):
+        if not proof.command:
+            found.append("%s: `%s %s` needs %s" % (proof.row.where(), proof.kind, proof.name,
+                                                    'proof="..."' if proof.kind == "feature" else 'run="..."'))
+        if proof.kind == "feature" and proof.name.lower() not in glossary:
+            found.append("feature \"%s\" is not in docs/GLOSSARY.md; add it there in the user's words" % proof.name)
+    for row in settings.of("verify"):
+        driver = row.opts.get("driver", "")
+        if not driver or not os.path.isfile(os.path.join(root, driver)):
+            found.append("%s: the verify driver %s does not exist" % (row.where(), driver or "(none given)"))
+    return found
+
+
+def limits(settings: Settings) -> Dict[str, float]:
+    raw = settings.option("proof-max-retries", "2%").rstrip("%")
+    return {"min_runs": int(settings.option("proof-min-runs", "50")), "max_retry": float(raw) / 100.0}
+
+
+def stats(history: List[Dict[str, Any]], name: str) -> Dict[str, Any]:
+    runs = [h for h in history if h.get("feature") == name]
+    green = [h for h in runs if h.get("ok")]
+    retried = [h for h in runs if h.get("retried")]
+    rate = (len(retried) / len(runs)) if runs else 0.0
+    return {"runs": len(runs), "green": len(green), "retried": len(retried), "retry_rate": rate}
+
+
+def is_required(proof: Proof, history: List[Dict[str, Any]], settings: Settings) -> bool:
+    if proof.owner_required:
+        return True
+    lim = limits(settings)
+    st = stats(history, proof.name)
+    return st["green"] >= lim["min_runs"] and st["retry_rate"] < lim["max_retry"]
+
+
+def is_flaky(proof: Proof, history: List[Dict[str, Any]], settings: Settings, retried_now: bool) -> bool:
+    st = stats(history + ([{"feature": proof.name, "retried": retried_now, "ok": True}]), proof.name)
+    return st["retried"] > 0 and st["retry_rate"] >= limits(settings)["max_retry"]
+
+
+def shell_for(proof: Proof, evidence: str, driver: str, seed: Optional[int]) -> str:
+    """The shell line that runs one proof from the repo root, with its evidence folder and env."""
+    env = ["KIT_EVIDENCE_DIR=%s" % shlex.quote(evidence), "KIT_FEATURE=%s" % shlex.quote(proof.name)]
+    if driver:
+        env.append('KIT_VERIFY="$PWD"/%s' % shlex.quote(driver))
+    if seed is not None:
+        env += ["KIT_SEED=%d" % seed, "KIT_RUNS=%d" % proof.runs]
+    folder = shlex.quote(evidence)
+    return "rm -rf %s && mkdir -p %s && %s sh -c %s" % (folder, folder, " ".join(env), shlex.quote(proof.command))
+
+
+# runner(shell_line, label) -> (exit code, output)
+Runner = Callable[[str, str], Any]
+
+
+def run_all(settings: Settings, runner: Runner, evidence_root: str, history: List[Dict[str, Any]],
+            only: Optional[List[str]] = None, seed: Optional[int] = None, platform: str = sys.platform) -> List[Dict[str, Any]]:
+    driver = (settings.of("verify")[0].opts.get("driver", "") if settings.of("verify") else "")
+    results = []
+    for proof in all_proofs(settings):
+        if only is not None and proof.name not in only:
+            continue
+        required = is_required(proof, history, settings)
+        item: Dict[str, Any] = {"feature": proof.name, "kind": proof.kind, "required": required, "ok": False,
+                                "retried": False, "attempts": 0, "seconds": 0.0, "evidence_dir": proof.slug(), "tail": []}
+        if not proof.command:
+            item["tail"] = ["no command"]
+            results.append(item)
+            continue
+        if proof.needs == "macos" and platform != "darwin":
+            item.update(ok=False, skipped="needs macOS; the Runner host (a Mac) runs it")
+            results.append(item)
+            continue
+        this_seed = None
+        if proof.kind == "property":
+            this_seed = seed if seed is not None else random.SystemRandom().randrange(1, 2 ** 31)
+            item["seed"] = this_seed
+            item["reproduce"] = "kit test-drive --feature %s --seed %d" % (shlex.quote(proof.name), this_seed)
+        started = time.time()
+        for attempt in (1, 2):
+            evidence = os.path.join(evidence_root, proof.slug())
+            code, output = runner(shell_for(proof, evidence, driver, this_seed), "proof " + proof.name)
+            item["attempts"] = attempt
+            item["tail"] = [secretguard.scrub(l) for l in output.splitlines() if l.strip()][-15:]
+            if code == 0:
+                item["ok"] = True
+                item["retried"] = attempt == 2
+                break
+        item["seconds"] = round(time.time() - started, 1)
+        item["flaky"] = is_flaky(proof, history, settings, item["retried"])
+        results.append(item)
+    return results
+
+
+def verdict_lines(results: List[Dict[str, Any]]) -> List[str]:
+    lines = []
+    for item in results:
+        if item.get("skipped"):
+            state = "not run here (%s)" % item["skipped"]
+        elif item["ok"]:
+            state = "works" + (" after a retry (flaky)" if item["retried"] else "")
+        else:
+            state = "FAILS"
+        lines.append("%s \"%s\": %s%s" % (item["kind"], item["feature"], state, "" if item["required"] else " [advisory]"))
+        if item.get("seed") is not None and not item["ok"]:
+            lines.append("  seed %d; reproduce with `%s`" % (item["seed"], item["reproduce"]))
+        if not item["ok"] and not item.get("skipped"):
+            lines += ["  " + l for l in item["tail"][-5:]]
+        if item.get("flaky"):
+            lines.append("  flagged flaky: retries are over the limit; it becomes a backlog item any agent can fix")
+    return lines
+
+
+def failed_required(results: List[Dict[str, Any]], runner_side: bool) -> List[Dict[str, Any]]:
+    """Required proofs that failed. On the agent's machine a proof that cannot run here does not count; on the runner it does."""
+    return [r for r in results if r["required"] and not r["ok"] and (runner_side or not r.get("skipped"))]
+
+
+def collect(evidence_root: str, dest: str) -> List[Dict[str, Any]]:
+    """Copy evidence the proofs wrote into dest: regular files only, no links, capped in size; text is scrubbed."""
+    files = []
+    total = 0
+    if not os.path.isdir(evidence_root):
+        return files
+    for top, dirs, names in os.walk(evidence_root, followlinks=False):
+        dirs[:] = sorted(d for d in dirs if not os.path.islink(os.path.join(top, d)))
+        for name in sorted(names):
+            src = os.path.join(top, name)
+            rel = os.path.relpath(src, evidence_root)
+            if os.path.islink(src) or not os.path.isfile(src):
+                continue
+            size = os.path.getsize(src)
+            if size > MAX_FILE or total + size > MAX_TOTAL:
+                files.append({"path": rel, "dropped": "too large (%d bytes)" % size})
+                continue
+            total += size
+            out = os.path.join(dest, rel)
+            os.makedirs(os.path.dirname(out), exist_ok=True)
+            if name.lower().endswith(TEXT):
+                with open(src, encoding="utf-8", errors="replace") as handle:
+                    text = secretguard.scrub(handle.read())
+                with open(out, "w", encoding="utf-8") as handle:
+                    handle.write(text)
+            else:
+                shutil.copyfile(src, out)
+            files.append({"path": rel, "size": size})
+    return files
+
+
+def kind_of(path: str) -> str:
+    low = path.lower()
+    for kind, ends in (("image", IMAGE), ("video", VIDEO), ("diagram", DIAGRAM)):
+        if low.endswith(ends):
+            return kind
+    return "log"
+
+
+def render_evidence(results: List[Dict[str, Any]], files: List[Dict[str, Any]], url_for: Callable[[str], str],
+                    read_text: Callable[[str], Optional[str]], marker: str, who: str) -> str:
+    """The short PR comment: one block per proof with its verdict, pictures inline, video and logs linked."""
+    lines = [marker, "### Evidence (%s)" % who, ""]
+    if not results:
+        lines.append("No feature proofs in kit-settings yet (`feature` rows).")
+    for item in results:
+        mark = "works" if item["ok"] else ("not run here" if item.get("skipped") else "**FAILS**")
+        tag = "required" if item["required"] else "advisory"
+        extra = ", retried once (flaky)" if item.get("retried") else ""
+        lines.append("**%s** (%s): %s%s" % (item["feature"], tag, mark, extra))
+        if item.get("seed") is not None:
+            lines.append("seed %d, reproduce: `%s`" % (item["seed"], item["reproduce"]))
+        if item.get("flaky"):
+            lines.append("flagged flaky: its retries are over the limit; a backlog item any agent can fix")
+        mine = [f for f in files if f["path"].split("/", 1)[0] == item["evidence_dir"] and "dropped" not in f]
+        for f in mine:
+            kind = kind_of(f["path"])
+            url = url_for(f["path"])
+            if kind == "image":
+                lines.append("![%s](%s)" % (os.path.basename(f["path"]), url))
+            elif kind == "diagram" and f["path"].endswith(".mmd"):
+                lines += ["```mermaid", (read_text(f["path"]) or "").strip(), "```"]
+            else:
+                lines.append("- [%s](%s)" % (os.path.basename(f["path"]), url))
+        if not item["ok"] and item.get("tail"):
+            lines += ["```", "\n".join(item["tail"][-10:]), "```"]
+        lines.append("")
+    dropped = [f for f in files if "dropped" in f]
+    for f in dropped:
+        lines.append("- dropped %s: %s" % (f["path"], f["dropped"]))
+    return secretguard.scrub("\n".join(lines)) + "\n"
+
+
+def save_summary(evidence_root: str, results: List[Dict[str, Any]], head: str = "", dirty: bool = False) -> str:
+    os.makedirs(evidence_root, exist_ok=True)
+    path = os.path.join(evidence_root, "summary.json")
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump({"results": results, "at": time.time(), "head": head, "dirty": dirty}, handle, indent=1)
+    return path
+
+
+def body_section(summary: Optional[Dict[str, Any]], fresh: bool) -> List[str]:
+    """The PR body's evidence lines from the author's own `kit test-drive` (advisory; the runner's comment decides)."""
+    if not summary:
+        return []
+    lines = ["## Evidence (author's `kit test-drive`; the Runner's evidence comment is the one that counts)", ""]
+    if not fresh:
+        return lines + ["Stale: it ran on another commit or with uncommitted changes. Run `kit test-drive` again.", ""]
+    for line in verdict_lines(summary.get("results") or []):
+        lines.append("- " + line if not line.startswith("  ") else "  " + line.strip())
+    return lines + [""]
+
+
+def all_work(summary: Optional[Dict[str, Any]], fresh: bool) -> bool:
+    results = (summary or {}).get("results") or []
+    return bool(results) and fresh and all(r["ok"] for r in results)
+
+
+DOC_ONLY = ("docs/", "changelog.d/")
+
+
+def is_fresh(summary: Optional[Dict[str, Any]], changed_since: Callable[[str], Optional[List[str]]]) -> bool:
+    """The author's test-drive still describes HEAD: it ran on a clean tree, and since then only docs changed
+    (overview fingerprints, the changelog entry). changed_since(commit) lists paths changed from it to HEAD, or None."""
+    if not summary or summary.get("dirty") or not summary.get("head"):
+        return False
+    changed = changed_since(summary["head"])
+    return changed is not None and all(p.startswith(DOC_ONLY) for p in changed)
+
+
+def load_summary(root: str) -> Optional[Dict[str, Any]]:
+    path = os.path.join(root, EVIDENCE_DIR, "summary.json")
+    if not os.path.isfile(path):
+        return None
+    try:
+        with open(path, encoding="utf-8") as handle:
+            return json.load(handle)
+    except ValueError:
+        raise errors.KitError("%s is not valid JSON; run `kit test-drive` again" % path)

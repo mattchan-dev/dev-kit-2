@@ -9,10 +9,10 @@ from kit import errors
 
 KNOWN_KINDS = {
     "target", "role", "level", "check", "suite", "feature", "forbid", "restrict",
-    "also-update", "no-skip", "reviewer", "option", "door", "maintenance",
+    "also-update", "no-skip", "reviewer", "option", "door", "maintenance", "property", "verify",
 }
 SAFETY_KINDS_NOT_APPLIED = {"door": "doors arrive in release 3 (`kit door`)"}
-IGNORED_KINDS_THIS_RELEASE = {"feature", "reviewer", "maintenance"}
+IGNORED_KINDS_THIS_RELEASE = {"reviewer", "maintenance"}
 
 
 class Row:
