@@ -5,7 +5,7 @@ host only, never in a repo. Example:
 
     users    runner=kit-runner gatekeeper=kit-gatekeeper reviewer=kit-reviewer
     repo     my-org/my-app target=main
-    github   app-id=12345 installation-id=678 app-key=/Users/kit-gatekeeper/.kit/app.pem app-slug=kit-gatekeeper
+    github   app-id=12345 installation-id=678 app-key=/Users/kit-gatekeeper/.kit/gatekeeper-app.pem app-slug=kit-gatekeeper
     signing  key=/Users/kit-gatekeeper/.kit/signing/kit_signing_ed25519
     main-clone path=~/Projects/my-app
     runner   mode=same-user     # development and tests only: PR code runs as the gatekeeper user, no separation

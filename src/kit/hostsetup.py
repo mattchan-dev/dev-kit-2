@@ -170,6 +170,7 @@ def plan(os_name: str, pyz_path: str, users: Dict[str, str], repos: List[str], f
          host_name: str = "", python: str = "") -> List[Step]:
     host = host_os(os_name, users)
     host.python = python or host.python
+    pyz_path = os.path.abspath(pyz_path)
     runner, gatekeeper, reviewer = users["runner"], users["gatekeeper"], users["reviewer"]
     host_name = host_name or os.uname().nodename.split(".")[0].lower()
     steps = list(host.extra_steps())
@@ -227,17 +228,23 @@ def execute(steps: List[Step]) -> None:
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(path, "w") as handle:
                 handle.write(text)
-        for command in step.commands:
-            proc = subprocess.run(command)
-            if proc.returncode != 0:
-                raise errors.KitError("step failed: %s" % " ".join(command))
+        run_commands(step)
+
+
+def run_commands(step: "Step") -> None:
+    """Run a step's commands from /, so `sudo -u <kit user>` never starts in a folder that user cannot read
+    (which prints "shell-init: getcwd ... Permission denied")."""
+    for command in step.commands:
+        proc = subprocess.run(command, cwd="/")
+        if proc.returncode != 0:
+            raise errors.KitError("step failed: %s" % " ".join(command))
 
 
 def check_separation(runner: str, paths: List[str]) -> List[str]:
     """Problems: any of paths the runner user can read."""
     problems = []
     for path in paths:
-        proc = subprocess.run(["sudo", "-n", "-u", runner, "--", "test", "-r", path], capture_output=True)
+        proc = subprocess.run(["sudo", "-n", "-u", runner, "--", "test", "-r", path], capture_output=True, cwd="/")
         if proc.returncode == 0:
             problems.append("the runner user %s can read %s" % (runner, path))
         elif proc.returncode != 1:
