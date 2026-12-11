@@ -7,7 +7,7 @@ import sys
 import tempfile
 import unittest
 
-import harness  # noqa: F401  (puts src/ on the path)
+import harness  # puts src/ on the path
 
 from kit import checks, errors, proofs, runner, secretguard, settings
 
