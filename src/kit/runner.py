@@ -16,7 +16,7 @@ import tempfile
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
-from kit import VERSION, certs, hosts, checks, errors, generate, github, gitutil, host as hostmod, lockfile, preflight, queues, runas, secretguard
+from kit import VERSION, certs, hosts, checks, errors, generate, github, gitutil, host as hostmod, lockfile, preflight, proofs, queues, runas, secretguard
 from kit.settings import Settings, load_text
 
 STATUS_MARKER = "<!-- kit:status -->"
@@ -84,6 +84,30 @@ class Workspace:
                 return json.load(handle)
         except (OSError, ValueError):
             return {"verdicts": {}, "reverted": [], "reported": []}
+
+    def proof_history(self) -> List[Dict[str, Any]]:
+        """Proof results of merged full checks (newest last). Kept in this host's state and in refs/kit/status, so a
+        new active host starts from the same numbers."""
+        history = self.load_state().get("proof_history")
+        if history is None:
+            raw = gitutil.show(STATUS_REF, "status.json", cwd=self.git_dir)
+            try:
+                history = json.loads(raw).get("proof_history", []) if raw else []
+            except ValueError:
+                history = []
+        return history
+
+    def record_merged_proofs(self, record: Dict[str, Any]) -> None:
+        state = self.load_state()
+        history = state.get("proof_history")
+        if history is None:
+            history = self.proof_history()
+        for item in record.get("proofs") or []:
+            if not item.get("skipped"):
+                history.append({"feature": item["feature"], "ok": item["ok"], "retried": item.get("retried", False),
+                                "pr": record.get("pr"), "at": time.time()})
+        state["proof_history"] = history[-2000:]
+        self.save_state(state)
 
     def save_state(self, state: Dict[str, Any]) -> None:
         tmp = self.state_path("state.json.tmp")
@@ -204,6 +228,9 @@ def supervise(ws: Workspace, pr: Dict[str, Any], base: str, settings: Settings, 
             return record
         runner = runas.for_host(runner_user)
         drop, bundle = make_bundle(ws, candidate)
+        evidence_drop = os.path.join(drop, "evidence")
+        os.mkdir(evidence_drop)
+        os.chmod(evidence_drop, 0o1733)
         try:
             source = runner.prepare(bundle, candidate.commit)
 
@@ -211,12 +238,20 @@ def supervise(ws: Workspace, pr: Dict[str, Any], base: str, settings: Settings, 
                 command = runner.command("cd %s && %s" % (shlex.quote(source), row.opts["run"]))
                 return queues.run(queue, command, check=row.name, rerun_safe=row.opts.get("rerun-safe") == "yes", env=runner.env())
 
+            def run_proof(line, label):
+                outcome = queues.run("heavy", runner.command("cd %s && %s" % (shlex.quote(source), line)), check=label, env=runner.env())
+                return outcome.code, outcome.output
+
             ctx = checks.Context(wt, settings, base=base, head=candidate.commit, pr_body=pr.get("body") or "", role="runner",
                                  working=False, all_files=True, preflight_text=ws.show(base, "PREFLIGHT.md"),
-                                 fingerprint_treeish=candidate.pr_head, edit_head=candidate.pr_head)
+                                 fingerprint_treeish=candidate.pr_head, edit_head=candidate.pr_head,
+                                 proof_runner=run_proof, evidence_root=evidence_drop, history=ws.proof_history())
             os.environ["KIT_ROLE"] = "supervisor"
             with queues.slot("heavy", "full check %s#%d" % (ws.repo, pr["number"]), "full-check"):
                 results = checks.run_level("full-check", ctx, run_project)
+            proof_results = next((r.data for r in results if r.name == "proofs"), None) or []
+            record["proofs"] = proof_results
+            record["evidence"] = publish_evidence(ws, pr["number"], evidence_drop, proof_results)
         finally:
             runner.cleanup()
             shutil.rmtree(drop, ignore_errors=True)
@@ -236,6 +271,45 @@ def supervise(ws: Workspace, pr: Dict[str, Any], base: str, settings: Settings, 
             ws.push("+%s:%s" % (ref, ref))
             record["certificate"] = ref
     return record
+
+
+EVIDENCE_MARKER = "<!-- kit:evidence -->"
+
+
+def publish_evidence(ws: Workspace, number: int, drop: str, results: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Copy the proofs' evidence (scrubbed, capped) into a commit on refs/kit/evidence/pr-<n> and push it, so the PR
+    comment can show pictures by URL. Returns {commit, files}; nothing when there is no proof."""
+    if not results:
+        return {}
+    dest = tempfile.mkdtemp(prefix="kit-evidence-")
+    try:
+        files = proofs.collect(drop, dest)
+        with open(os.path.join(dest, "summary.json"), "w", encoding="utf-8") as handle:
+            json.dump({"pr": number, "results": results}, handle, indent=1)
+        index = os.path.join(dest + ".index")
+        env = {"GIT_INDEX_FILE": index}
+        gitutil.run(["--work-tree", dest, "add", "-A", "."], cwd=ws.git_dir, env=env)
+        tree = gitutil.out(["write-tree"], cwd=ws.git_dir, env=env)
+        commit = gitutil.out(["commit-tree", tree, "-m", "evidence for PR #%d" % number], cwd=ws.git_dir,
+                             env={"GIT_AUTHOR_NAME": "kit-gatekeeper", "GIT_AUTHOR_EMAIL": "kit-gatekeeper@localhost",
+                                  "GIT_COMMITTER_NAME": "kit-gatekeeper", "GIT_COMMITTER_EMAIL": "kit-gatekeeper@localhost"})
+        ref = "refs/kit/evidence/pr-%d" % number
+        gitutil.run(["update-ref", ref, commit], cwd=ws.git_dir)
+        ws.push("+%s:%s" % (ref, ref))
+        return {"commit": commit, "ref": ref, "files": files}
+    finally:
+        shutil.rmtree(dest, ignore_errors=True)
+        if os.path.exists(dest + ".index"):
+            os.unlink(dest + ".index")
+
+
+def render_evidence(ws: Workspace, record: Dict[str, Any]) -> str:
+    evidence = record.get("evidence") or {}
+    commit = evidence.get("commit", "")
+    return proofs.render_evidence(record.get("proofs") or [], evidence.get("files") or [],
+                                  lambda path: github.blob_url(ws.repo, commit, path),
+                                  lambda path: gitutil.show(commit, path, cwd=ws.git_dir) if commit else None,
+                                  EVIDENCE_MARKER, "Runner host %s, full check" % ws.host.name())
 
 
 def new_todo_items(ws: Workspace, base: str, candidate: str) -> List[str]:
@@ -287,8 +361,11 @@ def sign_off_waiting(gh: github.GitHub, repo: str, pr: Dict[str, Any], record: D
     return preflight.cleared(items, ticks, approved)
 
 
-def post_comments(gh: github.GitHub, repo: str, pr: Dict[str, Any], record: Dict[str, Any], owner: str) -> None:
+def post_comments(gh: github.GitHub, repo: str, pr: Dict[str, Any], record: Dict[str, Any], owner: str,
+                  ws: Optional["Workspace"] = None) -> None:
     gh.upsert_comment(repo, pr["number"], STATUS_MARKER, render_status(record))
+    if ws is not None and record.get("proofs"):
+        gh.upsert_comment(repo, pr["number"], EVIDENCE_MARKER, render_evidence(ws, record))
     post_sign_off(gh, repo, pr, record, owner)
 
 
@@ -397,6 +474,17 @@ def open_revert_pr(ws: Workspace, commit: str, branch: str, reason: str) -> int:
     return ws.gh.create_pr(ws.repo, branch, ws.target, "Revert uncertified commit %s" % commit[:10], body)
 
 
+def flaky_report(settings: Settings, history: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Every proof with its runs, retries and whether it is required now or flagged flaky."""
+    out = []
+    lim = proofs.limits(settings)
+    for proof in proofs.all_proofs(settings):
+        st = proofs.stats(history, proof.name)
+        out.append(dict(st, feature=proof.name, required=proofs.is_required(proof, history, settings),
+                        flagged=st["retried"] > 0 and st["retry_rate"] >= lim["max_retry"]))
+    return out
+
+
 def publish_status(ws: Workspace, data: Dict[str, Any]) -> None:
     """Live status goes to refs/kit/status (only the Gatekeeper writes it), never to the target branch."""
     blob = gitutil.run(["hash-object", "-w", "--stdin"], cwd=ws.git_dir, input_text=json.dumps(data, indent=1, sort_keys=True)).stdout.strip()
@@ -452,13 +540,14 @@ def poll(repo: str, host: hostmod.Host, gh: Optional[github.GitHub] = None, judg
                 record = supervise(ws, pr, base, settings, None if same_user else host.users().get("runner"))
                 state["verdicts"][key] = record
                 ws.save_state(state)
-                post_comments(gh, repo, pr, record, owner)
+                post_comments(gh, repo, pr, record, owner, ws)
                 summary["checked"].append({"pr": pr["number"], "ok": record["ok"]})
             else:
                 post_sign_off(gh, repo, pr, record, owner)
             if record.get("ok") and merge_ready:
                 try:
                     merge(ws, pr["number"], settings, record)
+                    ws.record_merged_proofs(record)
                     summary["merged"].append(pr["number"])
                 except errors.KitError as exc:
                     summary.setdefault("waiting", []).append({"pr": pr["number"], "why": str(exc)})
@@ -467,5 +556,5 @@ def poll(repo: str, host: hostmod.Host, gh: Optional[github.GitHub] = None, judg
         if hosts.finish_drain(ws.git_dir, me, env=gh.git_env()):
             summary["actions"].append("handed over to %s" % registry.get("draining_to"))
     publish_status(ws, {"repo": repo, "updated": time.time(), "kit_version": VERSION, "tip": ws.tip(),
-                        "last_poll": summary})
+                        "last_poll": summary, "proof_history": ws.proof_history(), "flaky": flaky_report(settings, ws.proof_history())})
     return summary
