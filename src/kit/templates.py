@@ -22,7 +22,7 @@ target   main        check=full-check  approver=owner  signing-role=gatekeeper
 # feature  "sign in"  proof="sh tests/proofs/sign_in.sh"  suite=app
 # property "parser round trip"  run="python3 tests/prop_parse.py"  runs=200
 # verify   driver=tests/verify.sh
-# option   proof-min-runs  50
+# option   proof-min-runs  15
 # option   proof-max-retries  2%
 {ios}
 # rules (every rule names its scope; errors say what to do instead)

@@ -56,6 +56,11 @@ def scrub(text: Optional[str], extra: Optional[Iterable[str]] = None) -> str:
     return text
 
 
+def scrub_lines(lines: Iterable[str]) -> List[str]:
+    """Scrub as one block, so a secret that spans lines (a PEM key) is redacted whole, not line by line."""
+    return scrub("\n".join(lines)).split("\n")
+
+
 def local_values(root: str, env_files: Optional[List[str]] = None) -> Dict[str, str]:
     """NAME=value pairs from the git-ignored secret env files; short values are skipped (they match everywhere)."""
     values = {}

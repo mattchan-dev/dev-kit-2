@@ -1,0 +1,152 @@
+"""Review fixes for release 2: secrets that span lines are scrubbed whole, evidence collection keeps only safe plain files,
+proof history is capped per feature, and a failed evidence push does not lose the verdict."""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+import harness  # noqa: F401  (puts src/ on the path)
+
+from kit import checks, errors, proofs, runner, secretguard, settings
+
+# Built at run time so no key-shaped text sits in the repo (the secret guard blocks that, rightly).
+LABEL = "RSA " + "PRIVATE KEY"
+BODY = ["FAKEKEYBODYLINE%02d" % i for i in range(40)]
+PEM = "\n".join(["-----BEGIN %s-----" % LABEL] + BODY + ["-----END %s-----" % LABEL])
+
+
+def write(path, data=b"x"):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as handle:
+        handle.write(data)
+
+
+class MultiLineScrubTest(unittest.TestCase):
+    def test_a_multi_line_key_in_proof_output_is_redacted_whole_even_when_the_tail_cuts_its_first_line(self):
+        sett = settings.load_text('feature "leaks"  proof="true"\n')
+        output = "start\n" + PEM + "\n" + "\n".join("after %d" % i for i in range(3)) + "\n"
+        results = proofs.run_all(sett, lambda line, label: (1, output), tempfile.mkdtemp(), [])
+        shown = "\n".join(results[0]["tail"])
+        self.assertNotIn("FAKEKEYBODYLINE", shown)
+        self.assertNotIn("PRIVATE KEY-----", shown)
+        self.assertIn("[private key]", shown)
+
+    def test_check_results_scrub_across_lines_in_the_dict_and_the_rendered_text(self):
+        result = checks.Result("proofs", False, PEM.splitlines())
+        self.assertNotIn("FAKEKEYBODYLINE", json.dumps(result.to_dict()))
+        self.assertNotIn("FAKEKEYBODYLINE", checks.render("full-check", [result]))
+
+    def test_scrub_lines_keeps_the_line_count_for_text_without_secrets(self):
+        self.assertEqual(secretguard.scrub_lines(["a", "b"]), ["a", "b"])
+
+
+class CollectTest(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        self.dest = tempfile.mkdtemp()
+
+    def collect(self):
+        return {f["path"]: f for f in proofs.collect(self.root, self.dest)}
+
+    def test_only_safe_types_are_copied_and_the_rest_never_reach_the_ref(self):
+        write(os.path.join(self.root, "f", "screen.png"), b"\x89PNG")
+        write(os.path.join(self.root, "f", "run.log"), ("token ghp_" + "a" * 30 + "\n").encode())
+        write(os.path.join(self.root, "f", ".env"), b"SECRET=hunter2hunter2")
+        write(os.path.join(self.root, "f", "id_rsa"), b"extensionless")
+        write(os.path.join(self.root, "f", "key.pem"), b"pem")
+        write(os.path.join(self.root, "f", ".git", "config.log"), b"inside a dot folder")
+        files = self.collect()
+        self.assertEqual(sorted(files), ["f/id_rsa", "f/key.pem", "f/run.log", "f/screen.png"])
+        self.assertIn("dropped", files["f/id_rsa"])
+        self.assertIn("dropped", files["f/key.pem"])
+        self.assertNotIn("size", files["f/key.pem"])
+        copied = sorted(os.path.relpath(os.path.join(t, n), self.dest) for t, _, ns in os.walk(self.dest) for n in ns)
+        self.assertEqual(copied, ["f/run.log", "f/screen.png"])
+        with open(os.path.join(self.dest, "f", "run.log")) as handle:
+            self.assertNotIn("ghp_", handle.read())
+
+    def test_links_and_oversize_files_are_not_copied(self):
+        outside = os.path.join(tempfile.mkdtemp(), "outside.log")
+        write(outside, b"private")
+        os.makedirs(self.root, exist_ok=True)
+        os.symlink(outside, os.path.join(self.root, "link.log"))
+        os.symlink(os.path.dirname(outside), os.path.join(self.root, "linkdir"))
+        write(os.path.join(self.root, "big.log"), b"x" * (proofs.MAX_FILE + 1))
+        files = self.collect()
+        self.assertEqual(list(files), ["big.log"])
+        self.assertIn("dropped", files["big.log"])
+        self.assertFalse(os.path.exists(os.path.join(self.dest, "link.log")))
+        self.assertFalse(os.path.exists(os.path.join(self.dest, "linkdir")))
+
+    def test_a_link_swapped_in_after_the_look_is_not_followed(self):
+        target = os.path.join(tempfile.mkdtemp(), "secret.log")
+        write(target, b"private")
+        link = os.path.join(self.root, "a.log")
+        os.makedirs(self.root, exist_ok=True)
+        os.symlink(target, link)
+        self.assertIsNone(proofs.read_regular(link, 1000))
+        self.assertIsNone(proofs.read_regular(self.root, 1000))
+
+
+class HistoryCapTest(unittest.TestCase):
+    def test_every_feature_keeps_its_newest_runs_so_many_features_can_still_graduate(self):
+        history = [{"feature": "f%d" % (i % 60), "ok": True, "n": i} for i in range(60 * 30)]
+        kept = proofs.cap_history(history, per_feature=20)
+        counts = {}
+        for row in kept:
+            counts[row["feature"]] = counts.get(row["feature"], 0) + 1
+        self.assertEqual(set(counts.values()), {20})
+        self.assertEqual(len(counts), 60)
+        self.assertEqual([r["n"] for r in kept], sorted(r["n"] for r in kept))
+        self.assertGreater(len(kept), 0)
+        self.assertEqual(kept[-1]["n"], 60 * 30 - 1)
+
+    def test_the_merged_history_keeps_over_forty_features_at_the_graduation_count(self):
+        ws = runner.Workspace.__new__(runner.Workspace)
+        ws.root = tempfile.mkdtemp()
+        ws.git_dir = tempfile.mkdtemp()
+        subprocess.run(["git", "init", "-q", "--bare", ws.git_dir], check=True)
+        need = 50
+        for _ in range(need):
+            ws.record_merged_proofs({"pr": 1, "proofs": [{"feature": "f%d" % i, "ok": True} for i in range(45)]})
+        history = ws.load_state()["proof_history"]
+        for i in range(45):
+            self.assertEqual(proofs.stats(history, "f%d" % i)["green"], need)
+
+    def test_the_default_runs_to_graduate_is_15(self):
+        self.assertEqual(proofs.limits(settings.load_text(""))["min_runs"], 15)
+
+
+class PublishEvidenceTest(unittest.TestCase):
+    def workspace(self, push):
+        git_dir = tempfile.mkdtemp()
+        subprocess.run(["git", "init", "-q", "--bare", git_dir], check=True)
+        ws = runner.Workspace.__new__(runner.Workspace)
+        ws.git_dir = git_dir
+        ws.push = push
+        return ws
+
+    def test_a_failed_push_returns_a_note_instead_of_raising(self):
+        def push(_refspec):
+            raise errors.KitError("git push failed: network is down")
+        ws = self.workspace(push)
+        drop = tempfile.mkdtemp()
+        write(os.path.join(drop, "f", "out.log"), b"ok")
+        got = runner.publish_evidence(ws, 7, drop, [{"feature": "f", "ok": True}])
+        self.assertIn("evidence not published", got["error"])
+        self.assertNotIn("commit", got)
+
+    def test_a_good_push_still_returns_the_commit_and_files(self):
+        pushed = []
+        ws = self.workspace(pushed.append)
+        drop = tempfile.mkdtemp()
+        write(os.path.join(drop, "f", "out.log"), b"ok")
+        got = runner.publish_evidence(ws, 7, drop, [{"feature": "f", "ok": True}])
+        self.assertEqual(pushed, ["+refs/kit/evidence/pr-7:refs/kit/evidence/pr-7"])
+        self.assertEqual([f["path"] for f in got["files"]], ["f/out.log"])
+
+
+if __name__ == "__main__":
+    unittest.main()

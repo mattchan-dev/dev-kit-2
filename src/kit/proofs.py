@@ -4,7 +4,7 @@ kit-settings rows:
     feature   "sign in"  proof="sh tests/proofs/sign_in.sh"  [required=yes]  [suite=app]  [needs=macos]
     property  "parser round trip"  run="python3 tests/prop_parse.py"  [runs=200]  [required=yes]
     verify    driver=tests/verify.sh
-    option    proof-min-runs  50
+    option    proof-min-runs  15
     option    proof-max-retries  2%
 
 A proof is a command that shows a feature working the way a user would use it. It runs from the repo root with:
@@ -22,7 +22,7 @@ import json
 import os
 import random
 import shlex
-import shutil
+import stat
 import sys
 import time
 from typing import Any, Callable, Dict, List, Optional
@@ -78,7 +78,7 @@ def problems(settings: Settings, root: str) -> List[str]:
 
 def limits(settings: Settings) -> Dict[str, float]:
     raw = settings.option("proof-max-retries", "2%").rstrip("%")
-    return {"min_runs": int(settings.option("proof-min-runs", "50")), "max_retry": float(raw) / 100.0}
+    return {"min_runs": int(settings.option("proof-min-runs", "15")), "max_retry": float(raw) / 100.0}
 
 
 def stats(history: List[Dict[str, Any]], name: str) -> Dict[str, Any]:
@@ -87,6 +87,23 @@ def stats(history: List[Dict[str, Any]], name: str) -> Dict[str, Any]:
     retried = [h for h in runs if h.get("retried")]
     rate = (len(retried) / len(runs)) if runs else 0.0
     return {"runs": len(runs), "green": len(green), "retried": len(retried), "retry_rate": rate}
+
+
+HISTORY_PER_FEATURE = 200
+
+
+def cap_history(history: List[Dict[str, Any]], per_feature: int = HISTORY_PER_FEATURE) -> List[Dict[str, Any]]:
+    """Keep each feature's newest `per_feature` rows, in order. A cap on the whole list would starve a repo with many
+    features of the runs it needs to graduate a proof."""
+    seen: Dict[Any, int] = {}
+    kept = []
+    for row in reversed(history):
+        key = row.get("feature")
+        seen[key] = seen.get(key, 0) + 1
+        if seen[key] <= per_feature:
+            kept.append(row)
+    kept.reverse()
+    return kept
 
 
 def is_required(proof: Proof, history: List[Dict[str, Any]], settings: Settings) -> bool:
@@ -145,7 +162,7 @@ def run_all(settings: Settings, runner: Runner, evidence_root: str, history: Lis
             evidence = os.path.join(evidence_root, proof.slug())
             code, output = runner(shell_for(proof, evidence, driver, this_seed), "proof " + proof.name)
             item["attempts"] = attempt
-            item["tail"] = [secretguard.scrub(l) for l in output.splitlines() if l.strip()][-15:]
+            item["tail"] = [l for l in secretguard.scrub(output).splitlines() if l.strip()][-15:]
             if code == 0:
                 item["ok"] = True
                 item["retried"] = attempt == 2
@@ -180,34 +197,61 @@ def failed_required(results: List[Dict[str, Any]], runner_side: bool) -> List[Di
     return [r for r in results if r["required"] and not r["ok"] and (runner_side or not r.get("skipped"))]
 
 
+SAFE = IMAGE + VIDEO + DIAGRAM + TEXT
+
+
+def read_regular(path: str, limit: int) -> Optional[bytes]:
+    """The file's bytes, or None when it is not a regular file (a link, a device, a pipe) or is over limit.
+    Opened with O_NOFOLLOW and checked on the open descriptor, so a link swapped in after a look cannot be followed."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0))
+    except OSError:
+        return None
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+            return None
+        with os.fdopen(fd, "rb", closefd=False) as handle:
+            return handle.read(limit + 1)[:limit]
+    finally:
+        os.close(fd)
+
+
 def collect(evidence_root: str, dest: str) -> List[Dict[str, Any]]:
-    """Copy evidence the proofs wrote into dest: regular files only, no links, capped in size; text is scrubbed."""
+    """Copy evidence the proofs wrote into dest: regular files of a known safe type only (pictures, video, diagrams, text),
+    no links, no dotfiles or dot folders (.env, .git), capped in size; text is scrubbed before it is copied."""
     files = []
     total = 0
     if not os.path.isdir(evidence_root):
         return files
     for top, dirs, names in os.walk(evidence_root, followlinks=False):
-        dirs[:] = sorted(d for d in dirs if not os.path.islink(os.path.join(top, d)))
+        dirs[:] = sorted(d for d in dirs if not d.startswith(".") and not os.path.islink(os.path.join(top, d)))
         for name in sorted(names):
             src = os.path.join(top, name)
             rel = os.path.relpath(src, evidence_root)
-            if os.path.islink(src) or not os.path.isfile(src):
+            if name.startswith(".") or os.path.islink(src):
                 continue
-            size = os.path.getsize(src)
-            if size > MAX_FILE or total + size > MAX_TOTAL:
-                files.append({"path": rel, "dropped": "too large (%d bytes)" % size})
+            if not name.lower().endswith(SAFE):
+                files.append({"path": rel, "dropped": "file type not kept as evidence"})
                 continue
-            total += size
+            raw = read_regular(src, MAX_FILE)
+            if raw is None:
+                if os.path.isfile(src):
+                    files.append({"path": rel, "dropped": "too large or not a plain file"})
+                continue
+            if total + len(raw) > MAX_TOTAL:
+                files.append({"path": rel, "dropped": "evidence folder is over its size cap"})
+                continue
+            total += len(raw)
             out = os.path.join(dest, rel)
             os.makedirs(os.path.dirname(out), exist_ok=True)
-            if name.lower().endswith(TEXT):
-                with open(src, encoding="utf-8", errors="replace") as handle:
-                    text = secretguard.scrub(handle.read())
+            if name.lower().endswith(TEXT + (".svg",)):
                 with open(out, "w", encoding="utf-8") as handle:
-                    handle.write(text)
+                    handle.write(secretguard.scrub(raw.decode("utf-8", errors="replace")))
             else:
-                shutil.copyfile(src, out)
-            files.append({"path": rel, "size": size})
+                with open(out, "wb") as handle:
+                    handle.write(raw)
+            files.append({"path": rel, "size": len(raw)})
     return files
 
 

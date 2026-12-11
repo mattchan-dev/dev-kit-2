@@ -84,7 +84,7 @@ class Result:
 
     def to_dict(self) -> Dict[str, object]:
         return {"name": self.name, "ok": self.ok, "advisory": self.advisory, "seconds": round(self.seconds, 2),
-                "queue": self.queue, "lines": [secretguard.scrub(l) for l in self.lines][:200], "data": self.data}
+                "queue": self.queue, "lines": secretguard.scrub_lines(self.lines)[:200], "data": self.data}
 
 
 def levels(settings: Settings) -> Dict[str, Row]:
@@ -284,7 +284,7 @@ def run_level(level: str, ctx: Context, project_runner: Optional[ProjectRunner] 
         queue = row.opts.get("queue", "standard")
         started = time.time()
         outcome = project_runner(row, queue, None)
-        tail = [l for l in outcome.output.splitlines() if l.strip()][-40:]
+        tail = [l for l in secretguard.scrub(outcome.output).splitlines() if l.strip()][-40:]
         results.append(Result(name, outcome.code == 0, tail if outcome.code else tail[-3:], False, time.time() - started, outcome.queue))
     return results
 
@@ -299,8 +299,8 @@ def render(level: str, results: List[Result]) -> str:
     for result in results:
         mark = "ok  " if result.ok else ("note" if result.advisory else "FAIL")
         lines.append("%s %-12s %.1fs%s" % (mark, result.name, result.seconds, (" (%s queue)" % result.queue) if result.queue else ""))
-        for line in result.lines:
-            lines.append("       " + secretguard.scrub(line))
+        for line in secretguard.scrub_lines(result.lines) if result.lines else []:
+            lines.append("       " + line)
     failed = [r.name for r in results if not r.ok and not r.advisory]
     lines.append("")
     lines.append(("PASS: %s, %d checks" % (level, len(results))) if ok else ("FAIL: %s: %s" % (level, ", ".join(failed))))

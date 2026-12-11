@@ -106,7 +106,7 @@ class Workspace:
             if not item.get("skipped"):
                 history.append({"feature": item["feature"], "ok": item["ok"], "retried": item.get("retried", False),
                                 "pr": record.get("pr"), "at": time.time()})
-        state["proof_history"] = history[-2000:]
+        state["proof_history"] = proofs.cap_history(history)
         self.save_state(state)
 
     def save_state(self, state: Dict[str, Any]) -> None:
@@ -278,7 +278,8 @@ EVIDENCE_MARKER = "<!-- kit:evidence -->"
 
 def publish_evidence(ws: Workspace, number: int, drop: str, results: List[Dict[str, Any]]) -> Dict[str, Any]:
     """Copy the proofs' evidence (scrubbed, capped) into a commit on refs/kit/evidence/pr-<n> and push it, so the PR
-    comment can show pictures by URL. Returns {commit, files}; nothing when there is no proof."""
+    comment can show pictures by URL. Returns {commit, files}; nothing when there is no proof. A failed copy or push
+    returns {error} instead of raising: the verdict still stands, the comment says the evidence was not published."""
     if not results:
         return {}
     dest = tempfile.mkdtemp(prefix="kit-evidence-")
@@ -297,6 +298,8 @@ def publish_evidence(ws: Workspace, number: int, drop: str, results: List[Dict[s
         gitutil.run(["update-ref", ref, commit], cwd=ws.git_dir)
         ws.push("+%s:%s" % (ref, ref))
         return {"commit": commit, "ref": ref, "files": files}
+    except (errors.KitError, OSError) as exc:
+        return {"error": "evidence not published: %s" % secretguard.scrub(str(exc))[:300]}
     finally:
         shutil.rmtree(dest, ignore_errors=True)
         if os.path.exists(dest + ".index"):
@@ -306,10 +309,13 @@ def publish_evidence(ws: Workspace, number: int, drop: str, results: List[Dict[s
 def render_evidence(ws: Workspace, record: Dict[str, Any]) -> str:
     evidence = record.get("evidence") or {}
     commit = evidence.get("commit", "")
-    return proofs.render_evidence(record.get("proofs") or [], evidence.get("files") or [],
+    text = proofs.render_evidence(record.get("proofs") or [], evidence.get("files") or [],
                                   lambda path: github.blob_url(ws.repo, commit, path),
                                   lambda path: gitutil.show(commit, path, cwd=ws.git_dir) if commit else None,
                                   EVIDENCE_MARKER, "Runner host %s, full check" % ws.host.name())
+    if evidence.get("error"):
+        text = text.rstrip("\n") + "\n\n" + evidence["error"] + "\n"
+    return text
 
 
 def new_todo_items(ws: Workspace, base: str, candidate: str) -> List[str]:
