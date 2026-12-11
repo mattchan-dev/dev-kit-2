@@ -13,6 +13,8 @@ target   main        check=full-check  approver=owner  signing-role=gatekeeper
 
 # project checks: wrap the existing tests (`suite=` limits the quick check to changes in that suite's folders)
 check    tests  run="cd tests && python3 -m unittest discover -s ."   queue=standard
+# feature proofs: `kit test-drive` runs them and the Runner posts their screenshots on the PR
+feature  "dashboard split layout"  proof="python3 tests/proofs/dashboard_split.py"  suite=src
 # suites own folders, so only the right tests run
 suite    scripts    folders=scripts/
 suite    src        folders=src/
