@@ -23,5 +23,10 @@ no-skip  in=scripts/,src/,tests/  except=src/kit/rules.py,tests/test_rules.py
 # restrict "payments.charge("  in=server/billing.js
 # also-update docs/API.md  when=server/api/
 
+# peer reviewers: run as the reviewer OS user in a fresh session, read-only. A row counts only with trusted=yes AND a
+# passing `kit peer-review --test <name>` on the Runner host for its current command and version; otherwise its review
+# is advice. timeout= is seconds per review (default 900).
+reviewer claude  run="claude -p --output-format json --allowedTools Read,Grep,Glob --disallowedTools Bash,Edit,Write,WebFetch,WebSearch"  session=json:session_id  version="claude --version"  trusted=no
+
 # options
 option   backlog-prefix  B
