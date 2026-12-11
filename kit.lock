@@ -4,3 +4,4 @@ version=release-4
 checksum=sha256:2e68b58ff3a2e44026ef5d2f03401d2bb41f511e7fcc9a98e41334c8761cf342
 source=https://github.com/mattchan-dev/dev-kit-2/releases/download
 host-key.mac=ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIVnVLQnDuSkKuWcwAnY+wxNmT7L2G0ds436kddPBRoZ
+host-key.thinkpad=ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFV59au/HJoPTohSKILOL6WbdeCLDVAStXHJTbV79Wfs

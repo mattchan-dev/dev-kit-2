@@ -9,6 +9,7 @@ Newest first. Each PR adds a file in `changelog.d/` with `kit changelog add`; th
 - Scheduled runs (kit runner nightly, release-run, maintenance) that open a PR or a report and merge nothing; kit stats; auto-merge once four conditions hold (owner-only changes never auto-merge); dashboard repo view per PR
 - The kit's own tests pass when the Runner's own user runs them: the sandbox no longer shares user names or KIT_* variables with the outer run, the iOS command check uses a stand-in xcrun, and tests that need sudo are reported as skipped where there is none (they still fail on GitHub Actions)
 - Upgrade the kit from release-1 to release-4 and record its download source in kit.lock
+- Add the ThinkPad Runner host's signing key
 
 ## 2026-12-10
 
