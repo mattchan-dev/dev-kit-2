@@ -58,12 +58,27 @@ def changed_between(root: str, commit: str) -> Optional[List[str]]:
     return proc.stdout.split() if proc.returncode == 0 else None
 
 
+def open_or_update(gh: github.GitHub, repo: str, head: str, base: str, title: str, body: str,
+                   habits: Optional[List[str]] = None) -> Tuple[int, bool]:
+    """The one place the kit opens or updates a PR. With habits, it refuses a body whose preflight list is incomplete."""
+    if habits is not None:
+        problems = preflight.check_body(body, habits)
+        if problems:
+            raise errors.KitError("the kit will not open a PR with an incomplete preflight list:\n  " + "\n  ".join(problems))
+    existing = gh.find_pr(repo, head)
+    if existing:
+        gh.update_pr(repo, existing["number"], body=body)
+        return existing["number"], True
+    return gh.create_pr(repo, head, base, title, body), False
+
+
 def build_body(title: str, summary: str, session: str, plans: List[str], habits: List[str], previous: str,
                extra_marks: Optional[List[str]] = None, evidence: Optional[List[str]] = None,
-               proofs_ok: bool = False, has_reviewers: bool = False) -> str:
+               proofs_ok: bool = False, has_reviewers: bool = False, kit_made: str = "") -> str:
     marks = preflight.parse_marks(previous)
     marks.update(preflight.parse_marks("\n".join("- " + m for m in extra_marks or [])))
-    decided: Dict[str, Tuple[str, str]] = {PEER_REVIEW: PEER_REVIEW_BY_GATEKEEPER if has_reviewers else PEER_REVIEW_NO_ROWS}
+    decided: Dict[str, Tuple[str, str]] = preflight.kit_made(habits, kit_made) if kit_made else {}
+    decided[PEER_REVIEW] = PEER_REVIEW_BY_GATEKEEPER if has_reviewers else PEER_REVIEW_NO_ROWS
     if plans:
         decided[preflight.norm("Plan first")] = ("applied", "plan: " + ", ".join(plans))
     if proofs_ok:
@@ -79,7 +94,7 @@ def build_body(title: str, summary: str, session: str, plans: List[str], habits:
 
 
 def run(root: str, settings: Settings, summary: str = "", title: str = "", session: str = "", gh: Optional[github.GitHub] = None,
-        push: bool = True, marks: Optional[List[str]] = None) -> Dict[str, object]:
+        push: bool = True, marks: Optional[List[str]] = None, kit_made: str = "") -> Dict[str, object]:
     branch = gitutil.current_branch(root)
     targets = settings.targets()
     if branch in targets or branch == "HEAD":
@@ -107,15 +122,12 @@ def run(root: str, settings: Settings, summary: str = "", title: str = "", sessi
         gitutil.run(["push", "-q", "-u", "origin", "HEAD:refs/heads/%s" % branch], cwd=root, env=gh.git_env())
     title = title or gitutil.out(["log", "-1", "--format=%s"], cwd=root)
     habits = preflight.habits_from(gitutil.show(base, "PREFLIGHT.md", cwd=root))
-    existing = gh.find_pr(repo, "%s:%s" % (gh.login, branch))
+    head = "%s:%s" % (gh.login, branch)
+    existing = gh.find_pr(repo, head)
     drive = proofs.load_summary(root)
     fresh = proofs.is_fresh(drive, lambda commit: changed_between(root, commit))
     body = build_body(title, summary, session_line(session), plans, habits, existing["body"] if existing else "", marks,
-                      proofs.body_section(drive, fresh), proofs.all_work(drive, fresh), bool(settings.of("reviewer")))
-    if existing:
-        gh.update_pr(repo, existing["number"], body=body)
-        number = existing["number"]
-    else:
-        number = gh.create_pr(repo, "%s:%s" % (gh.login, branch), targets[0], title, body)
+                      proofs.body_section(drive, fresh), proofs.all_work(drive, fresh), bool(settings.of("reviewer")), kit_made)
+    number, updated = open_or_update(gh, repo, head, targets[0], title, body, habits if kit_made else None)
     unmarked = preflight.check_body(body, habits)
-    return {"number": number, "repo": repo, "unmarked": unmarked, "updated": bool(existing)}
+    return {"number": number, "repo": repo, "unmarked": unmarked, "updated": updated}

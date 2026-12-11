@@ -17,7 +17,7 @@ import threading
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from kit import VERSION, automation, certs, hosts, checks, errors, generate, github, gitutil, host as hostmod, lockfile, preflight, proofs, queues, review, runas, secretguard, doors
+from kit import VERSION, automation, certs, hosts, checks, errors, generate, github, gitutil, host as hostmod, lockfile, prcmd, preflight, proofs, queues, review, runas, secretguard, doors
 from kit.settings import Settings, load_text
 
 STATUS_MARKER = "<!-- kit:status -->"
@@ -600,11 +600,10 @@ def open_revert_pr(ws: Workspace, commit: str, branch: str, reason: str) -> int:
         gitutil.run(args, cwd=wt)
         gitutil.run(["push", "-q", "origin", "HEAD:refs/heads/%s" % branch], cwd=wt, env=ws.gh.git_env())
     habits = preflight.habits_from(ws.show(ws.tip(), "PREFLIGHT.md"))
-    decided = {preflight.norm(h): ("skipped", "automatic revert opened by the Gatekeeper") for h in habits}
-    decided[preflight.norm("Script the chore")] = ("applied", "")
+    decided = preflight.kit_made(habits, "automatic revert opened by the Gatekeeper")
     body = ("Commit %s is on %s without a pass certificate (%s). This PR reverts it. The Owner decides whether to merge.\n\n%s\n"
             % (commit, ws.target, reason, preflight.template(habits, decided)))
-    return ws.gh.create_pr(ws.repo, branch, ws.target, "Revert uncertified commit %s" % commit[:10], body)
+    return prcmd.open_or_update(ws.gh, ws.repo, branch, ws.target, "Revert uncertified commit %s" % commit[:10], body, habits)[0]
 
 
 def flaky_report(settings: Settings, history: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
