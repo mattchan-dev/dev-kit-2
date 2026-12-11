@@ -286,8 +286,19 @@ class RealGitHub(GitHub):
         self._token_source = token_source
         self._token: Optional[str] = None
         self._token_until = 0.0
-        self.login = login
+        self._login = login
         self.api = api.rstrip("/")
+
+    @property
+    def login(self) -> str:
+        """The account the token belongs to; looked up once with GET /user when the host config does not name it."""
+        if not self._login:
+            self._login = self._call("GET", "/user")["login"]
+        return self._login
+
+    @login.setter
+    def login(self, value: str) -> None:
+        self._login = value
 
     def _auth(self) -> str:
         if self._token is None or time.time() > self._token_until - 300:
@@ -449,8 +460,15 @@ def app_token_source(app_id: str, installation_id: str, key_path: str, api: str 
     return mint
 
 
+AGENT_TOKEN_VARS = ("KIT_AGENT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN")
+
+
 def gh_token_source():
+    """The Agent's token: an environment token when one is set, else the `gh` login."""
     def read():
+        for name in AGENT_TOKEN_VARS:
+            if os.environ.get(name, "").strip():
+                return os.environ[name].strip(), time.time() + 3600
         proc = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True)
         if proc.returncode != 0 or not proc.stdout.strip():
             raise errors.KitError("no GitHub login for the agent: run `gh auth login` as the Agent account")
@@ -459,7 +477,7 @@ def gh_token_source():
 
 
 def for_role(role: str, host: Optional[Dict[str, str]] = None) -> GitHub:
-    """The GitHub identity for a role: `gatekeeper` (the App) or `agent` (the Agent account's gh login)."""
+    """The GitHub identity for a role: `gatekeeper` (the App) or `agent` (the Agent account: an env token or its gh login)."""
     fake = os.environ.get("KIT_GITHUB_FAKE")
     if fake:
         login = os.environ.get("KIT_GITHUB_ACTOR") or ("kit-gatekeeper" + APP_SUFFIX if role == "gatekeeper" else "agent")

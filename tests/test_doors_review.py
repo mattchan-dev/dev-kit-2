@@ -76,7 +76,7 @@ class DoorTest(SandboxTest):
         rid = door_ids(sb)["app-store-release"]
         body = [c["body"] for c in sb.fake("x").list_comments("org/app", sb.fake("x").find_issue("org/app", ISSUE)) if rid in c["body"]][0]
         self.assertIn("customers get this build", body)
-        self.assertIn("- Plan first: applied", body)
+        self.assertIn("- [x] Plan first: applied", body)
         owner_says(sb, "kit door yes " + rid)
         proc, ran = self.door("app-store-release", "released", *self.marks())
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)

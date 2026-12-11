@@ -79,9 +79,10 @@ def template(habits: List[str], decided: Dict[str, Tuple[str, str]]) -> str:
     for habit in habits:
         status, reason = decided.get(norm(habit), ("", ""))
         if status:
-            lines.append("- %s: %s%s" % (habit, status, (": " + reason) if reason else ""))
+            box = "x" if status == "applied" else " "
+            lines.append("- [%s] %s: %s%s" % (box, habit, status, (": " + reason) if reason else ""))
         else:
-            lines.append("- %s: (applied / skipped: reason / waived: reason)" % habit)
+            lines.append("- [ ] %s: (applied / skipped: reason / waived: reason)" % habit)
     return "\n".join(lines)
 
 
