@@ -206,15 +206,18 @@ def cmd_host_keygen(args) -> int:
     return 0
 
 
-@command("host check", "Check this host's separation: the runner user cannot read the signing key or the App key",
-         "kit host check", runnable_example=False)
+@command("host check", "Check this host's separation: the runner user cannot read the signing key, the App key or the "
+         "reviewer user's home (its tools' logins)", "kit host check", runnable_example=False)
 def cmd_host_check(args) -> int:
     host = hostmod.load()
     paths = [host.signing_key()] + ([host.github()["app-key"]] if host.github().get("app-key") else [])
+    reviewer_home = os.path.expanduser("~" + host.users()["reviewer"])
+    if not reviewer_home.startswith("~"):
+        paths.append(reviewer_home)
     problems = hostsetup.check_separation(host.users()["runner"], paths)
     for line in problems:
         print("FAIL " + line)
-    print("PASS: the runner user can read none of the keys" if not problems else "FAIL: fix the permissions above")
+    print("PASS: the runner user can read none of the keys or the reviewer's logins" if not problems else "FAIL: fix the permissions above")
     return 1 if problems else 0
 
 
@@ -378,4 +381,4 @@ def cmd_generate(args) -> int:
     return 0
 
 
-from kit import appcmd, proofcmd  # register the release 2 commands (after this module's own)
+from kit import appcmd, proofcmd, reviewcmd  # register the release 2 and 3 commands (after this module's own)

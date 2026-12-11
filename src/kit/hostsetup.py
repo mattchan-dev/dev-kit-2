@@ -151,7 +151,8 @@ def is_wsl() -> bool:
     if os.environ.get("KIT_FAKE_WSL"):
         return os.environ["KIT_FAKE_WSL"] == "1"
     try:
-        return "microsoft" in open("/proc/version").read().lower()
+        with open("/proc/version") as handle:
+            return "microsoft" in handle.read().lower()
     except OSError:
         return False
 
