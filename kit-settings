@@ -12,13 +12,13 @@ target   main        check=full-check  approver=owner  signing-role=gatekeeper
 # level  full-check   checks=quick-check,@all                    queue=heavy     trigger=runner
 
 # project checks: wrap the existing tests (`suite=` limits the quick check to changes in that suite's folders)
-check    tests  run="python3 -m pytest -q"   queue=standard
+check    tests  run="cd tests && python3 -m unittest discover -s ."   queue=standard
 # suites own folders, so only the right tests run
 suite    scripts    folders=scripts/
 suite    src        folders=src/
 suite    tests      folders=tests/
 # rules (every rule names its scope; errors say what to do instead)
-no-skip  in=scripts/,src/,tests/
+no-skip  in=scripts/,src/,tests/  except=src/kit/rules.py,tests/test_rules.py
 # forbid   "console.log"   in=server/  except=server/logger.js  msg="use the logger; logs are scrubbed"
 # restrict "payments.charge("  in=server/billing.js
 # also-update docs/API.md  when=server/api/
