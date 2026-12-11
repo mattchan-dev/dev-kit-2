@@ -16,7 +16,7 @@ import tempfile
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
-from kit import VERSION, certs, hosts, checks, errors, generate, github, gitutil, host as hostmod, lockfile, preflight, proofs, queues, review, runas, secretguard
+from kit import VERSION, automation, certs, hosts, checks, errors, generate, github, gitutil, host as hostmod, lockfile, preflight, proofs, queues, review, runas, secretguard, doors
 from kit.settings import Settings, load_text
 
 STATUS_MARKER = "<!-- kit:status -->"
@@ -474,7 +474,21 @@ def post_sign_off(gh: github.GitHub, repo: str, pr: Dict[str, Any], record: Dict
     gh.upsert_comment(repo, pr["number"], preflight.SIGN_OFF_MARKER, preflight.render_sign_off(items, keep))
 
 
-def merge(ws: Workspace, number: int, settings: Settings, record: Optional[Dict[str, Any]] = None) -> str:
+def auto_merge_status(ws: Workspace, settings: Settings) -> Dict[str, Any]:
+    owner = settings.role_login("owner")
+    issue = ws.gh.find_issue(ws.repo, doors.ISSUE_TITLE)
+    slips = automation.door_slips(ws.gh.list_comments(ws.repo, issue), owner) if issue else []
+    try:
+        with open(os.path.join(ws.host.state_dir(), "audit.json")) as handle:
+            audit = json.load(handle)
+        audit = audit if ws.repo in audit.get("repos", {}) else None
+    except (OSError, ValueError):
+        audit = None
+    return automation.auto_merge_status(settings, ws.load_state(), audit, slips, automation.todo_count(ws.show(ws.tip(), "kit-todo")))
+
+
+def merge(ws: Workspace, number: int, settings: Settings, record: Optional[Dict[str, Any]] = None,
+          auto: Optional[Dict[str, Any]] = None) -> str:
     """kit merge: put exactly the certified tree on the target, as a fast-forward push. Raises KitError when it refuses."""
     gh = ws.gh
     ws.fetch()
@@ -490,7 +504,10 @@ def merge(ws: Workspace, number: int, settings: Settings, record: Optional[Dict[
                               % (number, ws.target, base[:10]))
     approved = owner_approved(gh, ws.repo, pr, owner)
     if not approved:
-        raise errors.KitError("PR #%d waits for the Owner's approval on head %s" % (number, pr["head_sha"][:10]))
+        if not (auto and auto.get("on")):
+            raise errors.KitError("PR #%d waits for the Owner's approval on head %s" % (number, pr["head_sha"][:10]))
+        if owner_files_in(record):
+            raise errors.KitError("PR #%d changes owner-only files; those never auto-merge, so it waits for the Owner" % number)
     reviews = reviews_for(ws, pr, base)
     problem = review.merge_problem(reviews, pr["head_sha"], settings, owner_files_in(record), base)
     if problem:
@@ -516,6 +533,9 @@ def merge(ws: Workspace, number: int, settings: Settings, record: Optional[Dict[
     ws.push("%s:refs/heads/%s" % (commit, ws.target))
     if isinstance(gh, github.FakeGitHub):
         gh.close_pr(ws.repo, number, merged=True)
+    state = ws.load_state()
+    automation.record_merge(state, pr, record, auto=not approved)
+    ws.save_state(state)
     return commit
 
 
@@ -549,12 +569,14 @@ def auto_revert(ws: Workspace, settings: Settings, state: Dict[str, Any]) -> Lis
                           "Commit %s was pushed straight to %s by the Owner with an `owner-override:` line. It is reported, not "
                           "reverted, and counts against auto-merge.\n\n%s" % (commit, ws.target, secretguard.scrub(message)))
             state["reported"].append(commit)
+            automation.record_event(state, "owner-override", commit)
             actions.append("reported %s" % commit[:10])
             continue
         branch = "kit/revert-%s" % commit[:12]
         if gh.find_pr(ws.repo, branch) is None:
             open_revert_pr(ws, commit, branch, reason)
         state["reverted"].append(commit)
+        automation.record_event(state, "revert", commit)
         actions.append("revert PR for %s" % commit[:10])
     return actions
 
@@ -619,6 +641,8 @@ def poll(repo: str, host: hostmod.Host, gh: Optional[github.GitHub] = None, judg
     state = ws.load_state()
     summary["actions"] = auto_revert(ws, settings, state)
     ws.save_state(state)
+    auto = auto_merge_status(ws, settings)
+    summary["auto_merge"] = auto["on"]
     authors = allowed_authors(settings, gh)
     prs = [p for p in gh.list_open_prs(repo) if p["author"] in authors and p.get("base", ws.target) == ws.target]
     prs.sort(key=lambda p: (PRIORITY_LABEL not in p.get("labels", []), str(p.get("created_at"))))
@@ -649,7 +673,7 @@ def poll(repo: str, host: hostmod.Host, gh: Optional[github.GitHub] = None, judg
             post_sign_off(gh, repo, pr, record, owner, reviews)
             if record.get("ok") and merge_ready:
                 try:
-                    merge(ws, pr["number"], settings, record)
+                    merge(ws, pr["number"], settings, record, auto)
                     ws.record_merged_proofs(record)
                     summary["merged"].append(pr["number"])
                 except errors.KitError as exc:
@@ -659,5 +683,6 @@ def poll(repo: str, host: hostmod.Host, gh: Optional[github.GitHub] = None, judg
         if hosts.finish_drain(ws.git_dir, me, env=gh.git_env()):
             summary["actions"].append("handed over to %s" % registry.get("draining_to"))
     publish_status(ws, {"repo": repo, "updated": time.time(), "kit_version": VERSION, "tip": ws.tip(),
-                        "last_poll": summary, "proof_history": ws.proof_history(), "flaky": flaky_report(settings, ws.proof_history())})
+                        "last_poll": summary, "proof_history": ws.proof_history(), "flaky": flaky_report(settings, ws.proof_history()),
+                        "stats": automation.stats(ws.load_state()), "auto_merge": auto})
     return summary
