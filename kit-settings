@@ -1,0 +1,27 @@
+# kit-settings: owner-only. One row per item: `kind name key=value ...`; `#` starts a comment.
+
+# who is who (GitHub logins; the Gatekeeper is the org's GitHub App)
+role     owner       github=MattChanTK
+role     agent       github=mattchantk-agent
+role     gatekeeper  app=kit-gatekeeper  can-write=main
+target   main        check=full-check  approver=owner  signing-role=gatekeeper
+
+# check levels: checks, queue, who may trigger (instant, quick check and full check are built in; add rows to change them)
+# level  instant      checks=settings,secrets,rules              queue=express   trigger=any
+# level  quick-check  checks=instant,overview,docs,commits,preflight,@standard  queue=standard  trigger=any
+# level  full-check   checks=quick-check,@all                    queue=heavy     trigger=runner
+
+# project checks: wrap the existing tests (`suite=` limits the quick check to changes in that suite's folders)
+check    tests  run="python3 -m pytest -q"   queue=standard
+# suites own folders, so only the right tests run
+suite    scripts    folders=scripts/
+suite    src        folders=src/
+suite    tests      folders=tests/
+# rules (every rule names its scope; errors say what to do instead)
+no-skip  in=scripts/,src/,tests/
+# forbid   "console.log"   in=server/  except=server/logger.js  msg="use the logger; logs are scrubbed"
+# restrict "payments.charge("  in=server/billing.js
+# also-update docs/API.md  when=server/api/
+
+# options
+option   backlog-prefix  B

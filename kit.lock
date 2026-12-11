@@ -1,0 +1,4 @@
+# Owner-only. Which kit judges this project, and the signing key of every Runner host (host-key.<name>).
+# Changed only in a PR the Owner approves (`kit upgrade`, or adding a host's key).
+version=release-1
+checksum=sha256:97cac3f12bf6ffc03f4d1546f76c582ee49d3ce960611e6ebd48d1ef46d357ea

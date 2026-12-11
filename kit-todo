@@ -1,0 +1,5 @@
+# Owner-only. Migration to-do list: existing violations the Owner accepted item by item, each with a reason.
+# New code cannot add violations. The project is not compliant until this list is empty.
+deadline 2027-01-15
+todo rule="no-skip:scripts/,src/,tests/" file=src/kit/rules.py reason="existing before kit install"
+todo rule="no-skip:scripts/,src/,tests/" file=tests/test_rules.py reason="existing before kit install"

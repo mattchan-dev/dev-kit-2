@@ -1,0 +1,28 @@
+# Owner-only. The kit's quick check: changed paths only, Linux, no write token, no secrets.
+# It judges with the kit pinned on the target branch (kit.pyz checked against kit.lock), never the PR's copy.
+name: kit quick check
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  quick-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.9"
+      - name: kit quick check
+        env:
+          CI: "true"
+          BASE: ${{ github.base_ref }}
+        run: |
+          git show "origin/$BASE:kit.pyz" > "$RUNNER_TEMP/kit.pyz"
+          want=$(git show "origin/$BASE:kit.lock" | sed -n 's/^checksum=sha256://p')
+          have=$(sha256sum "$RUNNER_TEMP/kit.pyz" | cut -d' ' -f1)
+          [ "$want" = "$have" ] || { echo "kit.pyz on $BASE does not match kit.lock"; exit 1; }
+          python3 "$RUNNER_TEMP/kit.pyz" check --level quick-check --base "origin/$BASE"
