@@ -10,6 +10,7 @@ import fcntl
 import json
 import os
 import subprocess
+import calendar
 import time
 import urllib.error
 import urllib.parse
@@ -60,6 +61,17 @@ class GitHub:
         raise NotImplementedError
 
     def open_issue(self, repo: str, title: str, body: str) -> int:
+        raise NotImplementedError
+
+    def find_issue(self, repo: str, title: str) -> Optional[int]:
+        """The open issue with exactly this title, or None."""
+        raise NotImplementedError
+
+    def list_comments(self, repo: str, number: int) -> List[Dict[str, Any]]:
+        """Every comment on an issue or PR, oldest first: {id, author, body, created_at (epoch s)}."""
+        raise NotImplementedError
+
+    def add_comment(self, repo: str, number: int, body: str) -> int:
         raise NotImplementedError
 
     def clone_url(self, repo: str) -> str:
@@ -241,8 +253,30 @@ class FakeGitHub(GitHub):
         with _locked_state(self.path) as state:
             number = state["next"]
             state["next"] += 1
-            state["issues"].append({"repo": repo, "number": number, "title": title, "body": body, "author": self.login})
+            state["issues"].append({"repo": repo, "number": number, "title": title, "body": body, "author": self.login,
+                                    "state": "open"})
             return number
+
+    def find_issue(self, repo: str, title: str) -> Optional[int]:
+        with _locked_state(self.path) as state:
+            for issue in state["issues"]:
+                if issue["repo"] == repo and issue["title"] == title and issue.get("state", "open") == "open":
+                    return issue["number"]
+        return None
+
+    def list_comments(self, repo: str, number: int) -> List[Dict[str, Any]]:
+        with _locked_state(self.path) as state:
+            return [{"id": c["id"], "author": c["author"], "body": c["revisions"][-1]["body"],
+                     "created_at": c.get("created_at", 0.0)}
+                    for c in state["comments"] if c["repo"] == repo and c["number"] == number]
+
+    def add_comment(self, repo: str, number: int, body: str) -> int:
+        with _locked_state(self.path) as state:
+            comment_id = state["next"]
+            state["next"] += 1
+            state["comments"].append({"id": comment_id, "repo": repo, "number": number, "author": self.login,
+                                      "created_at": time.time(), "revisions": [{"editor": self.login, "body": body}]})
+            return comment_id
 
 
 class RealGitHub(GitHub):
@@ -366,6 +400,22 @@ class RealGitHub(GitHub):
 
     def open_issue(self, repo: str, title: str, body: str) -> int:
         return self._call("POST", "/repos/%s/issues" % repo, {"title": title, "body": body})["number"]
+
+    def find_issue(self, repo: str, title: str) -> Optional[int]:
+        for issue in self._pages("/repos/%s/issues?state=open" % repo):
+            if issue.get("title") == title and "pull_request" not in issue:
+                return issue["number"]
+        return None
+
+    def list_comments(self, repo: str, number: int) -> List[Dict[str, Any]]:
+        out = []
+        for c in self._pages("/repos/%s/issues/%d/comments" % (repo, number)):
+            stamp = calendar.timegm(time.strptime(c["created_at"], "%Y-%m-%dT%H:%M:%SZ"))
+            out.append({"id": c["id"], "author": c["user"]["login"], "body": c.get("body") or "", "created_at": stamp})
+        return out
+
+    def add_comment(self, repo: str, number: int, body: str) -> int:
+        return self._call("POST", "/repos/%s/issues/%d/comments" % (repo, number), {"body": body})["id"]
 
     def clone_url(self, repo: str) -> str:
         return "https://github.com/%s.git" % repo
