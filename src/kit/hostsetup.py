@@ -214,8 +214,7 @@ def render(steps: List[Step], os_name: str, apply: bool, hints: List[str] = ()) 
             lines.append("   write %s (%d lines)" % (path, text.count("\n")))
         for command in step.commands:
             lines.append("   $ " + " ".join(shlex.quote(c) for c in command))
-    lines += ["", "Then (Owner): create the Gatekeeper GitHub App, give its .pem only to the gatekeeper user, and fill the "
-              "`github` row in /etc/kit/host. Run the first `kit audit`."]
+    lines += ["", "Then (Owner): `sudo python3 kit.pyz app create --org <org>` makes the Gatekeeper GitHub App and saves its key for the gatekeeper user; then `kit host set-app` and `kit host check` (docs/setup/github-app.md). Run the first `kit audit`."]
     lines += ["Owner: " + h for h in hints]
     return "\n".join(lines)
 

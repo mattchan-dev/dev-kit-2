@@ -378,4 +378,4 @@ def cmd_generate(args) -> int:
     return 0
 
 
-from kit import proofcmd  # registers the release 2 commands (after this module's own)
+from kit import appcmd, proofcmd  # register the release 2 commands (after this module's own)
