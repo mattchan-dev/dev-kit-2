@@ -62,17 +62,24 @@ def session_from(output: str, spec: str) -> str:
     raise errors.KitError("reviewer session=%s: use json:<field> or regex:<pattern>" % spec)
 
 
+TEXT_FIELDS = ("result", "response", "message", "text", "item.text")
+
+
 def review_text(output: str) -> str:
-    """The review itself: a JSON tool's `result`/`response`/`message` field, else the raw output."""
+    """The review itself: the last JSON line with a text field (`result` for claude -p, `item.text` for codex exec
+    --json), else the raw output."""
     for line in reversed(output.strip().splitlines()):
         if line.strip().startswith("{"):
             try:
                 data = json.loads(line)
             except ValueError:
                 continue
-            for key in ("result", "response", "message", "text"):
-                if isinstance(data.get(key), str):
-                    return data[key]
+            for key in TEXT_FIELDS:
+                value: Any = data
+                for part in key.split("."):
+                    value = value.get(part) if isinstance(value, dict) else None
+                if isinstance(value, str) and value.strip():
+                    return value
     return output
 
 

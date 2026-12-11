@@ -31,6 +31,19 @@ no-skip  in={code_scope}
 # restrict "payments.charge("  in=server/billing.js
 # also-update docs/API.md  when=server/api/
 
+# doors: actions that need the Owner's yes, run only through `kit door <name> -- <command>`.
+# one-way = irreversible (yes every time, preflight list); ask-first = reversible (can be batch-approved)
+# door     app-store-release   one-way
+# door     paid-api-call       ask-first
+# door     testflight-upload   ask-first
+# door     test-deploy         ask-first
+
+# peer reviewers: run as the reviewer OS user in a fresh session. A row counts only with trusted=yes AND a passing
+# `kit peer-review --test <name>` on the Runner host; otherwise its review is advice. Starting rows (confirm with --test):
+# reviewer claude  run="claude -p --output-format json"  session=json:session_id  version="claude --version"  trusted=no
+# reviewer codex   run="codex exec --json -"  session=json:thread_id  version="codex --version"  trusted=no
+# reviewer agy     run="agy -p --output-format json"  session=json:session_id  version="agy --version"  min-version=1.1.8  trusted=no
+
 # options
 option   backlog-prefix  B
 """

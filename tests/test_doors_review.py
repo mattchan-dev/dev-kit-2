@@ -185,6 +185,20 @@ class ReviewTest(SandboxTest):
         self.assertIn(number, sb.poll()["merged"])
 
 
+class ParseTest(unittest.TestCase):
+    def test_session_and_review_from_the_starting_tools_output_shapes(self):
+        from kit import review
+        claude = '{"type":"result","session_id":"abc","result":"## Implementation review\\nok\\n## Design review\\nfine\\nVERDICT: approve"}'
+        self.assertEqual(review.session_from(claude, "json:session_id"), "abc")
+        self.assertEqual(review.parse(claude)["verdict"], "approve")
+        codex = ('{"type":"thread.started","thread_id":"t-1"}\n'
+                 '{"type":"item.completed","item":{"type":"agent_message","text":"## Implementation review\\nx\\n## Design review\\ny\\nVERDICT: changes"}}\n'
+                 '{"type":"turn.completed","usage":{}}')
+        self.assertEqual(review.session_from(codex, "json:thread_id"), "t-1")
+        self.assertEqual(review.parse(codex)["verdict"], "changes")
+        self.assertEqual(review.parse("VERDICT: approve")["verdict"], "", "a review without both parts does not count")
+
+
 class SeparationTest(unittest.TestCase):
     @unittest.skipUnless(can_sudo_nobody(), "needs `sudo -n -u nobody`")
     def test_the_runner_user_cannot_read_the_reviewer_users_logins(self):
