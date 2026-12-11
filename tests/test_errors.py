@@ -314,6 +314,13 @@ class NoTracebackTest(Dir):
     SKIP = ("dashboard", "app create")  # these serve or wait on a browser; the tests above cover them
 
     def run_all(self, cwd, env):
+        # A stand-in `xcrun`: the real one waits on CoreSimulatorService, which never answers for a user with no GUI session.
+        stubs = os.path.join(self.dir, "stub-bin")
+        os.makedirs(stubs, exist_ok=True)
+        with open(os.path.join(stubs, "xcrun"), "w") as handle:
+            handle.write("#!/bin/sh\necho 'xcrun: stub for tests' >&2\nexit 1\n")
+        os.chmod(os.path.join(stubs, "xcrun"), 0o755)
+        env = dict(env, PATH=stubs + os.pathsep + env.get("PATH", os.defpath))
         bad = []
         for name, cmd in sorted(cli.COMMANDS.items()):
             if name in self.SKIP:
