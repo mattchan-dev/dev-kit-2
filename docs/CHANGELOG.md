@@ -1,3 +1,15 @@
 # Changelog
 
 Newest first. Each PR adds a file in `changelog.d/` with `kit changelog add`; the runner folds them in here.
+
+## 2026-12-11
+
+- Every kit command now fails with one plain sentence and the exact command to run, never a Python traceback (wrong OS user, missing files, taken port, missing admin rights); kit dashboard opens the dashboard that already runs; kit host setup skips the first-time checklist once the Gatekeeper App is set up; the dashboard page is a dark card layout (queues, host health, repos and open PRs, logs) that updates live without reloading; kit no longer fails when run as another user from a folder it cannot read
+- PR #6 review fixes: auto-merge is opt-in (`option auto-merge on`), needs a trusted reviewer row and never merges a change without the Owner's approval or a counting trusted review; door requests and scheduled reports count only the Owner's, the Agent's and the Gatekeeper's issues and comments; state.json changes go through one locked update so a slow poll cannot wipe a revert or a bot stamp; a kit bug says so, leaves its scrubbed trace in last-error.log and on a non-terminal stderr; every error message is scrubbed; the dashboard listens on 127.0.0.1 by default, refuses framing and bad Content-Length, and its local checks skip proxies; one failing maintenance bot or repo no longer stops the rest
+- Scheduled runs (kit runner nightly, release-run, maintenance) that open a PR or a report and merge nothing; kit stats; auto-merge once four conditions hold (owner-only changes never auto-merge); dashboard repo view per PR
+- The kit's own tests pass when the Runner's own user runs them: the sandbox no longer shares user names or KIT_* variables with the outer run, the iOS command check uses a stand-in xcrun, and tests that need sudo are reported as skipped where there is none (they still fail on GitHub Actions)
+
+## 2026-12-10
+
+- Doors and peer review (kit door with the command locked in kit-settings, kit peer-review, trusted reviewers); a reviewer's skip agreement is a note, the Owner still ticks; kit host check both ways; PR body preflight list shows plain marks; kit pr finds the Agent's login from KIT_AGENT_GITHUB_TOKEN; macOS launchd logs and cross-user temp folders fixed
+- Feature proofs with evidence, flaky tracking and kit app create; review fixes: multi-line secret scrub, safe key writing, evidence allowlist, per-feature proof history, proof-min-runs default 15

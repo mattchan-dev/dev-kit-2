@@ -6,7 +6,7 @@ import subprocess
 import sys
 import unittest
 
-from harness import Sandbox, SandboxTest, can_sudo_nobody, git, pyz
+from harness import Sandbox, SandboxTest, git, pyz, require_sudo_nobody
 
 from kit import preflight
 
@@ -229,11 +229,11 @@ class UpgradeTest(unittest.TestCase):
 
 
 class SeparateRunnerUserTest(SandboxTest):
-    """Needs `sudo -n -u nobody` (GitHub's Ubuntu runners and the box have it). Without it this fails, never skips."""
+    """Needs `sudo -n -u nobody` (GitHub's Ubuntu and macOS runners and the box have it); see require_sudo_nobody."""
     runner_user = "nobody"
 
     def setUp(self):
-        self.assertTrue(can_sudo_nobody(), "this test needs `sudo -n -u nobody` to run PR code as a separate OS user")
+        require_sudo_nobody(self)
         super().setUp()
 
     def test_a_pr_whose_test_reads_the_signing_key_fails_and_gets_no_certificate(self):

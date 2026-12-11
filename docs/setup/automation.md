@@ -1,0 +1,35 @@
+# Automation (kit release 4)
+
+## Scheduled runs
+
+`kit host setup` installs these jobs on the Runner host (launchd on macOS, systemd timers on Linux), run as the gatekeeper user. Each opens a PR or posts a report (a GitHub issue). None merges anything: their PRs go through the same gate and the Owner's yes.
+
+| Run | Command | When | Output |
+|---|---|---|---|
+| Nightly | `kit runner nightly --all` | daily | Full check and test-drive on `main`, rules over every file, required docs present. A failure becomes an issue "kit nightly: <date> failed on main". The flaky list for `docs/STATUS.md` arrives as the PR "Nightly: flaky list in STATUS" (branch `kit/nightly-numbers`). |
+| Release run | `kit runner release-run --repo <org>/<repo>` | before a release, on request | Every feature proof and the verify driver on `main`, as a user would go through the app. The issue "kit release run <date>: <commit>" lists each feature, works or fails, with the command that reproduces a failure. Agents take one failure each and open a fix PR with `kit pr`. |
+| Maintenance bots | `kit runner maintenance --all` | daily (a bot runs at most once per its `every=daily` or `every=weekly`) | Each due `maintenance` row runs as the runner user on a copy of `main`. If it changed files, the Gatekeeper opens a PR on branch `kit/bot-<name>` with exactly that change (checked for secrets first). A bot that fails, or runs past its `timeout=` (seconds, default 3600; the bot and everything it started are stopped), gets an issue. |
+
+Run one by hand: add `--now` to `kit runner maintenance` to ignore the schedule, `--bot <name>` for one bot.
+
+```
+maintenance  refresh-data  run="python3 scripts/refresh.py"  every=daily  title="refresh data"
+```
+
+## Stats and the repo view
+
+The Runner writes stats into `refs/kit/status` on every poll: merges, auto-merges, reverts, owner-override pushes, full checks run and passed, mean full-check time, mean time from PR opened to merged. `kit stats` prints them with the auto-merge conditions.
+
+The dashboard (`kit dashboard`) opens in your browser (the background service serves it with `--serve`; if it runs under the gatekeeper user and you cannot read its bookmark, the command prints the exact `open "$(sudo cat ...)"` line). It shows a repo view per project: each open PR's full check and certificate, failing and flaky checks, peer review verdicts, what waits in its sign-off box, compliance (to-do count), stats and auto-merge. Any agent can regenerate it without the dashboard: `kit dashboard --repo-view view.html`.
+
+## Auto-merge
+
+Auto-merge is opt-in. It stays off until the Owner adds `option auto-merge on` to `kit-settings`; after that it is on only while all five conditions hold, and off again as soon as one fails:
+
+1. **Protected main verified**: the latest `kit audit` is clean, under two days old and not dated in the future.
+2. **20 certified PRs, none reverted**: at least `auto-merge-min-prs` (default 20, never under 5; a value that is not a number counts as 20) PRs merged with a pass certificate since the last revert or `owner-override` push. Each one restarts the count.
+3. **Nothing through a one-way door without a yes**: every `kit door used <id>` in the doors issue has an earlier `kit door yes <id>` from the Owner. Only the doors issue and comments from the Owner, the Agent and the Gatekeeper count; anyone else's are ignored (on a public repo anyone can comment).
+4. **Compliant**: the migration to-do list (`kit-todo`) is empty.
+5. **A trusted peer reviewer is set up**: at least one `reviewer ... trusted=yes` row.
+
+While it is on, a PR with a passing full check merges without the Owner's approval only if it also has an approving review from a trusted reviewer in a fresh session and nothing waiting in its sign-off box (skips accepted by a trusted reviewer, no waivers, no new to-dos). Auto-merge never merges a change that neither the Owner nor a trusted reviewer approved. Owner-only file changes never auto-merge. To turn it off again, remove the row or set `option auto-merge off`.

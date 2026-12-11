@@ -483,9 +483,9 @@ def gh_token_source():
         try:
             proc = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True, env=env)
         except OSError:
-            raise errors.KitError("no GitHub login for the agent: set KIT_AGENT_GITHUB_TOKEN to the Agent account's token")
+            raise errors.KitError("no GitHub login for the agent. Run: export KIT_AGENT_GITHUB_TOKEN=<the Agent account's token>, then the same command again")
         if proc.returncode != 0 or not proc.stdout.strip():
-            raise errors.KitError("no GitHub login for the agent: run `gh auth login` as the Agent account")
+            raise errors.KitError("no GitHub login for the agent. Run `gh auth login` as the Agent account (or export KIT_AGENT_GITHUB_TOKEN=<token>), then the same command again")
         return proc.stdout.strip(), time.time() + 3600
     return read
 
@@ -500,8 +500,8 @@ def for_role(role: str, host: Optional[Dict[str, str]] = None) -> GitHub:
     if role == "gatekeeper":
         needed = ("app-id", "installation-id", "app-key")
         if not all(host.get(k) for k in needed):
-            raise errors.KitError("the Gatekeeper App is not set up on this host: add a `github app-id=... installation-id=... "
-                                  "app-key=<path to .pem>` row to the host config (`kit host setup` explains)")
+            raise errors.KitError("the Gatekeeper App is not set up on this host. Create it with `sudo python3 kit.pyz app create --org <org>`, "
+                                  "then run `sudo python3 kit.pyz host set-app --app-id <id> --installation-id <id>` (docs/setup/github-app.md)")
         return RealGitHub(app_token_source(host["app-id"], host["installation-id"], host["app-key"]),
                           host.get("app-slug", "kit-gatekeeper") + APP_SUFFIX)
     return RealGitHub(gh_token_source(), host.get("agent-login", ""))

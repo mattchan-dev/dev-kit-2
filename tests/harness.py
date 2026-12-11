@@ -62,6 +62,16 @@ def can_sudo_nobody() -> bool:
         return False
 
 
+def require_sudo_nobody(test: unittest.TestCase) -> None:
+    """Tests that run PR code as another OS user need `sudo -n -u nobody` (GitHub Actions and the box have it). Fails on
+    GitHub Actions without it; skips elsewhere, such as the Runner's own unprivileged user, which has no sudo by design."""
+    if can_sudo_nobody():
+        return
+    if os.environ.get("GITHUB_ACTIONS"):
+        test.fail("this test needs `sudo -n -u nobody` to run PR code as a separate OS user")
+    raise unittest.SkipTest("needs `sudo -n -u nobody`, which this user does not have")
+
+
 def git(args: List[str], cwd: str, env: Optional[Dict[str, str]] = None, check: bool = True) -> str:
     full = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid", GIT_COMMITTER_NAME="t",
                 GIT_COMMITTER_EMAIL="t@example.invalid")
@@ -116,7 +126,9 @@ class Sandbox:
         with open(key + ".pub") as handle:
             self.keys[name] = " ".join(handle.read().split()[:2])
         config = os.path.join(home, "host")
-        users = "users runner=%s gatekeeper=kit-gatekeeper reviewer=kit-reviewer\n" % (runner_user or "kit-runner")
+        # Names no real account has: the kit's main-clone guard lets the host's own runner and gatekeeper users through,
+        # so a sandbox named after the real "kit-runner" would stop refusing when the tests run as that user.
+        users = "users runner=%s gatekeeper=kit-test-gatekeeper reviewer=kit-test-reviewer\n" % (runner_user or "kit-test-runner")
         if not runner_user:
             users += "runner mode=same-user\n"
         with open(config, "w") as handle:
@@ -125,8 +137,10 @@ class Sandbox:
         return config
 
     def env(self, actor: str, host: Optional[str] = None, **extra: str) -> Dict[str, str]:
-        env = dict(os.environ)
-        for key in ("CI", "KIT_ROLE", "KIT_QUEUE_RANK", "GITHUB_ACTIONS", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"):
+        # Nothing from the outer run leaks in: a kit that runs these tests (the Runner sets KIT_ROLE and more) must not
+        # change what the sandboxed kit does.
+        env = {k: v for k, v in os.environ.items() if not k.startswith("KIT_")}
+        for key in ("CI", "GITHUB_ACTIONS", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"):
             env.pop(key, None)
         env.update(KIT_GITHUB_FAKE=self.state, KIT_GITHUB_ACTOR=actor, KIT_QUEUE_DIR=os.path.join(self.dir, "queues"),
                    KIT_QUEUE_LOG_DIR=os.path.join(self.dir, "queue-logs"), KIT_FAKE_PUSHER=actor, KIT_TODAY="2026-12-10",

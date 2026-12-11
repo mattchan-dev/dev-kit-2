@@ -62,7 +62,7 @@ def check_writable(path: str, force: bool) -> None:
     while folder and not os.path.exists(folder):
         folder = os.path.dirname(folder)
     if not os.access(folder or ".", os.W_OK | os.X_OK):
-        raise errors.KitError("cannot write in %s; run with sudo or pick another --key-path" % (folder or "."))
+        raise errors.NeedsUser("cannot write in %s (or pass another --key-path)" % (folder or "."))
 
 
 def write_key(path: str, pem: str, owner: Optional[Tuple[int, int]] = None, force: bool = False, harden_folder: bool = False) -> None:
@@ -271,7 +271,7 @@ def set_app_row(text: str, opts: Dict[str, str]) -> str:
 def cmd_host_set_app(args) -> int:
     path = hostmod.config_path()
     if not os.path.isfile(path):
-        raise errors.KitError("no host config at %s; run `kit host setup --apply` first" % path)
+        raise errors.KitError("no host config at %s. Make it with: sudo python3 kit.pyz host setup --repo <org>/<name> --apply" % path)
     for value in (args.app_id, args.installation_id):
         if not value.isdigit():
             raise errors.KitError("ids are numbers; got %r" % value)

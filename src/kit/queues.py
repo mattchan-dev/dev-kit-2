@@ -216,6 +216,14 @@ def started_by(env: Dict[str, str]) -> str:
     return "terminal"
 
 
+def safe_cwd() -> str:
+    """The current folder, or "" when this user may not read it (`sudo -u kit-gatekeeper` from inside /Users/<owner>)."""
+    try:
+        return os.getcwd()
+    except OSError:
+        return ""
+
+
 class Ticket:
     """One run's place in a queue, and its status file for the dashboard."""
 
@@ -223,7 +231,7 @@ class Ticket:
         self.root = queue_dir()
         self.queue = queue
         self.meta = {"pid": os.getpid(), "queue": queue, "command": secretguard.scrub(command)[:300], "check": check or None,
-                     "cwd": os.getcwd(), "by": started_by(dict(os.environ)), "queued_at": time.time(), "started_at": None,
+                     "cwd": safe_cwd(), "by": started_by(dict(os.environ)), "queued_at": time.time(), "started_at": None,
                      "state": "waiting", "slot": None, "log": None}
         self.meta_path = None
         meta_dir = my_meta_dir(self.root)

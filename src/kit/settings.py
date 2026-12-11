@@ -3,7 +3,7 @@
 The same row syntax is used by the migration to-do list (`kit-todo`) and the host config.
 """
 import re
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 from kit import errors
 
@@ -12,7 +12,7 @@ KNOWN_KINDS = {
     "also-update", "no-skip", "reviewer", "option", "door", "maintenance", "property", "verify",
 }
 SAFETY_KINDS_NOT_APPLIED: Dict[str, str] = {}
-IGNORED_KINDS_THIS_RELEASE = {"maintenance"}
+IGNORED_KINDS_THIS_RELEASE: Set[str] = set()
 
 
 class Row:

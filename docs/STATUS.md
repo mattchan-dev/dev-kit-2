@@ -17,24 +17,28 @@ Kit release: release-1
 
 - Release 3 built (branch release-3, on release-2): doors (`door` rows one-way / ask-first, each locking its command with `run=`; `kit door <name>` on a clean tree whose commit is on the target or an open PR's head; the Owner's yes from the "kit: door requests" issue, only the Owner's unedited comments, batch yes for ask-first only, one-way yes single-use, issue text scrubbed), fresh-session peer review (`reviewer` rows, read-only starting rows, `kit peer-review --test <tool>` and `--pr`, run as the reviewer user, author session rejected, trust bound to the tested command and tool version, same-user reviews never count, last-line `VERDICT:`, a skip a reviewer agrees with stays on the Owner's box with a note, per-row timeout and isolation, reviews keyed on head and target tip, two tools for owner-only files), `kit host check` both ways. How-to: docs/setup/doors-and-review.md. Its "done when" passes locally (`tests/test_doors_review.py`, `tests/test_review_hardening.py`).
 
+- Release 4 built (branch release-4, on release-3): stats in `refs/kit/status` and `kit stats`; dashboard repo view (`kit dashboard --repo-view FILE` regenerates it); scheduled runs `kit runner nightly`, `kit runner release-run`, `kit runner maintenance` (maintenance bots are `maintenance` rows), each opening a PR or an issue and merging nothing; auto-merge per project, opt-in (`option auto-merge on`), with its five conditions (clean audit under two days old, `auto-merge-min-prs` certified PRs since the last revert or override (never under 5), no one-way door slip from a trusted author, empty to-do list, a trusted reviewer row) and never without an approving trusted review, never for owner-only changes. How-to: docs/setup/automation.md. Its "done when" passes locally (`tests/test_automation.py`).
+
 ## Pending (needs the Owner or real infrastructure)
 
 - Owner's Mac as Runner host: `kit host setup` passed (Dec 10, 2026); its key is in `kit.lock` as `host-key.mac`.
 - Gatekeeper GitHub App: exists and is on the ruleset bypass list. Fill the `github` row in /etc/kit/host on the Mac with `kit host set-app` (release 2) and run `kit host check`.
 - Then on the real sandbox repo: rerun the "done when" list against real GitHub, including `kit merge` through the `dev-kit-2` ruleset with the App on the bypass list, the deploy-key audit, and a fresh session on another platform resuming from AGENTS.md and this file.
 
+- Release 4 on the Mac: the nightly and maintenance launchd jobs after a fresh `kit host setup`, and a first real `kit runner release-run`.
 - Release 3 on real tools: confirm the starting reviewer rows (claude, codex, agy flags and session fields) with `kit peer-review --test` on the Mac as the reviewer user; `kit door` against the real doors issue.
 - Release 2 on real GitHub: confirm evidence pictures render in a PR comment on the private sandbox (blob links on `refs/kit/evidence/pr-<n>`), and an iOS proof on the Mac with a booted simulator.
 
 ## Next step
 
 - Owner: review and merge the release 2 PR (head `mattchantk-agent:release-2`, base `main`).
-- Agent: release 3 is built on `release-3` (fork only; its PR opens after release 2 merges). Next: release 4 on `release-4` off `release-3` (stats, dashboard repo view, scheduled runs incl. nightly, release run, maintenance bots, auto-merge per project with its four conditions). Stop before anything that touches the trial project (it needs the Owner's yes).
+- Agent: releases 3 and 4 are built on `release-3` and `release-4` (fork only). After the Owner merges release 2: rebase `release-3` onto `main`, open its PR (head `mattchantk-agent:release-3`, base `main`), check its quick check; after that merges, the same for `release-4`.
+- After release 4: the 3-day trial on a private project. It touches that project, so it waits for the Owner's yes. Stop before anything that touches the trial project (it needs the Owner's yes).
 
 ## Resume here (for any agent picking this up)
 
 - Plan: the Owner's dev-kit 2.0 plan (PLAN.md and APPENDIX.md, "Kit releases"); each release's "done when" is a test in `tests/`.
-- Branches: `main` = release 1. `release-2` = PR to `main`. `release-3`, `release-4` stack on it in the fork `mattchantk-agent/dev-kit-2`; rebase each onto the one below after a merge.
+- Branches: `main` = release 1. `release-2` = PR #3 to `main`. `release-3`, `release-4` stack on it in the fork `mattchantk-agent/dev-kit-2`; rebase each onto the one below after a merge (`git rebase --onto main <old base tip> release-3`).
 - Tests: Python 3.9 (`uv python install 3.9`), then `cd tests && python3.9 -m unittest discover -s .` (about a minute; no network, fake GitHub in a temp folder). CI (`kit ci`) runs the same.
 - Build: `python3 scripts/build_pyz.py --version <name> --out kit.pyz` prints the sha256 for `kit.lock` (reproducible byte for byte). The committed `kit.pyz` stays the released kit until the Owner bumps it.
 - Commits: small, authored by the Agent account, no co-author trailers. Push after every step.

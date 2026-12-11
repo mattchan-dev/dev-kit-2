@@ -25,7 +25,7 @@ def out(args: List[str], cwd: Optional[str] = None, env: Optional[Dict[str, str]
 def toplevel(cwd: Optional[str] = None) -> str:
     proc = run(["rev-parse", "--show-toplevel"], cwd=cwd, check=False)
     if proc.returncode != 0:
-        raise errors.KitError("not inside a git repository")
+        raise errors.KitError("this folder is not inside a git repository. `cd` into your project folder (the one with kit-settings), then run the same command again")
     return proc.stdout.strip()
 
 

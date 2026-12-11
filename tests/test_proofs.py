@@ -7,7 +7,7 @@ import stat
 import tempfile
 import unittest
 
-from harness import Sandbox, SandboxTest, can_sudo_nobody, git
+from harness import Sandbox, SandboxTest, git, require_sudo_nobody
 
 GREET = """#!/bin/sh
 # proof: run the app the way a user does and keep what they would see
@@ -175,7 +175,7 @@ class RunnerUserEvidenceTest(SandboxTest):
     extra_files = FILES
 
     def setUp(self):
-        self.assertTrue(can_sudo_nobody(), "this test needs `sudo -n -u nobody`")
+        require_sudo_nobody(self)
         super().setUp()
 
     def test_runner_users_evidence_is_published(self):

@@ -13,10 +13,11 @@ import shutil
 import stat
 import sys
 import tempfile
+import threading
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from kit import VERSION, certs, hosts, checks, errors, generate, github, gitutil, host as hostmod, lockfile, preflight, proofs, queues, review, runas, secretguard
+from kit import VERSION, automation, certs, hosts, checks, errors, generate, github, gitutil, host as hostmod, lockfile, preflight, proofs, queues, review, runas, secretguard, doors
 from kit.settings import Settings, load_text
 
 STATUS_MARKER = "<!-- kit:status -->"
@@ -98,22 +99,30 @@ class Workspace:
         return history
 
     def record_merged_proofs(self, record: Dict[str, Any]) -> None:
-        state = self.load_state()
-        history = state.get("proof_history")
-        if history is None:
-            history = self.proof_history()
-        for item in record.get("proofs") or []:
-            if not item.get("skipped"):
-                history.append({"feature": item["feature"], "ok": item["ok"], "retried": item.get("retried", False),
-                                "pr": record.get("pr"), "at": time.time()})
-        state["proof_history"] = proofs.cap_history(history)
-        self.save_state(state)
+        def change(state: Dict[str, Any]) -> None:
+            history = state.get("proof_history")
+            if history is None:
+                history = self.proof_history()
+            for item in record.get("proofs") or []:
+                if not item.get("skipped"):
+                    history.append({"feature": item["feature"], "ok": item["ok"], "retried": item.get("retried", False),
+                                    "pr": record.get("pr"), "at": time.time()})
+            state["proof_history"] = proofs.cap_history(history)
+        self.update_state(change)
 
-    def save_state(self, state: Dict[str, Any]) -> None:
-        tmp = self.state_path("state.json.tmp")
-        with open(tmp, "w") as handle:
-            json.dump(state, handle, indent=1, sort_keys=True)
-        os.replace(tmp, self.state_path("state.json"))
+    def update_state(self, change: Callable[[Dict[str, Any]], Any]) -> Any:
+        """The one way to change state.json: under an exclusive lock, re-read it, apply change(state), write it back
+        atomically. Callers never write back a copy they loaded earlier, so a slow run (a poll in a full check) cannot
+        wipe what another run (sweep, maintenance) recorded meanwhile. change must not call update_state itself."""
+        with open(self.state_path("state.json.lock"), "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            state = self.load_state()
+            result = change(state)
+            tmp = self.state_path("state.json.%d.%d.tmp" % (os.getpid(), threading.get_ident()))
+            with open(tmp, "w") as handle:
+                json.dump(state, handle, indent=1, sort_keys=True)
+            os.replace(tmp, self.state_path("state.json"))
+            return result
 
     @contextlib.contextmanager
     def worktree(self, name: str, commit: str):
@@ -215,6 +224,43 @@ def make_bundle(ws: Workspace, candidate: Candidate) -> Tuple[str, str]:
     return folder, path
 
 
+def run_level_as_runner(ws: Workspace, wt: str, candidate: Candidate, settings: Settings, runner_user: Optional[str], label: str,
+                        body: str, level: str, publish=None) -> Tuple[List[Any], List[Dict[str, Any]], Dict[str, Any]]:
+    """Run a check level on a candidate as the runner user, in the heavy queue. Returns (results, proof results, evidence);
+    publish(evidence folder, proof results) keeps the evidence before the folder goes."""
+    runner = runas.for_host(runner_user)
+    drop, bundle = make_bundle(ws, candidate)
+    evidence_drop = os.path.join(drop, "evidence")
+    os.mkdir(evidence_drop)
+    os.chmod(evidence_drop, 0o1733)
+    evidence: Dict[str, Any] = {}
+    try:
+        source = runner.prepare(bundle, candidate.commit)
+
+        def run_project(row, queue, _cap):
+            command = runner.command("cd %s && %s" % (shlex.quote(source), row.opts["run"]))
+            return queues.run(queue, command, check=row.name, rerun_safe=row.opts.get("rerun-safe") == "yes", env=runner.env())
+
+        def run_proof(line, proof_label):
+            outcome = queues.run("heavy", runner.command("cd %s && %s" % (shlex.quote(source), line)), check=proof_label, env=runner.env())
+            return outcome.code, outcome.output
+
+        ctx = checks.Context(wt, settings, base=candidate.base, head=candidate.commit, pr_body=body, role="runner",
+                             working=False, all_files=True, preflight_text=ws.show(candidate.base, "PREFLIGHT.md"),
+                             fingerprint_treeish=candidate.pr_head, edit_head=candidate.pr_head,
+                             proof_runner=run_proof, evidence_root=evidence_drop, history=ws.proof_history())
+        os.environ["KIT_ROLE"] = "supervisor"
+        with queues.slot("heavy", label, level):
+            results = checks.run_level(level, ctx, run_project)
+        proof_results = next((r.data for r in results if r.name == "proofs"), None) or []
+        if publish is not None:
+            evidence = publish(evidence_drop, proof_results)
+    finally:
+        runner.cleanup()
+        shutil.rmtree(drop, ignore_errors=True)
+    return results, proof_results, evidence
+
+
 def supervise(ws: Workspace, pr: Dict[str, Any], base: str, settings: Settings, runner_user: Optional[str]) -> Dict[str, Any]:
     """Run the full check on PR + base + generated files. Returns a verdict record; signs a certificate on a pass."""
     started = time.time()
@@ -225,35 +271,11 @@ def supervise(ws: Workspace, pr: Dict[str, Any], base: str, settings: Settings, 
         except errors.KitError as exc:
             record.update(results=[{"name": "merge", "ok": False, "lines": [str(exc)]}], seconds=time.time() - started)
             return record
-        runner = runas.for_host(runner_user)
-        drop, bundle = make_bundle(ws, candidate)
-        evidence_drop = os.path.join(drop, "evidence")
-        os.mkdir(evidence_drop)
-        os.chmod(evidence_drop, 0o1733)
-        try:
-            source = runner.prepare(bundle, candidate.commit)
-
-            def run_project(row, queue, _cap):
-                command = runner.command("cd %s && %s" % (shlex.quote(source), row.opts["run"]))
-                return queues.run(queue, command, check=row.name, rerun_safe=row.opts.get("rerun-safe") == "yes", env=runner.env())
-
-            def run_proof(line, label):
-                outcome = queues.run("heavy", runner.command("cd %s && %s" % (shlex.quote(source), line)), check=label, env=runner.env())
-                return outcome.code, outcome.output
-
-            ctx = checks.Context(wt, settings, base=base, head=candidate.commit, pr_body=pr.get("body") or "", role="runner",
-                                 working=False, all_files=True, preflight_text=ws.show(base, "PREFLIGHT.md"),
-                                 fingerprint_treeish=candidate.pr_head, edit_head=candidate.pr_head,
-                                 proof_runner=run_proof, evidence_root=evidence_drop, history=ws.proof_history())
-            os.environ["KIT_ROLE"] = "supervisor"
-            with queues.slot("heavy", "full check %s#%d" % (ws.repo, pr["number"]), "full-check"):
-                results = checks.run_level("full-check", ctx, run_project)
-            proof_results = next((r.data for r in results if r.name == "proofs"), None) or []
-            record["proofs"] = proof_results
-            record["evidence"] = publish_evidence(ws, pr["number"], evidence_drop, proof_results)
-        finally:
-            runner.cleanup()
-            shutil.rmtree(drop, ignore_errors=True)
+        results, proof_results, evidence = run_level_as_runner(
+            ws, wt, candidate, settings, runner_user, "full check %s#%d" % (ws.repo, pr["number"]), pr.get("body") or "",
+            "full-check", lambda drop, found: publish_evidence(ws, pr["number"], drop, found))
+        record["proofs"] = proof_results
+        record["evidence"] = evidence
         tree_now = gitutil.out(["rev-parse", candidate.commit + "^{tree}"], cwd=ws.git_dir)
         ok = checks.verdict(results) and tree_now == candidate.tree
         changed = set(gitutil.changed_paths(base, candidate.pr_head, cwd=ws.git_dir))
@@ -395,9 +417,7 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
             if row.name in finished:
                 continue
             results.append(review.safe_review(row, pr, packet, tool_runner, tested, isolated, base))
-            state = ws.load_state()
-            state.setdefault("reviews", {})[key] = results
-            ws.save_state(state)
+            ws.update_state(lambda state: state.setdefault("reviews", {}).__setitem__(key, list(results)))
     finally:
         shutil.rmtree(packet, ignore_errors=True)
     ws.gh.upsert_comment(ws.repo, pr["number"], review.MARKER, review.render(results, pr["head_sha"]))
@@ -461,7 +481,24 @@ def post_sign_off(gh: github.GitHub, repo: str, pr: Dict[str, Any], record: Dict
     gh.upsert_comment(repo, pr["number"], preflight.SIGN_OFF_MARKER, preflight.render_sign_off(items, keep))
 
 
-def merge(ws: Workspace, number: int, settings: Settings, record: Optional[Dict[str, Any]] = None) -> str:
+def auto_merge_status(ws: Workspace, settings: Settings) -> Dict[str, Any]:
+    """Only the Owner's, the Agent's and the Gatekeeper's issue and comments count: on a public repo anyone can open a
+    `kit: door requests` issue or post a `kit door used` line."""
+    owner = settings.role_login("owner")
+    authors = allowed_authors(settings, ws.gh)
+    issue = ws.gh.find_issue(ws.repo, doors.ISSUE_TITLE, authors)
+    slips = automation.door_slips(ws.gh.list_comments(ws.repo, issue), owner, authors) if issue else []
+    try:
+        with open(os.path.join(ws.host.state_dir(), "audit.json")) as handle:
+            audit = json.load(handle)
+        audit = audit if ws.repo in audit.get("repos", {}) else None
+    except (OSError, ValueError):
+        audit = None
+    return automation.auto_merge_status(settings, ws.load_state(), audit, slips, automation.todo_count(ws.show(ws.tip(), "kit-todo")))
+
+
+def merge(ws: Workspace, number: int, settings: Settings, record: Optional[Dict[str, Any]] = None,
+          auto: Optional[Dict[str, Any]] = None) -> str:
     """kit merge: put exactly the certified tree on the target, as a fast-forward push. Raises KitError when it refuses."""
     gh = ws.gh
     ws.fetch()
@@ -470,15 +507,20 @@ def merge(ws: Workspace, number: int, settings: Settings, record: Optional[Dict[
     owner = settings.role_login("owner")
     if not owner:
         raise errors.KitError("kit-settings has no `role owner github=<login>` row; nobody can approve merges")
-    state = ws.load_state()
-    record = record or state["verdicts"].get("%d:%s:%s" % (number, base, pr["head_sha"]))
+    record = record or ws.load_state().get("verdicts", {}).get("%d:%s:%s" % (number, base, pr["head_sha"]))
     if not record or not record.get("ok"):
         raise errors.KitError("PR #%d has no passing full check on the current %s (%s) and head; the runner checks it next poll"
                               % (number, ws.target, base[:10]))
     approved = owner_approved(gh, ws.repo, pr, owner)
-    if not approved:
-        raise errors.KitError("PR #%d waits for the Owner's approval on head %s" % (number, pr["head_sha"][:10]))
     reviews = reviews_for(ws, pr, base)
+    if not approved:
+        if not (auto and auto.get("on")):
+            raise errors.KitError("PR #%d waits for the Owner's approval on head %s" % (number, pr["head_sha"][:10]))
+        if owner_files_in(record):
+            raise errors.KitError("PR #%d changes owner-only files; those never auto-merge, so it waits for the Owner" % number)
+        if not review.counting(reviews, pr["head_sha"], base):
+            raise errors.KitError("PR #%d has neither the Owner's approval nor an approving review from a trusted reviewer; "
+                                  "auto-merge never merges an unreviewed change" % number)
     problem = review.merge_problem(reviews, pr["head_sha"], settings, owner_files_in(record), base)
     if problem:
         raise errors.KitError("PR #%d: peer review: %s" % (number, problem))
@@ -503,6 +545,7 @@ def merge(ws: Workspace, number: int, settings: Settings, record: Optional[Dict[
     ws.push("%s:refs/heads/%s" % (commit, ws.target))
     if isinstance(gh, github.FakeGitHub):
         gh.close_pr(ws.repo, number, merged=True)
+    ws.update_state(lambda state: automation.record_merge(state, pr, record, auto=not approved))
     return commit
 
 
@@ -522,6 +565,8 @@ def auto_revert(ws: Workspace, settings: Settings, state: Dict[str, Any]) -> Lis
     keys = ws.host_keys(tip)
     owner = settings.role_login("owner")
     actions = []
+    state.setdefault("reverted", [])
+    state.setdefault("reported", [])
     commits = gitutil.out(["rev-list", "--first-parent", "--reverse", "%s..%s" % (start, tip)], cwd=ws.git_dir).split()
     for commit in commits:
         if commit in state["reverted"] or commit in state["reported"]:
@@ -536,12 +581,14 @@ def auto_revert(ws: Workspace, settings: Settings, state: Dict[str, Any]) -> Lis
                           "Commit %s was pushed straight to %s by the Owner with an `owner-override:` line. It is reported, not "
                           "reverted, and counts against auto-merge.\n\n%s" % (commit, ws.target, secretguard.scrub(message)))
             state["reported"].append(commit)
+            automation.record_event(state, "owner-override", commit)
             actions.append("reported %s" % commit[:10])
             continue
         branch = "kit/revert-%s" % commit[:12]
         if gh.find_pr(ws.repo, branch) is None:
             open_revert_pr(ws, commit, branch, reason)
         state["reverted"].append(commit)
+        automation.record_event(state, "revert", commit)
         actions.append("revert PR for %s" % commit[:10])
     return actions
 
@@ -603,9 +650,9 @@ def poll(repo: str, host: hostmod.Host, gh: Optional[github.GitHub] = None, judg
             summary["actions"].append("handed over to %s" % registry.get("draining_to"))
         summary["standby"] = True
         return summary
-    state = ws.load_state()
-    summary["actions"] = auto_revert(ws, settings, state)
-    ws.save_state(state)
+    summary["actions"] = ws.update_state(lambda state: auto_revert(ws, settings, state))
+    auto = auto_merge_status(ws, settings)
+    summary["auto_merge"] = auto["on"]
     authors = allowed_authors(settings, gh)
     prs = [p for p in gh.list_open_prs(repo) if p["author"] in authors and p.get("base", ws.target) == ws.target]
     prs.sort(key=lambda p: (PRIORITY_LABEL not in p.get("labels", []), str(p.get("created_at"))))
@@ -620,13 +667,12 @@ def poll(repo: str, host: hostmod.Host, gh: Optional[github.GitHub] = None, judg
             ws.fetch()
             base = ws.tip()
             key = "%d:%s:%s" % (pr["number"], base, pr["head_sha"])
-            state = ws.load_state()
-            record = state["verdicts"].get(key)
+            record = ws.load_state().get("verdicts", {}).get(key)
             if record is None:
                 same_user = host.row("runner").get("mode") == "same-user"
                 record = supervise(ws, pr, base, settings, None if same_user else host.users().get("runner"))
-                state["verdicts"][key] = record
-                ws.save_state(state)
+                fresh = record  # supervise() takes minutes: patch only this verdict into the state as it is now
+                ws.update_state(lambda state: state.setdefault("verdicts", {}).__setitem__(key, fresh))
                 post_comments(gh, repo, pr, record, owner, ws)
                 summary["checked"].append({"pr": pr["number"], "ok": record["ok"]})
             reviews: List[Dict[str, Any]] = []
@@ -634,9 +680,10 @@ def poll(repo: str, host: hostmod.Host, gh: Optional[github.GitHub] = None, judg
                 runner_fn, isolated = reviewer_setup(host, gh)
                 reviews = peer_review(ws, pr, record, settings, tool_runner or runner_fn, isolated)
             post_sign_off(gh, repo, pr, record, owner, reviews)
+            summary.setdefault("prs", []).append(pr_view(pr, record, reviews))
             if record.get("ok") and merge_ready:
                 try:
-                    merge(ws, pr["number"], settings, record)
+                    merge(ws, pr["number"], settings, record, auto)
                     ws.record_merged_proofs(record)
                     summary["merged"].append(pr["number"])
                 except errors.KitError as exc:
@@ -646,5 +693,16 @@ def poll(repo: str, host: hostmod.Host, gh: Optional[github.GitHub] = None, judg
         if hosts.finish_drain(ws.git_dir, me, env=gh.git_env()):
             summary["actions"].append("handed over to %s" % registry.get("draining_to"))
     publish_status(ws, {"repo": repo, "updated": time.time(), "kit_version": VERSION, "tip": ws.tip(),
-                        "last_poll": summary, "proof_history": ws.proof_history(), "flaky": flaky_report(settings, ws.proof_history())})
+                        "last_poll": summary, "proof_history": ws.proof_history(), "flaky": flaky_report(settings, ws.proof_history()),
+                        "stats": automation.stats(ws.load_state()), "auto_merge": auto,
+                        "todos": automation.todo_count(ws.show(ws.tip(), "kit-todo"))})
     return summary
+
+
+def pr_view(pr: Dict[str, Any], record: Dict[str, Any], reviews: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """One PR's line in the dashboard's repo view."""
+    return {"pr": pr["number"], "title": pr.get("title", ""), "ok": bool(record.get("ok")), "certificate": record.get("certificate", ""),
+            "failing": [r["name"] for r in record.get("results", []) if not r.get("ok") and not r.get("advisory")],
+            "flaky": [p["feature"] for p in record.get("proofs") or [] if p.get("retried") and p.get("ok")],
+            "sign_off": [text + (" (%s)" % note if note else "") for _, text, note in sign_off_items(record, reviews)],
+            "reviews": ["%s: %s" % (r["tool"], r.get("verdict") or "none") for r in review.current(reviews, pr["head_sha"], record.get("base"))]}

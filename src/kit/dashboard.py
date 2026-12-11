@@ -5,6 +5,7 @@ to the 2.0 queues: holders and waiters of every queue, queue log tails, host hea
 saw (from refs/kit/status in each repo's gatekeeper workspace). It has one control, at the Owner's request: a button
 per registered Runner host that runs `kit host switch <name>` (a POST that needs the same token).
 """
+import errno
 import hmac
 import html
 import http.server
@@ -12,15 +13,19 @@ import json
 import os
 import re
 import secrets
+import socket
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.parse
-from typing import Any, Dict, List
+import urllib.request
+import webbrowser
+from typing import Any, Callable, Dict, List, Optional
 
-from kit import host as hostmod, queues, secretguard
+from kit import errors, friendly, host as hostmod, queues, secretguard
 
 TAIL_LINES = 40
 
@@ -52,17 +57,46 @@ def load_token(folder: str) -> str:
     return token
 
 
+def swap_usage() -> Optional[Dict[str, float]]:
+    """Swap in MB ({total, used}), or None when the OS does not say (reused from the v1 QA dashboard)."""
+    try:
+        if sys.platform == "darwin":
+            out = subprocess.run(["sysctl", "-n", "vm.swapusage"], capture_output=True, text=True, timeout=5).stdout
+            found = {k: float(v) for k, v in re.findall(r"(total|used|free)\s*=\s*([\d.]+)M", out)}
+            return found or None
+        info = dict(re.findall(r"(Swap\w+):\s+(\d+) kB", open("/proc/meminfo").read()))
+        total, free = int(info["SwapTotal"]) / 1024, int(info["SwapFree"]) / 1024
+        return {"total": round(total, 1), "used": round(total - free, 1)}
+    except (OSError, KeyError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+_CACHE: Dict[str, Any] = {}
+
+
+def cached(key: str, seconds: float, make: Callable[[], Any]) -> Any:
+    """The page polls every few seconds; slow lookups (xcrun, git) are redone at most this often."""
+    found = _CACHE.get(key)
+    if found is None or time.time() - found[0] > seconds:
+        found = _CACHE[key] = (time.time(), make())
+    return found[1]
+
+
 def health() -> Dict[str, Any]:
     found: Dict[str, Any] = {"cpus": os.cpu_count(), "load": None, "simulators": None}
     try:
         found["load"] = [round(x, 2) for x in os.getloadavg()]
     except OSError:
         pass
+    found["swap"] = swap_usage()
     if shutil.which("xcrun"):
-        proc = subprocess.run(["xcrun", "simctl", "list", "devices", "booted", "-j"], capture_output=True, text=True, timeout=10)
-        if proc.returncode == 0:
-            found["simulators"] = [d.get("name") for ds in json.loads(proc.stdout).get("devices", {}).values()
-                                   for d in ds if d.get("state") == "Booted"]
+        try:
+            proc = subprocess.run(["xcrun", "simctl", "list", "devices", "booted", "-j"], capture_output=True, text=True, timeout=10)
+            if proc.returncode == 0:
+                found["simulators"] = [d.get("name") for ds in json.loads(proc.stdout).get("devices", {}).values()
+                                       for d in ds if d.get("state") == "Booted"]
+        except (OSError, subprocess.SubprocessError, ValueError):
+            pass
     try:
         info = dict(re.findall(r"(\w+):\s+(\d+) kB", open("/proc/meminfo").read()))
         found["memory_free_mb"] = int(info["MemAvailable"]) // 1024
@@ -87,7 +121,7 @@ def queue_view(root: str) -> Dict[str, Any]:
     return view
 
 
-def log_tails(limit: int = 5) -> List[Dict[str, Any]]:
+def log_tails(limit: int = 12) -> List[Dict[str, Any]]:
     folder = queues.log_dir()
     try:
         entries = sorted((e for e in os.scandir(folder) if e.name.startswith("queue-")), key=lambda e: e.stat().st_mtime, reverse=True)
@@ -130,36 +164,205 @@ def repo_status(host: hostmod.Host) -> List[Dict[str, Any]]:
 
 def snapshot() -> Dict[str, Any]:
     host = hostmod.load()
-    return {"time": time.time(), "queues": queue_view(queues.queue_dir()), "logs": log_tails(), "health": health(),
-            "repos": repo_status(host), "hosts": registered_hosts(host)}
+    return {"time": time.time(), "queues": queue_view(queues.queue_dir()), "logs": log_tails(),
+            "health": cached("health", 15, health), "repos": cached("repos", 5, lambda: repo_status(host)),
+            "hosts": cached("hosts", 5, lambda: registered_hosts(host))}
+
+
+CSS = """
+:root{color-scheme:dark;--bg:#0d1117;--card:#161b22;--line:#30363d;--fg:#e6edf3;--dim:#8b949e;--ok:#3fb950;--warn:#d29922;--bad:#f85149;--acc:#58a6ff;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;padding:16px}
+header{display:flex;justify-content:space-between;align-items:center;margin:0 0 12px;gap:12px;flex-wrap:wrap}
+h1{font-size:18px;margin:0}h2{font-size:12px;text-transform:uppercase;letter-spacing:.07em;color:var(--dim);margin:0 0 4px}
+h3{font-size:14px;margin:10px 0 4px}
+.grid{display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;min-width:0;overflow:hidden}
+.wide{grid-column:1/-1}.desc{color:var(--dim);font-size:12px;margin:0 0 8px}
+.row{padding:6px 0;border-top:1px solid var(--line)}.row:first-of-type{border-top:0}
+.cmd,pre,select,.mono{font-family:var(--mono)}.cmd{font-size:12px;word-break:break-all}
+.dim{color:var(--dim);font-size:12px}.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
+.pill{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:0 8px;font-size:12px;margin:0 4px 2px 0;background:#21262d}
+.pill.ok{border-color:var(--ok)}.pill.warn{border-color:var(--warn)}.pill.bad{border-color:var(--bad)}
+a{color:var(--acc);text-decoration:none}a:hover{text-decoration:underline}
+table{border-collapse:collapse;width:100%;font-size:13px}th{color:var(--dim);font-weight:500;text-align:left}
+td,th{border-top:1px solid var(--line);padding:5px 8px 5px 0;vertical-align:top}th{border-top:0}
+pre{margin:8px 0 0;background:#010409;border:1px solid var(--line);border-radius:8px;padding:8px;font-size:12px;line-height:1.4;overflow:auto;white-space:pre-wrap;word-break:break-all}
+#tail{max-height:50vh}select{width:100%;font-size:13px;background:#010409;color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:6px}
+button{background:#21262d;color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:4px 10px;font:inherit;cursor:pointer}button:hover{border-color:var(--acc)}
+#badge{border-radius:999px;padding:1px 10px;font-size:12px;border:1px solid var(--line)}
+#toast{font-size:12px;color:var(--dim)}.scroll{max-height:60vh;overflow:auto}
+@media (min-width:1000px){.grid{grid-template-columns:repeat(3,minmax(0,1fr))}.repos{grid-column:span 2}}
+"""
+
+QUEUE_BLURB = {"express": "Quick commands: many at once, each capped at a few seconds.",
+               "standard": "Tests and checks: a few at once.",
+               "heavy": "Builds and other big jobs: one at a time."}
+
+SCRIPT = """
+"use strict";
+const $=id=>document.getElementById(id);
+let lastOk=0,serverOff=0,chosen=null;
+function dur(s){s=Math.max(0,Math.round(s));const h=Math.floor(s/3600),m=Math.floor(s%3600/60),r=s%60;return h?h+"h "+m+"m":m?m+"m "+r+"s":r+"s";}
+function badge(text,cls){const b=$("badge");b.textContent=text;b.className=cls;}
+function showAge(){if(lastOk)$("age").textContent="updated "+dur(Date.now()/1000-lastOk)+" ago";}
+function logs(files){
+  const sel=$("logsel"),names=files.map(f=>f.name);
+  if(sel.dataset.names!==names.join("\\n")){sel.replaceChildren();
+    for(const f of files){const o=document.createElement("option");o.value=f.name;o.textContent=f.name;sel.append(o);}
+    sel.dataset.names=names.join("\\n");}
+  if(!chosen||!names.includes(chosen))chosen=names[0]||null;
+  sel.value=chosen||"";
+  const pre=$("tail"),f=files.find(x=>x.name===chosen),atEnd=pre.scrollHeight-pre.scrollTop-pre.clientHeight<40;
+  const text=f?f.tail:"No queue logs yet.";
+  if(pre.textContent!==text){pre.textContent=text;if(atEnd)pre.scrollTop=pre.scrollHeight;}
+}
+async function tick(){
+  try{
+    const r=await fetch("/status.json",{credentials:"same-origin",cache:"no-store"});
+    if(r.status===403){badge("token needed: open the bookmark URL","bad");return;}
+    const d=await r.json();
+    for(const [id,body] of Object.entries(d.cards)){const e=$(id);if(e&&e.dataset.html!==body){e.innerHTML=body;e.dataset.html=body;}}
+    logs(d.logs);lastOk=d.time;showAge();badge("live","ok");
+  }catch(e){badge("offline (retrying)","bad");}
+}
+$("logsel").addEventListener("change",e=>{chosen=e.target.value;tick();});
+document.addEventListener("submit",async e=>{
+  if(!e.target.matches("form.switch"))return;e.preventDefault();$("toast").textContent="switching…";
+  try{const r=await fetch("/switch",{method:"POST",body:new URLSearchParams(new FormData(e.target)),credentials:"same-origin"});
+    $("toast").textContent=(await r.text()).trim()||("done ("+r.status+")");tick();}catch(x){$("toast").textContent="switch failed: "+x;}
+});
+tick();setInterval(tick,3000);setInterval(showAge,1000);
+"""
+
+
+def _esc(value: Any) -> str:
+    return html.escape(str(value))
+
+
+def queue_body(name: str, queue: Dict[str, Any]) -> str:
+    esc = _esc
+    busy, slots, waiting = len(queue["holders"]), queue["slots"], len(queue["waiters"])
+    out = ["<h2>%s</h2><div class=desc>%s</div>" % (esc(name), esc(QUEUE_BLURB.get(name, ""))),
+           "<div><span class='%s'>%d/%d busy</span><span class='%s'>%d waiting</span></div>"
+           % ("pill warn" if busy >= slots else "pill ok" if busy else "pill", busy, slots, "pill warn" if waiting else "pill", waiting)]
+    for h in queue["holders"]:
+        out.append("<div class=row><div class=cmd>%s</div><div class=dim>&#9654; running %ss &middot; %s</div></div>"
+                   % (esc(h["command"]), esc(h["seconds"]), esc(h["by"])))
+    for w in queue["waiters"]:
+        out.append("<div class=row><div class=cmd>%s</div><div class='dim warn'>&#9203; waiting %ss &middot; %s</div></div>"
+                   % (esc(w["command"]), esc(w["seconds"]), esc(w["by"])))
+    if not busy and not waiting:
+        out.append("<div class=dim>Idle.</div>")
+    return "".join(out)
+
+
+def host_body(data: Dict[str, Any], token: str) -> str:
+    esc = _esc
+    health_data = data.get("health") or {}
+    out = ["<h2>Host health</h2>"]
+    load, cpus = health_data.get("load"), health_data.get("cpus") or 1
+    if load:
+        per = load[0] / cpus
+        out.append("<div class=%s>Load %s (%s cores)</div>" % ("bad" if per > 1.5 else "warn" if per > 1 else "ok",
+                                                                esc(" / ".join(str(x) for x in load)), esc(cpus)))
+    if health_data.get("memory_free_mb") is not None:
+        out.append("<div>Memory free %s MB</div>" % esc(health_data["memory_free_mb"]))
+    swap = health_data.get("swap")
+    if swap:
+        used = swap.get("used") or 0
+        level = "bad" if used > 4096 else "warn" if used > 1024 else ""
+        out.append("<div%s>Swap %d MB used of %d MB</div>" % (" class=" + level if level else "", used, swap.get("total") or 0))
+    sims = health_data.get("simulators")
+    out.append("<div>%s</div>" % ("Simulators: none (no Xcode)" if sims is None else "Booted simulators: %d" % len(sims)))
+    out += ["<div class=dim>&bull; %s</div>" % esc(name) for name in sims or []]
+    registry = data.get("hosts") or {}
+    out.append("<h3>Runner hosts</h3><div>Active: <b>%s</b> %s</div>" % (esc(registry.get("active") or "none"), esc(registry.get("state", ""))))
+    for name in sorted(registry.get("hosts", {})):
+        if name != registry.get("active"):
+            out.append("<form class=switch method=post action=/switch><input type=hidden name=token value='%s'>"
+                       "<input type=hidden name=to value='%s'><button>Make %s the active host</button></form>"
+                       % (esc(token), esc(name), esc(name)))
+    return "".join(out)
+
+
+def repo_section(repo: Dict[str, Any]) -> str:
+    esc = _esc
+    poll = repo.get("last_poll") or {}
+    name = str(repo.get("repo"))
+    out = ["<div class=row><h3><a href='https://github.com/%s' target=_blank rel=noreferrer>%s</a></h3>" % (esc(name), esc(name)),
+           "<div class=dim>kit %s &middot; main %s &middot; checked %s &middot; merged %s &middot; waiting %s</div>"
+           % (esc(repo.get("kit_version")), esc(str(repo.get("tip"))[:10]), esc(poll.get("checked")), esc(poll.get("merged")),
+              esc(len(poll.get("waiting", []))))]
+    flagged = [f["feature"] for f in repo.get("flaky", []) if f.get("flagged")]
+    if flagged:
+        out.append("<p class=warn><b>Flaky (retries over the limit):</b> %s</p>" % esc(", ".join(flagged)))
+    out.append(repo_view_html(repo, name))
+    out.append("</div>")
+    return "".join(out)
+
+
+def logs_body(data: Dict[str, Any]) -> str:
+    """Server-rendered first paint (and the no-script view); the page script then drives the picker."""
+    esc = _esc
+    logs = data.get("logs") or []
+    options = "".join("<option value='%s'>%s</option>" % (esc(l["name"]), esc(l["name"])) for l in logs)
+    return "<h2>Logs</h2><select id=logsel>%s</select><pre id=tail>%s</pre>" % (options, esc(logs[0]["tail"]) if logs else "No queue logs yet.")
+
+
+def cards(data: Dict[str, Any], token: str = "") -> Dict[str, str]:
+    """The inner HTML of each live card by element id: one source of truth for the first paint and for /status.json."""
+    found = {"queue-" + name: queue_body(name, queue) for name, queue in data["queues"].items()}
+    found["host"] = host_body(data, token)
+    found["repos"] = "<h2>Repos and open PRs</h2>" + ("".join(repo_section(r) for r in data["repos"])
+                                                      or "<div class=dim>No repo has published a status yet (the Runner writes one on every poll).</div>")
+    return found
 
 
 def render_html(data: Dict[str, Any], token: str = "") -> str:
-    esc = lambda value: html.escape(str(value))
-    parts = ["<!doctype html><meta charset=utf-8><meta http-equiv=refresh content=5><title>kit dashboard</title>",
-             "<style>body{font:14px system-ui;margin:1em}pre{background:#f4f4f4;padding:.5em;overflow:auto}</style>",
-             "<h1>kit dashboard</h1><p>Read-only. Load %s.</p>" % esc(data["health"].get("load"))]
-    registry = data.get("hosts") or {}
-    parts.append("<h2>Runner hosts</h2><p>Active: %s (%s)</p>" % (esc(registry.get("active")), esc(registry.get("state", ""))))
-    for name in sorted(registry.get("hosts", {})):
-        if name != registry.get("active"):
-            parts.append("<form method=post action=/switch><input type=hidden name=token value='%s'><input type=hidden name=to "
-                         "value='%s'><button>Make %s the active host</button></form>" % (esc(token), esc(name), esc(name)))
-    for name, queue in data["queues"].items():
-        parts.append("<h2>%s queue: %d/%d busy, %d waiting</h2><ul>" % (esc(name), len(queue["holders"]), queue["slots"], len(queue["waiters"])))
-        parts += ["<li>running %ss: %s (%s)</li>" % (esc(h["seconds"]), esc(h["command"]), esc(h["by"])) for h in queue["holders"]]
-        parts += ["<li>waiting %ss: %s (%s)</li>" % (esc(w["seconds"]), esc(w["command"]), esc(w["by"])) for w in queue["waiters"]]
-        parts.append("</ul>")
-    for repo in data["repos"]:
-        poll = repo.get("last_poll", {})
-        parts.append("<h2>%s</h2><p>kit %s, main %s; checked %s; merged %s; waiting %s</p>" % (
-            esc(repo.get("repo")), esc(repo.get("kit_version")), esc(str(repo.get("tip"))[:10]), esc(poll.get("checked")),
-            esc(poll.get("merged")), esc(poll.get("waiting", []))))
-        flagged = [f["feature"] for f in repo.get("flaky", []) if f.get("flagged")]
-        if flagged:
-            parts.append("<p><b>Flaky (retries over the limit):</b> %s</p>" % esc(", ".join(flagged)))
-    for log in data["logs"]:
-        parts.append("<h3>%s</h3><pre>%s</pre>" % (esc(log["name"]), esc(log["tail"])))
+    body = cards(data, token)
+    grid = "".join("<div class=card id='queue-%s'>%s</div>" % (_esc(name), body["queue-" + name]) for name in data["queues"])
+    grid += "<div class=card id=host>%s</div><div class='card repos' id=repos>%s</div>" % (body["host"], body["repos"])
+    grid += "<div class='card wide' id=logs>%s</div>" % logs_body(data)
+    return ("<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
+            "<noscript><meta http-equiv=refresh content=5></noscript><title>kit dashboard</title><style>%s</style></head><body>"
+            "<header><h1>kit dashboard</h1><span><span id=age class=dim></span> <span id=badge class=dim>connecting&hellip;</span> "
+            "<span id=toast></span></span></header><div class=grid>%s</div><script>%s</script></body></html>" % (CSS, grid, SCRIPT))
+
+
+def repo_view_page(repo: Dict[str, Any]) -> str:
+    """One repo's view as a standalone page (`kit dashboard --repo-view`)."""
+    return ("<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>%s</title>"
+            "<style>%s</style><div class=card><h2>Repo view</h2>%s</div>" % (_esc(repo.get("repo")), CSS, repo_section(repo)))
+
+
+def repo_view_html(repo: Dict[str, Any], name: str = "") -> str:
+    """Release 4 repo view: each PR's certificate, failing and flaky checks, sign-off items; compliance; stats; auto-merge.
+    Built only from refs/kit/status, so any agent can regenerate it (`kit dashboard --repo-view`)."""
+    esc = _esc
+    name = name or str(repo.get("repo") or "")
+    todos = repo.get("todos")
+    parts = ["<p class=%s>%s</p>" % (("ok", "Compliant: the to-do list is empty.") if not todos else
+                                     ("bad", "<b>Not compliant</b>: %s to-do items left." % esc(todos)))]
+    parts.append("<table><tr><th>PR</th><th>Full check</th><th>Failing</th><th>Flaky</th><th>Peer review</th>"
+                 "<th>Waiting in the sign-off box</th></tr>")
+    joined = lambda pr, key, sep: esc(sep.join(str(x) for x in pr.get(key) or []) or "-")
+    for pr in (repo.get("last_poll") or {}).get("prs") or []:
+        if not isinstance(pr, dict):
+            continue
+        verdict = ("ok", "passed, certified") if pr.get("certificate") else (("warn", "passed") if pr.get("ok") else ("bad", "failed"))
+        parts.append("<tr><td>#%s <a href='https://github.com/%s/pull/%s' target=_blank rel=noreferrer>%s</a></td>"
+                     "<td><span class='pill %s'>%s</span></td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
+                         esc(pr.get("pr", "?")), esc(name), esc(pr.get("pr", "")), esc(pr.get("title", "")), verdict[0], verdict[1],
+                         joined(pr, "failing", ", "), joined(pr, "flaky", ", "), joined(pr, "reviews", ", "), joined(pr, "sign_off", "; ")))
+    parts.append("</table>")
+    stats = repo.get("stats") or {}
+    if stats:
+        parts.append("<p>%s</p>" % "".join("<span class=pill>%s %s</span>" % (esc(k.replace("_", " ")), "-" if v is None else esc(v))
+                                          for k, v in sorted(stats.items())))
+    auto = repo.get("auto_merge")
+    if auto:
+        from kit import automation
+        parts.append("<pre>%s</pre>" % esc("\n".join(automation.render_auto_merge(auto))))
     return "".join(parts)
 
 
@@ -175,7 +378,12 @@ def make_handler(token: str):
             return
 
         def do_POST(self) -> None:
-            length = min(int(self.headers.get("Content-Length") or 0), 4096)
+            try:
+                length = min(max(int(self.headers.get("Content-Length") or 0), 0), 4096)
+            except ValueError:
+                self.send_response(400)
+                self.end_headers()
+                return
             form = urllib.parse.parse_qs(self.rfile.read(length).decode("utf-8", "replace"))
             given = form.get("token", [""])[0]
             name = form.get("to", [""])[0]
@@ -201,17 +409,105 @@ def make_handler(token: str):
                 self.wfile.write(b"token needed")
                 return
             data = snapshot()
+            if url.path == "/status.json":
+                data["cards"] = cards(data, token)
             body = json.dumps(data).encode() if url.path == "/status.json" else render_html(data, token).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json" if url.path == "/status.json" else "text/html; charset=utf-8")
             self.send_header("Set-Cookie", "kit_token=%s; HttpOnly; SameSite=Strict" % token)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+                                                        "connect-src 'self'; form-action 'self'; frame-ancestors 'none'")
             self.end_headers()
             self.wfile.write(body)
     return Handler
 
 
-def serve(port: int, bind: str = "0.0.0.0") -> None:
+def local_url(port: int, token: str) -> str:
+    """The address that works in a browser on this machine, token included (also what url.txt holds)."""
+    return "http://127.0.0.1:%d/?token=%s" % (port, token)
+
+
+def port_in_use(port: int) -> bool:
+    with socket.socket() as sock:
+        sock.settimeout(2)
+        return sock.connect_ex(("127.0.0.1", port)) == 0
+
+
+def local_get(url: str, timeout: float):
+    """GET a 127.0.0.1 address directly: an http_proxy in the environment must never see the token or answer for us."""
+    return urllib.request.build_opener(urllib.request.ProxyHandler({})).open(url, timeout=timeout)
+
+
+def is_dashboard(port: int) -> bool:
+    """True when what answers on this port is a kit dashboard (it answers a request without the token with 403 `token needed`)."""
+    try:
+        local_get("http://127.0.0.1:%d/" % port, 3)
+    except urllib.error.HTTPError as exc:
+        return exc.code == 403 and exc.read(64) == b"token needed"
+    except (OSError, ValueError):
+        return False
+    return False
+
+
+def service_url_file() -> str:
+    """Where the background dashboard (run by the gatekeeper user) keeps its bookmark."""
+    gatekeeper = friendly.kit_users()["gatekeeper"]
+    homes = friendly.homes_of(gatekeeper)
+    home = next((h for h in homes if os.path.isdir(h)), homes[0])
+    return os.path.join(home, ".config", "kit-dashboard", "url.txt")
+
+
+def usable_url(path: str, port: int) -> Optional[str]:
+    """The bookmark in path as a local address, when this user may read it and the dashboard accepts its token."""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            found = re.search(r"token=([A-Za-z0-9_-]+)", handle.read())
+    except OSError:
+        return None
+    if not found:
+        return None
+    url = local_url(port, found.group(1))
+    try:
+        local_get(url, 5).read(1)
+    except (OSError, ValueError):
+        return None
+    return url
+
+
+def open_running(port: int, opener: Callable[[str], bool] = webbrowser.open) -> int:
+    """`kit dashboard` when one already serves on this port: open it, or say exactly how this user can."""
+    if not is_dashboard(port):
+        raise errors.KitError("port %d is used by something that is not the kit dashboard. Pick another with --port <number>" % port)
+    for path in (os.path.join(config_dir(), "url.txt"), service_url_file()):
+        url = usable_url(path, port)
+        if url:
+            if opener(url):
+                print("The dashboard is already running. Opened it in your browser.")
+            else:
+                print("The dashboard is already running. Open it in a browser on this machine:\n  " + url)
+            return 0
+    path = service_url_file()
+    gatekeeper = friendly.kit_users()["gatekeeper"]
+    opener_cmd = "open" if sys.platform == "darwin" else "xdg-open"
+    print("Dashboard is already running under %s. Open it with:\n  %s \"$(sudo cat %s)\"" % (gatekeeper, opener_cmd, path))
+    return 0
+
+
+def serve(port: int, bind: str = "127.0.0.1", on_ready: Optional[Callable[[str], None]] = None) -> None:
+    try:  # bind first: a taken port must not rewrite the token or the bookmark of the dashboard already running
+        server = http.server.ThreadingHTTPServer((bind, port), http.server.BaseHTTPRequestHandler)
+    except OSError as exc:
+        if exc.errno == errno.EADDRINUSE:
+            raise errors.KitError("port %d is already taken, probably by the dashboard that is already running. "
+                                  "Run `kit dashboard` (no --serve) to open it, or pass another --port" % port)
+        raise
     token = load_token(config_dir())
-    write_private(os.path.join(config_dir(), "url.txt"), "http://<this host's LAN address>:%d/?token=%s\n" % (port, token))
-    print("dashboard on port %d; the bookmark with its token is in %s/url.txt" % (port, config_dir()), file=sys.stderr)
-    http.server.ThreadingHTTPServer((bind, port), make_handler(token)).serve_forever()
+    server.RequestHandlerClass = make_handler(token)
+    url = local_url(port, token)
+    write_private(os.path.join(config_dir(), "url.txt"), url + "\n")
+    print("dashboard on port %d; the bookmark with its token is in %s/url.txt" % (port, config_dir()), file=sys.stderr, flush=True)
+    if on_ready:
+        on_ready(url)
+    server.serve_forever()

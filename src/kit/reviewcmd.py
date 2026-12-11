@@ -191,8 +191,8 @@ def cmd_peer_review(args) -> int:
         if not record or not record.get("ok"):
             raise errors.KitError("PR #%d has no passing full check on the current %s and head; the runner checks it first" % (args.pr, ws.target))
         if args.again:
-            state.get("reviews", {}).pop(runner.review_key(pr, base), None)
-            ws.save_state(state)
+            key = runner.review_key(pr, base)
+            ws.update_state(lambda fresh: fresh.get("reviews", {}).pop(key, None))
         results = runner.peer_review(ws, pr, record, settings, tool_runner, isolated)
     print(review.render(results, pr["head_sha"]))
     return 0
