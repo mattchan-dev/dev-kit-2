@@ -671,6 +671,7 @@ def poll(repo: str, host: hostmod.Host, gh: Optional[github.GitHub] = None, judg
                 runner_fn, isolated = reviewer_setup(host, gh)
                 reviews = peer_review(ws, pr, record, settings, tool_runner or runner_fn, isolated)
             post_sign_off(gh, repo, pr, record, owner, reviews)
+            summary.setdefault("prs", []).append(pr_view(pr, record, reviews))
             if record.get("ok") and merge_ready:
                 try:
                     merge(ws, pr["number"], settings, record, auto)
@@ -684,5 +685,15 @@ def poll(repo: str, host: hostmod.Host, gh: Optional[github.GitHub] = None, judg
             summary["actions"].append("handed over to %s" % registry.get("draining_to"))
     publish_status(ws, {"repo": repo, "updated": time.time(), "kit_version": VERSION, "tip": ws.tip(),
                         "last_poll": summary, "proof_history": ws.proof_history(), "flaky": flaky_report(settings, ws.proof_history()),
-                        "stats": automation.stats(ws.load_state()), "auto_merge": auto})
+                        "stats": automation.stats(ws.load_state()), "auto_merge": auto,
+                        "todos": automation.todo_count(ws.show(ws.tip(), "kit-todo"))})
     return summary
+
+
+def pr_view(pr: Dict[str, Any], record: Dict[str, Any], reviews: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """One PR's line in the dashboard's repo view."""
+    return {"pr": pr["number"], "title": pr.get("title", ""), "ok": bool(record.get("ok")), "certificate": record.get("certificate", ""),
+            "failing": [r["name"] for r in record.get("results", []) if not r.get("ok") and not r.get("advisory")],
+            "flaky": [p["feature"] for p in record.get("proofs") or [] if p.get("retried") and p.get("ok")],
+            "sign_off": [text for _, text in sign_off_items(record, reviews)],
+            "reviews": ["%s: %s" % (r["tool"], r.get("verdict") or "none") for r in reviews if r.get("head") == pr["head_sha"]]}

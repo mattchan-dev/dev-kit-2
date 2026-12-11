@@ -126,6 +126,15 @@ class AutoMergeTest(SandboxTest):
         status = json.loads(git(["show", "refs/kit/status:status.json"], sb.base))
         self.assertEqual(status["stats"]["merges"], 1)
         self.assertTrue(status["auto_merge"]["on"])
+        view = os.path.join(sb.dir, "view.html")
+        git(["fetch", "-q", "upstream"], sb.agent)
+        sb.kit_run(["dashboard", "--repo-view", view], sb.agent, "agent")
+        with open(view) as handle:
+            page = handle.read()
+        self.assertIn("Compliant", page)
+        self.assertIn("<td>#%d " % number, page)
+        self.assertIn("owner-only file changed: .github/workflows/extra.yml", page)
+        self.assertIn("Auto-merge: ON", page)
 
 
 class ConditionTest(unittest.TestCase):

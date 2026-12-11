@@ -355,9 +355,20 @@ def cmd_queue(args) -> int:
 
 
 @command("dashboard", "Serve the read-only live dashboard on the local network (token-protected)", "kit dashboard --port 8765",
-         [opt("--port", type=int, default=8765), opt("--bind", default="0.0.0.0")], runnable_example=False)
+         [opt("--port", type=int, default=8765), opt("--bind", default="0.0.0.0"),
+          opt("--repo-view", metavar="FILE", help="write this repo's view (from refs/kit/status) to FILE as HTML and exit")],
+         runnable_example=False)
 def cmd_dashboard(args) -> int:
-    from kit import dashboard
+    from kit import dashboard, proofcmd
+    if args.repo_view:
+        status = proofcmd.published_status(repo_root())
+        if not status:
+            raise errors.KitError("no published status yet (refs/kit/status); the Runner writes it on every poll")
+        with open(args.repo_view, "w", encoding="utf-8") as handle:
+            handle.write("<!doctype html><meta charset=utf-8><title>%s</title><h2>%s</h2>%s" % (
+                status.get("repo"), status.get("repo"), dashboard.repo_view_html(status)))
+        print(args.repo_view)
+        return 0
     dashboard.serve(args.port, args.bind)
     return 0
 

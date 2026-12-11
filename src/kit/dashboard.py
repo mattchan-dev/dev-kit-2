@@ -158,8 +158,34 @@ def render_html(data: Dict[str, Any], token: str = "") -> str:
         flagged = [f["feature"] for f in repo.get("flaky", []) if f.get("flagged")]
         if flagged:
             parts.append("<p><b>Flaky (retries over the limit):</b> %s</p>" % esc(", ".join(flagged)))
+        parts.append(repo_view_html(repo))
     for log in data["logs"]:
         parts.append("<h3>%s</h3><pre>%s</pre>" % (esc(log["name"]), esc(log["tail"])))
+    return "".join(parts)
+
+
+def repo_view_html(repo: Dict[str, Any]) -> str:
+    """Release 4 repo view: each PR's certificate, failing and flaky checks, sign-off items; compliance; stats; auto-merge.
+    Built only from refs/kit/status, so any agent can regenerate it (`kit dashboard --repo-view`)."""
+    esc = lambda value: html.escape(str(value))
+    todos = repo.get("todos")
+    parts = ["<h3>Repo view</h3><p>%s</p>" % ("Compliant: the to-do list is empty." if not todos else
+                                               "<b>Not compliant</b>: %s to-do items left." % esc(todos))]
+    parts.append("<table border=1 cellpadding=4><tr><th>PR</th><th>Full check</th><th>Failing</th><th>Flaky</th>"
+                 "<th>Peer review</th><th>Waiting in the sign-off box</th></tr>")
+    for pr in (repo.get("last_poll") or {}).get("prs", []):
+        parts.append("<tr><td>#%s %s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
+            esc(pr["pr"]), esc(pr["title"]), "passed, certified" if pr["certificate"] else ("passed" if pr["ok"] else "failed"),
+            esc(", ".join(pr["failing"]) or "-"), esc(", ".join(pr["flaky"]) or "-"), esc(", ".join(pr["reviews"]) or "-"),
+            esc("; ".join(pr["sign_off"]) or "-")))
+    parts.append("</table>")
+    stats = repo.get("stats") or {}
+    if stats:
+        parts.append("<p>Stats: %s</p>" % esc(", ".join("%s %s" % (k.replace("_", " "), "-" if v is None else v) for k, v in sorted(stats.items()))))
+    auto = repo.get("auto_merge")
+    if auto:
+        from kit import automation
+        parts.append("<pre>%s</pre>" % esc("\n".join(automation.render_auto_merge(auto))))
     return "".join(parts)
 
 
