@@ -1,25 +1,29 @@
-"""Doors (release 3): actions that need the Owner's yes, run only through `kit door <name> -- <command>`.
+"""Doors (release 3): actions that need the Owner's yes, run only through `kit door <name>`.
 
-kit-settings rows (read from the target branch, never from the agent's working copy, so a branch cannot edit them):
-    door  app-store-release   one-way     [msg="..."]
-    door  testflight-upload   ask-first
+kit-settings rows (read from the target branch, never from the agent's working copy, so a branch cannot edit them).
+Each row locks the one command the door runs; nobody passes a command on the command line:
+    door  app-store-release   one-way    run="./scripts/release.sh"  [msg="..."]
+    door  testflight-upload   ask-first  run="./scripts/upload.sh --internal"
 
-The yes lives in one GitHub issue per repo, "kit: door requests". `kit door` posts a request comment there with an id
-(a hash of the door, the command and, for one-way doors, the commit). The Owner answers in a comment of their own:
-    kit door yes <id>                          one request (the only way through a one-way door)
+The yes lives in one GitHub issue per repo, "kit: door requests" (opened by the Agent or the Owner; an issue anyone else
+opened is ignored). `kit door` posts a request comment there with an id (a hash of the door, the locked command and,
+for one-way doors, the commit). The Owner answers in a comment of their own:
+    kit door yes <id>                          one-way: this one run; ask-first: this request for a day
     kit door yes ask-first [until YYYY-MM-DD]  every ask-first door (batch); never a one-way door
     kit door yes <door-name> [until ...]       one ask-first door (batch)
-Only comments written by the Owner's account count. A batch yes lasts until its date, else one day. A one-way yes is
-spent once used: `kit door` posts `kit door used <id>` after running it, and a spent id never counts again.
-One-way requests carry the preflight checklist with every habit marked.
+Only comments written by the Owner's account, and never edited by another account, count. A batch yes lasts until its
+date, else one day. A one-way yes covers one run: `kit door` posts `kit door used <id>` before running it, and that
+spends every earlier yes for the id; only `used` markers from the Agent or the Owner count, so nobody else can spend one.
+One-way requests carry the preflight checklist with every habit marked. Everything posted to the issue is scrubbed.
 """
 import datetime
 import hashlib
 import re
+import shlex
 import time
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, Iterable, List, Optional, Tuple
 
-from kit import errors, preflight
+from kit import errors, preflight, secretguard
 from kit.settings import Row, Settings
 
 ISSUE_TITLE = "kit: door requests"
@@ -35,6 +39,7 @@ def door_rows(settings: Settings) -> Dict[str, Row]:
         kind = row.args[1] if len(row.args) > 1 else ""
         if kind not in KINDS:
             raise errors.KitError("%s: door %s needs a kind, one-way or ask-first" % (row.where(), row.name))
+        command_of(row)
         rows[row.name] = row
     return rows
 
@@ -43,24 +48,54 @@ def kind_of(row: Row) -> str:
     return row.args[1]
 
 
+def command_of(row: Row) -> List[str]:
+    """The one command this door runs, locked in its kit-settings row (`run="..."`)."""
+    line = row.opts.get("run", "").strip()
+    try:
+        words = shlex.split(line)
+    except ValueError as exc:
+        raise errors.KitError("%s: door %s run=%r does not parse (%s)" % (row.where(), row.name, line, exc))
+    if not words:
+        raise errors.KitError("%s: door %s needs run=\"<command>\": the one command it may run" % (row.where(), row.name))
+    return words
+
+
 def request_id(repo: str, name: str, command: List[str], kind: str, commit: str) -> str:
     parts = [repo, name, "\0".join(command)] + ([commit] if kind == "one-way" else [])
     return hashlib.sha256("\n".join(parts).encode()).hexdigest()[:12]
 
 
-def approval(comments: List[Dict], owner: str, rid: str, name: str, kind: str, now: Optional[float] = None) -> Tuple[bool, str]:
-    """(approved, why) from the doors issue's comments."""
+def until_end(until: str) -> Optional[float]:
+    """End of the `until` day (UTC), or None for a date that does not exist (e.g. 2026-13-45)."""
+    try:
+        day = datetime.datetime.strptime(until, "%Y-%m-%d")
+    except ValueError:
+        return None
+    return day.replace(tzinfo=datetime.timezone.utc).timestamp() + 86400
+
+
+def approval(comments: List[Dict], owner: str, rid: str, name: str, kind: str, now: Optional[float] = None,
+             markers_from: Iterable[str] = ()) -> Tuple[bool, str]:
+    """(approved, why) from the doors issue's comments (oldest first).
+
+    A comment counts only if the Owner wrote it and nobody else edited it (`tampered`). A `used` marker counts only
+    from the Owner or the accounts in markers_from (the Agent), and spends the yes comments before it."""
     now = time.time() if now is None else now
     if not owner:
         return False, "kit-settings names no Owner (`role owner github=...`)"
-    spent = any(USED.search(c["body"]) and USED.search(c["body"]).group("id") == rid for c in comments)
-    for comment in comments:
-        if comment["author"] != owner:
+    marker_authors = {owner} | {a for a in markers_from if a}
+    spent_at = -1
+    for index, comment in enumerate(comments):
+        if comment.get("author") in marker_authors and not comment.get("tampered"):
+            if any(m.group("id") == rid for m in USED.finditer(comment.get("body") or "")):
+                spent_at = index
+    for index, comment in enumerate(comments):
+        if comment.get("author") != owner or comment.get("tampered"):
             continue
-        for match in YES.finditer(comment["body"]):
+        for match in YES.finditer(comment.get("body") or ""):
             what = match.group("what")
             if what == rid:
-                if kind == "one-way" and spent:
+                if kind == "one-way" and index < spent_at:
                     continue
                 if kind == "ask-first" and now - comment["created_at"] > BATCH_DAYS * 86400:
                     continue
@@ -69,30 +104,33 @@ def approval(comments: List[Dict], owner: str, rid: str, name: str, kind: str, n
                 continue
             if what.lower() in ("ask-first", name.lower()):
                 until = match.group("until")
-                if until:
-                    end = datetime.datetime.strptime(until, "%Y-%m-%d").replace(tzinfo=datetime.timezone.utc).timestamp() + 86400
-                else:
-                    end = comment["created_at"] + BATCH_DAYS * 86400
-                if now <= end:
+                end = until_end(until) if until else comment["created_at"] + BATCH_DAYS * 86400
+                if end is not None and now <= end:
                     return True, "the Owner's batch yes (%s) covers it" % what
-    if kind == "one-way" and spent:
-        return False, "request %s was already used once; a one-way door needs a new yes every time" % rid
+    if kind == "one-way" and spent_at >= 0:
+        return False, "request %s was already used; a one-way door needs a new yes for every run" % rid
     return False, "no yes from the Owner yet"
 
 
-def request_text(rid: str, name: str, kind: str, command: List[str], commit: str, msg: str, checklist: str) -> str:
+def request_text(rid: str, name: str, kind: str, command: List[str], commit: str, msg: str, checklist: str,
+                 where: str = "") -> str:
     lines = ["<!-- kit:door-request %s -->" % rid, "### Door request `%s`: %s (%s)" % (rid, name, kind), "",
-             "Command: `%s`" % " ".join(command).replace("`", "'"), "Commit: `%s`" % commit[:12]]
+             "Command: `%s`" % shlex.join(command).replace("`", "'"), "Commit: `%s`%s" % (commit[:12], where)]
     if msg:
-        lines += ["", msg]
+        lines += ["", " ".join(msg.split())]
     if checklist:
         lines += ["", checklist]
-    lines += ["", "Owner: reply `kit door yes %s` to allow this one run." % rid]
     if kind == "ask-first":
-        lines.append("Or allow every ask-first door for a while: `kit door yes ask-first until YYYY-MM-DD`.")
+        lines += ["", "Owner: reply `kit door yes %s` to allow this command through this door for one day." % rid,
+                  "Or allow every ask-first door for a while: `kit door yes ask-first until YYYY-MM-DD`."]
     else:
-        lines.append("One-way door: no batch yes; a yes covers this run only.")
-    return "\n".join(lines) + "\n"
+        lines += ["", "Owner: reply `kit door yes %s` to allow exactly one run on this commit." % rid,
+                  "One-way door: no batch yes; every run needs a new yes."]
+    return secretguard.scrub("\n".join(lines)) + "\n"
+
+
+def used_text(rid: str, command: List[str], commit: str) -> str:
+    return secretguard.scrub("kit door used %s\n\nRan `%s` at commit `%s`." % (rid, shlex.join(command).replace("`", "'"), commit[:12]))
 
 
 def checklist(habits: List[str], marks: List[str]) -> Tuple[str, List[str]]:

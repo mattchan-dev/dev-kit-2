@@ -15,7 +15,8 @@ sys.path.insert(0, os.path.join(ROOT, "src"))
 from kit import preflight
 
 _BUILT: Dict[str, str] = {}
-BUILD_DIR = tempfile.mkdtemp(prefix="kit-build-")
+# Under /tmp, not $TMPDIR: on macOS that is private to this user, and the sandbox runner user (nobody) must read it.
+BUILD_DIR = tempfile.mkdtemp(prefix="kit-build-", dir="/tmp")
 
 PRE_RECEIVE = """#!/bin/sh
 # fake GitHub write access: only the Owner and the Gatekeeper App may write to this repo
@@ -74,7 +75,7 @@ def git(args: List[str], cwd: str, env: Optional[Dict[str, str]] = None, check: 
 class Sandbox:
     def __init__(self, runner_user: Optional[str] = None, host_name: str = "wsl-a", version: str = "release-1",
                  extra_settings: str = "", extra_files: Optional[Dict[str, str]] = None):
-        self.dir = tempfile.mkdtemp(prefix="kit-sandbox-")
+        self.dir = tempfile.mkdtemp(prefix="kit-sandbox-", dir="/tmp")
         os.chmod(self.dir, 0o755)
         self.version = version
         self.kit = pyz(version)

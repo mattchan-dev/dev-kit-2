@@ -1,4 +1,5 @@
-# Owner-only. dev-kit-2's own CI: every test on the oldest supported Python, and a reproducible kit.pyz.
+# Owner-only. dev-kit-2's own CI: every test on the oldest supported Python, on Linux and macOS (Runner hosts are
+# both), and a reproducible kit.pyz.
 # Fails when a command has no help text (tests/test_help.py).
 name: kit ci
 on:
@@ -26,3 +27,16 @@ jobs:
           a=$(python3 scripts/build_pyz.py --version ci --out /tmp/a.pyz)
           b=$(python3 scripts/build_pyz.py --version ci --out /tmp/b.pyz)
           [ "$a" = "$b" ] || { echo "kit.pyz is not reproducible: $a vs $b"; exit 1; }
+  tests-macos:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Python 3.9 (uv)
+        uses: astral-sh/setup-uv@v6
+      - run: uv python install 3.9 && echo "$(dirname "$(uv python find 3.9)")" >> "$GITHUB_PATH"
+      - run: python3 --version | grep -q "^Python 3\.9\."
+      - name: identity for test commits
+        run: git config --global user.name ci && git config --global user.email ci@example.invalid
+      - name: tests
+        run: cd tests && python3 -m unittest discover -s . -v

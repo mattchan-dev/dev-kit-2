@@ -206,8 +206,7 @@ def build_candidate(ws: Workspace, wt: str, base: str, pr: Dict[str, Any], setti
 
 def make_bundle(ws: Workspace, candidate: Candidate) -> Tuple[str, str]:
     """A git bundle of the candidate in a folder the runner user can read (and not write)."""
-    folder = tempfile.mkdtemp(prefix="kit-drop-")
-    os.chmod(folder, 0o755)
+    folder = runas.shared_dir("kit-drop-")
     path = os.path.join(folder, "candidate.bundle")
     ref = "refs/kit-candidate/%s" % candidate.tree
     gitutil.run(["update-ref", ref, candidate.commit], cwd=ws.git_dir)
@@ -345,12 +344,21 @@ def render_status(record: Dict[str, Any]) -> str:
     return secretguard.scrub("\n".join(lines)) + "\n"
 
 
-def review_key(pr: Dict[str, Any]) -> str:
-    return "%d:%s" % (pr["number"], pr["head_sha"])
+def review_key(pr: Dict[str, Any], base: str) -> str:
+    """Reviews are kept per (PR head, target tip): a moved target means a new review."""
+    return "%d:%s:%s" % (pr["number"], base, pr["head_sha"])
 
 
-def reviews_for(ws: Workspace, pr: Dict[str, Any]) -> List[Dict[str, Any]]:
-    return ws.load_state().get("reviews", {}).get(review_key(pr), [])
+def reviews_for(ws: Workspace, pr: Dict[str, Any], base: str) -> List[Dict[str, Any]]:
+    return ws.load_state().get("reviews", {}).get(review_key(pr, base), [])
+
+
+def reviewer_setup(host: hostmod.Host, gh: github.GitHub) -> Tuple[review.ToolRunner, bool]:
+    """(how to start a reviewer tool, whether its reviews may count). `runner mode=same-user` never counts, except
+    against the fake GitHub of the kit's own tests (KIT_GITHUB_FAKE), which can never merge anything real."""
+    same_user = host.row("runner").get("mode") == "same-user"
+    isolated = not same_user or isinstance(gh, github.FakeGitHub)
+    return review.host_runner(None if same_user else host.users().get("reviewer")), isolated
 
 
 def rules_text(ws: Workspace, base: str) -> str:
@@ -364,39 +372,46 @@ def rules_text(ws: Workspace, base: str) -> str:
 
 
 def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], settings: Settings,
-                tool_runner: review.ToolRunner) -> List[Dict[str, Any]]:
-    """Run every reviewer row on a PR that passed its full check (once per PR head) and keep the results in state."""
+                tool_runner: review.ToolRunner, isolated: bool = True) -> List[Dict[str, Any]]:
+    """Run every reviewer row on a PR that passed its full check (once per PR head and target tip) and keep the
+    results in state, saved after each row. One row that hangs or crashes records a problem; the rest still run."""
     rows = review.reviewers(settings)
     if not rows or not record.get("ok"):
         return []
-    done = reviews_for(ws, pr)
-    if done:
+    base = record["base"]
+    key = review_key(pr, base)
+    done = reviews_for(ws, pr, base)
+    if done and len(done) >= len(rows):
         return done
-    packet = tempfile.mkdtemp(prefix="kit-review-")
+    results = list(done)
+    finished = {r.get("tool") for r in results}
+    packet = runas.shared_dir("kit-review-")
     try:
-        os.chmod(packet, 0o755)
-        diff = gitutil.run(["diff", "%s...%s" % (record["base"], pr["head_sha"])], cwd=ws.git_dir).stdout
+        diff = gitutil.run(["diff", "%s...%s" % (base, pr["head_sha"])], cwd=ws.git_dir).stdout
         evidence = render_evidence(ws, record) if record.get("proofs") else "No feature proofs ran.\n"
-        review.write_packet(packet, diff, rules_text(ws, record["base"]), evidence, pr.get("body") or "")
+        review.write_packet(packet, diff, rules_text(ws, base), evidence, pr.get("body") or "")
         tested = review.load_tested(ws.host.state_dir())
-        results = [review.run_review(row, pr, packet, tool_runner, tested) for row in rows]
+        for row in rows:
+            if row.name in finished:
+                continue
+            results.append(review.safe_review(row, pr, packet, tool_runner, tested, isolated, base))
+            state = ws.load_state()
+            state.setdefault("reviews", {})[key] = results
+            ws.save_state(state)
     finally:
         shutil.rmtree(packet, ignore_errors=True)
-    state = ws.load_state()
-    state.setdefault("reviews", {})[review_key(pr)] = results
-    ws.save_state(state)
     ws.gh.upsert_comment(ws.repo, pr["number"], review.MARKER, review.render(results, pr["head_sha"]))
     return results
 
 
-def sign_off_items(record: Dict[str, Any], reviews: List[Dict[str, Any]]) -> List[Tuple[str, str]]:
-    """The sign-off lines left once trusted reviewers have accepted skips (a waiver always stays with the Owner)."""
-    accepted = set(review.accepted_skips(reviews, record.get("pr_head", "")))
+def sign_off_items(record: Dict[str, Any], reviews: List[Dict[str, Any]]) -> List[Tuple[str, str, str]]:
+    """(kind, text, note) for every sign-off line. Every line stays the Owner's to clear; a skip that an approving
+    trusted reviewer agreed with only carries a note saying so."""
+    agreed = review.skip_agreement(reviews, record.get("pr_head", ""), record.get("base"))
     items = []
     for kind, text in (tuple(i) for i in record.get("sign_off", [])):
-        if kind == "skip" and preflight.norm(text.split(": skipped:", 1)[0]) in accepted:
-            continue
-        items.append((kind, text))
+        tools = agreed.get(preflight.norm(text.split(": skipped:", 1)[0])) if kind == "skip" else None
+        items.append((kind, text, "reviewer agrees (%s)" % ", ".join(sorted(set(tools))) if tools else ""))
     return items
 
 
@@ -411,9 +426,9 @@ def allowed_authors(settings: Settings, gh: github.GitHub) -> List[str]:
 
 def owner_approved(gh: github.GitHub, repo: str, pr: Dict[str, Any], owner: str) -> bool:
     latest: Optional[Dict[str, Any]] = None
-    for review in gh.reviews(repo, pr["number"]):
-        if review["user"] == owner and review["state"] in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
-            latest = review
+    for item in gh.reviews(repo, pr["number"]):
+        if item["user"] == owner and item["state"] in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
+            latest = item
     return bool(latest and latest["state"] == "APPROVED" and latest["commit_id"] == pr["head_sha"])
 
 
@@ -463,8 +478,8 @@ def merge(ws: Workspace, number: int, settings: Settings, record: Optional[Dict[
     approved = owner_approved(gh, ws.repo, pr, owner)
     if not approved:
         raise errors.KitError("PR #%d waits for the Owner's approval on head %s" % (number, pr["head_sha"][:10]))
-    reviews = reviews_for(ws, pr)
-    problem = review.merge_problem(reviews, pr["head_sha"], settings, owner_files_in(record))
+    reviews = reviews_for(ws, pr, base)
+    problem = review.merge_problem(reviews, pr["head_sha"], settings, owner_files_in(record), base)
     if problem:
         raise errors.KitError("PR #%d: peer review: %s" % (number, problem))
     waiting = sign_off_waiting(gh, ws.repo, pr, record, owner, approved, reviews)
@@ -616,9 +631,8 @@ def poll(repo: str, host: hostmod.Host, gh: Optional[github.GitHub] = None, judg
                 summary["checked"].append({"pr": pr["number"], "ok": record["ok"]})
             reviews: List[Dict[str, Any]] = []
             if record.get("ok") and review.reviewers(settings):
-                same_user = host.row("runner").get("mode") == "same-user"
-                runner_fn = tool_runner or review.host_runner(None if same_user else host.users().get("reviewer"))
-                reviews = peer_review(ws, pr, record, settings, runner_fn)
+                runner_fn, isolated = reviewer_setup(host, gh)
+                reviews = peer_review(ws, pr, record, settings, tool_runner or runner_fn, isolated)
             post_sign_off(gh, repo, pr, record, owner, reviews)
             if record.get("ok") and merge_ready:
                 try:

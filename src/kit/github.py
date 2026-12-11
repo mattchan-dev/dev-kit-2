@@ -5,12 +5,12 @@ gate can be tested on one machine. `RealGitHub` talks to the REST and GraphQL AP
 as the Gatekeeper App (a 1-hour installation token minted from the App's private key) or as the agent (`gh auth token`).
 """
 import base64
+import calendar
 import contextlib
 import fcntl
 import json
 import os
 import subprocess
-import calendar
 import time
 import urllib.error
 import urllib.parse
@@ -63,12 +63,12 @@ class GitHub:
     def open_issue(self, repo: str, title: str, body: str) -> int:
         raise NotImplementedError
 
-    def find_issue(self, repo: str, title: str) -> Optional[int]:
-        """The open issue with exactly this title, or None."""
+    def find_issue(self, repo: str, title: str, authors: Optional[List[str]] = None) -> Optional[int]:
+        """The open issue with exactly this title (opened by one of authors, when given), or None."""
         raise NotImplementedError
 
     def list_comments(self, repo: str, number: int) -> List[Dict[str, Any]]:
-        """Every comment on an issue or PR, oldest first: {id, author, body, created_at (epoch s)}."""
+        """Every comment on an issue or PR, oldest first: {id, author, body, created_at (epoch s), edited (bool)}."""
         raise NotImplementedError
 
     def add_comment(self, repo: str, number: int, body: str) -> int:
@@ -257,17 +257,18 @@ class FakeGitHub(GitHub):
                                     "state": "open"})
             return number
 
-    def find_issue(self, repo: str, title: str) -> Optional[int]:
+    def find_issue(self, repo: str, title: str, authors: Optional[List[str]] = None) -> Optional[int]:
         with _locked_state(self.path) as state:
             for issue in state["issues"]:
-                if issue["repo"] == repo and issue["title"] == title and issue.get("state", "open") == "open":
+                if issue["repo"] == repo and issue["title"] == title and issue.get("state", "open") == "open" \
+                        and (authors is None or issue.get("author") in authors):
                     return issue["number"]
         return None
 
     def list_comments(self, repo: str, number: int) -> List[Dict[str, Any]]:
         with _locked_state(self.path) as state:
             return [{"id": c["id"], "author": c["author"], "body": c["revisions"][-1]["body"],
-                     "created_at": c.get("created_at", 0.0)}
+                     "created_at": c.get("created_at", 0.0), "edited": len(c["revisions"]) > 1}
                     for c in state["comments"] if c["repo"] == repo and c["number"] == number]
 
     def add_comment(self, repo: str, number: int, body: str) -> int:
@@ -316,6 +317,8 @@ class RealGitHub(GitHub):
                 raw = response.read()
         except urllib.error.HTTPError as exc:
             raise errors.KitError("GitHub %s %s failed: HTTP %d" % (method, path.split("?")[0], exc.code))
+        except (urllib.error.URLError, OSError) as exc:
+            raise errors.KitError("GitHub %s %s failed: %s" % (method, path.split("?")[0], getattr(exc, "reason", exc)))
         return json.loads(raw) if raw else None
 
     def _pages(self, path: str) -> List[Any]:
@@ -412,9 +415,10 @@ class RealGitHub(GitHub):
     def open_issue(self, repo: str, title: str, body: str) -> int:
         return self._call("POST", "/repos/%s/issues" % repo, {"title": title, "body": body})["number"]
 
-    def find_issue(self, repo: str, title: str) -> Optional[int]:
+    def find_issue(self, repo: str, title: str, authors: Optional[List[str]] = None) -> Optional[int]:
         for issue in self._pages("/repos/%s/issues?state=open" % repo):
-            if issue.get("title") == title and "pull_request" not in issue:
+            if issue.get("title") == title and "pull_request" not in issue \
+                    and (authors is None or (issue.get("user") or {}).get("login") in authors):
                 return issue["number"]
         return None
 
@@ -422,7 +426,8 @@ class RealGitHub(GitHub):
         out = []
         for c in self._pages("/repos/%s/issues/%d/comments" % (repo, number)):
             stamp = calendar.timegm(time.strptime(c["created_at"], "%Y-%m-%dT%H:%M:%SZ"))
-            out.append({"id": c["id"], "author": c["user"]["login"], "body": c.get("body") or "", "created_at": stamp})
+            out.append({"id": c["id"], "author": c["user"]["login"], "body": c.get("body") or "", "created_at": stamp,
+                        "edited": c.get("updated_at", c["created_at"]) != c["created_at"]})
         return out
 
     def add_comment(self, repo: str, number: int, body: str) -> int:
@@ -454,22 +459,31 @@ def app_token_source(app_id: str, installation_id: str, key_path: str, api: str 
         request = urllib.request.Request("%s/app/installations/%s/access_tokens" % (api, installation_id), data=b"{}", method="POST",
                                          headers={"Authorization": "Bearer " + jwt, "Accept": "application/vnd.github+json",
                                                   "User-Agent": "dev-kit-2"})
-        with urllib.request.urlopen(request, timeout=30) as response:
-            token = json.loads(response.read())["token"]
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                token = json.loads(response.read())["token"]
+        except (urllib.error.URLError, OSError, ValueError, KeyError) as exc:
+            raise errors.KitError("could not get a Gatekeeper App token from GitHub: %s" % getattr(exc, "reason", exc))
         return token, time.time() + 3600
     return mint
 
 
-AGENT_TOKEN_VARS = ("KIT_AGENT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN")
+AGENT_TOKEN_VAR = "KIT_AGENT_GITHUB_TOKEN"
+AMBIENT_TOKEN_VARS = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")
+AGENT_TOKEN_VARS = (AGENT_TOKEN_VAR,) + AMBIENT_TOKEN_VARS
 
 
 def gh_token_source():
-    """The Agent's token: an environment token when one is set, else the `gh` login."""
+    """The Agent's token: KIT_AGENT_GITHUB_TOKEN, else the `gh` login. Ambient GH_TOKEN / GITHUB_TOKEN never count (they
+    may be the Owner's or CI's), not even through `gh`, which would otherwise prefer them over its stored login."""
     def read():
-        for name in AGENT_TOKEN_VARS:
-            if os.environ.get(name, "").strip():
-                return os.environ[name].strip(), time.time() + 3600
-        proc = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True)
+        if os.environ.get(AGENT_TOKEN_VAR, "").strip():
+            return os.environ[AGENT_TOKEN_VAR].strip(), time.time() + 3600
+        env = {k: v for k, v in os.environ.items() if k not in AMBIENT_TOKEN_VARS}
+        try:
+            proc = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True, env=env)
+        except OSError:
+            raise errors.KitError("no GitHub login for the agent: set KIT_AGENT_GITHUB_TOKEN to the Agent account's token")
         if proc.returncode != 0 or not proc.stdout.strip():
             raise errors.KitError("no GitHub login for the agent: run `gh auth login` as the Agent account")
         return proc.stdout.strip(), time.time() + 3600

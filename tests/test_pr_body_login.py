@@ -1,4 +1,4 @@
-"""The PR body renders real checkboxes that the preflight check still reads, and the Agent's login comes from its own token."""
+"""The PR body shows plain ✅/⬜ marks (never checkboxes) that the preflight check still reads, and the Agent's login comes from its own token."""
 import os
 import time
 import unittest
@@ -18,11 +18,16 @@ class CheckboxBodyTest(unittest.TestCase):
                    preflight.norm("Formal model"): ("waived", "Owner agreed")}
         return preflight.template(HABITS, decided)
 
-    def test_applied_is_ticked_and_the_rest_are_open_boxes(self):
+    def test_applied_is_a_check_mark_and_the_rest_are_plain_squares_not_checkboxes(self):
         lines = self.body().splitlines()
-        self.assertIn("- [x] Plan first: applied", lines)
-        self.assertIn("- [ ] Script the chore: skipped: nothing to script here", lines)
-        self.assertIn("- [ ] Formal model: waived: Owner agreed", lines)
+        self.assertIn("- \u2705 Plan first: applied", lines)
+        self.assertIn("- \u2b1c Script the chore: skipped: nothing to script here", lines)
+        self.assertIn("- \u2b1c Formal model: waived: Owner agreed", lines)
+        self.assertEqual(preflight.checkbox_lines(self.body()), {}, "nothing in the PR body looks like a sign-off box")
+
+    def test_old_checkbox_bodies_still_parse(self):
+        marks = preflight.parse_marks("- [x] Plan first: applied\n- [ ] Script the chore: skipped: none needed")
+        self.assertEqual(marks[preflight.norm("Script the chore")], ("skipped", "none needed"))
 
     def test_check_and_parse_read_the_checkboxes(self):
         body = self.body()
