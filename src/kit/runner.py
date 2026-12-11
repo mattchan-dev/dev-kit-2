@@ -215,6 +215,43 @@ def make_bundle(ws: Workspace, candidate: Candidate) -> Tuple[str, str]:
     return folder, path
 
 
+def run_level_as_runner(ws: Workspace, wt: str, candidate: Candidate, settings: Settings, runner_user: Optional[str], label: str,
+                        body: str, level: str, publish=None) -> Tuple[List[Any], List[Dict[str, Any]], Dict[str, Any]]:
+    """Run a check level on a candidate as the runner user, in the heavy queue. Returns (results, proof results, evidence);
+    publish(evidence folder, proof results) keeps the evidence before the folder goes."""
+    runner = runas.for_host(runner_user)
+    drop, bundle = make_bundle(ws, candidate)
+    evidence_drop = os.path.join(drop, "evidence")
+    os.mkdir(evidence_drop)
+    os.chmod(evidence_drop, 0o1733)
+    evidence: Dict[str, Any] = {}
+    try:
+        source = runner.prepare(bundle, candidate.commit)
+
+        def run_project(row, queue, _cap):
+            command = runner.command("cd %s && %s" % (shlex.quote(source), row.opts["run"]))
+            return queues.run(queue, command, check=row.name, rerun_safe=row.opts.get("rerun-safe") == "yes", env=runner.env())
+
+        def run_proof(line, proof_label):
+            outcome = queues.run("heavy", runner.command("cd %s && %s" % (shlex.quote(source), line)), check=proof_label, env=runner.env())
+            return outcome.code, outcome.output
+
+        ctx = checks.Context(wt, settings, base=candidate.base, head=candidate.commit, pr_body=body, role="runner",
+                             working=False, all_files=True, preflight_text=ws.show(candidate.base, "PREFLIGHT.md"),
+                             fingerprint_treeish=candidate.pr_head, edit_head=candidate.pr_head,
+                             proof_runner=run_proof, evidence_root=evidence_drop, history=ws.proof_history())
+        os.environ["KIT_ROLE"] = "supervisor"
+        with queues.slot("heavy", label, level):
+            results = checks.run_level(level, ctx, run_project)
+        proof_results = next((r.data for r in results if r.name == "proofs"), None) or []
+        if publish is not None:
+            evidence = publish(evidence_drop, proof_results)
+    finally:
+        runner.cleanup()
+        shutil.rmtree(drop, ignore_errors=True)
+    return results, proof_results, evidence
+
+
 def supervise(ws: Workspace, pr: Dict[str, Any], base: str, settings: Settings, runner_user: Optional[str]) -> Dict[str, Any]:
     """Run the full check on PR + base + generated files. Returns a verdict record; signs a certificate on a pass."""
     started = time.time()
@@ -225,35 +262,11 @@ def supervise(ws: Workspace, pr: Dict[str, Any], base: str, settings: Settings, 
         except errors.KitError as exc:
             record.update(results=[{"name": "merge", "ok": False, "lines": [str(exc)]}], seconds=time.time() - started)
             return record
-        runner = runas.for_host(runner_user)
-        drop, bundle = make_bundle(ws, candidate)
-        evidence_drop = os.path.join(drop, "evidence")
-        os.mkdir(evidence_drop)
-        os.chmod(evidence_drop, 0o1733)
-        try:
-            source = runner.prepare(bundle, candidate.commit)
-
-            def run_project(row, queue, _cap):
-                command = runner.command("cd %s && %s" % (shlex.quote(source), row.opts["run"]))
-                return queues.run(queue, command, check=row.name, rerun_safe=row.opts.get("rerun-safe") == "yes", env=runner.env())
-
-            def run_proof(line, label):
-                outcome = queues.run("heavy", runner.command("cd %s && %s" % (shlex.quote(source), line)), check=label, env=runner.env())
-                return outcome.code, outcome.output
-
-            ctx = checks.Context(wt, settings, base=base, head=candidate.commit, pr_body=pr.get("body") or "", role="runner",
-                                 working=False, all_files=True, preflight_text=ws.show(base, "PREFLIGHT.md"),
-                                 fingerprint_treeish=candidate.pr_head, edit_head=candidate.pr_head,
-                                 proof_runner=run_proof, evidence_root=evidence_drop, history=ws.proof_history())
-            os.environ["KIT_ROLE"] = "supervisor"
-            with queues.slot("heavy", "full check %s#%d" % (ws.repo, pr["number"]), "full-check"):
-                results = checks.run_level("full-check", ctx, run_project)
-            proof_results = next((r.data for r in results if r.name == "proofs"), None) or []
-            record["proofs"] = proof_results
-            record["evidence"] = publish_evidence(ws, pr["number"], evidence_drop, proof_results)
-        finally:
-            runner.cleanup()
-            shutil.rmtree(drop, ignore_errors=True)
+        results, proof_results, evidence = run_level_as_runner(
+            ws, wt, candidate, settings, runner_user, "full check %s#%d" % (ws.repo, pr["number"]), pr.get("body") or "",
+            "full-check", lambda drop, found: publish_evidence(ws, pr["number"], drop, found))
+        record["proofs"] = proof_results
+        record["evidence"] = evidence
         tree_now = gitutil.out(["rev-parse", candidate.commit + "^{tree}"], cwd=ws.git_dir)
         ok = checks.verdict(results) and tree_now == candidate.tree
         changed = set(gitutil.changed_paths(base, candidate.pr_head, cwd=ws.git_dir))
