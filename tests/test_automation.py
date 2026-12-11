@@ -67,6 +67,22 @@ class ScheduledRunsTest(SandboxTest):
         self.assertIn("proofs", issue["body"])
 
 
+class HungMaintenanceBotTest(SandboxTest):
+    extra_settings = 'maintenance  stuck  run="sleep 60 & sleep 60"  every=daily  timeout=2\n'
+
+    def test_a_bot_past_its_timeout_is_stopped_and_reported(self):
+        sb = self.sb
+        tip = sb.main_tip()
+        started = time.time()
+        out = sb.kit_run(["runner", "maintenance", "--repo", "org/app", "--now"], sb.dir, "kit-gatekeeper[bot]").stdout
+        self.assertLess(time.time() - started, 30, "the bot's process group was stopped at timeout=")
+        bot = json.loads([l for l in out.splitlines() if l.startswith("{")][-1])
+        self.assertIn("FAILED", bot["line"])
+        issue = [i for i in read_state(sb)["issues"] if i["number"] == bot["report"]][0]
+        self.assertIn("timeout=2s", issue["body"])
+        self.assertEqual(sb.main_tip(), tip)
+
+
 class AutoMergeTest(SandboxTest):
     """A skipped habit still waits for the Owner unless a trusted reviewer accepts it, so auto-merge in practice needs
     peer review set up; the sandbox has one trusted fake reviewer."""

@@ -8,7 +8,7 @@
 |---|---|---|---|
 | Nightly | `kit runner nightly --all` | daily | Full check and test-drive on `main`, rules over every file, required docs present. A failure becomes an issue "kit nightly: <date> failed on main". The flaky list for `docs/STATUS.md` arrives as the PR "Nightly: flaky list in STATUS" (branch `kit/nightly-numbers`). |
 | Release run | `kit runner release-run --repo <org>/<repo>` | before a release, on request | Every feature proof and the verify driver on `main`, as a user would go through the app. The issue "kit release run <date>: <commit>" lists each feature, works or fails, with the command that reproduces a failure. Agents take one failure each and open a fix PR with `kit pr`. |
-| Maintenance bots | `kit runner maintenance --all` | daily (a bot runs at most once per its `every=daily` or `every=weekly`) | Each due `maintenance` row runs as the runner user on a copy of `main`. If it changed files, the Gatekeeper opens a PR on branch `kit/bot-<name>` with exactly that change (checked for secrets first). A bot that fails gets an issue. |
+| Maintenance bots | `kit runner maintenance --all` | daily (a bot runs at most once per its `every=daily` or `every=weekly`) | Each due `maintenance` row runs as the runner user on a copy of `main`. If it changed files, the Gatekeeper opens a PR on branch `kit/bot-<name>` with exactly that change (checked for secrets first). A bot that fails, or runs past its `timeout=` (seconds, default 3600; the bot and everything it started are stopped), gets an issue. |
 
 Run one by hand: add `--now` to `kit runner maintenance` to ignore the schedule, `--bot <name>` for one bot.
 

@@ -695,5 +695,5 @@ def pr_view(pr: Dict[str, Any], record: Dict[str, Any], reviews: List[Dict[str, 
     return {"pr": pr["number"], "title": pr.get("title", ""), "ok": bool(record.get("ok")), "certificate": record.get("certificate", ""),
             "failing": [r["name"] for r in record.get("results", []) if not r.get("ok") and not r.get("advisory")],
             "flaky": [p["feature"] for p in record.get("proofs") or [] if p.get("retried") and p.get("ok")],
-            "sign_off": [text for _, text in sign_off_items(record, reviews)],
-            "reviews": ["%s: %s" % (r["tool"], r.get("verdict") or "none") for r in reviews if r.get("head") == pr["head_sha"]]}
+            "sign_off": [text + (" (%s)" % note if note else "") for _, text, note in sign_off_items(record, reviews)],
+            "reviews": ["%s: %s" % (r["tool"], r.get("verdict") or "none") for r in review.current(reviews, pr["head_sha"], record.get("base"))]}

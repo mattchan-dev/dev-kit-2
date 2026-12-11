@@ -7,19 +7,22 @@ report (an issue); none merges anything. Output is scrubbed; a quiet run is one 
 - `kit runner release-run`: every feature proof and the verify driver on the tip, like a user going through the whole
   app; the report lists what fails with the reproduce commands, for agents to pick up as fix PRs.
 - `kit runner maintenance`: each due `maintenance <name> run="..." every=daily` row runs as the runner user on a copy
-  of the tip; if it changed files, the Gatekeeper opens a PR with exactly that change.
+  of the tip, for at most timeout= seconds (default 3600; past it the bot's whole process group is stopped and the run
+  is reported); if it changed files, the Gatekeeper opens a PR with exactly that change.
 """
 import os
+import shutil
 import subprocess
 import time
 from typing import Any, Dict, List, Optional
 
-from kit import automation, checks, errors, gitutil, preflight, proofs, runas, secretguard
+from kit import automation, checks, errors, gitutil, preflight, proofs, review, runas, secretguard
 from kit.runner import Candidate, Workspace, flaky_report, make_bundle, run_level_as_runner
 from kit.settings import Settings
 
 ISSUE_NIGHTLY = "kit nightly: %s failed on %s"
 ISSUE_RELEASE = "kit release run %s: %s"
+BOT_TIMEOUT_S = 3600
 
 
 def today() -> str:
@@ -59,7 +62,7 @@ def commit_and_open(ws: Workspace, wt: str, branch: str, title: str, summary: st
     decided = {preflight.norm(h): ("skipped", "scheduled run by the Gatekeeper; the Owner reviews it") for h in habits}
     decided[preflight.norm("Script the chore")] = ("applied", "")
     body = "%s\n\nOpened by a scheduled run. It merges only through the normal gate.\n\n%s\n" % (summary, preflight.template(habits, decided))
-    return ws.gh.create_pr(ws.repo, branch, ws.target, title, body)
+    return ws.gh.create_pr(ws.repo, branch, ws.target, secretguard.scrub(title), secretguard.scrub(body))
 
 
 def report(ws: Workspace, title: str, body: str) -> int:
@@ -137,26 +140,35 @@ def maintenance(ws: Workspace, settings: Settings, runner_user: Optional[str], o
     return out
 
 
+def bot_timeout(row) -> float:
+    try:
+        value = float(row.opts.get("timeout", BOT_TIMEOUT_S))
+    except ValueError:
+        return BOT_TIMEOUT_S
+    return value if value > 0 else BOT_TIMEOUT_S
+
+
 def run_bot(ws: Workspace, row, runner_user: Optional[str]) -> Dict[str, Any]:
     """The bot runs as the runner user on its own copy; only its file changes come back, as a patch the Gatekeeper
     applies to a fresh worktree, checks for secrets, and opens as a PR."""
     candidate = tip_candidate(ws)
     runner = runas.for_host(runner_user)
     drop, bundle = make_bundle(ws, candidate)
+    run = review.shell_runner(runner.command, runner.env())
+    limit = bot_timeout(row)
     try:
         source = runner.prepare(bundle, candidate.commit)
-        ran = subprocess.run(runner.command("cd '%s' && %s" % (source, row.opts["run"])), capture_output=True, text=True,
-                             env=runner.env(), timeout=3600)
-        patch = subprocess.run(runner.command("cd '%s' && git add -A && git -c core.quotepath=off diff --cached --binary HEAD" % source),
-                               capture_output=True, text=True, env=runner.env()).stdout
+        try:
+            code, output = run(row.opts["run"], "", source, limit)
+        except subprocess.TimeoutExpired:
+            code, output = 124, "ran past timeout=%gs; the bot and everything it started were stopped" % limit
+        patch = run("git add -A && git -c core.quotepath=off diff --cached --binary HEAD", "", source, limit)[1] if code == 0 else ""
     finally:
         runner.cleanup()
-        import shutil
         shutil.rmtree(drop, ignore_errors=True)
-    if ran.returncode != 0:
+    if code != 0:
         number = report(ws, "kit maintenance bot %s failed" % row.name,
-                        "`%s` exited %d on `%s`.\n\n```\n%s\n```" % (row.opts["run"], ran.returncode, candidate.commit[:12],
-                                                               (ran.stdout + ran.stderr)[-3000:]))
+                        "`%s` exited %d on `%s`.\n\n```\n%s\n```" % (row.opts["run"], code, candidate.commit[:12], output[-3000:]))
         return {"bot": row.name, "report": number, "line": "%s: FAILED (issue #%d)" % (row.name, number)}
     if not patch.strip():
         return {"bot": row.name, "pr": None, "line": "%s: nothing to change" % row.name}
