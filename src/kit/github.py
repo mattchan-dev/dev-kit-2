@@ -423,3 +423,8 @@ def for_role(role: str, host: Optional[Dict[str, str]] = None) -> GitHub:
         return RealGitHub(app_token_source(host["app-id"], host["installation-id"], host["app-key"]),
                           host.get("app-slug", "kit-gatekeeper") + APP_SUFFIX)
     return RealGitHub(gh_token_source(), host.get("agent-login", ""))
+
+
+def blob_url(repo: str, commit: str, path: str) -> str:
+    """A link GitHub renders for people who can read the repo (pictures show inline in a PR comment)."""
+    return "https://github.com/%s/blob/%s/%s?raw=true" % (repo, commit, "/".join(p for p in path.split("/") if p))

@@ -155,6 +155,9 @@ def render_html(data: Dict[str, Any], token: str = "") -> str:
         parts.append("<h2>%s</h2><p>kit %s, main %s; checked %s; merged %s; waiting %s</p>" % (
             esc(repo.get("repo")), esc(repo.get("kit_version")), esc(str(repo.get("tip"))[:10]), esc(poll.get("checked")),
             esc(poll.get("merged")), esc(poll.get("waiting", []))))
+        flagged = [f["feature"] for f in repo.get("flaky", []) if f.get("flagged")]
+        if flagged:
+            parts.append("<p><b>Flaky (retries over the limit):</b> %s</p>" % esc(", ".join(flagged)))
     for log in data["logs"]:
         parts.append("<h3>%s</h3><pre>%s</pre>" % (esc(log["name"]), esc(log["tail"])))
     return "".join(parts)

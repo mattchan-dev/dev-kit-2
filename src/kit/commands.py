@@ -376,3 +376,6 @@ def cmd_generate(args) -> int:
         changed = generate.generate(root, settings)
     print("\n".join(changed) or "nothing to generate")
     return 0
+
+
+from kit import appcmd, proofcmd  # register the release 2 commands (after this module's own)

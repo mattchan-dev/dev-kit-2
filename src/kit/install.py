@@ -12,7 +12,7 @@ import shutil
 import stat
 from typing import Dict, List, Optional, Tuple
 
-from kit import VERSION, generate, gitutil, lockfile, preflight, rules, templates
+from kit import VERSION, generate, gitutil, lockfile, preflight, proofs, rules, templates
 from kit.settings import load_text
 
 HOT_FILE_SHARE = 0.3
@@ -61,6 +61,16 @@ def is_old_kit(root: str) -> bool:
     return os.path.isdir(folder) and (os.path.exists(os.path.join(folder, "VERSION")) or os.path.isdir(os.path.join(folder, "tools")))
 
 
+def is_ios(root: str) -> bool:
+    for top, dirs, names in os.walk(root):
+        dirs[:] = [d for d in dirs if d not in CODE_DIR_SKIP and not d.startswith(".")]
+        if any(d.endswith((".xcodeproj", ".xcworkspace")) for d in dirs):
+            return True
+        if top.count(os.sep) - root.count(os.sep) > 3:
+            dirs[:] = []
+    return False
+
+
 def mermaid_nodes(dirs: List[str]) -> str:
     if not dirs:
         return "    app[app]"
@@ -94,7 +104,8 @@ def make_plan(root: str, pyz: bytes, owner: str = "<owner>", agent: str = "<agen
             suites.append("suite    %-10s folders=%s" % (d.rstrip("/"), d))
         plan.write("kit-settings", templates.KIT_SETTINGS.format(
             owner=owner, agent=agent, checks="\n".join(checks) or '# check  unit  run="make test"  queue=standard  suite=app',
-            suites="\n".join(suites) or "# suite  app  folders=app/", code_scope=",".join(dirs) or "."), "settings")
+            suites="\n".join(suites) or "# suite  app  folders=app/", code_scope=",".join(dirs) or ".",
+            ios=templates.IOS_RULES if is_ios(root) else ""), "settings")
     if exists("CLAUDE.md") and not os.path.islink(os.path.join(root, "CLAUDE.md")) and not exists("AGENTS.md"):
         plan.write("AGENTS.md", templates.AGENTS_MD.replace("## Project rules\n", "## Project rules\n\n" + (read("CLAUDE.md") or "")),
                    "rules moved from CLAUDE.md")
@@ -128,6 +139,10 @@ def make_plan(root: str, pyz: bytes, owner: str = "<owner>", agent: str = "<agen
     elif "```mermaid" not in readme:
         plan.write("README.md", readme.rstrip("\n") + "\n" + templates.README_DIAGRAM.format(nodes=mermaid_nodes(dirs)),
                    "starter diagram; make it show how the areas connect")
+    ignore = read(".gitignore") or ""
+    if proofs.EVIDENCE_DIR + "/" not in ignore.split("\n"):
+        plan.write(".gitignore", (ignore.rstrip("\n") + "\n" if ignore.strip() else "") + proofs.EVIDENCE_DIR + "/\n",
+                   "kit test-drive's evidence stays out of git")
     if not exists(".github/workflows/kit-quick-check.yml"):
         plan.write(".github/workflows/kit-quick-check.yml", templates.QUICK_CHECK_WORKFLOW, "quick check in GitHub Actions")
     settings_text = plan.writes.get("kit-settings") or read("kit-settings") or ""

@@ -18,3 +18,5 @@ Read in this order: this file, `docs/STATUS.md` (where things stand, next step),
 ## Project rules
 
 Add project-specific rules here. If a rule can be a check, make it a `kit-settings` row instead.
+
+- This repo builds the kit itself. Code is `src/kit/`, tests are `tests/` (each release's "done when" is a test there). Run them with Python 3.9: `cd tests && python3.9 -m unittest discover -s .`. Build with `python3 scripts/build_pyz.py --version <name> --out <path>`.

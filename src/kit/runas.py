@@ -13,6 +13,9 @@ from typing import Dict, List, Optional
 from kit import errors
 
 SAFE_PATH = "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+# A proof that calls `kit ios screenshot` or `kit queue` inside the supervisor's heavy slot must see that it already
+# holds one (else it waits for itself), and use the same queue folder.
+QUEUE_ENV = ("KIT_QUEUE_RANK", "KIT_QUEUE_DIR", "KIT_QUEUE_LOG_DIR")
 
 
 class SameUser:
@@ -65,8 +68,9 @@ class OtherUser(SameUser):
         return source
 
     def command(self, shell_command: str) -> List[str]:
+        passed = ["%s=%s" % (k, os.environ[k]) for k in QUEUE_ENV if os.environ.get(k)]
         return ["sudo", "-n", "-u", self.user, "--", "env", "-i", "HOME=" + (self.workdir or "/tmp"), "PATH=" + SAFE_PATH,
-                "LANG=C.UTF-8", "KIT_ROLE=runner", "/bin/sh", "-c", shell_command]
+                "LANG=C.UTF-8", "KIT_ROLE=runner"] + passed + ["/bin/sh", "-c", shell_command]
 
     def env(self) -> Dict[str, str]:
         return {"PATH": SAFE_PATH, "LANG": "C.UTF-8"}

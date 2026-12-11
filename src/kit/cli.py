@@ -15,7 +15,9 @@ COMMANDS: Dict[str, "Command"] = {}
 
 
 class Command:
-    def __init__(self, name: str, summary: str, example: str, options: List[tuple], handler: Callable, runnable_example: bool):
+    def __init__(self, name: str, summary: str, example: str, options: List[tuple], handler: Callable, runnable_example: bool,
+                 details: str = ""):
+        self.details = details
         self.name = name
         self.summary = summary
         self.example = example
@@ -25,15 +27,16 @@ class Command:
 
     def parser(self) -> argparse.ArgumentParser:
         parser = argparse.ArgumentParser(prog="kit " + self.name, description=self.summary,
-                                         epilog="Example:\n  " + self.example, formatter_class=argparse.RawDescriptionHelpFormatter)
+                                         epilog=(self.details.strip() + "\n\n" if self.details else "") + "Example:\n  " + self.example, formatter_class=argparse.RawDescriptionHelpFormatter)
         for flags, kwargs in self.options:
             parser.add_argument(*flags, **kwargs)
         return parser
 
 
-def command(name: str, summary: str, example: str, options: Optional[List[tuple]] = None, runnable_example: bool = True):
+def command(name: str, summary: str, example: str, options: Optional[List[tuple]] = None, runnable_example: bool = True,
+            details: str = ""):
     def register(handler: Callable) -> Callable:
-        COMMANDS[name] = Command(name, summary, example, options or [], handler, runnable_example)
+        COMMANDS[name] = Command(name, summary, example, options or [], handler, runnable_example, details)
         return handler
     return register
 

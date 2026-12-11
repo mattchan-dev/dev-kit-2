@@ -8,7 +8,7 @@ import os
 import re
 from typing import Dict, List, Optional, Tuple
 
-from kit import changelog_cmd, errors, generate, github, gitutil, overview, preflight, secretguard
+from kit import changelog_cmd, errors, generate, github, gitutil, overview, preflight, proofs, secretguard
 from kit.settings import Settings
 
 SESSION_ENV = [("claude", "CLAUDE_CODE_SESSION_ID"), ("codex", "CODEX_THREAD_ID"), ("antigravity", "ANTIGRAVITY_CONVERSATION_ID")]
@@ -51,17 +51,27 @@ def commit_paths(root: str, paths: List[str], message: str) -> None:
         gitutil.run(["commit", "-q", "-m", message], cwd=root)
 
 
+def changed_between(root: str, commit: str) -> Optional[List[str]]:
+    proc = gitutil.run(["diff", "--name-only", commit, "HEAD"], cwd=root, check=False)
+    return proc.stdout.split() if proc.returncode == 0 else None
+
+
 def build_body(title: str, summary: str, session: str, plans: List[str], habits: List[str], previous: str,
-               extra_marks: Optional[List[str]] = None) -> str:
+               extra_marks: Optional[List[str]] = None, evidence: Optional[List[str]] = None,
+               proofs_ok: bool = False) -> str:
     marks = preflight.parse_marks(previous)
     marks.update(preflight.parse_marks("\n".join("- " + m for m in extra_marks or [])))
     decided: Dict[str, Tuple[str, str]] = dict(DECIDED_IN_THIS_RELEASE)
     if plans:
         decided[preflight.norm("Plan first")] = ("applied", "plan: " + ", ".join(plans))
+    if proofs_ok:
+        decided[preflight.norm("Feature proof with evidence")] = ("applied", "kit test-drive: every proof works on this commit")
     decided.update({k: v for k, v in marks.items()})
     parts = [summary or title, "", session]
     if plans:
         parts += ["", "Plan: " + ", ".join("[%s](%s)" % (p, p) for p in plans)]
+    if evidence:
+        parts += [""] + evidence
     parts += ["", preflight.template(habits, decided)]
     return "\n".join(parts) + "\n"
 
@@ -96,7 +106,10 @@ def run(root: str, settings: Settings, summary: str = "", title: str = "", sessi
     title = title or gitutil.out(["log", "-1", "--format=%s"], cwd=root)
     habits = preflight.habits_from(gitutil.show(base, "PREFLIGHT.md", cwd=root))
     existing = gh.find_pr(repo, "%s:%s" % (gh.login, branch))
-    body = build_body(title, summary, session_line(session), plans, habits, existing["body"] if existing else "", marks)
+    drive = proofs.load_summary(root)
+    fresh = proofs.is_fresh(drive, lambda commit: changed_between(root, commit))
+    body = build_body(title, summary, session_line(session), plans, habits, existing["body"] if existing else "", marks,
+                      proofs.body_section(drive, fresh), proofs.all_work(drive, fresh))
     if existing:
         gh.update_pr(repo, existing["number"], body=body)
         number = existing["number"]
