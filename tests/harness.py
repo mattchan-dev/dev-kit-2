@@ -73,7 +73,7 @@ def git(args: List[str], cwd: str, env: Optional[Dict[str, str]] = None, check: 
 
 class Sandbox:
     def __init__(self, runner_user: Optional[str] = None, host_name: str = "wsl-a", version: str = "release-1",
-                 extra_settings: str = ""):
+                 extra_settings: str = "", extra_files: Optional[Dict[str, str]] = None):
         self.dir = tempfile.mkdtemp(prefix="kit-sandbox-")
         os.chmod(self.dir, 0o755)
         self.version = version
@@ -98,7 +98,7 @@ class Sandbox:
         self.add_host(host_name, runner_user)
         self.owner = os.path.join(self.dir, "owner-clone")
         git(["clone", "-q", self.base, self.owner], self.dir)
-        self._bootstrap(extra_settings)
+        self._bootstrap(extra_settings, extra_files or {})
         git(["clone", "-q", "--bare", self.base, self.fork], self.dir)
         self.agent = os.path.join(self.dir, "agent-clone")
         git(["clone", "-q", self.fork, self.agent], self.dir)
@@ -156,7 +156,7 @@ class Sandbox:
         with open(full, "w") as handle:
             handle.write(text)
 
-    def _bootstrap(self, extra_settings: str) -> None:
+    def _bootstrap(self, extra_settings: str, extra_files: Dict[str, str]) -> None:
         self.write(self.owner, "app/main.py", "print('hello')\n")
         self.write(self.owner, "tests/run.sh", "#!/bin/sh\npython3 app/main.py >/dev/null && echo tests passed\n")
         self.write(self.owner, "docs/API.md", "# API\n")
@@ -165,6 +165,8 @@ class Sandbox:
         self.kit_run(["install", "--no-commit", "--owner", "owner", "--agent", "agent"], self.owner, "owner")
         self.write(self.owner, "kit-settings", SETTINGS + extra_settings)
         self.write(self.owner, "kit.lock", self.lock_text())
+        for path, text in extra_files.items():
+            self.write(self.owner, path, text)
         git(["add", "-A"], self.owner)
         git(["commit", "-q", "-m", "Install the kit (first release: the Owner's manual merge)"], self.owner)
         git(["push", "-q", "origin", "HEAD:main"], self.owner, env={"KIT_FAKE_PUSHER": "owner"})
@@ -223,9 +225,11 @@ class Sandbox:
 
 class SandboxTest(unittest.TestCase):
     runner_user: Optional[str] = None
+    extra_settings = ""
+    extra_files: Dict[str, str] = {}
 
     def setUp(self) -> None:
-        self.sb = Sandbox(runner_user=self.runner_user)
+        self.sb = Sandbox(runner_user=self.runner_user, extra_settings=self.extra_settings, extra_files=self.extra_files)
 
     def tearDown(self) -> None:
         if not os.environ.get("KIT_KEEP_SANDBOX"):
