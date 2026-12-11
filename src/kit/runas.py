@@ -24,8 +24,9 @@ class SameUser:
     def prepare(self, bundle: str, commit: str) -> str:
         self.workdir = tempfile.mkdtemp(prefix="kit-run-")
         source = os.path.join(self.workdir, "src")
-        subprocess.run(["git", "clone", "-q", bundle, source], check=True, capture_output=True)
-        subprocess.run(["git", "checkout", "-q", "--detach", commit], cwd=source, check=True, capture_output=True)
+        for args in (["init", "-q", source], ["-C", source, "fetch", "-q", bundle, "+refs/*:refs/*"],
+                     ["-C", source, "checkout", "-q", "--detach", commit]):
+            subprocess.run(["git"] + args, check=True, capture_output=True)
         return source
 
     def command(self, shell_command: str) -> List[str]:
@@ -56,10 +57,11 @@ class OtherUser(SameUser):
         self.workdir = made.stdout.strip()
         source = self.workdir + "/src"
         env = ["env", "HOME=" + self.workdir, "PATH=" + SAFE_PATH, "GIT_CONFIG_NOSYSTEM=1"]
-        cloned = self._sudo(env + ["git", "-c", "safe.directory=*", "clone", "-q", bundle, source])
-        if cloned.returncode != 0:
-            raise errors.KitError("the runner user could not clone the candidate: %s" % cloned.stderr.strip()[:200])
-        self._sudo(env + ["git", "-C", source, "checkout", "-q", "--detach", commit])
+        for args in (["init", "-q", source], ["-C", source, "fetch", "-q", bundle, "+refs/*:refs/*"],
+                     ["-C", source, "checkout", "-q", "--detach", commit]):
+            done = self._sudo(env + ["git", "-c", "safe.directory=*"] + args)
+            if done.returncode != 0:
+                raise errors.KitError("the runner user could not get the candidate: %s" % done.stderr.strip()[:200])
         return source
 
     def command(self, shell_command: str) -> List[str]:
@@ -75,7 +77,7 @@ class OtherUser(SameUser):
 
 
 def for_host(user: Optional[str]) -> SameUser:
-    import getpass
-    if not user or user == getpass.getuser():
+    """None only when the host config says `runner mode=same-user` (development and tests; no separation)."""
+    if not user:
         return SameUser()
     return OtherUser(user)

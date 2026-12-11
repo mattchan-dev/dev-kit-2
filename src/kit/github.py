@@ -226,7 +226,16 @@ class FakeGitHub(GitHub):
 
     def push_actor(self, repo: str, sha: str) -> Optional[str]:
         with _locked_state(self.path) as state:
-            return state["pushes"].get(sha)
+            if sha in state["pushes"]:
+                return state["pushes"][sha]
+            log = os.path.join(self._repo(state, repo)["path"], "kit-pushes.log")
+        actor = None
+        if os.path.exists(log):
+            for line in open(log):
+                parts = line.split()
+                if len(parts) == 2 and parts[0] == sha:
+                    actor = parts[1]
+        return actor
 
     def open_issue(self, repo: str, title: str, body: str) -> int:
         with _locked_state(self.path) as state:

@@ -289,11 +289,16 @@ def sign_off_waiting(gh: github.GitHub, repo: str, pr: Dict[str, Any], record: D
 
 def post_comments(gh: github.GitHub, repo: str, pr: Dict[str, Any], record: Dict[str, Any], owner: str) -> None:
     gh.upsert_comment(repo, pr["number"], STATUS_MARKER, render_status(record))
+    post_sign_off(gh, repo, pr, record, owner)
+
+
+def post_sign_off(gh: github.GitHub, repo: str, pr: Dict[str, Any], record: Dict[str, Any], owner: str) -> None:
+    """Post or refresh the sign-off box. Only the Owner's own ticks are kept; any other tick is cleared again."""
     items = [tuple(i) for i in record.get("sign_off", [])]
     comment = gh.find_comment(repo, pr["number"], preflight.SIGN_OFF_MARKER)
     keep: Dict[str, bool] = {}
     if comment and comment["author"] == gh.login:
-        keep = preflight.checkbox_lines(comment["body"])
+        keep = preflight.owner_ticks(gh.comment_revisions(repo, comment["id"]), owner)
     gh.upsert_comment(repo, pr["number"], preflight.SIGN_OFF_MARKER, preflight.render_sign_off(items, keep))
 
 
@@ -443,11 +448,14 @@ def poll(repo: str, host: hostmod.Host, gh: Optional[github.GitHub] = None, judg
             state = ws.load_state()
             record = state["verdicts"].get(key)
             if record is None:
-                record = supervise(ws, pr, base, settings, host.users().get("runner"))
+                same_user = host.row("runner").get("mode") == "same-user"
+                record = supervise(ws, pr, base, settings, None if same_user else host.users().get("runner"))
                 state["verdicts"][key] = record
                 ws.save_state(state)
                 post_comments(gh, repo, pr, record, owner)
                 summary["checked"].append({"pr": pr["number"], "ok": record["ok"]})
+            else:
+                post_sign_off(gh, repo, pr, record, owner)
             if record.get("ok") and merge_ready:
                 try:
                     merge(ws, pr["number"], settings, record)

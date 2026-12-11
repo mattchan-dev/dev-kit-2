@@ -46,7 +46,7 @@ def hot_files(root: str) -> List[Tuple[str, int, int]]:
     """Files touched by a large share of recent commits: candidates for one-file-per-PR treatment."""
     if not gitutil.rev("HEAD", cwd=root):
         return []
-    log = gitutil.out(["log", "-n", str(HOT_FILE_COMMITS), "--no-merges", "--format=--commit--", "--name-only"], cwd=root)
+    log = gitutil.out(["log", "-n", str(HOT_FILE_COMMITS), "--no-merges", "--format=format:--commit--", "--name-only"], cwd=root)
     commits = [c for c in log.split("--commit--") if c.strip()]
     counts = collections.Counter(p for c in commits for p in set(c.split()) if p)
     handled = {generate.CHANGELOG, generate.BACKLOG, generate.OVERVIEW, "CHANGELOG.md", "BACKLOG.md"}
