@@ -5,6 +5,7 @@ import json
 import os
 import stat
 import tempfile
+import unittest
 
 from harness import Sandbox, SandboxTest, can_sudo_nobody, git
 
@@ -185,3 +186,13 @@ class RunnerUserEvidenceTest(SandboxTest):
         self.assertEqual(sb.poll()["checked"], [{"pr": number, "ok": True}])
         ref_commit = git(["rev-parse", "refs/kit/evidence/pr-%d" % number], sb.base)
         self.assertEqual(git(["show", "%s:greets-the-user/output.log" % ref_commit], sb.base), "hello")
+
+
+class DashboardFlakyTest(unittest.TestCase):
+    def test_a_flagged_proof_shows_on_the_dashboard(self):
+        from kit import dashboard
+        page = dashboard.render_html({"queues": {}, "logs": [], "health": {}, "hosts": {}, "repos": [
+            {"repo": "org/app", "flaky": [{"feature": "retries the upload", "flagged": True},
+                                          {"feature": "greets the user", "flagged": False}]}]})
+        self.assertIn("Flaky (retries over the limit):</b> retries the upload", page)
+        self.assertNotIn("greets the user", page)
