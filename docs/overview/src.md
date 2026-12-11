@@ -1,7 +1,7 @@
 # src
 
 covers: src/
-fingerprint: src/=36f73a32a29effaaa65ea3cae1b54e0c93f531e5
+fingerprint: src/=e0ab05d1b782cd7bb61d5333b91d635fb45fe542
 
 The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9+, standard library only).
 
@@ -12,4 +12,5 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 - Gate: `runner.py` (poll, supervise the full check as the runner user via `runas.py`, sign with `signer.py`, store `certs.py`, merge, auto-revert), `hosts.py` (Runner host registry, one active host), `lockfile.py` (`kit.lock`: kit checksum and each host's public key), `github.py` (real GitHub and a fake one for tests).
 - Host: `host.py` (reads `/etc/kit/host`), `hostsetup.py` (`kit host setup` for macOS, Linux and WSL2), `queues.py` (machine-wide express / standard / heavy queues), `dashboard.py`.
 - Proof (release 2): `proofs.py` (feature and property rows, retry once, required or advisory, evidence collection and the PR comment), `proofcmd.py` (`kit test-drive`, `kit verify`, `kit flaky`, `kit report tests`, `kit ios ...`), `layout.py` (iOS layout rules, ported from 1.x), `appcmd.py` (`kit app create` by GitHub's App manifest flow, `kit host set-app`).
+- Doors and review (release 3): `doors.py` (door rows with their locked command, the Owner's yes read from the "kit: door requests" issue), `review.py` (reviewer rows, fresh-session check, trust bound to command and version, last-line verdict, skip agreement notes, per-row timeout, merge rule), `reviewcmd.py` (`kit door`, `kit peer-review`). `runas.shared_dir` makes folders under /tmp that the runner and reviewer users can read.
 - Projects: `install.py` + `templates.py` (`kit install`), `prcmd.py` (`kit pr`), `changelog_cmd.py`, `upgrade.py`, `audit.py` (permission audit).

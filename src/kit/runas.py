@@ -16,6 +16,16 @@ SAFE_PATH = "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 # A proof that calls `kit ios screenshot` or `kit queue` inside the supervisor's heavy slot must see that it already
 # holds one (else it waits for itself), and use the same queue folder.
 QUEUE_ENV = ("KIT_QUEUE_RANK", "KIT_QUEUE_DIR", "KIT_QUEUE_LOG_DIR")
+# Folders another OS user (runner, reviewer) must read go under /tmp, never the default $TMPDIR: on macOS that is the
+# gatekeeper's private /var/folders/.../T (mode 700), which the other user cannot even enter.
+SHARED_TMP = "/tmp"
+
+
+def shared_dir(prefix: str) -> str:
+    """A fresh folder under /tmp that other OS users can enter and read but not write (0755)."""
+    folder = tempfile.mkdtemp(prefix=prefix, dir=SHARED_TMP)
+    os.chmod(folder, 0o755)
+    return folder
 
 
 class SameUser:

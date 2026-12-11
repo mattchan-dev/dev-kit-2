@@ -1,9 +1,10 @@
 """PREFLIGHT.md habits, the preflight list in each PR body, and the sign-off box.
 
-Every PR marks each habit **applied**, **skipped** with a reason, or **waived** (the Owner approves). Until peer review
-ships (release 3) a skip needs the Owner's tick, like a waiver. The Gatekeeper posts one sign-off box per PR listing
-every skipped and waived item and every to-do item a migration leaves; a line counts as ticked only if the last edit of
-that line is the Owner's own.
+Every PR marks each habit **applied**, **skipped** with a reason, or **waived** (the Owner approves). A skip needs the
+Owner's tick, like a waiver; a trusted peer reviewer that agrees (`ACCEPT-SKIP:`) only adds a note beside the line.
+The PR body's list shows ✅ (applied) and ⬜ (not applied) as plain marks, never checkboxes: only the Gatekeeper's
+sign-off box comment has boxes, one per skipped and waived item and per to-do item a migration leaves, and a line
+counts as ticked only if the last edit of that line is the Owner's own.
 """
 import re
 from typing import Dict, List, Optional, Tuple
@@ -28,7 +29,10 @@ HABITS = [
 ]
 STATUSES = ("applied", "skipped", "waived")
 SIGN_OFF_MARKER = "<!-- kit:sign-off -->"
-LINE = re.compile(r"^\s*[-*]\s*(?:\[[ xX]\]\s*)?(?P<name>[^:\n]+?)\s*:\s*(?P<status>applied|skipped|waived)\b\s*[:\-\u2014]*\s*(?P<reason>.*)$", re.I)
+APPLIED_MARK, OPEN_MARK = "\u2705", "\u2b1c"
+NOTE_SEP = " \u2014 "
+NOTE = re.compile(re.escape(NOTE_SEP) + r"_reviewer agrees \([^)]*\)_$")
+LINE = re.compile(r"^\s*[-*]\s*(?:\[[ xX]\]\s*|[\u2705\u2b1c]\ufe0f?\s*)?(?P<name>[^:\n]+?)\s*:\s*(?P<status>applied|skipped|waived)\b\s*[:\-\u2014]*\s*(?P<reason>.*)$", re.I)
 CHECKBOX = re.compile(r"^\s*[-*]\s*\[(?P<mark>[ xX])\]\s*(?P<text>.+?)\s*$")
 
 
@@ -78,33 +82,38 @@ def template(habits: List[str], decided: Dict[str, Tuple[str, str]]) -> str:
     lines = ["## Preflight", ""]
     for habit in habits:
         status, reason = decided.get(norm(habit), ("", ""))
+        reason = " ".join(reason.split())
         if status:
-            lines.append("- %s: %s%s" % (habit, status, (": " + reason) if reason else ""))
+            mark = APPLIED_MARK if status == "applied" else OPEN_MARK
+            lines.append("- %s %s: %s%s" % (mark, habit, status, (": " + reason) if reason else ""))
         else:
-            lines.append("- %s: (applied / skipped: reason / waived: reason)" % habit)
+            lines.append("- %s %s: (applied / skipped: reason / waived: reason)" % (OPEN_MARK, habit))
     return "\n".join(lines)
 
 
 def sign_off_items(body: str, habits: List[str], owner_files: List[str], todo_items: List[str]) -> List[Tuple[str, str]]:
-    """(kind, text) for every line the Owner must clear: skipped and waived habits, owner-only files, new to-do items."""
+    """(kind, text) for every line the Owner must clear: skipped (`skip`) and waived (`waiver`) habits, owner-only files,
+    new to-do items. All of them stay with the Owner; a reviewer's agreement is only a note (runner.sign_off_items)."""
     marks = parse_marks(body)
     items = []
     for habit in habits:
         mark = marks.get(norm(habit))
         if mark and mark[0] in ("skipped", "waived"):
-            items.append(("habit", "%s: %s: %s" % (habit, mark[0], mark[1])))
+            items.append(("skip" if mark[0] == "skipped" else "waiver", "%s: %s: %s" % (habit, mark[0], " ".join(mark[1].split()))))
     items += [("owner-file", "owner-only file changed: %s" % path) for path in owner_files]
     items += [("todo", "to-do item: %s" % text) for text in todo_items]
     return items
 
 
-def render_sign_off(items: List[Tuple[str, str]], ticked: Optional[Dict[str, bool]] = None) -> str:
+def render_sign_off(items: List[Tuple[str, ...]], ticked: Optional[Dict[str, bool]] = None) -> str:
+    """items are (kind, text) or (kind, text, note); a note shows after the line and is not part of what is ticked."""
     ticked = ticked or {}
     lines = [SIGN_OFF_MARKER, "### Sign-off box", "",
              "Owner: tick each line, or approve the PR. To-do items need a tick each. Only the Owner's own edits count."
              if items else "Nothing to sign off: no skipped or waived habits, no owner-only files, no to-do items.", ""]
-    for _, text in items:
-        lines.append("- [%s] %s" % ("x" if ticked.get(text) else " ", text))
+    for item in items:
+        text, note = item[1], (item[2] if len(item) > 2 else "")
+        lines.append("- [%s] %s%s" % ("x" if ticked.get(text) else " ", text, (NOTE_SEP + "_" + note + "_") if note else ""))
     return "\n".join(lines) + "\n"
 
 
@@ -113,7 +122,8 @@ def checkbox_lines(body: str) -> Dict[str, bool]:
     for line in (body or "").splitlines():
         match = CHECKBOX.match(line)
         if match:
-            lines[match.group("text")] = match.group("mark") in "xX"
+            text = NOTE.sub("", match.group("text"))
+            lines[text] = match.group("mark") in "xX"
     return lines
 
 
@@ -137,10 +147,11 @@ def owner_ticks(revisions: List[Dict[str, str]], owner: str) -> Dict[str, bool]:
     return {text: mark and bool(owner) and last_editor.get(text) == owner for text, mark in state.items()}
 
 
-def cleared(items: List[Tuple[str, str]], ticks: Dict[str, bool], owner_approved: bool) -> List[str]:
+def cleared(items: List[Tuple[str, ...]], ticks: Dict[str, bool], owner_approved: bool) -> List[str]:
     """Lines still waiting on the Owner. An approval clears habit and owner-file lines; to-do items need their own tick."""
     waiting = []
-    for kind, text in items:
+    for item in items:
+        kind, text = item[0], item[1]
         if ticks.get(text):
             continue
         if owner_approved and kind != "todo":
