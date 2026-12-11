@@ -1,0 +1,416 @@
+"""Everything the kit asks of GitHub, behind one small interface.
+
+`FakeGitHub` keeps its state in a JSON file (KIT_GITHUB_FAKE) and uses local bare repos as the remotes, so the whole
+gate can be tested on one machine. `RealGitHub` talks to the REST and GraphQL APIs with the standard library:
+as the Gatekeeper App (a 1-hour installation token minted from the App's private key) or as the agent (`gh auth token`).
+"""
+import base64
+import contextlib
+import fcntl
+import json
+import os
+import subprocess
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from typing import Any, Dict, Iterator, List, Optional
+
+from kit import errors
+
+APP_SUFFIX = "[bot]"
+
+
+class GitHub:
+    """The interface. PR dicts: number, title, body, author, head_sha, head_ref, base, labels, created_at, url."""
+
+    login = ""
+
+    def list_open_prs(self, repo: str) -> List[Dict[str, Any]]:
+        raise NotImplementedError
+
+    def get_pr(self, repo: str, number: int) -> Dict[str, Any]:
+        raise NotImplementedError
+
+    def find_pr(self, repo: str, head_ref: str) -> Optional[Dict[str, Any]]:
+        raise NotImplementedError
+
+    def create_pr(self, repo: str, head: str, base: str, title: str, body: str) -> int:
+        raise NotImplementedError
+
+    def update_pr(self, repo: str, number: int, title: Optional[str] = None, body: Optional[str] = None) -> None:
+        raise NotImplementedError
+
+    def reviews(self, repo: str, number: int) -> List[Dict[str, Any]]:
+        raise NotImplementedError
+
+    def upsert_comment(self, repo: str, number: int, marker: str, body: str) -> int:
+        raise NotImplementedError
+
+    def find_comment(self, repo: str, number: int, marker: str) -> Optional[Dict[str, Any]]:
+        raise NotImplementedError
+
+    def comment_revisions(self, repo: str, comment_id: int) -> List[Dict[str, str]]:
+        raise NotImplementedError
+
+    def write_identities(self, repo: str) -> List[Dict[str, str]]:
+        raise NotImplementedError
+
+    def push_actor(self, repo: str, sha: str) -> Optional[str]:
+        raise NotImplementedError
+
+    def open_issue(self, repo: str, title: str, body: str) -> int:
+        raise NotImplementedError
+
+    def clone_url(self, repo: str) -> str:
+        raise NotImplementedError
+
+    def git_env(self) -> Dict[str, str]:
+        """Environment for git commands that push as this identity."""
+        return {}
+
+
+@contextlib.contextmanager
+def _locked_state(path: str) -> Iterator[Dict[str, Any]]:
+    with open(path + ".lock", "a+") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        state = {}
+        if os.path.exists(path):
+            with open(path) as handle:
+                state = json.load(handle)
+        for key, default in (("repos", {}), ("prs", []), ("reviews", []), ("comments", []), ("issues", []), ("pushes", {}), ("next", 1)):
+            state.setdefault(key, default)
+        yield state
+        tmp = path + ".tmp"
+        with open(tmp, "w") as handle:
+            json.dump(state, handle, indent=1, sort_keys=True)
+        os.replace(tmp, path)
+
+
+class FakeGitHub(GitHub):
+    def __init__(self, state_path: str, login: str):
+        self.path = state_path
+        self.login = login
+
+    def _repo(self, state: Dict[str, Any], repo: str) -> Dict[str, Any]:
+        if repo not in state["repos"]:
+            raise errors.KitError("fake GitHub has no repo %s" % repo)
+        return state["repos"][repo]
+
+    def clone_url(self, repo: str) -> str:
+        with _locked_state(self.path) as state:
+            return self._repo(state, repo)["path"]
+
+    def git_env(self) -> Dict[str, str]:
+        return {"KIT_FAKE_PUSHER": self.login}
+
+    def _refresh(self, state: Dict[str, Any], pr: Dict[str, Any]) -> None:
+        base_path = self._repo(state, pr["repo"])["path"]
+        ref = "refs/pull/%d/head" % pr["number"]
+        proc = subprocess.run(["git", "fetch", "-q", "--no-tags", pr["head_repo_path"], "+refs/heads/%s:%s" % (pr["head_ref"], ref)],
+                              cwd=base_path, capture_output=True, text=True, env=dict(os.environ, KIT_FAKE_PUSHER="github"))
+        if proc.returncode == 0:
+            pr["head_sha"] = subprocess.run(["git", "rev-parse", ref], cwd=base_path, capture_output=True, text=True).stdout.strip()
+
+    def list_open_prs(self, repo: str) -> List[Dict[str, Any]]:
+        with _locked_state(self.path) as state:
+            prs = [p for p in state["prs"] if p["repo"] == repo and p["state"] == "open"]
+            for pr in prs:
+                self._refresh(state, pr)
+            return [dict(p) for p in prs]
+
+    def get_pr(self, repo: str, number: int) -> Dict[str, Any]:
+        with _locked_state(self.path) as state:
+            for pr in state["prs"]:
+                if pr["repo"] == repo and pr["number"] == number:
+                    if pr["state"] == "open":
+                        self._refresh(state, pr)
+                    return dict(pr)
+        raise errors.KitError("no PR #%d in %s" % (number, repo))
+
+    def find_pr(self, repo: str, head_ref: str) -> Optional[Dict[str, Any]]:
+        with _locked_state(self.path) as state:
+            for pr in state["prs"]:
+                if pr["repo"] == repo and pr["head_ref"] == head_ref.split(":")[-1] and pr["state"] == "open":
+                    return dict(pr)
+        return None
+
+    def create_pr(self, repo: str, head: str, base: str, title: str, body: str) -> int:
+        owner, _, branch = head.rpartition(":")
+        with _locked_state(self.path) as state:
+            forks = state.get("forks", {})
+            head_repo = forks.get("%s:%s" % (owner or self.login, repo)) or self._repo(state, repo)["path"]
+            number = state["next"]
+            state["next"] += 1
+            pr = {"repo": repo, "number": number, "title": title, "body": body, "author": self.login, "head_ref": branch,
+                  "head_repo_path": head_repo, "head_sha": "", "base": base, "state": "open", "labels": [],
+                  "created_at": time.time(), "url": "fake://%s/pull/%d" % (repo, number)}
+            state["prs"].append(pr)
+            self._refresh(state, pr)
+            if not pr["head_sha"]:
+                raise errors.KitError("fake GitHub: branch %s not found in %s" % (branch, head_repo))
+            return number
+
+    def update_pr(self, repo: str, number: int, title: Optional[str] = None, body: Optional[str] = None) -> None:
+        with _locked_state(self.path) as state:
+            for pr in state["prs"]:
+                if pr["repo"] == repo and pr["number"] == number:
+                    if title is not None:
+                        pr["title"] = title
+                    if body is not None:
+                        pr["body"] = body
+
+    def close_pr(self, repo: str, number: int, merged: bool = False) -> None:
+        with _locked_state(self.path) as state:
+            for pr in state["prs"]:
+                if pr["repo"] == repo and pr["number"] == number:
+                    pr["state"] = "merged" if merged else "closed"
+
+    def reviews(self, repo: str, number: int) -> List[Dict[str, Any]]:
+        with _locked_state(self.path) as state:
+            return [dict(r) for r in state["reviews"] if r["repo"] == repo and r["number"] == number]
+
+    def add_review(self, repo: str, number: int, state_name: str, commit_id: str) -> None:
+        with _locked_state(self.path) as state:
+            state["reviews"].append({"repo": repo, "number": number, "user": self.login, "state": state_name, "commit_id": commit_id})
+
+    def find_comment(self, repo: str, number: int, marker: str) -> Optional[Dict[str, Any]]:
+        with _locked_state(self.path) as state:
+            for comment in state["comments"]:
+                if comment["repo"] == repo and comment["number"] == number and marker in comment["revisions"][-1]["body"]:
+                    return {"id": comment["id"], "author": comment["author"], "body": comment["revisions"][-1]["body"]}
+        return None
+
+    def upsert_comment(self, repo: str, number: int, marker: str, body: str) -> int:
+        with _locked_state(self.path) as state:
+            for comment in state["comments"]:
+                if comment["repo"] == repo and comment["number"] == number and marker in comment["revisions"][-1]["body"] \
+                        and comment["author"] == self.login:
+                    if comment["revisions"][-1]["body"] != body:
+                        comment["revisions"].append({"editor": self.login, "body": body})
+                    return comment["id"]
+            comment_id = state["next"]
+            state["next"] += 1
+            state["comments"].append({"id": comment_id, "repo": repo, "number": number, "author": self.login,
+                                      "revisions": [{"editor": self.login, "body": body}]})
+            return comment_id
+
+    def edit_comment(self, comment_id: int, body: str) -> None:
+        """Anyone with access editing a comment (the Owner ticking a box, or someone else trying to)."""
+        with _locked_state(self.path) as state:
+            for comment in state["comments"]:
+                if comment["id"] == comment_id:
+                    comment["revisions"].append({"editor": self.login, "body": body})
+
+    def comment_revisions(self, repo: str, comment_id: int) -> List[Dict[str, str]]:
+        with _locked_state(self.path) as state:
+            for comment in state["comments"]:
+                if comment["id"] == comment_id:
+                    return [dict(r) for r in comment["revisions"]]
+        return []
+
+    def write_identities(self, repo: str) -> List[Dict[str, str]]:
+        with _locked_state(self.path) as state:
+            data = self._repo(state, repo)
+            found = []
+            for person in data.get("collaborators", []):
+                if person.get("permission") in ("admin", "maintain", "write"):
+                    found.append({"kind": "user", "name": person["login"], "permission": person["permission"]})
+            for key in data.get("deploy_keys", []):
+                if not key.get("read_only", True):
+                    found.append({"kind": "deploy key", "name": key["title"], "permission": "write"})
+            for app in data.get("apps", []):
+                if app.get("permissions", {}).get("contents") == "write":
+                    found.append({"kind": "app", "name": app["slug"] + APP_SUFFIX, "permission": "write"})
+            return found
+
+    def push_actor(self, repo: str, sha: str) -> Optional[str]:
+        with _locked_state(self.path) as state:
+            return state["pushes"].get(sha)
+
+    def open_issue(self, repo: str, title: str, body: str) -> int:
+        with _locked_state(self.path) as state:
+            number = state["next"]
+            state["next"] += 1
+            state["issues"].append({"repo": repo, "number": number, "title": title, "body": body, "author": self.login})
+            return number
+
+
+class RealGitHub(GitHub):
+    """REST/GraphQL client. Tokens are held in memory only and never printed."""
+
+    def __init__(self, token_source, login: str, api: str = "https://api.github.com"):
+        self._token_source = token_source
+        self._token: Optional[str] = None
+        self._token_until = 0.0
+        self.login = login
+        self.api = api.rstrip("/")
+
+    def _auth(self) -> str:
+        if self._token is None or time.time() > self._token_until - 300:
+            self._token, self._token_until = self._token_source()
+        return self._token
+
+    def _call(self, method: str, path: str, data: Optional[Dict[str, Any]] = None) -> Any:
+        url = path if path.startswith("http") else self.api + path
+        body = json.dumps(data).encode() if data is not None else None
+        request = urllib.request.Request(url, data=body, method=method, headers={
+            "Authorization": "Bearer " + self._auth(), "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "dev-kit-2"})
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                raw = response.read()
+        except urllib.error.HTTPError as exc:
+            raise errors.KitError("GitHub %s %s failed: HTTP %d" % (method, path.split("?")[0], exc.code))
+        return json.loads(raw) if raw else None
+
+    def _pages(self, path: str) -> List[Any]:
+        items, page = [], 1
+        while True:
+            sep = "&" if "?" in path else "?"
+            chunk = self._call("GET", "%s%sper_page=100&page=%d" % (path, sep, page))
+            items += chunk
+            if len(chunk) < 100:
+                return items
+            page += 1
+
+    @staticmethod
+    def _pr(raw: Dict[str, Any]) -> Dict[str, Any]:
+        return {"number": raw["number"], "title": raw["title"], "body": raw.get("body") or "", "author": raw["user"]["login"],
+                "head_sha": raw["head"]["sha"], "head_ref": raw["head"]["ref"], "base": raw["base"]["ref"],
+                "labels": [l["name"] for l in raw.get("labels", [])], "created_at": raw["created_at"], "url": raw["html_url"],
+                "state": "merged" if raw.get("merged_at") else raw["state"]}
+
+    def list_open_prs(self, repo: str) -> List[Dict[str, Any]]:
+        return [self._pr(p) for p in self._pages("/repos/%s/pulls?state=open&sort=created&direction=asc" % repo)]
+
+    def get_pr(self, repo: str, number: int) -> Dict[str, Any]:
+        return self._pr(self._call("GET", "/repos/%s/pulls/%d" % (repo, number)))
+
+    def find_pr(self, repo: str, head_ref: str) -> Optional[Dict[str, Any]]:
+        found = self._call("GET", "/repos/%s/pulls?state=open&head=%s" % (repo, urllib.parse.quote(head_ref)))
+        return self._pr(found[0]) if found else None
+
+    def create_pr(self, repo: str, head: str, base: str, title: str, body: str) -> int:
+        return self._call("POST", "/repos/%s/pulls" % repo, {"head": head, "base": base, "title": title, "body": body})["number"]
+
+    def update_pr(self, repo: str, number: int, title: Optional[str] = None, body: Optional[str] = None) -> None:
+        data = {k: v for k, v in (("title", title), ("body", body)) if v is not None}
+        self._call("PATCH", "/repos/%s/pulls/%d" % (repo, number), data)
+
+    def reviews(self, repo: str, number: int) -> List[Dict[str, Any]]:
+        return [{"user": r["user"]["login"], "state": r["state"], "commit_id": r["commit_id"]}
+                for r in self._pages("/repos/%s/pulls/%d/reviews" % (repo, number))]
+
+    def find_comment(self, repo: str, number: int, marker: str) -> Optional[Dict[str, Any]]:
+        for comment in self._pages("/repos/%s/issues/%d/comments" % (repo, number)):
+            if marker in (comment.get("body") or ""):
+                return {"id": comment["id"], "node_id": comment["node_id"], "author": comment["user"]["login"], "body": comment["body"]}
+        return None
+
+    def upsert_comment(self, repo: str, number: int, marker: str, body: str) -> int:
+        existing = self.find_comment(repo, number, marker)
+        if existing and existing["author"] == self.login:
+            if existing["body"] != body:
+                self._call("PATCH", "/repos/%s/issues/comments/%d" % (repo, existing["id"]), {"body": body})
+            return existing["id"]
+        return self._call("POST", "/repos/%s/issues/%d/comments" % (repo, number), {"body": body})["id"]
+
+    def comment_revisions(self, repo: str, comment_id: int) -> List[Dict[str, str]]:
+        comment = self._call("GET", "/repos/%s/issues/comments/%d" % (repo, comment_id))
+        query = ("query($id:ID!){node(id:$id){... on IssueComment{author{login} userContentEdits(first:100){nodes{editor{login} diff editedAt}}}}}")
+        data = self._call("POST", "/graphql", {"query": query, "variables": {"id": comment["node_id"]}})
+        node = data["data"]["node"]
+        edits = sorted(node["userContentEdits"]["nodes"], key=lambda e: e["editedAt"])
+        if not edits:
+            return [{"editor": comment["user"]["login"], "body": comment["body"]}]
+        return [{"editor": (e["editor"] or {}).get("login", ""), "body": e["diff"] or ""} for e in edits]
+
+    def write_identities(self, repo: str) -> List[Dict[str, str]]:
+        found = []
+        for person in self._pages("/repos/%s/collaborators?affiliation=all" % repo):
+            perms = person.get("permissions", {})
+            level = "admin" if perms.get("admin") else "maintain" if perms.get("maintain") else "write" if perms.get("push") else ""
+            if level:
+                found.append({"kind": "user", "name": person["login"], "permission": level})
+        for team in self._pages("/repos/%s/teams" % repo):
+            if team.get("permission") in ("admin", "maintain", "push"):
+                found.append({"kind": "team", "name": team["slug"], "permission": team["permission"]})
+        for key in self._pages("/repos/%s/keys" % repo):
+            if not key.get("read_only", True):
+                found.append({"kind": "deploy key", "name": key["title"], "permission": "write"})
+        org = repo.split("/")[0]
+        try:
+            installs = self._call("GET", "/orgs/%s/installations?per_page=100" % org).get("installations", [])
+        except errors.KitError:
+            installs = []
+        for app in installs:
+            if app.get("permissions", {}).get("contents") == "write":
+                found.append({"kind": "app", "name": app["app_slug"] + APP_SUFFIX, "permission": "write"})
+        return found
+
+    def push_actor(self, repo: str, sha: str) -> Optional[str]:
+        for activity in self._call("GET", "/repos/%s/activity?activity_type=push&per_page=100" % repo):
+            if activity.get("after") == sha:
+                return (activity.get("actor") or {}).get("login")
+        return None
+
+    def open_issue(self, repo: str, title: str, body: str) -> int:
+        return self._call("POST", "/repos/%s/issues" % repo, {"title": title, "body": body})["number"]
+
+    def clone_url(self, repo: str) -> str:
+        return "https://github.com/%s.git" % repo
+
+    def git_env(self) -> Dict[str, str]:
+        header = "AUTHORIZATION: basic " + base64.b64encode(("x-access-token:" + self._auth()).encode()).decode()
+        return {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "http.https://github.com/.extraheader", "GIT_CONFIG_VALUE_0": header}
+
+
+def _b64url(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+
+def app_token_source(app_id: str, installation_id: str, key_path: str, api: str = "https://api.github.com"):
+    """Swap the App's private key for a 1-hour installation token (RS256 JWT signed with openssl)."""
+    def mint():
+        now = int(time.time())
+        header = _b64url(json.dumps({"alg": "RS256", "typ": "JWT"}).encode())
+        payload = _b64url(json.dumps({"iat": now - 60, "exp": now + 540, "iss": app_id}).encode())
+        signing_input = ("%s.%s" % (header, payload)).encode()
+        proc = subprocess.run(["openssl", "dgst", "-sha256", "-sign", key_path], input=signing_input, capture_output=True)
+        if proc.returncode != 0:
+            raise errors.KitError("could not sign the GitHub App token request with %s" % key_path)
+        jwt = signing_input.decode() + "." + _b64url(proc.stdout)
+        request = urllib.request.Request("%s/app/installations/%s/access_tokens" % (api, installation_id), data=b"{}", method="POST",
+                                         headers={"Authorization": "Bearer " + jwt, "Accept": "application/vnd.github+json",
+                                                  "User-Agent": "dev-kit-2"})
+        with urllib.request.urlopen(request, timeout=30) as response:
+            token = json.loads(response.read())["token"]
+        return token, time.time() + 3600
+    return mint
+
+
+def gh_token_source():
+    def read():
+        proc = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True)
+        if proc.returncode != 0 or not proc.stdout.strip():
+            raise errors.KitError("no GitHub login for the agent: run `gh auth login` as the Agent account")
+        return proc.stdout.strip(), time.time() + 3600
+    return read
+
+
+def for_role(role: str, host: Optional[Dict[str, str]] = None) -> GitHub:
+    """The GitHub identity for a role: `gatekeeper` (the App) or `agent` (the Agent account's gh login)."""
+    fake = os.environ.get("KIT_GITHUB_FAKE")
+    if fake:
+        login = os.environ.get("KIT_GITHUB_ACTOR") or ("kit-gatekeeper" + APP_SUFFIX if role == "gatekeeper" else "agent")
+        return FakeGitHub(fake, login)
+    host = host or {}
+    if role == "gatekeeper":
+        needed = ("app-id", "installation-id", "app-key")
+        if not all(host.get(k) for k in needed):
+            raise errors.KitError("the Gatekeeper App is not set up on this host: add a `github app-id=... installation-id=... "
+                                  "app-key=<path to .pem>` row to the host config (`kit host setup` explains)")
+        return RealGitHub(app_token_source(host["app-id"], host["installation-id"], host["app-key"]),
+                          host.get("app-slug", "kit-gatekeeper") + APP_SUFFIX)
+    return RealGitHub(gh_token_source(), host.get("agent-login", ""))

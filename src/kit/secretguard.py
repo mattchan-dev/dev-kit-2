@@ -1,0 +1,161 @@
+"""The secret guard: one set of patterns, two uses.
+
+1. Block: find secrets on added lines of a commit, a push or a candidate tree, and secret files by name. A push
+   or merge that contains one is a hard block; nobody can approve past it. If one leaks, rotate the key.
+2. Scrub: replace secrets in logs, evidence and dashboard text before anything is shown or posted.
+
+Reused from the old kit's scan_secrets.py and scrub_report.py. Findings name what was found and where, never the value.
+"""
+import fnmatch
+import os
+import re
+import subprocess
+from typing import Dict, Iterable, List, Optional, Tuple
+
+BLOCK_PATTERNS = {
+    "a private key block": r"-----BEGIN [A-Z ]*PRIVATE KEY-----",
+    "an OpenRouter key": r"sk-or-v1-[0-9a-f]{20,}",
+    "an Anthropic key": r"sk-ant-[A-Za-z0-9_-]{20,}",
+    "an OpenAI key": r"sk-(proj-)?[A-Za-z0-9]{32,}",
+    "a GitHub token": r"\b(ghp|gho|ghs|ghu|ghr|github_pat)_[A-Za-z0-9_]{20,}",
+    "an AWS access key": r"\bAKIA[0-9A-Z]{16}\b",
+    "a Slack token": r"\bxox[abprs]-[A-Za-z0-9-]{10,}",
+    "a Google API key": r"\bAIza[0-9A-Za-z_-]{35}\b",
+}
+SECRET_FILE_NAMES = ["*.pem", "*.p8", "*.p12", "*.key", "AuthKey*", ".env", ".env.*", "id_rsa", "id_ed25519", "*.keystore"]
+SECRET_FILE_ALLOW = [".env.example", ".env.sample", "*.pub"]
+DEFAULT_ENV_FILES = [".env", ".env.local"]
+MIN_VALUE_LENGTH = 8
+
+SCRUB_PATTERNS = [
+    (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)"), "[private key]"),
+    (re.compile(r"\bsk-(?:or-v1-|ant-|proj-)?[A-Za-z0-9_-]{20,}"), "[key]"),
+    (re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|\bgithub_pat_[A-Za-z0-9_]{20,}"), "[key]"),
+    (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "[key]"),
+    (re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}"), "[key]"),
+    (re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b"), "[key]"),
+    (re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}"), "[jwt]"),
+    (re.compile(r"(?i)\b(bearer)\s+[A-Za-z0-9._~+/=-]{16,}"), r"\1 [key]"),
+    (re.compile(r"(?i)\b([A-Z0-9_]*(?:api[_-]?key|secret|token|password|passwd|authorization)[A-Z0-9_]*)(\s*[=:]\s*)[\"']?[^\s\"',;&]{16,}"),
+     r"\1\2[redacted]"),
+    (re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"), "[email]"),
+    (re.compile(r"\b[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\b"), "[udid]"),
+    (re.compile(r"\b0000[0-9A-Fa-f]{4}-[0-9A-Fa-f]{16}\b"), "[udid]"),
+    (re.compile(r"(?i)\b((?:development_?team|team_?id|teamidentifier|team)\s*[=:]\s*[\"']?)[A-Z0-9]{10}\b"), r"\1[team]"),
+]
+
+
+def scrub(text: Optional[str], extra: Optional[Iterable[str]] = None) -> str:
+    if text is None:
+        return ""
+    for value in extra or []:
+        if value:
+            text = text.replace(value, "[redacted]")
+    for pattern, replacement in SCRUB_PATTERNS:
+        text = pattern.sub(replacement, text)
+    return text
+
+
+def local_values(root: str, env_files: Optional[List[str]] = None) -> Dict[str, str]:
+    """NAME=value pairs from the git-ignored secret env files; short values are skipped (they match everywhere)."""
+    values = {}
+    for name in env_files or DEFAULT_ENV_FILES:
+        path = os.path.join(root, name)
+        if not os.path.isfile(path):
+            continue
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                match = re.match(r"\s*(?:export\s+)?([A-Z][A-Z0-9_]*)=([^#\s]+)", line)
+                if match:
+                    value = match.group(2).strip("'\"")
+                    if len(value) >= MIN_VALUE_LENGTH:
+                        values[match.group(1)] = value
+    return values
+
+
+def is_secret_file(path: str) -> bool:
+    base = path.rsplit("/", 1)[-1]
+    if any(fnmatch.fnmatchcase(base, allow) for allow in SECRET_FILE_ALLOW):
+        return False
+    return any(fnmatch.fnmatchcase(base, pattern) for pattern in SECRET_FILE_NAMES)
+
+
+def line_findings(text: str, values: Dict[str, str]) -> List[str]:
+    found = [what for what, pattern in BLOCK_PATTERNS.items() if re.search(pattern, text)]
+    found += ["the value of %s" % name for name, value in values.items() if value in text]
+    return found
+
+
+def diff_findings(diff: str, values: Dict[str, str]) -> List[Tuple[str, str]]:
+    """(what, file) for each secret on an added line of a unified diff, and each added secret file."""
+    found, current = set(), "?"
+    for line in diff.splitlines():
+        if line.startswith("+++ "):
+            current = line[6:] if line.startswith("+++ b/") else line[4:]
+            if current != "/dev/null" and is_secret_file(current):
+                found.add(("a secret file name", current))
+        elif line.startswith("+") and not line.startswith("+++"):
+            for what in line_findings(line, values):
+                found.add((what, current))
+    return sorted(found)
+
+
+def tree_findings(root: str, values: Dict[str, str]) -> List[Tuple[str, str]]:
+    listed = subprocess.run(["git", "ls-files", "-z"], cwd=root, capture_output=True).stdout.split(b"\0")
+    found = set()
+    for raw in listed:
+        if not raw:
+            continue
+        path = raw.decode("utf-8", "surrogateescape")
+        if is_secret_file(path):
+            found.add(("a secret file name", path))
+        try:
+            with open(os.path.join(root, path), "rb") as handle:
+                data = handle.read()
+        except OSError:
+            continue
+        if b"\0" in data[:8192]:
+            continue
+        for what in line_findings(data.decode("utf-8", "replace"), values):
+            found.add((what, path))
+    return sorted(found)
+
+
+def scan_range(root: str, base: str, head: str = "HEAD", values: Optional[Dict[str, str]] = None) -> List[Tuple[str, str]]:
+    diff = subprocess.run(["git", "diff", "--no-color", "--no-ext-diff", base, head], cwd=root,
+                          capture_output=True, text=True, errors="replace").stdout
+    return diff_findings(diff, values or {})
+
+
+def scan_staged(root: str, values: Dict[str, str]) -> List[Tuple[str, str]]:
+    diff = subprocess.run(["git", "diff", "--cached", "--no-color", "--no-ext-diff"], cwd=root,
+                          capture_output=True, text=True, errors="replace").stdout
+    return diff_findings(diff, values)
+
+
+def scan_push(root: str, values: Dict[str, str], hook_stdin: str = "") -> List[Tuple[str, str]]:
+    """The commits a push would send. With pre-push hook input, each pushed range; else everything not on any remote."""
+    found = set()
+    ranges = []
+    for line in hook_stdin.splitlines():
+        parts = line.split()
+        if len(parts) == 4 and set(parts[1]) != {"0"}:
+            remote_sha = parts[3]
+            ranges.append(parts[1] if set(remote_sha) == {"0"} else "%s..%s" % (remote_sha, parts[1]))
+    if not ranges:
+        ranges = ["HEAD"]
+    for spec in ranges:
+        args = ["git", "log", "-p", "--no-color", "--no-ext-diff", spec]
+        if ".." not in spec:
+            args += ["--not", "--remotes"]
+        diff = subprocess.run(args, cwd=root, capture_output=True, text=True, errors="replace").stdout
+        found.update(diff_findings(diff, values))
+    return sorted(found)
+
+
+def report(found: List[Tuple[str, str]]) -> str:
+    lines = ["Found %s in %s" % (what, where) for what, where in found]
+    if found:
+        lines.append("Hard block: remove it from the commits (rewrite your branch), and rotate the key if it was ever pushed. "
+                     "Nobody can approve past this.")
+    return "\n".join(lines)

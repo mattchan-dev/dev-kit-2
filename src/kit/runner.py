@@ -1,0 +1,463 @@
+"""The Gatekeeper side: the runner's poll loop, the supervisor that runs the full check, kit merge and auto-revert.
+
+Who judges: the kit.pyz named by kit.lock on the target branch's current tip, checked against its checksum. The
+checker, supervisor, signer and kit-settings all come from that pinned kit and the target branch, never from the PR.
+"""
+import contextlib
+import fcntl
+import json
+import os
+import re
+import shlex
+import shutil
+import stat
+import sys
+import tempfile
+import time
+from typing import Any, Dict, List, Optional, Tuple
+
+from kit import VERSION, certs, hosts, checks, errors, generate, github, gitutil, host as hostmod, lockfile, preflight, queues, runas, secretguard
+from kit.settings import Settings, load_text
+
+STATUS_MARKER = "<!-- kit:status -->"
+OVERRIDE = re.compile(r"^owner-override:\s*\S", re.M)
+PRIORITY_LABEL = "kit:priority"
+STATUS_REF = "refs/kit/status"
+
+
+def slug(repo: str) -> str:
+    return re.sub(r"[^A-Za-z0-9._-]", "_", repo)
+
+
+def running_pyz() -> Optional[str]:
+    path = os.path.abspath(sys.argv[0]) if sys.argv and sys.argv[0] else ""
+    return path if path.endswith(".pyz") and os.path.isfile(path) else None
+
+
+class Workspace:
+    """The gatekeeper user's own clone of one repo, with a worktree per candidate."""
+
+    def __init__(self, repo: str, gh: github.GitHub, host: hostmod.Host, target: str = "main"):
+        self.repo = repo
+        self.gh = gh
+        self.host = host
+        self.target = target
+        self.root = os.path.join(host.state_dir(), slug(repo))
+        self.git_dir = os.path.join(self.root, "repo")
+        os.makedirs(self.root, exist_ok=True)
+        os.chmod(self.root, 0o700)
+        if not os.path.isdir(os.path.join(self.git_dir, ".git")):
+            gitutil.run(["clone", "-q", "--no-checkout", gh.clone_url(repo), self.git_dir], env=gh.git_env())
+        gitutil.run(["config", "user.name", "kit-gatekeeper"], cwd=self.git_dir)
+        gitutil.run(["config", "user.email", "kit-gatekeeper@localhost"], cwd=self.git_dir)
+
+    def fetch(self) -> None:
+        gitutil.run(["fetch", "-q", "--prune", "--no-tags", "origin", "+refs/heads/*:refs/remotes/origin/*",
+                     "+refs/pull/*/head:refs/kit-pull/*"], cwd=self.git_dir, env=self.gh.git_env(), check=False)
+        gitutil.run(["fetch", "-q", "--no-tags", "origin", "+refs/heads/*:refs/remotes/origin/*"], cwd=self.git_dir, env=self.gh.git_env())
+        certs.fetch(self.git_dir, "origin", env=self.gh.git_env())
+
+    def tip(self) -> str:
+        sha = gitutil.rev("refs/remotes/origin/%s" % self.target, cwd=self.git_dir)
+        if not sha:
+            raise errors.KitError("%s has no %s branch" % (self.repo, self.target))
+        return sha
+
+    def show(self, treeish: str, path: str) -> Optional[str]:
+        return gitutil.show(treeish, path, cwd=self.git_dir)
+
+    def settings_at(self, treeish: str) -> Settings:
+        text = self.show(treeish, "kit-settings")
+        if text is None:
+            raise errors.KitError("%s has no kit-settings on %s; install the kit first" % (self.repo, self.target))
+        return load_text(text)
+
+    def host_keys(self, treeish: str) -> Dict[str, str]:
+        return lockfile.host_keys(lockfile.parse(self.show(treeish, "kit.lock")))
+
+    def state_path(self, name: str) -> str:
+        return os.path.join(self.root, name)
+
+    def load_state(self) -> Dict[str, Any]:
+        try:
+            with open(self.state_path("state.json")) as handle:
+                return json.load(handle)
+        except (OSError, ValueError):
+            return {"verdicts": {}, "reverted": [], "reported": []}
+
+    def save_state(self, state: Dict[str, Any]) -> None:
+        tmp = self.state_path("state.json.tmp")
+        with open(tmp, "w") as handle:
+            json.dump(state, handle, indent=1, sort_keys=True)
+        os.replace(tmp, self.state_path("state.json"))
+
+    @contextlib.contextmanager
+    def worktree(self, name: str, commit: str):
+        path = os.path.join(self.root, "wt-" + name)
+        if os.path.exists(path):
+            gitutil.run(["worktree", "remove", "--force", path], cwd=self.git_dir, check=False)
+            shutil.rmtree(path, ignore_errors=True)
+        gitutil.run(["worktree", "prune"], cwd=self.git_dir, check=False)
+        gitutil.run(["worktree", "add", "-q", "--detach", path, commit], cwd=self.git_dir)
+        try:
+            yield path
+        finally:
+            gitutil.run(["worktree", "remove", "--force", path], cwd=self.git_dir, check=False)
+            shutil.rmtree(path, ignore_errors=True)
+
+    def push(self, refspec: str) -> None:
+        gitutil.run(["push", "-q", "origin", refspec], cwd=self.git_dir, env=self.gh.git_env())
+
+
+@contextlib.contextmanager
+def pr_lock(ws: Workspace, number: int):
+    """Stops the same PR running twice on this host."""
+    with open(ws.state_path("pr-%d.lock" % number), "a+") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            yield False
+            return
+        yield True
+
+
+def resolve_judge(ws: Workspace) -> Optional[str]:
+    """None when this kit is the judge; else the path of the pinned kit.pyz to hand over to."""
+    tip = ws.tip()
+    lock = lockfile.parse(ws.show(tip, "kit.lock"))
+    if not lock.get("checksum"):
+        raise errors.KitError("%s has no kit.lock with a checksum on %s; nothing can judge it yet" % (ws.repo, ws.target))
+    data = gitutil.show_bytes(tip, "kit.pyz", cwd=ws.git_dir)
+    if data is None:
+        cached = os.path.join(ws.host.state_dir(), "releases", lock.get("version", "?"), "kit.pyz")
+        if os.path.isfile(cached):
+            with open(cached, "rb") as handle:
+                data = handle.read()
+    if data is None:
+        raise errors.KitError("kit.pyz for %s is neither on %s nor in the host's release cache" % (lock.get("version"), ws.target))
+    if lockfile.checksum(data) != lock["checksum"]:
+        raise errors.KitError("kit.pyz on %s does not match the checksum in kit.lock; refusing to judge with it" % ws.target)
+    mine = running_pyz()
+    if mine:
+        with open(mine, "rb") as handle:
+            if lockfile.checksum(handle.read()) == lock["checksum"]:
+                return None
+    folder = os.path.join(ws.host.state_dir(), "judges")
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, lock["checksum"].split(":", 1)[1] + ".pyz")
+    if not os.path.isfile(path):
+        with open(path + ".tmp", "wb") as handle:
+            handle.write(data)
+        os.replace(path + ".tmp", path)
+    return path
+
+
+class Candidate:
+    def __init__(self, base: str, pr_head: str, commit: str, tree: str, generated: List[str]):
+        self.base = base
+        self.pr_head = pr_head
+        self.commit = commit
+        self.tree = tree
+        self.generated = generated
+
+
+def build_candidate(ws: Workspace, wt: str, base: str, pr: Dict[str, Any], settings: Settings) -> Candidate:
+    """base + PR + generated files, as one merge commit (parents: base, PR head). Nothing is pushed."""
+    head = pr["head_sha"]
+    merged = gitutil.run(["merge", "-q", "--no-ff", "--no-commit", head], cwd=wt, check=False)
+    if merged.returncode != 0:
+        raise errors.KitError("PR #%d does not merge cleanly into %s; rebase the branch on %s" % (pr["number"], ws.target, ws.target))
+    generated = generate.generate(wt, settings)
+    gitutil.run(["add", "-A"], cwd=wt)
+    tree = gitutil.out(["write-tree"], cwd=wt)
+    message = "Merge PR #%d: %s\n\nCertified by the kit (tree %s)." % (pr["number"], pr["title"], tree)
+    commit = gitutil.out(["commit-tree", tree, "-p", base, "-p", head, "-m", message], cwd=wt,
+                         env={"GIT_AUTHOR_NAME": "kit-gatekeeper", "GIT_AUTHOR_EMAIL": "kit-gatekeeper@localhost",
+                              "GIT_COMMITTER_NAME": "kit-gatekeeper", "GIT_COMMITTER_EMAIL": "kit-gatekeeper@localhost"})
+    gitutil.run(["merge", "--abort"], cwd=wt, check=False)
+    gitutil.run(["reset", "-q", "--hard"], cwd=wt, check=False)
+    gitutil.run(["checkout", "-q", "--detach", commit], cwd=wt)
+    return Candidate(base, head, commit, tree, generated)
+
+
+def make_bundle(ws: Workspace, candidate: Candidate) -> Tuple[str, str]:
+    """A git bundle of the candidate in a folder the runner user can read (and not write)."""
+    folder = tempfile.mkdtemp(prefix="kit-drop-")
+    os.chmod(folder, 0o755)
+    path = os.path.join(folder, "candidate.bundle")
+    ref = "refs/kit-candidate/%s" % candidate.tree
+    gitutil.run(["update-ref", ref, candidate.commit], cwd=ws.git_dir)
+    gitutil.run(["bundle", "create", "-q", path, ref], cwd=ws.git_dir)
+    os.chmod(path, 0o644)
+    return folder, path
+
+
+def supervise(ws: Workspace, pr: Dict[str, Any], base: str, settings: Settings, runner_user: Optional[str]) -> Dict[str, Any]:
+    """Run the full check on PR + base + generated files. Returns a verdict record; signs a certificate on a pass."""
+    started = time.time()
+    record: Dict[str, Any] = {"pr": pr["number"], "base": base, "pr_head": pr["head_sha"], "kit_version": VERSION, "ok": False}
+    with ws.worktree("pr-%d" % pr["number"], base) as wt:
+        try:
+            candidate = build_candidate(ws, wt, base, pr, settings)
+        except errors.KitError as exc:
+            record.update(results=[{"name": "merge", "ok": False, "lines": [str(exc)]}], seconds=time.time() - started)
+            return record
+        runner = runas.for_host(runner_user)
+        drop, bundle = make_bundle(ws, candidate)
+        try:
+            source = runner.prepare(bundle, candidate.commit)
+
+            def run_project(row, queue, _cap):
+                command = runner.command("cd %s && %s" % (shlex.quote(source), row.opts["run"]))
+                return queues.run(queue, command, check=row.name, rerun_safe=row.opts.get("rerun-safe") == "yes", env=runner.env())
+
+            ctx = checks.Context(wt, settings, base=base, head=candidate.commit, pr_body=pr.get("body") or "", role="runner",
+                                 working=False, all_files=True, preflight_text=ws.show(base, "PREFLIGHT.md"),
+                                 fingerprint_treeish=candidate.pr_head, edit_head=candidate.pr_head)
+            os.environ["KIT_ROLE"] = "supervisor"
+            with queues.slot("heavy", "full check %s#%d" % (ws.repo, pr["number"]), "full-check"):
+                results = checks.run_level("full-check", ctx, run_project)
+        finally:
+            runner.cleanup()
+            shutil.rmtree(drop, ignore_errors=True)
+        tree_now = gitutil.out(["rev-parse", candidate.commit + "^{tree}"], cwd=ws.git_dir)
+        ok = checks.verdict(results) and tree_now == candidate.tree
+        changed = set(gitutil.changed_paths(base, candidate.pr_head, cwd=ws.git_dir))
+        habits = preflight.habits_from(ws.show(base, "PREFLIGHT.md"))
+        todo_new = new_todo_items(ws, base, candidate.commit)
+        record.update(ok=ok, tree=candidate.tree, candidate_commit=candidate.commit, generated=candidate.generated,
+                      results=[r.to_dict() for r in results], seconds=round(time.time() - started, 1),
+                      sign_off=preflight.sign_off_items(pr.get("body") or "", habits, checks.owner_files_changed(changed), todo_new))
+        if ok:
+            lock = lockfile.parse(ws.show(base, "kit.lock"))
+            data = certs.new(ws.repo, ws.target, base, pr["number"], candidate.pr_head, candidate.commit, candidate.tree,
+                             VERSION, lock.get("checksum", ""), [r.name for r in results], host=ws.host.name())
+            ref = certs.sign_and_store(ws.git_dir, ws.host.signing_key(), data)
+            ws.push("+%s:%s" % (ref, ref))
+            record["certificate"] = ref
+    return record
+
+
+def new_todo_items(ws: Workspace, base: str, candidate: str) -> List[str]:
+    from kit.settings import parse_rows
+    before = {(r.opts.get("rule"), r.opts.get("file")) for r in parse_rows(ws.show(base, "kit-todo") or "", "kit-todo")
+              if r.kind == "todo"}
+    items = []
+    for row in parse_rows(ws.show(candidate, "kit-todo") or "", "kit-todo"):
+        if row.kind == "todo" and (row.opts.get("rule"), row.opts.get("file")) not in before:
+            items.append("%s in %s (reason: %s)" % (row.opts.get("rule"), row.opts.get("file"), row.opts.get("reason", "none given")))
+    return items
+
+
+def render_status(record: Dict[str, Any]) -> str:
+    lines = [STATUS_MARKER, "### Kit full check: %s" % ("passed, pass certificate signed" if record.get("ok") else "failed"), ""]
+    lines.append("Base `%s`, PR head `%s`, kit %s, %ss." % (record["base"][:10], record["pr_head"][:10], record["kit_version"],
+                                                           record.get("seconds", "?")))
+    if record.get("tree"):
+        lines.append("Candidate tree `%s` (generated: %s)." % (record["tree"], ", ".join(record.get("generated") or []) or "nothing"))
+    lines.append("")
+    for result in record.get("results", []):
+        mark = "pass" if result["ok"] else ("note" if result.get("advisory") else "FAIL")
+        lines.append("- %s **%s**" % (mark, result["name"]))
+        if not result["ok"] or result.get("advisory"):
+            for line in result.get("lines", [])[:20]:
+                lines.append("  - %s" % line.replace("\n", " "))
+    return secretguard.scrub("\n".join(lines)) + "\n"
+
+
+def allowed_authors(settings: Settings, gh: github.GitHub) -> List[str]:
+    names = [settings.role_login("owner"), settings.role_login("agent"), gh.login]
+    return [n for n in names if n]
+
+
+def owner_approved(gh: github.GitHub, repo: str, pr: Dict[str, Any], owner: str) -> bool:
+    latest: Optional[Dict[str, Any]] = None
+    for review in gh.reviews(repo, pr["number"]):
+        if review["user"] == owner and review["state"] in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
+            latest = review
+    return bool(latest and latest["state"] == "APPROVED" and latest["commit_id"] == pr["head_sha"])
+
+
+def sign_off_waiting(gh: github.GitHub, repo: str, pr: Dict[str, Any], record: Dict[str, Any], owner: str, approved: bool) -> List[str]:
+    items = [tuple(i) for i in record.get("sign_off", [])]
+    comment = gh.find_comment(repo, pr["number"], preflight.SIGN_OFF_MARKER)
+    ticks: Dict[str, bool] = {}
+    if comment and comment["author"] == gh.login:
+        ticks = preflight.owner_ticks(gh.comment_revisions(repo, comment["id"]), owner)
+    return preflight.cleared(items, ticks, approved)
+
+
+def post_comments(gh: github.GitHub, repo: str, pr: Dict[str, Any], record: Dict[str, Any], owner: str) -> None:
+    gh.upsert_comment(repo, pr["number"], STATUS_MARKER, render_status(record))
+    items = [tuple(i) for i in record.get("sign_off", [])]
+    comment = gh.find_comment(repo, pr["number"], preflight.SIGN_OFF_MARKER)
+    keep: Dict[str, bool] = {}
+    if comment and comment["author"] == gh.login:
+        keep = preflight.checkbox_lines(comment["body"])
+    gh.upsert_comment(repo, pr["number"], preflight.SIGN_OFF_MARKER, preflight.render_sign_off(items, keep))
+
+
+def merge(ws: Workspace, number: int, settings: Settings, record: Optional[Dict[str, Any]] = None) -> str:
+    """kit merge: put exactly the certified tree on the target, as a fast-forward push. Raises KitError when it refuses."""
+    gh = ws.gh
+    ws.fetch()
+    pr = gh.get_pr(ws.repo, number)
+    base = ws.tip()
+    owner = settings.role_login("owner")
+    if not owner:
+        raise errors.KitError("kit-settings has no `role owner github=<login>` row; nobody can approve merges")
+    state = ws.load_state()
+    record = record or state["verdicts"].get("%d:%s:%s" % (number, base, pr["head_sha"]))
+    if not record or not record.get("ok"):
+        raise errors.KitError("PR #%d has no passing full check on the current %s (%s) and head; the runner checks it next poll"
+                              % (number, ws.target, base[:10]))
+    approved = owner_approved(gh, ws.repo, pr, owner)
+    if not approved:
+        raise errors.KitError("PR #%d waits for the Owner's approval on head %s" % (number, pr["head_sha"][:10]))
+    waiting = sign_off_waiting(gh, ws.repo, pr, record, owner, approved)
+    if waiting:
+        raise errors.KitError("PR #%d: the sign-off box still waits on the Owner for: %s" % (number, "; ".join(waiting)))
+    tree = record["tree"]
+    ok, reason, cert = certs.verify_tree(ws.git_dir, tree, ws.host_keys(base), ws.target)
+    if not ok:
+        raise errors.KitError("kit merge refuses PR #%d: %s" % (number, reason))
+    if cert["base"] != base or cert["pr_head"] != pr["head_sha"]:
+        raise errors.KitError("kit merge refuses PR #%d: the certificate is for base %s and head %s; %s moved, so the runner rebuilds"
+                              % (number, cert["base"][:10], cert["pr_head"][:10], ws.target))
+    commit = cert["candidate_commit"]
+    actual_tree = gitutil.out(["rev-parse", commit + "^{tree}"], cwd=ws.git_dir)
+    parents = gitutil.out(["rev-list", "--parents", "-n", "1", commit], cwd=ws.git_dir).split()[1:]
+    if actual_tree != tree or parents != [base, pr["head_sha"]]:
+        raise errors.KitError("kit merge refuses PR #%d: the merge commit does not match the certified tree and parents" % number)
+    found = secretguard.scan_range(ws.git_dir, base, commit)
+    if found:
+        raise errors.KitError("kit merge refuses PR #%d (hard block, not approvable):\n%s" % (number, secretguard.report(found)))
+    ws.push("%s:refs/heads/%s" % (commit, ws.target))
+    if isinstance(gh, github.FakeGitHub):
+        gh.close_pr(ws.repo, number, merged=True)
+    return commit
+
+
+def baseline(ws: Workspace, tip: str) -> Optional[str]:
+    """The commit where kit.lock first landed on the target's first-parent line; history before it predates the kit."""
+    found = gitutil.out(["log", "--first-parent", "--format=%H", "--diff-filter=A", tip, "--", "kit.lock"], cwd=ws.git_dir).split()
+    return found[-1] if found else None
+
+
+def auto_revert(ws: Workspace, settings: Settings, state: Dict[str, Any]) -> List[str]:
+    """Every commit on the target's first-parent line since the kit landed needs a pass certificate. Returns actions taken."""
+    gh = ws.gh
+    tip = ws.tip()
+    start = baseline(ws, tip)
+    if not start:
+        return []
+    keys = ws.host_keys(tip)
+    owner = settings.role_login("owner")
+    actions = []
+    commits = gitutil.out(["rev-list", "--first-parent", "--reverse", "%s..%s" % (start, tip)], cwd=ws.git_dir).split()
+    for commit in commits:
+        if commit in state["reverted"] or commit in state["reported"]:
+            continue
+        tree = gitutil.out(["rev-parse", commit + "^{tree}"], cwd=ws.git_dir)
+        ok, reason, _ = certs.verify_tree(ws.git_dir, tree, keys, ws.target)
+        if ok:
+            continue
+        message = gitutil.out(["log", "-1", "--format=%B", commit], cwd=ws.git_dir)
+        if OVERRIDE.search(message) and owner and gh.push_actor(ws.repo, commit) == owner:
+            gh.open_issue(ws.repo, "owner-override commit on %s: %s" % (ws.target, commit[:10]),
+                          "Commit %s was pushed straight to %s by the Owner with an `owner-override:` line. It is reported, not "
+                          "reverted, and counts against auto-merge.\n\n%s" % (commit, ws.target, secretguard.scrub(message)))
+            state["reported"].append(commit)
+            actions.append("reported %s" % commit[:10])
+            continue
+        branch = "kit/revert-%s" % commit[:12]
+        if gh.find_pr(ws.repo, branch) is None:
+            open_revert_pr(ws, commit, branch, reason)
+        state["reverted"].append(commit)
+        actions.append("revert PR for %s" % commit[:10])
+    return actions
+
+
+def open_revert_pr(ws: Workspace, commit: str, branch: str, reason: str) -> int:
+    with ws.worktree("revert", ws.tip()) as wt:
+        parents = gitutil.out(["rev-list", "--parents", "-n", "1", commit], cwd=wt).split()[1:]
+        args = ["revert", "--no-edit"] + (["-m", "1"] if len(parents) > 1 else []) + [commit]
+        gitutil.run(args, cwd=wt)
+        gitutil.run(["push", "-q", "origin", "HEAD:refs/heads/%s" % branch], cwd=wt, env=ws.gh.git_env())
+    habits = preflight.habits_from(ws.show(ws.tip(), "PREFLIGHT.md"))
+    decided = {preflight.norm(h): ("skipped", "automatic revert opened by the Gatekeeper") for h in habits}
+    decided[preflight.norm("Script the chore")] = ("applied", "")
+    body = ("Commit %s is on %s without a pass certificate (%s). This PR reverts it. The Owner decides whether to merge.\n\n%s\n"
+            % (commit, ws.target, reason, preflight.template(habits, decided)))
+    return ws.gh.create_pr(ws.repo, branch, ws.target, "Revert uncertified commit %s" % commit[:10], body)
+
+
+def publish_status(ws: Workspace, data: Dict[str, Any]) -> None:
+    """Live status goes to refs/kit/status (only the Gatekeeper writes it), never to the target branch."""
+    blob = gitutil.run(["hash-object", "-w", "--stdin"], cwd=ws.git_dir, input_text=json.dumps(data, indent=1, sort_keys=True)).stdout.strip()
+    tree = gitutil.run(["mktree"], cwd=ws.git_dir, input_text="100644 blob %s\tstatus.json\n" % blob).stdout.strip()
+    commit = gitutil.out(["commit-tree", tree, "-m", "kit status"], cwd=ws.git_dir)
+    gitutil.run(["update-ref", STATUS_REF, commit], cwd=ws.git_dir)
+    gitutil.run(["push", "-q", "-f", "origin", "%s:%s" % (STATUS_REF, STATUS_REF)], cwd=ws.git_dir, env=ws.gh.git_env(), check=False)
+
+
+def poll(repo: str, host: hostmod.Host, gh: Optional[github.GitHub] = None, judged: bool = False, merge_ready: bool = True) -> Dict[str, Any]:
+    gh = gh or github.for_role("gatekeeper", host.github())
+    ws = Workspace(repo, gh, host)
+    ws.fetch()
+    if not judged:
+        judge = resolve_judge(ws)
+        if judge:
+            argv = [sys.executable, judge, "runner", "poll", "--repo", repo, "--judged"] + ([] if merge_ready else ["--no-merge"])
+            sys.stdout.flush()
+            os.execv(sys.executable, argv)
+    tip = ws.tip()
+    settings = ws.settings_at(tip)
+    owner = settings.role_login("owner")
+    me = host.name()
+    summary: Dict[str, Any] = {"repo": repo, "kit_version": VERSION, "tip": tip, "host": me, "checked": [], "merged": [], "actions": []}
+    registry = hosts.register(ws.git_dir, me, sys.platform, env=gh.git_env())
+    if not hosts.may_take_jobs(registry, me):
+        if registry.get("active") == me and registry.get("state") == "draining":
+            hosts.finish_drain(ws.git_dir, me, env=gh.git_env())
+            summary["actions"].append("handed over to %s" % registry.get("draining_to"))
+        summary["standby"] = True
+        return summary
+    state = ws.load_state()
+    summary["actions"] = auto_revert(ws, settings, state)
+    ws.save_state(state)
+    authors = allowed_authors(settings, gh)
+    prs = [p for p in gh.list_open_prs(repo) if p["author"] in authors and p.get("base", ws.target) == ws.target]
+    prs.sort(key=lambda p: (PRIORITY_LABEL not in p.get("labels", []), str(p.get("created_at"))))
+    for pr in prs:
+        registry, _ = hosts.load(ws.git_dir, env=gh.git_env())
+        if not hosts.may_take_jobs(registry, me):
+            summary.setdefault("left_for_next_host", []).append(pr["number"])
+            continue
+        with pr_lock(ws, pr["number"]) as mine:
+            if not mine:
+                continue
+            ws.fetch()
+            base = ws.tip()
+            key = "%d:%s:%s" % (pr["number"], base, pr["head_sha"])
+            state = ws.load_state()
+            record = state["verdicts"].get(key)
+            if record is None:
+                record = supervise(ws, pr, base, settings, host.users().get("runner"))
+                state["verdicts"][key] = record
+                ws.save_state(state)
+                post_comments(gh, repo, pr, record, owner)
+                summary["checked"].append({"pr": pr["number"], "ok": record["ok"]})
+            if record.get("ok") and merge_ready:
+                try:
+                    merge(ws, pr["number"], settings, record)
+                    summary["merged"].append(pr["number"])
+                except errors.KitError as exc:
+                    summary.setdefault("waiting", []).append({"pr": pr["number"], "why": str(exc)})
+    registry, _ = hosts.load(ws.git_dir, env=gh.git_env())
+    if registry.get("active") == me and registry.get("state") == "draining":
+        if hosts.finish_drain(ws.git_dir, me, env=gh.git_env()):
+            summary["actions"].append("handed over to %s" % registry.get("draining_to"))
+    publish_status(ws, {"repo": repo, "updated": time.time(), "kit_version": VERSION, "tip": ws.tip(),
+                        "last_poll": summary})
+    return summary
