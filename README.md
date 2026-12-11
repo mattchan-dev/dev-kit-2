@@ -1,2 +1,19 @@
-# dev-kit-2
-Agent-safe dev kit: gated merges with signed pass certificates
+# dev-kit 2.0
+
+<!-- kit:badge -->
+`kit: compliant`
+<!-- /kit:badge -->
+
+One gate between coding agents and `main`: agents open PRs from their fork, a Runner host checks each PR as an unprivileged user, signs a pass certificate for the exact tree, and only the Gatekeeper App merges that tree after the Owner's yes. Anything else that reaches `main` gets a revert PR.
+
+Install in a project: `python3 kit.pyz install --dry-run`, then without `--dry-run`. `python3 kit.pyz --help` lists every command. Where things stand: [docs/STATUS.md](docs/STATUS.md).
+
+## How it fits together
+
+```mermaid
+flowchart LR
+    scripts[scripts: build kit.pyz] --> pyz[kit.pyz + kit.lock in each project]
+    src[src/kit] --> scripts
+    tests[tests: sandbox with fake GitHub] --> src
+    pyz --> runner[Runner host: full check, sign, merge]
+```

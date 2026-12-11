@@ -1,0 +1,378 @@
+"""The kit's commands. Each is registered once with its summary, a runnable example and its options."""
+import argparse
+import json
+import os
+import sys
+from typing import List, Optional
+
+from kit import (VERSION, audit as auditmod, changelog_cmd, checks, errors, generate, github, gitutil, guard, host as hostmod,
+                 hosts, hostsetup, install as installmod, lockfile, overview, prcmd, queues, runner, secretguard, signer,
+                 upgrade as upgrademod)
+from kit.cli import command, opt
+from kit.settings import load
+
+
+def repo_root() -> str:
+    return gitutil.toplevel()
+
+
+def settings_here(root: str):
+    return load(os.path.join(root, "kit-settings"))
+
+
+def self_command() -> List[str]:
+    pyz = runner.running_pyz()
+    return [sys.executable, pyz] if pyz else [sys.executable, "-m", "kit"]
+
+
+def own_pyz_bytes(explicit: Optional[str] = None) -> bytes:
+    path = explicit or runner.running_pyz()
+    if not path:
+        raise errors.KitError("run this from kit.pyz (or pass --pyz <path>) so the kit can copy itself")
+    with open(path, "rb") as handle:
+        return handle.read()
+
+
+def default_base(root: str, target: str) -> Optional[str]:
+    for ref in ("upstream/" + target, "origin/" + target, target):
+        sha = gitutil.rev(ref, cwd=root)
+        if sha and sha != gitutil.rev("HEAD", cwd=root):
+            return ref
+    return None
+
+
+def role_now() -> str:
+    if os.environ.get("KIT_ROLE") in ("runner", "supervisor"):
+        return "runner"
+    if os.environ.get("KIT_ROLE") == "scheduler":
+        return "scheduler"
+    return "agent"
+
+
+@command("check", "Run every check of a level and report one verdict (merges nothing; only the Runner's full check earns a certificate)",
+         "kit check --level instant",
+         [opt("--level", default="quick-check", help="instant, quick-check, full-check or a level row from kit-settings"),
+          opt("--base", help="compare with this ref (default: upstream/main, then origin/main)"),
+          opt("--pr-body", help="file with the PR description, for the preflight check"),
+          opt("--all", action="store_true", help="rules and secrets over every file, not only changed ones"),
+          opt("--json", help="also write the results as JSON to this file"),
+          opt("--in-queue", action="store_true", help=argparse.SUPPRESS)])
+def cmd_check(args) -> int:
+    root = repo_root()
+    guard.refuse_in_main_clone(root, "kit check")
+    settings = settings_here(root)
+    table = checks.levels(settings)
+    if args.level not in table:
+        raise errors.KitError("unknown level %s; levels: %s" % (args.level, ", ".join(sorted(table))))
+    level_row = table[args.level]
+    role = role_now()
+    if not checks.may_trigger(level_row, role) and role != "runner":
+        raise errors.KitError("the %s level is started by %s only; run `kit check --level quick-check` instead"
+                              % (args.level, ", ".join(level_row.list_opt("trigger"))))
+    queue = level_row.opts.get("queue", "standard")
+    if queue == "express" and not args.in_queue and queues.held_rank() < 1:
+        argv = self_command() + ["check", "--in-queue"] + sys.argv[sys.argv.index("check") + 1:] if "check" in sys.argv else \
+            self_command() + ["check", "--in-queue", "--level", args.level]
+        result = queues.run("express", argv, check="kit check --level %s" % args.level, rerun_safe=True, cwd=root)
+        sys.stdout.write(result.output)
+        return result.code
+    base = args.base or default_base(root, settings.targets()[0])
+    body = open(args.pr_body, encoding="utf-8").read() if args.pr_body else None
+    ctx = checks.Context(root, settings, base=base, pr_body=body, role=role, working=True, all_files=args.all,
+                         preflight_text=open(os.path.join(root, "PREFLIGHT.md")).read() if os.path.isfile(os.path.join(root, "PREFLIGHT.md")) else None)
+    with queues.slot(queue, "kit check --level %s" % args.level, args.level):
+        results = checks.run_level(args.level, ctx)
+    print(checks.render(args.level, results))
+    if args.json:
+        with open(args.json, "w") as handle:
+            json.dump({"level": args.level, "ok": checks.verdict(results), "results": [r.to_dict() for r in results]}, handle, indent=1)
+    return 0 if checks.verdict(results) else 1
+
+
+@command("merge", "Gatekeeper: put exactly the certified tree of a PR on main (needs a pass certificate and the Owner's yes)",
+         "kit merge --repo my-org/my-app --pr 12",
+         [opt("--repo", required=True), opt("--pr", type=int, required=True), opt("--into", default="main", help="target branch")],
+         runnable_example=False)
+def cmd_merge(args) -> int:
+    host = hostmod.load()
+    gh = github.for_role("gatekeeper", host.github())
+    ws = runner.Workspace(args.repo, gh, host, target=args.into)
+    ws.fetch()
+    commit = runner.merge(ws, args.pr, ws.settings_at(ws.tip()))
+    print("merged PR #%d as %s (the certified tree)" % (args.pr, commit[:12]))
+    return 0
+
+
+def host_repos(args) -> List[str]:
+    if getattr(args, "repo", None):
+        return [args.repo]
+    repos = [row.name for row in hostmod.load().repos()]
+    if not repos:
+        raise errors.KitError("no repos in the host config; add `repo <org>/<name>` rows or pass --repo")
+    return repos
+
+
+@command("runner poll", "Runner: check open PRs (full check, sign, comment), merge approved ones, revert uncertified commits",
+         "kit runner poll --repo my-org/my-app",
+         [opt("--repo"), opt("--all", action="store_true", help="every repo in the host config"),
+          opt("--judged", action="store_true", help=argparse.SUPPRESS), opt("--no-merge", action="store_true")],
+         runnable_example=False)
+def cmd_runner_poll(args) -> int:
+    host = hostmod.load()
+    for repo in host_repos(args):
+        summary = runner.poll(repo, host, judged=args.judged, merge_ready=not args.no_merge)
+        print(json.dumps(summary, sort_keys=True))
+    return 0
+
+
+@command("runner sweep", "Auto-revert sweep: every commit on main needs a pass certificate; others get a revert PR",
+         "kit runner sweep --repo my-org/my-app", [opt("--repo"), opt("--all", action="store_true")], runnable_example=False)
+def cmd_runner_sweep(args) -> int:
+    host = hostmod.load()
+    for repo in host_repos(args):
+        gh = github.for_role("gatekeeper", host.github())
+        ws = runner.Workspace(repo, gh, host)
+        ws.fetch()
+        registry, _ = hosts.load(ws.git_dir, env=gh.git_env())
+        if registry.get("active") not in (None, host.name()):
+            print("%s: standby host; the active host (%s) sweeps" % (repo, registry.get("active")))
+            continue
+        state = ws.load_state()
+        actions = runner.auto_revert(ws, ws.settings_at(ws.tip()), state)
+        ws.save_state(state)
+        print("%s: %s" % (repo, "; ".join(actions) or "every commit has a pass certificate"))
+    return 0
+
+
+@command("install", "Put the kit in a new or existing repo on a branch (old kit removed, docs, rules to-do list, hot-file scan)",
+         "kit install --dry-run",
+         [opt("--dry-run", action="store_true", help="print what it would do; write nothing"),
+          opt("--owner", default="<owner>", help="the Owner's GitHub login"), opt("--agent", default="<agent>", help="the Agent account's login"),
+          opt("--public-key", default="", help="the Gatekeeper's public key for kit.lock"),
+          opt("--deadline", help="deadline for the migration to-do list (YYYY-MM-DD)"),
+          opt("--pyz", help="kit.pyz to install (default: this one)"),
+          opt("--no-commit", action="store_true"), opt("--hooks-only", action="store_true", help="only install the git hooks in this clone")])
+def cmd_install(args) -> int:
+    root = repo_root()
+    if args.hooks_only:
+        for path in installmod.install_hooks(root):
+            print("hook: %s" % path)
+        return 0
+    pyz = own_pyz_bytes(args.pyz) if (args.pyz or runner.running_pyz()) else b""
+    if not pyz and not args.dry_run:
+        own_pyz_bytes(None)
+    plan = installmod.make_plan(root, pyz, args.owner, args.agent, args.public_key, args.deadline)
+    print(installmod.render(plan, args.dry_run))
+    if args.dry_run:
+        return 0
+    has_head = gitutil.rev("HEAD", cwd=root) is not None
+    if has_head and not args.no_commit:
+        gitutil.run(["checkout", "-q", "-b", "kit/install"], cwd=root)
+    installmod.apply(root, plan, pyz)
+    if not args.no_commit:
+        gitutil.run(["add", "-A"], cwd=root)
+        gitutil.run(["commit", "-q", "-m", "Install dev-kit %s" % VERSION], cwd=root)
+        print("\nCommitted on branch %s. Next: `kit pr --summary \"Install dev-kit %s\"`; the Owner merges this first PR by hand."
+              % (gitutil.current_branch(root), VERSION))
+    return 0
+
+
+@command("host setup", "Set up this Runner host (macOS, Linux or WSL2): OS users, queue folder, sudo rule, signing key, jobs",
+         "kit host setup --os linux",
+         [opt("--os", default="auto", choices=["auto", "macos", "linux"]), opt("--apply", action="store_true", help="do it (as an admin)"),
+          opt("--repo", action="append", default=[], help="repo this host serves (repeatable)"),
+          opt("--name", default="", help="this host's name (default: its hostname)"),
+          opt("--pyz", help="kit.pyz to install on the host (default: this one)"),
+          opt("--python", default="", help="python3 the services run (default: /usr/bin/python3; on a Mac with Homebrew "
+                                           "/opt/homebrew/bin/python3 also works)")])
+def cmd_host_setup(args) -> int:
+    users = hostmod.load().users()
+    pyz = args.pyz or runner.running_pyz() or "kit.pyz"
+    steps = hostsetup.plan(args.os, pyz, users, args.repo, host_name=args.name, python=args.python)
+    host_os = hostsetup.host_os(args.os, users)
+    print(hostsetup.render(steps, host_os.name, args.apply, host_os.owner_hints()))
+    if args.apply:
+        hostsetup.execute(steps)
+    return 0
+
+
+@command("host keygen", "Gatekeeper user: make this host's signing key pair (kept if it exists) and print its kit.lock line",
+         "kit host keygen", runnable_example=False)
+def cmd_host_keygen(args) -> int:
+    host = hostmod.load()
+    path = host.signing_key()
+    key = signer.public_key(path) if os.path.exists(path) else signer.make_key(path)
+    print("host-key.%s=%s" % (host.name(), key))
+    return 0
+
+
+@command("host check", "Check this host's separation: the runner user cannot read the signing key or the App key",
+         "kit host check", runnable_example=False)
+def cmd_host_check(args) -> int:
+    host = hostmod.load()
+    paths = [host.signing_key()] + ([host.github()["app-key"]] if host.github().get("app-key") else [])
+    problems = hostsetup.check_separation(host.users()["runner"], paths)
+    for line in problems:
+        print("FAIL " + line)
+    print("PASS: the runner user can read none of the keys" if not problems else "FAIL: fix the permissions above")
+    return 1 if problems else 0
+
+
+@command("host switch", "Make another Runner host the active one: this host drains its job in flight, then hands over",
+         "kit host switch mac-standby",
+         [opt("name", help="the host to make active"), opt("--repo"), opt("--force", action="store_true",
+                                                                          help="hand over at once (the old host is gone)")],
+         runnable_example=False)
+def cmd_host_switch(args) -> int:
+    host = hostmod.load()
+    gh = github.for_role("gatekeeper", host.github())
+    for repo in host_repos(args):
+        ws = runner.Workspace(repo, gh, host)
+        data = hosts.request_switch(ws.git_dir, args.name, args.force, env=gh.git_env())
+        print("%s: active=%s state=%s%s" % (repo, data["active"], data["state"],
+                                            " (hands over when its job in flight finishes)" if data["state"] == "draining" else ""))
+    return 0
+
+
+@command("pr", "Open or update the PR for this branch and do the per-PR chores (changelog entry, session line, preflight list)",
+         "kit pr --summary \"Add sign-in with email\"",
+         [opt("--summary", default="", help="one line for users; becomes the changelog entry"), opt("--title", default=""),
+          opt("--session", default="", help="tool:id of the session that wrote this (detected for Claude and Codex)"),
+          opt("--mark", action="append", default=[], help='a preflight mark, e.g. "Design first: applied" (repeatable)'),
+          opt("--no-push", action="store_true", help=argparse.SUPPRESS)], runnable_example=False)
+def cmd_pr(args) -> int:
+    root = repo_root()
+    result = prcmd.run(root, settings_here(root), args.summary, args.title, args.session, push=not args.no_push, marks=args.mark)
+    print("%s PR #%d in %s" % ("updated" if result["updated"] else "opened", result["number"], result["repo"]))
+    for line in result["unmarked"]:
+        print("  to do: " + line)
+    return 0
+
+
+@command("changelog add", "Write this PR's changelog entry as its own file in changelog.d/ (the runner folds it in)",
+         "kit changelog add \"Sign-in remembers your email\"", [opt("summary")])
+def cmd_changelog_add(args) -> int:
+    try:
+        print(changelog_cmd.changelog_add(repo_root(), args.summary))
+    except ValueError as exc:
+        raise errors.KitError(str(exc))
+    return 0
+
+
+@command("backlog add", "Write a backlog ticket as its own file in docs/backlog/ (its number is given when it merges)",
+         "kit backlog add \"Retry uploads on a flaky network\"",
+         [opt("title"), opt("--details", default=""), opt("--problem", action="store_true", help="a reported problem (has a Guard column)"),
+          opt("--guard", default="", help="the check that now prevents the problem")])
+def cmd_backlog_add(args) -> int:
+    try:
+        print(changelog_cmd.backlog_add(repo_root(), args.title, args.details, args.problem, args.guard))
+    except ValueError as exc:
+        raise errors.KitError(str(exc))
+    return 0
+
+
+@command("audit", "Permission audit: list every identity that can write to each repo; flag all but the Owner and the Gatekeeper App",
+         "kit audit --repo my-org/my-app", [opt("--repo"), opt("--all", action="store_true"), opt("--json", help="write the report here")],
+         runnable_example=False)
+def cmd_audit(args) -> int:
+    host = hostmod.load()
+    gh = github.for_role("gatekeeper", host.github())
+    repos = host_repos(args)
+    ws = runner.Workspace(repos[0], gh, host)
+    ws.fetch()
+    report = auditmod.run(repos, ws.settings_at(ws.tip()), host, gh)
+    auditmod.save(host, report)
+    if args.json:
+        with open(args.json, "w") as handle:
+            json.dump(report, handle, indent=1)
+    print(auditmod.render(report))
+    return 0 if report["ok"] else 1
+
+
+@command("upgrade", "Move this project to another kit release in a PR (`--to release-N` rolls back); the old kit judges it",
+         "kit upgrade --to release-2",
+         [opt("--to", help="release to move to (default: the latest)"), opt("--source", help="release folder or URL"),
+          opt("--summary", default=""), opt("--no-pr", action="store_true", help="commit on a branch but open no PR"),
+          opt("--mark", action="append", default=[])], runnable_example=False)
+def cmd_upgrade(args) -> int:
+    root = repo_root()
+    version, branch, summary = upgrademod.prepare(root, args.to, args.source)
+    print("%s on branch %s" % (summary, branch))
+    if not args.no_pr:
+        result = prcmd.run(root, settings_here(root), args.summary or summary, summary, marks=args.mark)
+        print("opened PR #%d" % result["number"])
+    return 0
+
+
+@command("overview confirm", "Refresh a code-overview area's fingerprint after you updated it (or with --no-change and a reason)",
+         "kit overview confirm kit-core --no-change \"renamed a helper only\"", [opt("area"), opt("--no-change", default="")],
+         runnable_example=False)
+def cmd_overview_confirm(args) -> int:
+    try:
+        print(overview.confirm(repo_root(), args.area, args.no_change))
+    except FileNotFoundError as exc:
+        raise errors.KitError(str(exc))
+    return 0
+
+
+@command("secrets scan", "Secret guard: find secrets in the staged diff, a push, or every file (a push with one is a hard block)",
+         "kit secrets scan --all",
+         [opt("--staged", action="store_true"), opt("--push", action="store_true"), opt("--all", action="store_true")])
+def cmd_secrets_scan(args) -> int:
+    root = repo_root()
+    values = secretguard.local_values(root)
+    if args.all:
+        found = secretguard.tree_findings(root, values)
+    elif args.push:
+        found = secretguard.scan_push(root, values, "" if sys.stdin.isatty() else sys.stdin.read())
+    else:
+        found = secretguard.scan_staged(root, values)
+    if found:
+        print(secretguard.report(found), file=sys.stderr)
+        return 1
+    return 0
+
+
+@command("secrets scrub", "Secret guard: print files (or stdin) with secrets, emails and device ids replaced",
+         "kit secrets scrub README.md", [opt("files", nargs="*")])
+def cmd_secrets_scrub(args) -> int:
+    for path in args.files or ["-"]:
+        text = sys.stdin.read() if path == "-" else open(path, encoding="utf-8", errors="replace").read()
+        sys.stdout.write(secretguard.scrub(text))
+    return 0
+
+
+@command("queue", "Run a command in a machine-wide queue: express (15 slots, 10 s cap), standard (3) or heavy (1)",
+         "kit queue standard -- echo hello",
+         [opt("name", choices=list(queues.QUEUES)), opt("--rerun-safe", action="store_true", help="express overrun moves to standard"),
+          opt("cmd", nargs="+", help="the command, after --")])
+def cmd_queue(args) -> int:
+    result = queues.run(args.name, args.cmd, rerun_safe=args.rerun_safe)
+    sys.stdout.write(result.output)
+    return result.code
+
+
+@command("dashboard", "Serve the read-only live dashboard on the local network (token-protected)", "kit dashboard --port 8765",
+         [opt("--port", type=int, default=8765), opt("--bind", default="0.0.0.0")], runnable_example=False)
+def cmd_dashboard(args) -> int:
+    from kit import dashboard
+    dashboard.serve(args.port, args.bind)
+    return 0
+
+
+@command("generate", "Write the generated files (changelog, backlog index, overview pointers, status line) the way the runner does",
+         "kit generate --dry-run", [opt("--dry-run", action="store_true", help="list what would change, in a scratch copy")])
+def cmd_generate(args) -> int:
+    root = repo_root()
+    settings = settings_here(root) if os.path.isfile(os.path.join(root, "kit-settings")) else None
+    if args.dry_run:
+        import shutil
+        import tempfile
+        with tempfile.TemporaryDirectory() as scratch:
+            copy = os.path.join(scratch, "tree")
+            shutil.copytree(root, copy, symlinks=True, ignore=shutil.ignore_patterns(".git"))
+            changed = generate.generate(copy, settings)
+    else:
+        changed = generate.generate(root, settings)
+    print("\n".join(changed) or "nothing to generate")
+    return 0

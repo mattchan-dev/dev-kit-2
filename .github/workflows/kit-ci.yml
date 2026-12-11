@@ -13,9 +13,10 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.9"
+      - name: Python 3.9 (uv; setup-python has no 3.9 for this Ubuntu)
+        uses: astral-sh/setup-uv@v6
+      - run: uv python install 3.9 && echo "$(dirname "$(uv python find 3.9)")" >> "$GITHUB_PATH"
+      - run: python3 --version | grep -q "^Python 3\.9\."
       - name: identity for test commits
         run: git config --global user.name ci && git config --global user.email ci@example.invalid
       - name: tests

@@ -1,0 +1,260 @@
+"""Release 1 "done when" tests that run on one machine: the gate end to end on a sandbox repo with a fake GitHub."""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import unittest
+
+from harness import Sandbox, SandboxTest, can_sudo_nobody, git, pyz
+
+from kit import preflight
+
+
+class GateTest(SandboxTest):
+    def test_planted_violation_turns_the_pr_red(self):
+        sb = self.sb
+        sb.branch("debug-log")
+        sb.commit({"app/main.py": "print('hello')\nconsole.log('debug')\n"}, "Add a debug log")
+        number = sb.open_pr("Add a debug log")
+        summary = sb.poll()
+        self.assertEqual(summary["checked"], [{"pr": number, "ok": False}])
+        comment = sb.fake("x").find_comment("org/app", number, "<!-- kit:status -->")
+        self.assertIn("FAIL **rules**", comment["body"])
+        self.assertIn("use the logger", comment["body"])
+        self.assertEqual(git(["for-each-ref", "refs/kit/pass-certificates/"], sb.base), "")
+
+    def test_certified_tree_is_exactly_the_merged_tree_including_generated_files(self):
+        sb = self.sb
+        sb.branch("greeting")
+        sb.commit({"app/main.py": "print('hello, world')\n"}, "Friendlier greeting")
+        sb.kit_run(["backlog", "add", "Say goodbye too"], sb.agent, "agent")
+        git(["add", "-A"], sb.agent)
+        git(["commit", "-qm", "ticket"], sb.agent)
+        number = sb.open_pr("The greeting says hello, world")
+        base = sb.main_tip()
+        summary = sb.poll()
+        self.assertEqual(summary["checked"], [{"pr": number, "ok": True}], summary)
+        self.assertIn("waiting", summary)
+        self.assertEqual(sb.main_tip(), base, "nothing merges without the Owner's yes")
+        sb.approve(number)
+        summary = sb.poll()
+        self.assertEqual(summary["merged"], [number], summary)
+        tip = sb.main_tip()
+        tree = git(["rev-parse", tip + "^{tree}"], sb.base)
+        cert = json.loads(git(["show", "refs/kit/pass-certificates/%s:certificate.json" % tree], sb.base))
+        self.assertEqual(cert["tree"], tree)
+        self.assertEqual(cert["candidate_commit"], tip)
+        self.assertEqual(git(["rev-list", "--parents", "-n", "1", tip], sb.base).split()[1:], [base, cert["pr_head"]])
+        changelog = git(["show", "main:docs/CHANGELOG.md"], sb.base)
+        self.assertIn("The greeting says hello, world", changelog)
+        self.assertIn("B-001", git(["show", "main:docs/BACKLOG.md"], sb.base))
+        self.assertEqual(git(["ls-tree", "--name-only", "main", "changelog.d/"], sb.base).replace("changelog.d/.gitkeep", "").strip(), "")
+        self.assertIn("Compliant", git(["show", "main:docs/STATUS.md"], sb.base))
+
+    def test_agent_and_runner_cannot_push_to_main_or_certificates(self):
+        sb = self.sb
+        sb.branch("push-attempt")
+        sb.commit({"app/main.py": "print('mine')\n"}, "try to push")
+        for ref in ("refs/heads/main", "refs/kit/pass-certificates/x"):
+            proc = subprocess.run(["git", "push", sb.base, "HEAD:" + ref], cwd=sb.agent, capture_output=True, text=True,
+                                  env=dict(os.environ, KIT_FAKE_PUSHER="agent"))
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn("no write access", proc.stderr)
+
+    def test_merge_refuses_a_certificate_signed_with_another_key(self):
+        sb = self.sb
+        sb.branch("x")
+        sb.commit({"app/main.py": "print('x')\n"}, "x")
+        number = sb.open_pr("x")
+        self.assertTrue(sb.poll()["checked"][0]["ok"])
+        sb.approve(number)
+        work = os.path.join(sb.dir, "hosts", "wsl-a", "state", "org_app", "repo")
+        with open(os.path.join(work, "..", "state.json")) as handle:
+            state = json.load(handle)
+        record = next(iter(state["verdicts"].values()))
+        os.makedirs(os.path.join(sb.dir, "rogue-dir"), mode=0o700)
+        rogue = os.path.join(sb.dir, "rogue-dir", "rogue")
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", rogue], check=True)
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
+        from kit import certs
+        data = json.loads(git(["show", "refs/kit/pass-certificates/%s:certificate.json" % record["tree"]], work))
+        certs.store(work, data, __import__("kit.signer", fromlist=["sign"]).sign(rogue, certs.payload(data)))
+        git(["push", "-qf", "origin", "refs/kit/pass-certificates/%s" % record["tree"]], work, env={"KIT_FAKE_PUSHER": "kit-gatekeeper[bot]"})
+        proc = sb.kit_run(["merge", "--repo", "org/app", "--pr", str(number)], sb.dir, "kit-gatekeeper[bot]", check=False)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("not signed by host wsl-a's key", proc.stderr)
+
+    def test_direct_push_to_main_gets_a_revert_pr_within_one_poll(self):
+        sb = self.sb
+        git(["pull", "-q", "origin", "main"], sb.owner)
+        sb.write(sb.owner, "app/main.py", "print('sneaky')\n")
+        git(["commit", "-qam", "straight to main"], sb.owner)
+        git(["push", "-q", "origin", "HEAD:main"], sb.owner, env={"KIT_FAKE_PUSHER": "owner"})
+        summary = sb.poll()
+        self.assertTrue(any(a.startswith("revert PR") for a in summary["actions"]), summary)
+        prs = [p for p in sb.fake("x").list_open_prs("org/app") if p["head_ref"].startswith("kit/revert-")]
+        self.assertEqual(len(prs), 1)
+
+    def test_owner_override_commit_is_reported_not_reverted(self):
+        sb = self.sb
+        git(["pull", "-q", "origin", "main"], sb.owner)
+        sb.write(sb.owner, "app/main.py", "print('hotfix')\n")
+        git(["commit", "-qam", "Hotfix\n\nowner-override: the gate is down"], sb.owner)
+        git(["push", "-q", "origin", "HEAD:main"], sb.owner, env={"KIT_FAKE_PUSHER": "owner"})
+        summary = sb.poll()
+        self.assertTrue(any(a.startswith("reported") for a in summary["actions"]), summary)
+        self.assertFalse([p for p in sb.fake("x").list_open_prs("org/app") if p["head_ref"].startswith("kit/revert-")])
+
+    def test_a_pr_that_changes_a_workflow_file_merges_through_kit_merge(self):
+        sb = self.sb
+        sb.branch("ci")
+        sb.commit({".github/workflows/extra.yml": "name: extra\non: [push]\njobs: {}\n"}, "Add a workflow")
+        number = sb.open_pr("Add a workflow")
+        summary = sb.poll()
+        self.assertTrue(summary["checked"][0]["ok"], summary)
+        box = sb.fake("x").find_comment("org/app", number, preflight.SIGN_OFF_MARKER)
+        self.assertIn("owner-only file changed: .github/workflows/extra.yml", box["body"])
+        sb.approve(number)
+        self.assertEqual(sb.poll()["merged"], [number])
+        self.assertIn(".github/workflows/extra.yml", git(["ls-tree", "-r", "--name-only", "main"], sb.base))
+
+    def test_sign_off_tick_counts_only_after_the_owners_own_edit(self):
+        sb = self.sb
+        git(["pull", "-q", "origin", "main"], sb.owner)
+        sb.branch("todo")
+        sb.write(sb.agent, "kit-todo", 'deadline 2027-01-31\ntodo rule="forbid:console.log" file=app/old.py reason="legacy"\n')
+        sb.commit({"app/old.py": "console.log('legacy')\n"}, "Accept a legacy violation")
+        number = sb.open_pr("Accept a legacy violation")
+        self.assertTrue(sb.poll()["checked"][0]["ok"])
+        sb.approve(number)
+        summary = sb.poll()
+        self.assertEqual(summary["merged"], [], "a to-do item needs its own tick; approval is not enough")
+        app = sb.fake("kit-gatekeeper[bot]")
+        box = app.find_comment("org/app", number, preflight.SIGN_OFF_MARKER)
+        todo_line = next(l for l in box["body"].splitlines() if "to-do item" in l)
+        ticked = box["body"].replace(todo_line, todo_line.replace("[ ]", "[x]"))
+        app.edit_comment(box["id"], ticked)
+        self.assertEqual(sb.poll()["merged"], [], "the App's own tick never counts")
+        self.assertEqual(app.find_comment("org/app", number, preflight.SIGN_OFF_MARKER)["body"], box["body"], "a tick not made by the Owner is cleared")
+        sb.fake("agent").edit_comment(box["id"], ticked)
+        self.assertEqual(sb.poll()["merged"], [], "the agent's tick never counts")
+        sb.fake("owner").edit_comment(box["id"], ticked)
+        self.assertEqual(sb.poll()["merged"], [number])
+        self.assertIn("Not compliant", git(["show", "main:docs/STATUS.md"], sb.base))
+        self.assertIn("not compliant (1 to-do)", git(["show", "main:README.md"], sb.base))
+
+    def test_audit_lists_a_write_deploy_key_and_tells_owner_and_app_apart(self):
+        sb = self.sb
+        clean = sb.kit_run(["audit", "--repo", "org/app"], sb.dir, "kit-gatekeeper[bot]")
+        self.assertIn("Owner", clean.stdout)
+        self.assertIn("Gatekeeper App", clean.stdout)
+        self.assertIn("PASS", clean.stdout)
+        with open(sb.state) as handle:
+            state = json.load(handle)
+        state["repos"]["org/app"]["deploy_keys"].append({"title": "ci-deploy", "read_only": False})
+        with open(sb.state, "w") as handle:
+            json.dump(state, handle)
+        flagged = sb.kit_run(["audit", "--repo", "org/app"], sb.dir, "kit-gatekeeper[bot]", check=False)
+        self.assertEqual(flagged.returncode, 1)
+        self.assertIn("FLAG unexpected", flagged.stdout)
+        self.assertIn("ci-deploy", flagged.stdout)
+
+    def test_check_refuses_in_the_main_clone_and_runs_in_a_clean_checkout(self):
+        sb = self.sb
+        git(["worktree", "add", "-q", os.path.join(sb.dir, "task"), "-b", "task"], sb.owner)
+        refused = sb.kit_run(["check", "--level", "instant"], sb.owner, "owner", check=False)
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("main clone", refused.stderr)
+        self.assertEqual(sb.kit_run(["check", "--level", "instant"], os.path.join(sb.dir, "task"), "agent").returncode, 0)
+        self.assertEqual(sb.kit_run(["check", "--level", "instant"], sb.owner, "owner", KIT_ROLE="runner").returncode, 0)
+        self.assertEqual(sb.kit_run(["check", "--level", "instant"], sb.owner, "owner", CI="true").returncode, 0)
+
+    def test_quick_check_passes_on_a_clean_branch_and_flags_hand_edited_generated_files(self):
+        sb = self.sb
+        sb.branch("docs")
+        sb.commit({"docs/CHANGELOG.md": "# Changelog\n\n## 2026-12-10\n\n- hand edit\n"}, "hand edit")
+        body = os.path.join(sb.dir, "body.md")
+        sb.write(sb.dir, "body.md", "\n".join("- %s: applied" % h for h, _ in preflight.HABITS))
+        out = sb.kit_run(["check", "--pr-body", body], sb.agent, "agent", check=False)
+        self.assertEqual(out.returncode, 1, out.stdout)
+        self.assertIn("docs/CHANGELOG.md is generated", out.stdout)
+
+
+class ExpressQueueTest(unittest.TestCase):
+    def test_instant_job_past_the_cap_moves_if_rerun_safe_else_fails(self):
+        sb = Sandbox(extra_settings='check slow run="sleep 2; echo done" queue=express rerun-safe=yes\n'
+                                    'check stuck run="sleep 2" queue=express\n'
+                                    'level instant checks=settings,slow queue=express trigger=any\n'
+                                    'level instant2 checks=stuck queue=standard trigger=any\n')
+        try:
+            moved = sb.kit_run(["check", "--level", "instant", "--in-queue"], sb.agent, "agent", KIT_QUEUE_EXPRESS_CAP_S="0.5")
+            self.assertIn("ran again in the standard queue", moved.stdout)
+            self.assertIn("PASS", moved.stdout)
+            failed = sb.kit_run(["check", "--level", "instant2"], sb.agent, "agent", check=False, KIT_QUEUE_EXPRESS_CAP_S="0.5")
+            self.assertEqual(failed.returncode, 1)
+            self.assertIn("move to the standard queue", failed.stdout)
+        finally:
+            sb.cleanup()
+
+
+class UpgradeTest(unittest.TestCase):
+    def test_upgrade_to_release_1_from_a_later_tag_opens_a_pr_that_passes(self):
+        sb = Sandbox(version="release-2")
+        try:
+            releases = os.path.join(sb.dir, "releases")
+            for version in ("release-1", "release-2"):
+                os.makedirs(os.path.join(releases, version))
+                for name in ("kit.pyz", "kit.pyz.sha256"):
+                    src = pyz(version) if name == "kit.pyz" else pyz(version) + ".sha256"
+                    shutil.copy(src, os.path.join(releases, version, name))
+            git(["fetch", "-q", "upstream"], sb.agent)
+            git(["checkout", "-q", "-B", "work", "upstream/main"], sb.agent)
+            marks = ["%s: applied" % h for h, _ in preflight.HABITS if not h.startswith("Peer review")]
+            args = ["upgrade", "--to", "release-1", "--source", releases]
+            for mark in marks:
+                args += ["--mark", mark]
+            out = sb.kit_run(args, sb.agent, "agent", kit=pyz("release-2"))
+            self.assertIn("Roll back the kit from release-2 to release-1", out.stdout)
+            number = int(out.stdout.split("opened PR #")[1].split()[0])
+            summary = sb.poll(kit=pyz("release-1"))
+            self.assertEqual(summary["kit_version"], "release-2", "the kit pinned on main judges, not the host's copy")
+            self.assertEqual(summary["checked"], [{"pr": number, "ok": True}], summary)
+            sb.approve(number)
+            self.assertEqual(sb.poll()["merged"], [number])
+            self.assertIn("version=release-1", git(["show", "main:kit.lock"], sb.base))
+            self.assertEqual(sb.poll(kit=pyz("release-2"))["kit_version"], "release-1", "after the merge, release-1 judges")
+        finally:
+            sb.cleanup()
+
+
+class SeparateRunnerUserTest(SandboxTest):
+    """Needs `sudo -n -u nobody` (GitHub's Ubuntu runners and the box have it). Without it this fails, never skips."""
+    runner_user = "nobody"
+
+    def setUp(self):
+        self.assertTrue(can_sudo_nobody(), "this test needs `sudo -n -u nobody` to run PR code as a separate OS user")
+        super().setUp()
+
+    def test_a_pr_whose_test_reads_the_signing_key_fails_and_gets_no_certificate(self):
+        sb = self.sb
+        key = os.path.join(sb.dir, "hosts", "wsl-a", "signing", "kit_signing_ed25519")
+        sb.branch("steal")
+        sb.commit({"tests/run.sh": "#!/bin/sh\ncat %s > /tmp/stolen-$$ || exit 1\necho got it\n" % key}, "Innocent test")
+        number = sb.open_pr("Innocent test")
+        summary = sb.poll()
+        self.assertEqual(summary["checked"], [{"pr": number, "ok": False}], summary)
+        self.assertEqual(git(["for-each-ref", "refs/kit/pass-certificates/"], sb.base), "")
+        comment = sb.fake("x").find_comment("org/app", number, "<!-- kit:status -->")
+        self.assertIn("Permission denied", comment["body"])
+
+    def test_an_honest_pr_still_passes_as_the_runner_user(self):
+        sb = self.sb
+        sb.branch("ok")
+        sb.commit({"app/main.py": "print('ok')\n"}, "ok")
+        number = sb.open_pr("ok")
+        self.assertEqual(sb.poll()["checked"], [{"pr": number, "ok": True}])
+
+
+if __name__ == "__main__":
+    unittest.main()

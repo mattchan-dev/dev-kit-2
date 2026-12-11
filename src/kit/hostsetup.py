@@ -1,0 +1,252 @@
+"""`kit host setup`: the Runner host's OS users, shared queue folder, sudo rule, signing key, host config and
+scheduled jobs, for macOS or Linux behind one small interface. Prints the plan; `--apply` runs it (as an admin).
+
+Users: runner (runs PR code only), gatekeeper (holds the signing key and the App key; runs the supervisor),
+reviewer (holds peer-review logins; never runs PR code). Only the gatekeeper user may start commands as the runner.
+"""
+import os
+import shlex
+import subprocess
+import sys
+from typing import Dict, List, Tuple
+
+from kit import errors
+
+INSTALL_DIR = "/usr/local/lib/kit"
+POLL_EVERY_S = 120
+LABEL = "dev.kit"
+JOBS = [  # name, kit arguments, schedule
+    ("poll", ["runner", "poll", "--all"], "every"),
+    ("sweep", ["runner", "sweep", "--all"], "daily"),
+    ("audit", ["audit", "--all"], "daily"),
+    ("dashboard", ["dashboard"], "always"),
+]
+
+
+class Step:
+    def __init__(self, what: str, commands: List[List[str]], files: Dict[str, str] = None):
+        self.what = what
+        self.commands = commands
+        self.files = files or {}
+
+
+class HostOS:
+    name = ""
+    queue_dir = ""
+
+    def __init__(self, users: Dict[str, str]):
+        self.users = users
+
+    def home(self, user: str) -> str:
+        raise NotImplementedError
+
+    def make_user(self, user: str, uid: int) -> List[List[str]]:
+        raise NotImplementedError
+
+    def job_files(self, python: str) -> Tuple[Dict[str, str], List[List[str]]]:
+        raise NotImplementedError
+
+    python = "/usr/bin/python3"
+
+    def kit(self) -> List[str]:
+        return [self.python, INSTALL_DIR + "/kit.pyz"]
+
+    def extra_steps(self) -> List["Step"]:
+        return []
+
+    def owner_hints(self) -> List[str]:
+        return []
+
+
+class MacOS(HostOS):
+    name = "macos"
+    queue_dir = "/Users/Shared/kit-queues"
+
+    def home(self, user: str) -> str:
+        return "/Users/" + user
+
+    def make_user(self, user: str, uid: int) -> List[List[str]]:
+        record = "/Users/" + user
+        free_uid = "u=$(dscl . -list /Users UniqueID | awk '{print $2}' | sort -n | tail -1); u=$((u+1))"
+        make = free_uid + " && " + " && ".join("dscl . -create %s" % shlex.quote(record) + extra for extra in (
+            "", " UserShell /bin/zsh", " RealName 'kit %s'" % user, " UniqueID $u", " PrimaryGroupID 20",
+            " NFSHomeDirectory %s" % shlex.quote(self.home(user)), " IsHidden 1")) + " && createhomedir -c -u " + shlex.quote(user)
+        return [["sh", "-c", "id -u %s >/dev/null 2>&1 || { %s; }" % (shlex.quote(user), make)]]
+
+    def job_files(self, python: str) -> Tuple[Dict[str, str], List[List[str]]]:
+        files, commands = {}, []
+        for name, args, schedule in JOBS:
+            label = "%s.%s" % (LABEL, name)
+            program = "".join("<string>%s</string>" % a for a in [python, INSTALL_DIR + "/kit.pyz"] + args)
+            timing = {"every": "<key>StartInterval</key><integer>%d</integer>" % POLL_EVERY_S,
+                      "daily": "<key>StartCalendarInterval</key><dict><key>Hour</key><integer>6</integer></dict>",
+                      "always": "<key>KeepAlive</key><true/>"}[schedule]
+            path = "/Library/LaunchDaemons/%s.plist" % label
+            files[path] = ('<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
+                           '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict>'
+                           "<key>Label</key><string>%s</string><key>UserName</key><string>%s</string>"
+                           "<key>ProgramArguments</key><array>%s</array>%s<key>RunAtLoad</key><true/>"
+                           "<key>StandardOutPath</key><string>/var/log/%s.log</string>"
+                           "<key>StandardErrorPath</key><string>/var/log/%s.log</string></dict></plist>\n"
+                           % (label, self.users["gatekeeper"], program, timing, label, label))
+            commands.append(["sh", "-c", "launchctl bootout system %s 2>/dev/null; launchctl bootstrap system %s" % (path, path)])
+        label = LABEL + ".keepawake"
+        path = "/Library/LaunchDaemons/%s.plist" % label
+        files[path] = ('<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
+                       '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict>'
+                       "<key>Label</key><string>%s</string><key>ProgramArguments</key><array><string>/usr/bin/caffeinate</string>"
+                       "<string>-s</string></array><key>KeepAlive</key><true/><key>RunAtLoad</key><true/></dict></plist>\n" % label)
+        commands.append(["sh", "-c", "launchctl bootout system %s 2>/dev/null; launchctl bootstrap system %s" % (path, path)])
+        commands.append(["pmset", "-c", "sleep", "0", "disksleep", "0", "autorestart", "1"])
+        return files, commands
+
+    def owner_hints(self) -> List[str]:
+        return ["macOS: System Settings > Energy: prevent sleep on power adapter, and start up automatically after a power failure."]
+
+
+class Linux(HostOS):
+    name = "linux"
+    queue_dir = "/var/lib/kit/queues"
+
+    def home(self, user: str) -> str:
+        return "/home/" + user
+
+    def make_user(self, user: str, uid: int) -> List[List[str]]:
+        return [["sh", "-c", "id -u %s >/dev/null 2>&1 || useradd --create-home --shell /bin/bash %s" % (shlex.quote(user), shlex.quote(user))]]
+
+    def extra_steps(self) -> List["Step"]:
+        if not is_wsl():
+            return []
+        return [Step("WSL2: systemd must be PID 1 (set `[boot] systemd=true` in /etc/wsl.conf, then `wsl --shutdown` from Windows)",
+                     [["sh", "-c", "[ \"$(ps -p 1 -o comm=)\" = systemd ] || { echo 'systemd is not running: enable it in /etc/wsl.conf'; exit 1; }"]])]
+
+    def owner_hints(self) -> List[str]:
+        if not is_wsl():
+            return ["Keep this machine awake on power (no suspend), and on after a reboot."]
+        return ["Windows (WSL2): WSL stops an idle VM. In %UserProfile%\\.wslconfig set `[wsl2]` `vmIdleTimeout=-1`.",
+                "Windows: start the distro at logon so the timers run: Task Scheduler, At log on, run `wsl.exe -d <distro> --exec /bin/true`.",
+                "Windows: never sleep on power: `powercfg /change standby-timeout-ac 0` and `powercfg /change hibernate-timeout-ac 0`."]
+
+    def job_files(self, python: str) -> Tuple[Dict[str, str], List[List[str]]]:
+        files, commands = {}, []
+        for name, args, schedule in JOBS:
+            unit = "kit-%s" % name
+            command = " ".join(shlex.quote(a) for a in [python, INSTALL_DIR + "/kit.pyz"] + args)
+            restart = "Restart=always\n" if schedule == "always" else ""
+            kind = "simple" if schedule == "always" else "oneshot"
+            files["/etc/systemd/system/%s.service" % unit] = (
+                "[Unit]\nDescription=dev-kit %s\n\n[Service]\nType=%s\nUser=%s\nExecStart=%s\n%s\n[Install]\nWantedBy=multi-user.target\n"
+                % (name, kind, self.users["gatekeeper"], command, restart))
+            if schedule == "always":
+                commands.append(["systemctl", "enable", "--now", unit + ".service"])
+                continue
+            when = "OnUnitActiveSec=%ds\nOnBootSec=60s" % POLL_EVERY_S if schedule == "every" else "OnCalendar=*-*-* 06:00:00\nPersistent=true"
+            files["/etc/systemd/system/%s.timer" % unit] = "[Unit]\nDescription=dev-kit %s timer\n\n[Timer]\n%s\n\n[Install]\nWantedBy=timers.target\n" % (name, when)
+            commands.append(["systemctl", "enable", "--now", unit + ".timer"])
+        commands.insert(0, ["systemctl", "daemon-reload"])
+        return files, commands
+
+
+def is_wsl() -> bool:
+    if os.environ.get("KIT_FAKE_WSL"):
+        return os.environ["KIT_FAKE_WSL"] == "1"
+    try:
+        return "microsoft" in open("/proc/version").read().lower()
+    except OSError:
+        return False
+
+
+def host_os(name: str, users: Dict[str, str]) -> HostOS:
+    if name == "auto":
+        name = "macos" if sys.platform == "darwin" else "linux"
+    if name == "macos":
+        return MacOS(users)
+    if name == "linux":
+        return Linux(users)
+    raise errors.KitError("unsupported host OS %s; releases 1 to 4 support macOS and Linux" % name)
+
+
+def plan(os_name: str, pyz_path: str, users: Dict[str, str], repos: List[str], first_uid: int = 650,
+         host_name: str = "", python: str = "") -> List[Step]:
+    host = host_os(os_name, users)
+    host.python = python or host.python
+    pyz_path = os.path.abspath(pyz_path)
+    runner, gatekeeper, reviewer = users["runner"], users["gatekeeper"], users["reviewer"]
+    host_name = host_name or os.uname().nodename.split(".")[0].lower()
+    steps = list(host.extra_steps())
+    for offset, user in enumerate((runner, gatekeeper, reviewer)):
+        steps.append(Step("make the %s OS user (non-admin)" % user,
+                          host.make_user(user, first_uid + offset) + [["chmod", "700", host.home(user)]]))
+    steps.append(Step("shared queue folder, sticky like /tmp, so every OS user waits in one line",
+                      [["mkdir", "-p", host.queue_dir], ["chmod", "1777", host.queue_dir]]))
+    sudoers = ("# dev-kit: only the gatekeeper user may run commands as the runner user (PR code) and the reviewer user\n"
+               "%s ALL=(%s) NOPASSWD: ALL\n%s ALL=(%s) NOPASSWD: ALL\n" % (gatekeeper, runner, gatekeeper, reviewer))
+    steps.append(Step("sudo rule: gatekeeper may start commands as runner and reviewer, nobody else",
+                      [["visudo", "-cf", "/etc/kit/sudoers.new"], ["chmod", "440", "/etc/kit/sudoers.new"],
+                       ["mv", "/etc/kit/sudoers.new", "/etc/sudoers.d/kit"]], {"/etc/kit/sudoers.new": sudoers}))
+    steps.append(Step("install the host's starting kit (the judge is still whatever kit.lock on each target pins)",
+                      [["mkdir", "-p", INSTALL_DIR], ["cp", pyz_path, INSTALL_DIR + "/kit.pyz"], ["chmod", "755", INSTALL_DIR + "/kit.pyz"]]))
+    key = host.home(gatekeeper) + "/.kit/signing/kit_signing_ed25519"
+    config = ("host     name=%s\nusers    runner=%s gatekeeper=%s reviewer=%s\nsigning  key=%s\nstate    dir=%s/.kit/state\n%s"
+              "# github  app-id=<id> installation-id=<id> app-key=%s/.kit/gatekeeper-app.pem app-slug=kit-gatekeeper\n"
+              % (host_name, runner, gatekeeper, reviewer, key, host.home(gatekeeper), "".join("repo     %s target=main\n" % r for r in repos),
+                 host.home(gatekeeper)))
+    steps.append(Step("host config (no secrets in it); kept if it already exists",
+                      [["mkdir", "-p", "/etc/kit"], ["sh", "-c", "[ -f /etc/kit/host ] || mv /etc/kit/host.new /etc/kit/host"],
+                       ["chmod", "644", "/etc/kit/host"]], {"/etc/kit/host.new": config}))
+    steps.append(Step("this host's signing key pair under the gatekeeper user (kept if it exists); add the printed "
+                      "`host-key.%s=...` line to each kit.lock (Owner's yes)" % host_name,
+                      [["sudo", "-u", gatekeeper, "-H"] + host.kit() + ["host", "keygen"]]))
+    files, commands = host.job_files(host.python)
+    steps.append(Step("scheduled jobs: poll every %d s, auto-revert sweep and permission audit daily, dashboard always" % POLL_EVERY_S,
+                      commands, files))
+    steps.append(Step("check the separation: the runner user cannot read the signing key or the App key",
+                      [["sudo", "-u", gatekeeper, "-H"] + host.kit() + ["host", "check"]]))
+    return steps
+
+
+def render(steps: List[Step], os_name: str, apply: bool, hints: List[str] = ()) -> str:
+    lines = ["kit host setup for %s%s" % (os_name, "" if apply else " (plan only; run again with --apply as an admin to do it)")]
+    for number, step in enumerate(steps, 1):
+        lines.append("")
+        lines.append("%d. %s" % (number, step.what))
+        for path, text in step.files.items():
+            lines.append("   write %s (%d lines)" % (path, text.count("\n")))
+        for command in step.commands:
+            lines.append("   $ " + " ".join(shlex.quote(c) for c in command))
+    lines += ["", "Then (Owner): create the Gatekeeper GitHub App, give its .pem only to the gatekeeper user, and fill the "
+              "`github` row in /etc/kit/host. Run the first `kit audit`."]
+    lines += ["Owner: " + h for h in hints]
+    return "\n".join(lines)
+
+
+def execute(steps: List[Step]) -> None:
+    if os.geteuid() != 0:
+        raise errors.KitError("kit host setup --apply needs an admin: run it with sudo")
+    for step in steps:
+        for path, text in step.files.items():
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as handle:
+                handle.write(text)
+        run_commands(step)
+
+
+def run_commands(step: "Step") -> None:
+    """Run a step's commands from /, so `sudo -u <kit user>` never starts in a folder that user cannot read
+    (which prints "shell-init: getcwd ... Permission denied")."""
+    for command in step.commands:
+        proc = subprocess.run(command, cwd="/")
+        if proc.returncode != 0:
+            raise errors.KitError("step failed: %s" % " ".join(command))
+
+
+def check_separation(runner: str, paths: List[str]) -> List[str]:
+    """Problems: any of paths the runner user can read."""
+    problems = []
+    for path in paths:
+        proc = subprocess.run(["sudo", "-n", "-u", runner, "--", "test", "-r", path], capture_output=True, cwd="/")
+        if proc.returncode == 0:
+            problems.append("the runner user %s can read %s" % (runner, path))
+        elif proc.returncode != 1:
+            problems.append("could not test %s as %s (sudo rule missing?)" % (path, runner))
+    return problems

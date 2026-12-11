@@ -1,0 +1,291 @@
+"""Check levels and the checks they run. A level is a row in kit-settings: a set of checks, a queue, and who may trigger it.
+
+Built-in checks only read files and never run project code: settings, secrets, rules, overview, docs, commits,
+preflight. Project checks are `check` rows with `run=`; they run in the level's queue, as whatever user the caller
+chooses (the runner user under the Gatekeeper's supervisor).
+"""
+import os
+import re
+import shlex
+import subprocess
+import time
+from typing import Callable, Dict, List, Optional, Set
+
+from kit import errors, generate, gitutil, overview, preflight, queues, rules, secretguard
+from kit.settings import Row, Settings, parse_rows
+
+BUILTIN = ("settings", "secrets", "rules", "overview", "docs", "commits", "preflight")
+DEFAULT_LEVELS = [
+    Row("level", ["instant"], {"checks": "settings,secrets,rules", "queue": "express", "trigger": "any"}, 0, "default"),
+    Row("level", ["quick-check"], {"checks": "instant,overview,docs,commits,preflight,@standard", "queue": "standard", "trigger": "any"}, 0, "default"),
+    Row("level", ["full-check"], {"checks": "quick-check,@all", "queue": "heavy", "trigger": "runner"}, 0, "default"),
+]
+REQUIRED_DOCS = ["README.md", "AGENTS.md", "PREFLIGHT.md", "docs/STATUS.md", "docs/CHANGELOG.md", "docs/BACKLOG.md",
+                 "docs/GLOSSARY.md", "docs/CODE_OVERVIEW.md"]
+OWNER_ONLY = ["kit-settings", "kit-todo", "kit.lock", "PREFLIGHT.md", "AGENTS.md", ".kit/exceptions", ".github/workflows/"]
+CO_AUTHOR = re.compile(r"^co-authored-by:", re.I | re.M)
+
+
+class Context:
+    """What a check run looks at."""
+
+    def __init__(self, root: str, settings: Settings, base: Optional[str], head: str = "HEAD", pr_body: Optional[str] = None,
+                 role: str = "agent", working: bool = True, all_files: bool = False, preflight_text: Optional[str] = None,
+                 fingerprint_treeish: Optional[str] = None, edit_head: Optional[str] = None):
+        self.root = root
+        self.settings = settings
+        self.base = base
+        self.head = head
+        self.pr_body = pr_body
+        self.role = role
+        self.working = working
+        self.all_files = all_files
+        self.preflight_text = preflight_text
+        self.fingerprint_treeish = fingerprint_treeish
+        self.edit_head = edit_head or head
+        self._changed: Optional[Set[str]] = None
+
+    def changed(self) -> Set[str]:
+        if self._changed is None:
+            paths: Set[str] = set()
+            if self.base:
+                paths.update(gitutil.changed_paths(self.base, self.head, cwd=self.root))
+            if self.working:
+                paths.update(gitutil.working_changes(cwd=self.root))
+            self._changed = paths
+        return self._changed
+
+    def todo_rows(self) -> List[Row]:
+        path = os.path.join(self.root, "kit-todo")
+        if not os.path.isfile(path):
+            return []
+        with open(path, encoding="utf-8") as handle:
+            return parse_rows(handle.read(), "kit-todo")
+
+
+class Result:
+    def __init__(self, name: str, ok: bool, lines: List[str], advisory: bool = False, seconds: float = 0.0, queue: str = ""):
+        self.name = name
+        self.ok = ok
+        self.lines = lines
+        self.advisory = advisory
+        self.seconds = seconds
+        self.queue = queue
+
+    def to_dict(self) -> Dict[str, object]:
+        return {"name": self.name, "ok": self.ok, "advisory": self.advisory, "seconds": round(self.seconds, 2),
+                "queue": self.queue, "lines": [secretguard.scrub(l) for l in self.lines][:200]}
+
+
+def levels(settings: Settings) -> Dict[str, Row]:
+    rows = {row.name: row for row in DEFAULT_LEVELS}
+    rows.update({row.name: row for row in settings.of("level")})
+    return rows
+
+
+def expand(level: str, settings: Settings, seen: Optional[Set[str]] = None) -> List[str]:
+    """Check names a level runs, in order. `@standard` = project checks outside the heavy queue; `@all` = every project check."""
+    table = levels(settings)
+    if level not in table:
+        raise errors.KitError("unknown check level `%s`; levels: %s" % (level, ", ".join(sorted(table))))
+    seen = seen or set()
+    if level in seen:
+        raise errors.KitError("check level `%s` includes itself" % level)
+    seen = seen | {level}
+    project = settings.of("check")
+    names: List[str] = []
+    for item in table[level].list_opt("checks"):
+        if item in table:
+            parts = expand(item, settings, seen)
+        elif item == "@standard":
+            parts = [row.name for row in project if row.opts.get("queue", "standard") != "heavy"]
+        elif item == "@all":
+            parts = [row.name for row in project]
+        elif item in BUILTIN or any(row.name == item for row in project):
+            parts = [item]
+        else:
+            raise errors.KitError("check level `%s` names `%s`, which is not a check; add a `check %s run=...` row" % (level, item, item))
+        names += [p for p in parts if p not in names]
+    return names
+
+
+def may_trigger(level_row: Row, role: str) -> bool:
+    allowed = level_row.list_opt("trigger") or ["any"]
+    return "any" in allowed or role in allowed
+
+
+def suite_folders(settings: Settings, suite: str) -> List[str]:
+    row = settings.first("suite", suite)
+    return row.list_opt("folders") if row else []
+
+
+def run_builtin(name: str, ctx: Context) -> Result:
+    started = time.time()
+    lines: List[str] = []
+    advisory = False
+    if name == "settings":
+        lines += ["warning: " + w for w in ctx.settings.warnings]
+        ok = True
+    elif name == "secrets":
+        values = secretguard.local_values(ctx.root) if ctx.role == "agent" else {}
+        found = []
+        if ctx.base:
+            found += secretguard.scan_range(ctx.root, ctx.base, ctx.head, values)
+        if ctx.working:
+            found += secretguard.diff_findings(subprocess.run(["git", "diff", "HEAD"], cwd=ctx.root, capture_output=True,
+                                                              text=True, errors="replace").stdout, values)
+            found += [("a secret file name", p) for p in gitutil.working_changes(ctx.root) if secretguard.is_secret_file(p)]
+        if ctx.all_files:
+            found += secretguard.tree_findings(ctx.root, values)
+        found = sorted(set(found))
+        ok = not found
+        if found:
+            lines += secretguard.report(found).splitlines()
+    elif name == "rules":
+        rule_rows = [r for r in ctx.settings.rows if r.kind in rules.RULE_KINDS]
+        changed = None if ctx.all_files else ctx.changed()
+        found = rules.check_rules(ctx.root, rule_rows, changed)
+        if ctx.all_files and ctx.base:
+            found += [v for v in rules.check_rules(ctx.root, [r for r in rule_rows if r.kind == "also-update"], ctx.changed())]
+        new, tolerated = rules.split_by_todo(found, ctx.todo_rows())
+        ok = not new
+        lines += [v.text() for v in new]
+        lines += ["to-do (listed in kit-todo, fix before the deadline): " + v.text() for v in tolerated]
+    elif name == "overview":
+        problems = overview.stale_areas(ctx.root, ctx.changed(), ctx.fingerprint_treeish)
+        ok = not problems
+        lines += problems
+    elif name == "docs":
+        ok = True
+        for path in REQUIRED_DOCS:
+            if not os.path.isfile(os.path.join(ctx.root, path)):
+                ok = False
+                lines.append("%s is missing; every project has it (`kit install` makes a starting copy)" % path)
+        readme = os.path.join(ctx.root, "README.md")
+        if os.path.isfile(readme) and "```mermaid" not in open(readme, encoding="utf-8").read():
+            ok = False
+            lines.append("README.md has no Mermaid diagram; add one big-picture ```mermaid block of how the code areas connect")
+        for path in sorted(ctx.changed()):
+            if (path in generate.GENERATED_FILES or path.startswith(generate.CHANGELOG_ARCHIVE + "/")) and ctx.base and _hand_edited(ctx, path):
+                ok = False
+                lines.append("%s is generated; do not edit it by hand (use `kit changelog add`, `kit backlog add`, docs/overview/)" % path)
+        for path, block in generate.BLOCKS.items():
+            if path in ctx.changed() and ctx.base and _block_edited(ctx, path, block):
+                ok = False
+                lines.append("%s: the <!-- kit:%s --> block is generated; do not edit it by hand" % (path, block))
+        for path in sorted(ctx.changed()):
+            if path.startswith(generate.CHANGELOG_DIR + "/") and os.path.exists(os.path.join(ctx.root, path)):
+                entry = path.split("/", 1)[1]
+                if entry != ".gitkeep" and not generate.ENTRY_NAME.match(entry):
+                    ok = False
+                    lines.append("%s: changelog entries are named YYYY-MM-DD-<slug>.md; make them with `kit changelog add`" % path)
+    elif name == "commits":
+        ok = True
+        if ctx.base:
+            log = gitutil.out(["log", "--format=%H%n%B%n--kit-end--", "%s..%s" % (ctx.base, ctx.head)], cwd=ctx.root)
+            for chunk in log.split("--kit-end--"):
+                chunk = chunk.strip()
+                if chunk and CO_AUTHOR.search(chunk):
+                    ok = False
+                    lines.append("commit %s has a Co-authored-by trailer; this repo uses none (reword the commit)" % chunk[:10])
+    elif name == "preflight":
+        if ctx.pr_body is None:
+            ok, advisory = True, True
+            lines.append("no PR body yet; the preflight list is checked when `kit pr` opens the PR")
+        else:
+            problems = preflight.check_body(ctx.pr_body, preflight.habits_from(ctx.preflight_text))
+            ok = not problems
+            lines += problems
+    else:
+        raise errors.KitError("unknown built-in check %s" % name)
+    return Result(name, ok, lines, advisory, time.time() - started)
+
+
+def _hand_edited(ctx: Context, path: str) -> bool:
+    """A generated file changed by the author (edit_head is the PR head, so the runner's own generation never counts).
+    The install PR (no kit.lock on the base yet) writes them first, so nothing counts there."""
+    if gitutil.show(ctx.base, "kit.lock", cwd=ctx.root) is None:
+        return False
+    if path in set(gitutil.changed_paths(ctx.base, ctx.edit_head, cwd=ctx.root)):
+        return True
+    return ctx.working and path in gitutil.working_changes(ctx.root)
+
+
+def _block_edited(ctx: Context, path: str, block: str) -> bool:
+    merge_base = gitutil.out(["merge-base", ctx.base, ctx.edit_head], cwd=ctx.root)
+    before = generate.get_block(gitutil.show(merge_base, path, cwd=ctx.root), block)
+    if ctx.working:
+        full = os.path.join(ctx.root, path)
+        after = generate.get_block(open(full, encoding="utf-8").read() if os.path.isfile(full) else None, block)
+    else:
+        after = generate.get_block(gitutil.show(ctx.edit_head, path, cwd=ctx.root), block)
+    return before is not None and after != before
+
+
+ProjectRunner = Callable[[Row, str, Optional[float]], queues.RunResult]
+
+
+def local_project_runner(root: str) -> ProjectRunner:
+    def run(row: Row, queue: str, _cap: Optional[float]) -> queues.RunResult:
+        return queues.run(queue, ["/bin/sh", "-c", row.opts["run"]], check=row.name,
+                          rerun_safe=row.opts.get("rerun-safe") == "yes", cwd=root)
+    return run
+
+
+def run_level(level: str, ctx: Context, project_runner: Optional[ProjectRunner] = None,
+              builtin_runner: Optional[Callable[[str, Context], Result]] = None) -> List[Result]:
+    table = levels(ctx.settings)
+    names = expand(level, ctx.settings)
+    project = {row.name: row for row in ctx.settings.of("check")}
+    project_runner = project_runner or local_project_runner(ctx.root)
+    builtin_runner = builtin_runner or run_builtin
+    results = []
+    quick = level != "full-check" and "@all" not in table[level].list_opt("checks")
+    for name in names:
+        if name in BUILTIN:
+            results.append(builtin_runner(name, ctx))
+            continue
+        row = project[name]
+        if "run" not in row.opts:
+            results.append(Result(name, False, ["%s: `check %s` has no run=\"...\" command" % (row.where(), name)]))
+            continue
+        folders = suite_folders(ctx.settings, row.opts.get("suite", ""))
+        if quick and folders and not any(rules.in_any(p, folders) for p in ctx.changed()):
+            results.append(Result(name, True, ["skipped: no changes in suite %s (%s)" % (row.opts["suite"], ", ".join(folders))]))
+            continue
+        queue = row.opts.get("queue", "standard")
+        started = time.time()
+        outcome = project_runner(row, queue, None)
+        tail = [l for l in outcome.output.splitlines() if l.strip()][-40:]
+        results.append(Result(name, outcome.code == 0, tail if outcome.code else tail[-3:], False, time.time() - started, outcome.queue))
+    return results
+
+
+def verdict(results: List[Result]) -> bool:
+    return all(r.ok or r.advisory for r in results)
+
+
+def render(level: str, results: List[Result]) -> str:
+    ok = verdict(results)
+    lines = []
+    for result in results:
+        mark = "ok  " if result.ok else ("note" if result.advisory else "FAIL")
+        lines.append("%s %-12s %.1fs%s" % (mark, result.name, result.seconds, (" (%s queue)" % result.queue) if result.queue else ""))
+        for line in result.lines:
+            lines.append("       " + secretguard.scrub(line))
+    failed = [r.name for r in results if not r.ok and not r.advisory]
+    lines.append("")
+    lines.append(("PASS: %s, %d checks" % (level, len(results))) if ok else ("FAIL: %s: %s" % (level, ", ".join(failed))))
+    return "\n".join(lines)
+
+
+def owner_files_changed(changed: Set[str]) -> List[str]:
+    return sorted(p for p in changed if rules.in_any(p, OWNER_ONLY))
+
+
+def shell_command(row: Row) -> List[str]:
+    return ["/bin/sh", "-c", row.opts["run"]]
+
+
+def quote(cmd: List[str]) -> str:
+    return " ".join(shlex.quote(c) for c in cmd)

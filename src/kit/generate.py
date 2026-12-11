@@ -1,0 +1,273 @@
+"""Files the kit generates while the runner builds the candidate tree (base + PR + generated files).
+
+Generation reads only the tree, so the same tree always gives the same result. Agents never hand-edit these:
+- docs/CHANGELOG.md, folded from changelog.d/ entry files, then rolled when it grows too big;
+- docs/BACKLOG.md, an index over one file per ticket in docs/backlog/ (new tickets get their number here);
+- docs/CODE_OVERVIEW.md, pointers to one file per code area in docs/overview/;
+- the compliance line at the top of docs/STATUS.md and the badge in README.md (from the to-do list, kit-todo);
+- the kit-managed section of AGENTS.md.
+"""
+import os
+import re
+from typing import Dict, List, Optional, Tuple
+
+from kit import VERSION, roller
+from kit.settings import Settings, parse_rows
+
+CHANGELOG = "docs/CHANGELOG.md"
+CHANGELOG_DIR = "changelog.d"
+CHANGELOG_ARCHIVE = "docs/changelog"
+BACKLOG = "docs/BACKLOG.md"
+BACKLOG_DIR = "docs/backlog"
+BACKLOG_ARCHIVE = "docs/backlog/archive"
+OVERVIEW = "docs/CODE_OVERVIEW.md"
+OVERVIEW_DIR = "docs/overview"
+STATUS = "docs/STATUS.md"
+TODO = "kit-todo"
+GENERATED_FILES = (CHANGELOG, BACKLOG, OVERVIEW)
+BLOCKS = {STATUS: "compliance", "README.md": "badge", "AGENTS.md": "kit"}
+BACKLOG_MAX_BYTES = 60_000
+BACKLOG_TARGET_BYTES = 30_000
+ENTRY_NAME = re.compile(r"^(\d{4}-\d{2}-\d{2})-[A-Za-z0-9._-]+\.md$")
+TICKET_NAME = re.compile(r"^([A-Z][A-Z0-9]*)-(\d+)-[A-Za-z0-9._-]+\.md$")
+NEW_TICKET = re.compile(r"^new-[A-Za-z0-9._-]+\.md$")
+
+
+def slug(text: str, limit: int = 48) -> str:
+    return (re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:limit].strip("-")) or "item"
+
+
+def _read(root: str, path: str) -> Optional[str]:
+    full = os.path.join(root, path)
+    if not os.path.isfile(full):
+        return None
+    with open(full, encoding="utf-8") as handle:
+        return handle.read()
+
+
+def _write(root: str, path: str, text: str, changed: List[str]) -> None:
+    if _read(root, path) == text:
+        return
+    full = os.path.join(root, path)
+    os.makedirs(os.path.dirname(full) or ".", exist_ok=True)
+    with open(full, "w", encoding="utf-8") as handle:
+        handle.write(text)
+    changed.append(path)
+
+
+def _remove(root: str, path: str, changed: List[str]) -> None:
+    os.unlink(os.path.join(root, path))
+    changed.append(path)
+
+
+def _list(root: str, folder: str) -> List[str]:
+    full = os.path.join(root, folder)
+    return sorted(name for name in os.listdir(full) if os.path.isfile(os.path.join(full, name))) if os.path.isdir(full) else []
+
+
+def set_block(text: str, name: str, body: str, after_heading: bool = True) -> str:
+    """Replace the text between <!-- kit:NAME --> and <!-- /kit:NAME -->, or add the block."""
+    start, end = "<!-- kit:%s -->" % name, "<!-- /kit:%s -->" % name
+    block = "%s\n%s\n%s" % (start, body.rstrip("\n"), end)
+    pattern = re.compile(re.escape(start) + r".*?" + re.escape(end), re.S)
+    if pattern.search(text):
+        return pattern.sub(lambda _m: block, text, count=1)
+    lines = text.split("\n")
+    if after_heading and lines and lines[0].startswith("# "):
+        return "\n".join([lines[0], "", block] + lines[1:])
+    return block + "\n\n" + text
+
+
+def get_block(text: Optional[str], name: str) -> Optional[str]:
+    if text is None:
+        return None
+    match = re.search(r"<!-- kit:%s -->(.*?)<!-- /kit:%s -->" % (re.escape(name), re.escape(name)), text, re.S)
+    return match.group(1) if match else None
+
+
+def fold_changelog(root: str, changed: List[str]) -> None:
+    entries: Dict[str, List[str]] = {}
+    files = []
+    for name in _list(root, CHANGELOG_DIR):
+        match = ENTRY_NAME.match(name)
+        if not match:
+            continue
+        body = (_read(root, os.path.join(CHANGELOG_DIR, name)) or "").strip()
+        if body:
+            lines = body.split("\n")
+            item = "- " + lines[0].lstrip("-* ").strip() + ("\n" + "\n".join("  " + l for l in lines[1:]) if lines[1:] else "")
+            entries.setdefault(match.group(1), []).append(item)
+        files.append(os.path.join(CHANGELOG_DIR, name))
+    text = _read(root, CHANGELOG) or "# Changelog\n\nNewest first. Each PR adds a file in `changelog.d/` with `kit changelog add`; the runner folds them in here.\n"
+    if entries:
+        preamble, old = roller.split_entries(text)
+        by_date: Dict[str, str] = {roller.entry_date(e): e for e in old}
+        for date, items in entries.items():
+            existing = by_date.get(date)
+            if existing:
+                by_date[date] = existing.rstrip("\n") + "\n" + "\n".join(items) + "\n"
+            else:
+                by_date[date] = "## %s\n\n%s\n" % (date, "\n".join(items))
+        ordered = [by_date[d] for d in sorted(by_date, reverse=True)]
+        text = preamble.rstrip("\n") + "\n\n" + "\n".join(ordered)
+    archives_existing = _list(root, CHANGELOG_ARCHIVE)
+    text, archives = roller.roll(text, archives_existing, archive_folder=CHANGELOG_ARCHIVE)
+    for name, body in archives.items():
+        _write(root, os.path.join(CHANGELOG_ARCHIVE, name), body, changed)
+    _write(root, CHANGELOG, text, changed)
+    for path in files:
+        _remove(root, path, changed)
+
+
+def ticket_fields(text: str) -> Tuple[str, Dict[str, str]]:
+    title, fields = "", {}
+    for line in text.split("\n"):
+        if line.startswith("# ") and not title:
+            title = line[2:].strip()
+        match = re.match(r"^([a-z][a-z-]*):\s*(.*)$", line)
+        if match and match.group(1) not in fields:
+            fields[match.group(1)] = match.group(2).strip()
+    return title, fields
+
+
+def build_backlog(root: str, settings: Optional[Settings], changed: List[str]) -> None:
+    prefix = (settings.option("backlog-prefix", "B") if settings else "B").upper()
+    names = _list(root, BACKLOG_DIR)
+    numbers = [int(m.group(2)) for m in (TICKET_NAME.match(n) for n in names) if m]
+    for name in _list(root, BACKLOG_ARCHIVE):
+        text = _read(root, os.path.join(BACKLOG_ARCHIVE, name)) or ""
+        numbers += [int(n) for n in re.findall(r"^## %s-(\d+)" % re.escape(prefix), text, re.M)]
+    next_number = max(numbers or [0]) + 1
+    for name in names:
+        if NEW_TICKET.match(name):
+            new_name = "%s-%03d-%s" % (prefix, next_number, name[len("new-"):])
+            next_number += 1
+            os.rename(os.path.join(root, BACKLOG_DIR, name), os.path.join(root, BACKLOG_DIR, new_name))
+            changed.extend([os.path.join(BACKLOG_DIR, name), os.path.join(BACKLOG_DIR, new_name)])
+    tickets = []
+    for name in _list(root, BACKLOG_DIR):
+        match = TICKET_NAME.match(name)
+        if match:
+            title, fields = ticket_fields(_read(root, os.path.join(BACKLOG_DIR, name)) or "")
+            tickets.append(("%s-%s" % (match.group(1), match.group(2)), name, title, fields))
+    index = render_backlog(tickets)
+    if len(index.encode()) > BACKLOG_MAX_BYTES:
+        done = sorted((t for t in tickets if t[3].get("status") == "done"), key=lambda t: (t[3].get("done", ""), t[0]))
+        moved = []
+        while done and len(render_backlog([t for t in tickets if t not in moved]).encode()) > BACKLOG_TARGET_BYTES:
+            moved.append(done.pop(0))
+        if moved:
+            first, last = moved[0][3].get("done", "undated"), moved[-1][3].get("done", "undated")
+            base, number = "%s_to_%s" % (first, last), 2
+            archive = base + ".md"
+            while archive in _list(root, BACKLOG_ARCHIVE):
+                archive, number = "%s-%d.md" % (base, number), number + 1
+            body = "# Finished backlog items %s to %s\n\n" % (first, last)
+            for ticket_id, name, title, _ in moved:
+                text = _read(root, os.path.join(BACKLOG_DIR, name)) or ""
+                body += "## %s %s\n\n%s\n\n" % (ticket_id, title, "\n".join(text.split("\n")[1:]).strip())
+                _remove(root, os.path.join(BACKLOG_DIR, name), changed)
+            _write(root, os.path.join(BACKLOG_ARCHIVE, archive), body, changed)
+            tickets = [t for t in tickets if t not in moved]
+            index = render_backlog(tickets)
+    _write(root, BACKLOG, index, changed)
+
+
+def render_backlog(tickets: List[tuple]) -> str:
+    def cell(text: str) -> str:
+        return text.replace("|", "\\|")
+    lines = ["# Backlog", "", "Generated from `docs/backlog/` (one file per ticket; add one with `kit backlog add \"title\"`). "
+             "Do not edit this file by hand.", ""]
+    open_items = [t for t in tickets if t[3].get("status", "open") not in ("done",) and t[3].get("kind") != "problem"]
+    problems = [t for t in tickets if t[3].get("kind") == "problem"]
+    done = [t for t in tickets if t[3].get("status") == "done" and t[3].get("kind") != "problem"]
+    lines += ["## Open", "", "| Ticket | Title | Status | Added |", "| --- | --- | --- | --- |"]
+    lines += ["| [%s](backlog/%s) | %s | %s | %s |" % (i, n, cell(t), f.get("status", "open"), f.get("added", "")) for i, n, t, f in open_items]
+    lines += ["", "## Reported problems", "", "| Ticket | Problem | Status | Guard |", "| --- | --- | --- | --- |"]
+    lines += ["| [%s](backlog/%s) | %s | %s | %s |" % (i, n, cell(t), f.get("status", "open"), cell(f.get("guard", "none yet"))) for i, n, t, f in problems]
+    lines += ["", "## Done", "", "| Ticket | Title | Done |", "| --- | --- | --- |"]
+    lines += ["| [%s](backlog/%s) | %s | %s |" % (i, n, cell(t), f.get("done", "")) for i, n, t, f in done]
+    return "\n".join(lines) + "\n"
+
+
+def overview_areas(root: str) -> List[Dict[str, object]]:
+    areas = []
+    for name in _list(root, OVERVIEW_DIR):
+        if not name.endswith(".md"):
+            continue
+        text = _read(root, os.path.join(OVERVIEW_DIR, name)) or ""
+        title, fields = ticket_fields(text)
+        covers = [c.strip() for c in fields.get("covers", "").replace(",", " ").split() if c.strip()]
+        prints = {}
+        for part in fields.get("fingerprint", "").split():
+            path, _, value = part.rpartition("=")
+            if path:
+                prints[path] = value
+        areas.append({"file": os.path.join(OVERVIEW_DIR, name), "name": name[:-3], "title": title or name[:-3],
+                      "covers": covers, "fingerprint": prints, "text": text})
+    return areas
+
+
+def build_overview(root: str, changed: List[str]) -> None:
+    areas = overview_areas(root)
+    if not areas and _read(root, OVERVIEW) is None:
+        return
+    lines = ["# Code overview", "", "Pointers to one file per code area in `docs/overview/`. Generated; edit the area files, not this one. "
+             "The big-picture diagram is in the README.", ""]
+    for area in areas:
+        lines.append("- [%s](overview/%s.md): %s" % (area["title"], area["name"], ", ".join(area["covers"]) or "covers nothing yet"))
+    _write(root, OVERVIEW, "\n".join(lines) + "\n", changed)
+
+
+def compliance(root: str) -> Tuple[bool, int, str]:
+    text = _read(root, TODO)
+    if text is None:
+        return True, 0, ""
+    rows = parse_rows(text, TODO)
+    todos = [r for r in rows if r.kind == "todo"]
+    deadline = next((r.name for r in rows if r.kind == "deadline"), "")
+    return not todos, len(todos), deadline
+
+
+def compliance_line(root: str) -> str:
+    ok, count, deadline = compliance(root)
+    if ok:
+        return "**Compliant**: the migration to-do list is empty."
+    return "**Not compliant**: %d to-do item%s left, deadline %s. Auto-merge is off until the list is empty." % (
+        count, "" if count == 1 else "s", deadline or "not set")
+
+
+def agents_section() -> str:
+    return "\n".join([
+        "## How to work here (kit-managed; kit release %s)" % VERSION,
+        "",
+        "Read in this order: this file, `docs/STATUS.md` (where things stand, next step), `PREFLIGHT.md` (the habits every plan and PR marks), then the plan your task links in `docs/plans/`.",
+        "",
+        "- Work in an agent worktree, never in the Owner's main clone.",
+        "- Run `kit check` before you push (`kit check --level instant` for a few-second check). Only the Runner's full check earns a pass certificate.",
+        "- Open or update your PR with `kit pr --summary \"one line\"`; it writes the changelog entry, the `session:` line and the preflight list.",
+        "- Never hand-edit generated files: `docs/CHANGELOG.md`, `docs/BACKLOG.md`, `docs/CODE_OVERVIEW.md`, or blocks between `<!-- kit:... -->` markers. Use `kit changelog add`, `kit backlog add` and `kit overview confirm`.",
+        "- Owner-only files (`kit-settings`, `kit-todo`, `kit.lock`, `PREFLIGHT.md`, `AGENTS.md`, CI workflows) change only with the Owner's yes.",
+        "- `kit --help` lists every command.",
+    ])
+
+
+def generate(root: str, settings: Optional[Settings] = None) -> List[str]:
+    """Write every generated file under root. Returns the paths that changed."""
+    changed: List[str] = []
+    fold_changelog(root, changed)
+    build_backlog(root, settings, changed)
+    build_overview(root, changed)
+    status = _read(root, STATUS)
+    if status is not None:
+        body = compliance_line(root) + "\n\nKit release: %s" % VERSION
+        _write(root, STATUS, set_block(status, "compliance", body), changed)
+    readme = _read(root, "README.md")
+    if readme is not None:
+        ok, count, _ = compliance(root)
+        badge = "`kit: compliant`" if ok else "`kit: not compliant (%d to-do)`" % count
+        _write(root, "README.md", set_block(readme, "badge", badge), changed)
+    agents = _read(root, "AGENTS.md")
+    if agents is not None:
+        _write(root, "AGENTS.md", set_block(agents, "kit", agents_section()), changed)
+    return sorted(set(changed))
