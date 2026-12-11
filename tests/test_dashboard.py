@@ -72,6 +72,35 @@ class RenderTest(unittest.TestCase):
         self.assertEqual(inspect.signature(dashboard.serve).parameters["bind"].default, "127.0.0.1")
         self.assertEqual(cli.COMMANDS["dashboard"].parser().parse_args([]).bind, "127.0.0.1")
 
+    def test_open_prs_and_logs_sit_side_by_side_with_a_draggable_splitter(self):
+        strip, panes = self.page.index("<div class=strip>"), self.page.index("<div class=panes>")
+        self.assertLess(strip, panes)
+        for card in ("id='queue-express'", "id='queue-standard'", "id='queue-heavy'", "id=host"):
+            self.assertTrue(strip < self.page.index(card) < panes, card)
+        repos, bar, logs = (self.page.index(x) for x in ("id=repos", "id=splitter", "id=logs"))
+        self.assertTrue(panes < repos < bar < logs)
+        for needle in ("role=separator", "aria-valuemin=30", "aria-valuemax=75", "aria-valuenow=60", "--split:60%",
+                       "@media (min-width:960px)", "max-height:28vh", "height:100vh", "localStorage", "dblclick", "pointerdown", "#repos{max-height:60vh;overflow:auto}"):
+            self.assertIn(needle, self.page)
+        self.assertEqual((dashboard.SPLIT_DEFAULT, dashboard.SPLIT_MIN, dashboard.SPLIT_MAX), (60, 30, 75))
+
+    def test_log_tails_keep_the_last_150_lines(self):
+        work = tempfile.mkdtemp()
+        self.addCleanup(lambda: subprocess.run(["rm", "-rf", work]))
+        with open(os.path.join(work, "queue-x.log"), "w") as handle:
+            handle.write("".join("line %d\n" % n for n in range(400)))
+        with mock.patch.object(dashboard.queues, "log_dir", return_value=work):
+            tail = dashboard.log_tails()[0]["tail"].splitlines()
+        self.assertEqual(dashboard.TAIL_LINES, 150)
+        self.assertEqual(tail, ["line %d" % n for n in range(250, 400)])
+
+    def test_kit_dashboard_opens_the_browser_unless_told_not_to(self):
+        from kit import cli, commands
+        self.assertIs(cli.COMMANDS["dashboard"].handler, commands.cmd_dashboard)
+        parser = cli.COMMANDS["dashboard"].parser()
+        self.assertFalse(parser.parse_args([]).no_open)
+        self.assertTrue(parser.parse_args(["--no-open"]).no_open)
+
     def test_the_standalone_repo_view_is_styled_and_complete(self):
         page = dashboard.repo_view_page(DATA["repos"][0])
         self.assertIn("<style>", page)
@@ -117,6 +146,25 @@ class LiveTest(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as caught:
             urllib.request.urlopen("http://127.0.0.1:%d/status.json" % port, timeout=10)
         self.assertEqual(caught.exception.code, 403)
+        again = subprocess.run([sys.executable, "-m", "kit", "dashboard", "--no-open", "--port", str(port)], cwd=SRC, env=env,
+                               capture_output=True, text=True, timeout=60)
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertIn("already running. Open it in a browser on this machine:\n  " + url, again.stdout)
+
+    def test_no_open_serves_and_prints_the_address_without_a_browser(self):
+        work = tempfile.mkdtemp()
+        self.addCleanup(lambda: subprocess.run(["rm", "-rf", work]))
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        env = {k: v for k, v in os.environ.items() if not k.startswith("KIT_")}
+        env.update(HOME=work, PYTHONPATH=SRC, KIT_DASHBOARD_DIR=os.path.join(work, "d"), KIT_QUEUE_DIR=os.path.join(work, "q"),
+                   KIT_QUEUE_LOG_DIR=os.path.join(work, "l"), KIT_HOST_CONFIG=os.path.join(work, "none"), BROWSER="false", DISPLAY="")
+        proc = subprocess.Popen([sys.executable, "-m", "kit", "dashboard", "--no-open", "--port", str(port)], cwd=SRC, env=env,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(lambda: (proc.terminate(), proc.communicate()))
+        self.assertEqual(proc.stdout.readline().strip(), "Open it in a browser on this machine:")
+        self.assertRegex(proc.stdout.readline().strip(), r"^http://127\.0\.0\.1:%d/\?token=[A-Za-z0-9_-]{24,}$" % port)
 
 
 if __name__ == "__main__":

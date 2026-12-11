@@ -27,7 +27,9 @@ from typing import Any, Callable, Dict, List, Optional
 
 from kit import errors, friendly, host as hostmod, queues, secretguard
 
-TAIL_LINES = 40
+TAIL_LINES = 150
+TAIL_BYTES = 32768
+SPLIT_DEFAULT, SPLIT_MIN, SPLIT_MAX = 60, 30, 75
 
 
 def config_dir() -> str:
@@ -130,7 +132,7 @@ def log_tails(limit: int = 12) -> List[Dict[str, Any]]:
     tails = []
     for entry in entries[:limit]:
         with open(entry.path, "rb") as handle:
-            text = handle.read()[-16384:].decode("utf-8", "replace")
+            text = handle.read()[-TAIL_BYTES:].decode("utf-8", "replace")
         tails.append({"name": entry.name, "tail": secretguard.scrub("\n".join(text.splitlines()[-TAIL_LINES:]))})
     return tails
 
@@ -170,14 +172,15 @@ def snapshot() -> Dict[str, Any]:
 
 
 CSS = """
-:root{color-scheme:dark;--bg:#0d1117;--card:#161b22;--line:#30363d;--fg:#e6edf3;--dim:#8b949e;--ok:#3fb950;--warn:#d29922;--bad:#f85149;--acc:#58a6ff;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+:root{color-scheme:dark;--bg:#0d1117;--card:#161b22;--line:#30363d;--fg:#e6edf3;--dim:#8b949e;--ok:#3fb950;--warn:#d29922;--bad:#f85149;--acc:#58a6ff;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;--split:SPLIT_DEFAULT%}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;padding:16px}
 header{display:flex;justify-content:space-between;align-items:center;margin:0 0 12px;gap:12px;flex-wrap:wrap}
 h1{font-size:18px;margin:0}h2{font-size:12px;text-transform:uppercase;letter-spacing:.07em;color:var(--dim);margin:0 0 4px}
 h3{font-size:14px;margin:10px 0 4px}
-.grid{display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
+.strip{display:grid;gap:12px;grid-template-columns:minmax(0,1fr);margin:0 0 12px}
+.panes{display:flex;flex-direction:column;gap:12px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;min-width:0;overflow:hidden}
-.wide{grid-column:1/-1}.desc{color:var(--dim);font-size:12px;margin:0 0 8px}
+.desc{color:var(--dim);font-size:12px;margin:0 0 8px}
 .row{padding:6px 0;border-top:1px solid var(--line)}.row:first-of-type{border-top:0}
 .cmd,pre,select,.mono{font-family:var(--mono)}.cmd{font-size:12px;word-break:break-all}
 .dim{color:var(--dim);font-size:12px}.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
@@ -187,18 +190,35 @@ a{color:var(--acc);text-decoration:none}a:hover{text-decoration:underline}
 table{border-collapse:collapse;width:100%;font-size:13px}th{color:var(--dim);font-weight:500;text-align:left}
 td,th{border-top:1px solid var(--line);padding:5px 8px 5px 0;vertical-align:top}th{border-top:0}
 pre{margin:8px 0 0;background:#010409;border:1px solid var(--line);border-radius:8px;padding:8px;font-size:12px;line-height:1.4;overflow:auto;white-space:pre-wrap;word-break:break-all}
-#tail{max-height:50vh}select{width:100%;font-size:13px;background:#010409;color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:6px}
+#tail{max-height:70vh}select{width:100%;font-size:13px;background:#010409;color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:6px}
+.loghead{display:flex;gap:12px;align-items:center}.loghead h2{margin:0;flex:none}.loghead select{flex:1;min-width:0}
 button{background:#21262d;color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:4px 10px;font:inherit;cursor:pointer}button:hover{border-color:var(--acc)}
 #badge{border-radius:999px;padding:1px 10px;font-size:12px;border:1px solid var(--line)}
-#toast{font-size:12px;color:var(--dim)}.scroll{max-height:60vh;overflow:auto}
-@media (min-width:1000px){.grid{grid-template-columns:repeat(3,minmax(0,1fr))}.repos{grid-column:span 2}}
-"""
+#toast{font-size:12px;color:var(--dim)}
+#splitter{display:none}
+#repos{max-height:60vh;overflow:auto}
+@media (min-width:600px){.strip{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (min-width:960px){
+body{height:100vh;display:flex;flex-direction:column;overflow:hidden}
+header{flex:none}
+.strip{flex:none;grid-template-columns:repeat(4,minmax(0,1fr))}.strip>.card{max-height:28vh;overflow:auto}
+.panes{flex:1;min-height:0;flex-direction:row;gap:0}
+#repos{flex:0 0 var(--split);max-height:none}
+#logs{flex:1 1 0;display:flex;flex-direction:column}
+#tail{flex:1;max-height:none;min-height:0}
+#splitter{display:block;flex:none;width:12px;cursor:col-resize;position:relative;touch-action:none}
+#splitter::after{content:"";position:absolute;top:0;bottom:0;left:5px;width:2px;border-radius:2px;background:var(--line)}
+#splitter:hover::after,#splitter:focus-visible::after,body.dragging #splitter::after{background:var(--acc)}
+#splitter:focus{outline:none}
+body.dragging{cursor:col-resize;user-select:none}
+}
+""".replace("SPLIT_DEFAULT", str(SPLIT_DEFAULT))
 
 QUEUE_BLURB = {"express": "Quick commands: many at once, each capped at a few seconds.",
                "standard": "Tests and checks: a few at once.",
                "heavy": "Builds and other big jobs: one at a time."}
 
-SCRIPT = """
+SCRIPT_TEMPLATE = """
 "use strict";
 const $=id=>document.getElementById(id);
 let lastOk=0,serverOff=0,chosen=null;
@@ -226,6 +246,21 @@ async function tick(){
   }catch(e){badge("offline (retrying)","bad");}
 }
 $("logsel").addEventListener("change",e=>{chosen=e.target.value;tick();});
+const SPLIT_KEY="kit-dashboard-split",SPLIT_DEFAULT=@DEF@,SPLIT_MIN=@MIN@,SPLIT_MAX=@MAX@,bar=$("splitter");
+function setSplit(p,save){p=Math.min(SPLIT_MAX,Math.max(SPLIT_MIN,Math.round(p)));
+  document.documentElement.style.setProperty("--split",p+"%");bar.setAttribute("aria-valuenow",p);
+  if(save){try{p===SPLIT_DEFAULT?localStorage.removeItem(SPLIT_KEY):localStorage.setItem(SPLIT_KEY,p);}catch(x){}}}
+try{const saved=parseFloat(localStorage.getItem(SPLIT_KEY));if(saved)setSplit(saved,false);}catch(x){}
+bar.addEventListener("pointerdown",e=>{e.preventDefault();bar.setPointerCapture(e.pointerId);document.body.classList.add("dragging");});
+bar.addEventListener("pointermove",e=>{if(!bar.hasPointerCapture(e.pointerId))return;
+  const r=bar.parentElement.getBoundingClientRect();setSplit((e.clientX-r.left)/r.width*100,false);});
+const endDrag=e=>{if(!bar.hasPointerCapture(e.pointerId))return;bar.releasePointerCapture(e.pointerId);document.body.classList.remove("dragging");
+  setSplit(parseFloat(bar.getAttribute("aria-valuenow")),true);};
+bar.addEventListener("pointerup",endDrag);bar.addEventListener("pointercancel",endDrag);
+bar.addEventListener("dblclick",()=>setSplit(SPLIT_DEFAULT,true));
+bar.addEventListener("keydown",e=>{const now=parseFloat(bar.getAttribute("aria-valuenow"));
+  const to={ArrowLeft:now-2,ArrowRight:now+2,Home:SPLIT_MIN,End:SPLIT_MAX,Enter:SPLIT_DEFAULT}[e.key];
+  if(to!==undefined){e.preventDefault();setSplit(to,true);}});
 document.addEventListener("submit",async e=>{
   if(!e.target.matches("form.switch"))return;e.preventDefault();$("toast").textContent="switching…";
   try{const r=await fetch("/switch",{method:"POST",body:new URLSearchParams(new FormData(e.target)),credentials:"same-origin"});
@@ -233,6 +268,7 @@ document.addEventListener("submit",async e=>{
 });
 tick();setInterval(tick,3000);setInterval(showAge,1000);
 """
+SCRIPT = SCRIPT_TEMPLATE.replace("@DEF@", str(SPLIT_DEFAULT)).replace("@MIN@", str(SPLIT_MIN)).replace("@MAX@", str(SPLIT_MAX))
 
 
 def _esc(value: Any) -> str:
@@ -306,7 +342,7 @@ def logs_body(data: Dict[str, Any]) -> str:
     esc = _esc
     logs = data.get("logs") or []
     options = "".join("<option value='%s'>%s</option>" % (esc(l["name"]), esc(l["name"])) for l in logs)
-    return "<h2>Logs</h2><select id=logsel>%s</select><pre id=tail>%s</pre>" % (options, esc(logs[0]["tail"]) if logs else "No queue logs yet.")
+    return "<div class=loghead><h2>Logs</h2><select id=logsel aria-label='Log file'>%s</select></div><pre id=tail>%s</pre>" % (options, esc(logs[0]["tail"]) if logs else "No queue logs yet.")
 
 
 def cards(data: Dict[str, Any], token: str = "") -> Dict[str, str]:
@@ -320,13 +356,16 @@ def cards(data: Dict[str, Any], token: str = "") -> Dict[str, str]:
 
 def render_html(data: Dict[str, Any], token: str = "") -> str:
     body = cards(data, token)
-    grid = "".join("<div class=card id='queue-%s'>%s</div>" % (_esc(name), body["queue-" + name]) for name in data["queues"])
-    grid += "<div class=card id=host>%s</div><div class='card repos' id=repos>%s</div>" % (body["host"], body["repos"])
-    grid += "<div class='card wide' id=logs>%s</div>" % logs_body(data)
+    strip = "".join("<div class=card id='queue-%s'>%s</div>" % (_esc(name), body["queue-" + name]) for name in data["queues"])
+    strip += "<div class=card id=host>%s</div>" % body["host"]
+    panes = ("<div class=card id=repos>%s</div><div id=splitter role=separator tabindex=0 aria-orientation=vertical aria-controls=repos "
+             "aria-label='Resize the PR and log panes (double-click resets)' aria-valuemin=%d aria-valuemax=%d aria-valuenow=%d></div>"
+             "<div class=card id=logs>%s</div>" % (body["repos"], SPLIT_MIN, SPLIT_MAX, SPLIT_DEFAULT, logs_body(data)))
+    grid = "<div class=strip>%s</div><div class=panes>%s</div>" % (strip, panes)
     return ("<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
             "<noscript><meta http-equiv=refresh content=5></noscript><title>kit dashboard</title><style>%s</style></head><body>"
             "<header><h1>kit dashboard</h1><span><span id=age class=dim></span> <span id=badge class=dim>connecting&hellip;</span> "
-            "<span id=toast></span></span></header><div class=grid>%s</div><script>%s</script></body></html>" % (CSS, grid, SCRIPT))
+            "<span id=toast></span></span></header>%s<script>%s</script></body></html>" % (CSS, grid, SCRIPT))
 
 
 def repo_view_page(repo: Dict[str, Any]) -> str:
