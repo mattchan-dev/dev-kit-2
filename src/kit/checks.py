@@ -175,7 +175,8 @@ def run_builtin(name: str, ctx: Context) -> Result:
                 lines.append("%s: the <!-- kit:%s --> block is generated; do not edit it by hand" % (path, block))
         for path in sorted(ctx.changed()):
             if path.startswith(generate.CHANGELOG_DIR + "/") and os.path.exists(os.path.join(ctx.root, path)):
-                if not generate.ENTRY_NAME.match(path.split("/", 1)[1]):
+                name = path.split("/", 1)[1]
+                if name != ".gitkeep" and not generate.ENTRY_NAME.match(name):
                     ok = False
                     lines.append("%s: changelog entries are named YYYY-MM-DD-<slug>.md; make them with `kit changelog add`" % path)
     elif name == "commits":
@@ -201,7 +202,10 @@ def run_builtin(name: str, ctx: Context) -> Result:
 
 
 def _hand_edited(ctx: Context, path: str) -> bool:
-    """A generated file changed by the author (edit_head is the PR head, so the runner's own generation never counts)."""
+    """A generated file changed by the author (edit_head is the PR head, so the runner's own generation never counts).
+    The install PR (no kit.lock on the base yet) writes them first, so nothing counts there."""
+    if gitutil.show(ctx.base, "kit.lock", cwd=ctx.root) is None:
+        return False
     if path in set(gitutil.changed_paths(ctx.base, ctx.edit_head, cwd=ctx.root)):
         return True
     return ctx.working and path in gitutil.working_changes(ctx.root)

@@ -177,8 +177,9 @@ def apply(root: str, plan: Plan, pyz: bytes) -> List[str]:
             with open(full, "w", encoding="utf-8") as handle:
                 handle.write(text)
         touched.append(path)
+    touched += generate.generate(root)
     install_hooks(root)
-    return touched
+    return sorted(set(touched))
 
 
 def install_hooks(root: str) -> List[str]:

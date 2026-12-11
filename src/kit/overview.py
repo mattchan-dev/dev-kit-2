@@ -56,7 +56,8 @@ def stale_areas(root: str, changed: Set[str], treeish: Optional[str] = None) -> 
     covered = [c for area in areas for c in area["covers"]]
     new_folders = set()
     for path in changed:
-        if "/" not in path or path.split("/", 1)[0] in IGNORED_TOP:
+        top = path.split("/", 1)[0]
+        if "/" not in path or top in IGNORED_TOP or top.startswith("."):
             continue
         if not rules.in_any(path, covered) and os.path.exists(os.path.join(root, path)):
             new_folders.add(path.split("/", 1)[0] + "/")
