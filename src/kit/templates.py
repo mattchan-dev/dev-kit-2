@@ -11,12 +11,20 @@ target   main        check=full-check  approver=owner  signing-role=gatekeeper
 # check levels: checks, queue, who may trigger (instant, quick check and full check are built in; add rows to change them)
 # level  instant      checks=settings,secrets,rules              queue=express   trigger=any
 # level  quick-check  checks=instant,overview,docs,commits,preflight,@standard  queue=standard  trigger=any
-# level  full-check   checks=quick-check,@all                    queue=heavy     trigger=runner
+# level  full-check   checks=quick-check,@all,proofs             queue=heavy     trigger=runner
 
 # project checks: wrap the existing tests (`suite=` limits the quick check to changes in that suite's folders)
 {checks}
 # suites own folders, so only the right tests run
 {suites}
+# features, named in the user's words (each one is in docs/GLOSSARY.md), and their proofs; `kit test-drive` runs them.
+# A proof is advisory until it has proof-min-runs green runs, or the Owner marks it required=yes.
+# feature  "sign in"  proof="sh tests/proofs/sign_in.sh"  suite=app
+# property "parser round trip"  run="python3 tests/prop_parse.py"  runs=200
+# verify   driver=tests/verify.sh
+# option   proof-min-runs  50
+# option   proof-max-retries  2%
+{ios}
 # rules (every rule names its scope; errors say what to do instead)
 no-skip  in={code_scope}
 # forbid   "console.log"   in=server/  except=server/logger.js  msg="use the logger; logs are scrubbed"
@@ -138,4 +146,9 @@ PRE_PUSH_HOOK = """#!/bin/sh
 kit="$(git rev-parse --show-toplevel)/kit.pyz"
 [ -f "$kit" ] || { echo "kit: no kit.pyz on this branch; secret guard skipped here (the Gatekeeper still blocks)"; exit 0; }
 exec python3 "$kit" secrets scan --push
+"""
+
+IOS_RULES = """# iOS: simulator and build commands go through the heavy queue
+forbid   "xcrun simctl"  in=.  except=kit.pyz,kit-settings,kit-todo,docs/  msg="call `kit ios simctl` so it waits for the heavy queue"
+forbid   "xcodebuild "   in=.  except=kit.pyz,kit-settings,kit-todo,docs/  msg="call `kit ios xcodebuild --` so it waits for the heavy queue"
 """
