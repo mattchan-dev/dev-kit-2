@@ -20,6 +20,7 @@ from kit import appcmd
 
 # Built at run time so no key-shaped text sits in the repo (the secret guard blocks that, rightly).
 KEY_LABEL = "RSA " + "PRIVATE KEY"
+DEFAULT_KEY = "/Users/kit-gatekeeper/.kit/gatekeeper-app.pem"
 PEM = "-----BEGIN %s-----\nFAKEKEYMATERIAL\n-----END %s-----\n" % (KEY_LABEL, KEY_LABEL)
 
 
@@ -81,6 +82,7 @@ class AppCreateTest(unittest.TestCase):
             handle.write("host     name=mac\nusers    runner=kit-runner gatekeeper=kit-gatekeeper reviewer=kit-reviewer\n"
                          "# github  app-id=<id> installation-id=<id> app-key=/Users/kit-gatekeeper/.kit/gatekeeper-app.pem app-slug=kit-gatekeeper\n")
         self.env = dict(os.environ, KIT_HOST_CONFIG=self.host)
+        FakeGitHub.seen = {}
 
     def tearDown(self):
         self.fake.shutdown()
@@ -142,14 +144,15 @@ class AppCreateTest(unittest.TestCase):
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             sock.listen(1)
-            proc = self.kit("app", "create", "--org", "my-org", "--port", str(sock.getsockname()[1]), "--no-browser")
+            proc = self.kit("app", "create", "--org", "my-org", "--key-path", os.path.join(self.dir, "k.pem"),
+                            "--port", str(sock.getsockname()[1]), "--no-browser")
             out, err = proc.communicate(timeout=30)
         self.assertEqual(proc.returncode, 1)
         self.assertIn("pick another with --port", err)
 
     def test_set_app_fills_the_commented_row_and_is_idempotent(self):
         for _ in range(2):
-            proc = self.kit("host", "set-app", "--app-id", "424242", "--installation-id", "99")
+            proc = self.kit("host", "set-app", "--app-id", "424242", "--installation-id", "99", "--app-key", DEFAULT_KEY)
             out, err = proc.communicate(timeout=30)
             self.assertEqual(proc.returncode, 0, err)
         with open(self.host) as handle:
@@ -163,3 +166,117 @@ class AppCreateTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def create(self, *extra, timeout="30"):
+        port = free_port()
+        proc = self.kit("app", "create", "--org", "my-org", "--port", str(port), "--no-browser", "--web", self.web, "--api", self.web,
+                        "--timeout", timeout, *extra)
+        return port, proc
+
+    def test_without_the_gatekeeper_user_it_says_run_host_setup_and_does_not_guess_a_mac_path(self):
+        port, proc = self.create()
+        out, err = proc.communicate(timeout=30)
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("kit host setup --apply", err)
+        self.assertNotIn("/Users/kit-gatekeeper", out + err)
+        self.assertNotIn("manifest", FakeGitHub.seen)
+
+    def test_an_unwritable_key_path_fails_before_the_one_time_code_is_spent(self):
+        blocker = os.path.join(self.dir, "blocker")
+        os.mkdir(blocker, 0o500)
+        try:
+            if os.access(blocker, os.W_OK):
+                self.skipTest("running as a user that ignores directory modes")
+            port, proc = self.create("--key-path", os.path.join(blocker, "sub", "k.pem"))
+            out, err = proc.communicate(timeout=30)
+        finally:
+            os.chmod(blocker, 0o700)
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("cannot write", err)
+        self.assertNotIn("manifest", FakeGitHub.seen)
+
+    def test_an_existing_key_is_refused_without_force_and_replaced_with_it(self):
+        key = os.path.join(self.dir, "k.pem")
+        with open(key, "w") as handle:
+            handle.write("old")
+        port, proc = self.create("--key-path", key)
+        out, err = proc.communicate(timeout=30)
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("--force", err)
+        with open(key) as handle:
+            self.assertEqual(handle.read(), "old")
+        port, proc = self.create("--key-path", key, "--force")
+        self.browser(port)
+        out, err = proc.communicate(timeout=30)
+        self.assertEqual(proc.returncode, 0, out + err)
+        with open(key) as handle:
+            self.assertEqual(handle.read(), PEM)
+
+    def test_a_save_failure_after_the_code_is_spent_says_the_app_exists_and_the_key_must_be_regenerated(self):
+        blocker = os.path.join(self.dir, "afile")
+        with open(blocker, "w") as handle:
+            handle.write("x")
+        port, proc = self.create("--key-path", os.path.join(blocker, "sub", "k.pem"))
+        self.browser_expect_failure(port)
+        out, err = proc.communicate(timeout=30)
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("already exists on GitHub", err)
+        self.assertIn("Generate a private key", err)
+        self.assertNotIn("FAKEKEYMATERIAL", out + err)
+
+    def browser_expect_failure(self, port):
+        try:
+            self.browser(port)
+        except urllib.error.HTTPError as exc:
+            self.assertEqual(exc.code, 500)
+        else:
+            self.fail("expected the callback to fail")
+
+
+class WriteKeyTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+
+    def test_a_folder_that_already_exists_keeps_its_mode(self):
+        shared = os.path.join(self.dir, "shared")
+        os.mkdir(shared, 0o755)
+        os.chmod(shared, 0o755)
+        appcmd.write_key(os.path.join(shared, "k.pem"), PEM)
+        self.assertEqual(oct(os.stat(shared).st_mode & 0o777), "0o755")
+        self.assertEqual(oct(os.stat(os.path.join(shared, "k.pem")).st_mode & 0o777), "0o600")
+
+    def test_a_folder_the_call_makes_is_0700_and_the_gatekeepers_own_folder_is_hardened(self):
+        made = os.path.join(self.dir, "made")
+        appcmd.write_key(os.path.join(made, "k.pem"), PEM)
+        self.assertEqual(oct(os.stat(made).st_mode & 0o777), "0o700")
+        home = os.path.join(self.dir, "home")
+        os.mkdir(home, 0o755)
+        os.chmod(home, 0o755)
+        appcmd.write_key(os.path.join(home, "k.pem"), PEM, harden_folder=True)
+        self.assertEqual(oct(os.stat(home).st_mode & 0o777), "0o700")
+
+    def test_a_planted_link_at_the_temp_name_is_not_followed(self):
+        target = os.path.join(self.dir, "victim")
+        with open(target, "w") as handle:
+            handle.write("precious")
+        key = os.path.join(self.dir, "k.pem")
+        os.symlink(target, key + ".new")
+        appcmd.write_key(key, PEM)
+        with open(target) as handle:
+            self.assertEqual(handle.read(), "precious")
+        with open(key) as handle:
+            self.assertEqual(handle.read(), PEM)
+        self.assertFalse(os.path.lexists(key + ".new"))
+
+    def test_an_existing_key_needs_force_and_a_failed_write_leaves_no_temp_file(self):
+        key = os.path.join(self.dir, "k.pem")
+        appcmd.write_key(key, PEM)
+        with self.assertRaises(appcmd.errors.KitError):
+            appcmd.write_key(key, "other")
+        with open(key) as handle:
+            self.assertEqual(handle.read(), PEM)
+        with self.assertRaises(TypeError):
+            appcmd.write_key(key, None, force=True)
+        self.assertFalse(os.path.lexists(key + ".new"))
+        with open(key) as handle:
+            self.assertEqual(handle.read(), PEM)

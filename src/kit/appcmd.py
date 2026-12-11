@@ -13,11 +13,12 @@ import os
 import pwd
 import secrets
 import shutil
+import sys
 import threading
 import urllib.parse
 import urllib.request
 import webbrowser
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 from kit import errors, host as hostmod
 from kit.cli import command, opt
@@ -25,7 +26,6 @@ from kit.cli import command, opt
 # APPENDIX, Before release 1, step 8. Issues is a Repository permission (not "Issue types" or "Issue fields").
 PERMISSIONS = {"contents": "write", "workflows": "write", "pull_requests": "write", "issues": "write", "checks": "write",
                "administration": "read", "metadata": "read", "members": "read", "organization_administration": "read"}
-DEFAULT_KEY = "/Users/kit-gatekeeper/.kit/gatekeeper-app.pem"
 
 
 def manifest(org: str, name: str, redirect: str) -> Dict[str, Any]:
@@ -54,34 +54,69 @@ def convert(api: str, code: str) -> Dict[str, Any]:
                               "`kit app create` again" % exc.code)
 
 
-def write_key(path: str, pem: str, owner_user: Optional[str]) -> None:
-    folder = os.path.dirname(path)
-    os.makedirs(folder, exist_ok=True)
-    os.chmod(folder, 0o700)
-    fd = os.open(path + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as handle:
-        handle.write(pem)
-    os.chmod(path + ".new", 0o600)
-    if owner_user and os.geteuid() == 0:
-        entry = pwd.getpwnam(owner_user)
-        for target in (folder, path + ".new"):
-            os.chown(target, entry.pw_uid, entry.pw_gid)
-    os.replace(path + ".new", path)
+def check_writable(path: str, force: bool) -> None:
+    """Fail before GitHub's one-time code is spent: the key must have somewhere to go."""
+    if os.path.lexists(path) and not force:
+        raise errors.KitError("%s already exists; it may be the key of a live App. Pass --force to replace it" % path)
+    folder = os.path.dirname(path) or "."
+    while folder and not os.path.exists(folder):
+        folder = os.path.dirname(folder)
+    if not os.access(folder or ".", os.W_OK | os.X_OK):
+        raise errors.KitError("cannot write in %s; run with sudo or pick another --key-path" % (folder or "."))
+
+
+def write_key(path: str, pem: str, owner: Optional[Tuple[int, int]] = None, force: bool = False, harden_folder: bool = False) -> None:
+    """Save the key with mode 0600. The key's folder is set to 0700 (and owned by `owner`) only when this call made it,
+    or when harden_folder says it is the gatekeeper's own ~/.kit; any other existing folder (/tmp, /etc/kit) is left alone."""
+    if os.path.lexists(path) and not force:
+        raise errors.KitError("%s already exists; pass --force to replace it" % path)
+    folder = os.path.dirname(path) or "."
+    created = not os.path.isdir(folder)
+    if created:
+        os.makedirs(os.path.dirname(folder) or ".", exist_ok=True)
+        os.mkdir(folder, 0o700)
+    if created or harden_folder:
+        os.chmod(folder, 0o700)
+        if owner:
+            os.chown(folder, owner[0], owner[1])
+    temp = path + ".new"
+    if os.path.lexists(temp):
+        os.unlink(temp)
+    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        with os.fdopen(fd, "w") as handle:
+            os.fchmod(handle.fileno(), 0o600)
+            if owner:
+                os.fchown(handle.fileno(), owner[0], owner[1])
+            handle.write(pem)
+        os.replace(temp, path)
+    except BaseException:
+        if os.path.lexists(temp):
+            os.unlink(temp)
+        raise
+
+
+def gatekeeper_entry() -> Optional["pwd.struct_passwd"]:
+    try:
+        return pwd.getpwnam(hostmod.load().users()["gatekeeper"])
+    except KeyError:
+        return None
 
 
 def default_key_path() -> str:
     configured = hostmod.load().github().get("app-key")
     if configured:
         return configured
-    gatekeeper = hostmod.load().users()["gatekeeper"]
-    try:
-        return os.path.join(pwd.getpwnam(gatekeeper).pw_dir, ".kit", "gatekeeper-app.pem")
-    except KeyError:
-        return DEFAULT_KEY
+    entry = gatekeeper_entry()
+    if entry is None:
+        raise errors.KitError("the gatekeeper user (%s) does not exist on this machine; run `kit host setup --apply` first, "
+                              "or pass --key-path" % hostmod.load().users()["gatekeeper"])
+    return os.path.join(entry.pw_dir, ".kit", "gatekeeper-app.pem")
 
 
 def run_flow(org: str, name: str, key_path: str, port: int, web: str, api: str, open_browser: bool,
-             timeout: float, say=print) -> Dict[str, Any]:
+             timeout: float, owner: Optional[Tuple[int, int]] = None, force: bool = False, harden_folder: bool = False,
+             say=print) -> Dict[str, Any]:
     state = secrets.token_urlsafe(16)
     done: Dict[str, Any] = {}
     finished = threading.Event()
@@ -110,17 +145,26 @@ def run_flow(org: str, name: str, key_path: str, port: int, web: str, api: str, 
                     return
                 try:
                     app = convert(api, query["code"][0])
-                    write_key(key_path, app["pem"], gatekeeper_user)
+                except errors.KitError as exc:
+                    done["error"] = str(exc)
+                    self.reply(500, "<p>Failed: %s</p>" % html.escape(done["error"]))
+                    finished.set()
+                    return
+                try:
+                    if "pem" not in app:
+                        raise errors.KitError("GitHub's answer had no private key")
+                    write_key(key_path, app["pem"], owner, force, harden_folder)
                     done.update({k: app.get(k) for k in ("id", "slug", "html_url", "client_id")})
                     self.reply(200, "<p>App %s created. Back to the terminal for the next steps.</p>" % html.escape(str(app.get("slug"))))
-                except (errors.KitError, KeyError, OSError) as exc:
-                    done["error"] = str(exc) if not isinstance(exc, KeyError) else "GitHub's answer had no %s" % exc
+                except (errors.KitError, OSError) as exc:
+                    done["error"] = ("the App %s already exists on GitHub (%s) but its key was not saved to %s: %s. In the App's settings "
+                                     "click \"Generate a private key\" and save it there (mode 600), or delete the App and run again"
+                                     % (app.get("slug"), app.get("html_url"), key_path, exc))
                     self.reply(500, "<p>Failed: %s</p>" % html.escape(done["error"]))
                 finished.set()
             else:
                 self.reply(404, "not here")
 
-    gatekeeper_user = hostmod.load().users()["gatekeeper"]
     try:
         server = http.server.HTTPServer(("127.0.0.1", port), Handler)
     except OSError as exc:
@@ -166,6 +210,7 @@ Trouble: 404 on GitHub = you are not an owner of the org or the org name is wron
           opt("--name", default="kit-gatekeeper", help="the App's name (must be unique on GitHub)"),
           opt("--key-path", help="where the private key goes (default: the host config's app-key, else "
                                  "~kit-gatekeeper/.kit/gatekeeper-app.pem); written 0600, never printed"),
+          opt("--force", action="store_true", help="replace a key that is already at --key-path"),
           opt("--port", type=int, default=8771, help="local port for the page and GitHub's redirect (127.0.0.1 only)"),
           opt("--no-browser", action="store_true", help="print the local page's address instead of opening a browser"),
           opt("--timeout", type=float, default=900, help="seconds to wait for the click on GitHub"),
@@ -174,8 +219,20 @@ Trouble: 404 on GitHub = you are not an owner of the org or the org name is wron
          runnable_example=False, details=APP_CREATE_DETAILS)
 def cmd_app_create(args) -> int:
     key_path = args.key_path or default_key_path()
+    entry = gatekeeper_entry()
+    owner = None
+    if os.geteuid() == 0:
+        if entry is None:
+            raise errors.KitError("the gatekeeper user (%s) does not exist; run `kit host setup --apply` first"
+                                  % hostmod.load().users()["gatekeeper"])
+        owner = (entry.pw_uid, entry.pw_gid)
+    else:
+        print("warning: not running as root, so the key will not be handed to the gatekeeper user; chown it yourself, or rerun with sudo",
+              file=sys.stderr)
+    harden = entry is not None and os.path.dirname(os.path.abspath(key_path)) == os.path.join(entry.pw_dir, ".kit")
+    check_writable(key_path, args.force)
     browser = not args.no_browser and os.geteuid() != 0
-    app = run_flow(args.org, args.name, key_path, args.port, args.web, args.api, browser, args.timeout)
+    app = run_flow(args.org, args.name, key_path, args.port, args.web, args.api, browser, args.timeout, owner, args.force, harden)
     print("")
     print("Created GitHub App %s (app id %s). Its private key is in %s (mode 600)." % (app.get("slug"), app.get("id"), key_path))
     print("Next:")

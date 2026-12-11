@@ -32,6 +32,7 @@ Flags (`kit app create --help` shows the same):
 | `--org` | (required) | the organization |
 | `--name` | `kit-gatekeeper` | the App's name; must be unique on all of GitHub |
 | `--key-path` | the host config's `app-key`, else `~kit-gatekeeper/.kit/gatekeeper-app.pem` | where the private key goes |
+| `--force` | off | replace a key that is already at `--key-path` (without it the command stops before talking to GitHub) |
 | `--port` | `8771` | local port for the page and GitHub's redirect (127.0.0.1 only) |
 | `--no-browser` | off | print the address instead of opening a browser (always so under `sudo`) |
 | `--timeout` | `900` | seconds to wait for your click |
@@ -41,11 +42,13 @@ Flags (`kit app create --help` shows the same):
 1. The kit prints `Open http://127.0.0.1:8771/ ...`. Under `sudo` it does not open the browser itself, so open that address in the browser on this machine.
 2. That page sends the App's manifest to `https://github.com/organizations/my-org/settings/apps/new`. GitHub shows the new App with its name and permissions filled in (the list is in section 3).
 3. Check the name and click **Create GitHub App for my-org**.
-4. GitHub sends the browser back to `127.0.0.1` with a one-time code. The kit trades the code for the App's id and private key, and writes the key to `--key-path` with mode 600, owned by the gatekeeper user (its folder is mode 700). The key is never printed, logged or put in a repo.
+4. GitHub sends the browser back to `127.0.0.1` with a one-time code. The kit trades the code for the App's id and private key, and writes the key to `--key-path` with mode 600, owned by the gatekeeper user. Its folder is set to mode 700 only when the command made it or it is the gatekeeper's own `~/.kit`; any other existing folder is left as it was. The kit checks the gatekeeper user, the folder and any old key before it contacts GitHub, because the one-time code can be used once. The key is never printed, logged or put in a repo.
 5. The terminal prints the App id and the next steps (sections 4 to 6).
 
 ### Troubleshooting
 
+- **`the gatekeeper user ... does not exist`:** run `kit host setup --apply` first (or pass `--key-path`).
+- **`the App ... already exists on GitHub but its key was not saved`:** the code was spent but the file could not be written. In the App's settings click **Generate a private key** and save it to the key path (mode 600), or delete the App and run again.
 - **404 on GitHub's page:** you are not an owner of that org, the org name is wrong, or the browser is signed in as another account.
 - **`cannot listen on 127.0.0.1:8771`:** the port is in use; pass `--port 8772` (any free port).
 - **"Name is already in use" on GitHub:** App names are global; run again with `--name my-org-kit-gatekeeper`.
