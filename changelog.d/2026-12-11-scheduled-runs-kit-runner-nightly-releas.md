@@ -1,0 +1,1 @@
+Scheduled runs (kit runner nightly, release-run, maintenance) that open a PR or a report and merge nothing; kit stats; auto-merge once four conditions hold (owner-only changes never auto-merge); dashboard repo view per PR
