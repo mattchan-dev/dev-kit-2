@@ -11,7 +11,7 @@ import subprocess
 import time
 from typing import Callable, Dict, List, Optional, Set
 
-from kit import doors, errors, generate, gitutil, overview, preflight, proofs, queues, review, rules, secretguard
+from kit import errors, generate, gitutil, overview, preflight, proofs, queues, rules, secretguard
 from kit.settings import Row, Settings, parse_rows
 
 BUILTIN = ("settings", "secrets", "rules", "overview", "docs", "commits", "preflight", "proofs")
@@ -135,7 +135,7 @@ def run_builtin(name: str, ctx: Context) -> Result:
     advisory = False
     if name == "settings":
         lines += ["warning: " + w for w in ctx.settings.warnings]
-        found = proofs.problems(ctx.settings, ctx.root) + doors.settings_problems(ctx.settings) + review.settings_problems(ctx.settings)
+        found = proofs.problems(ctx.settings, ctx.root)
         lines += found
         ok = not found
     elif name == "proofs":

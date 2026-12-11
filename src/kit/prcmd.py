@@ -12,9 +12,7 @@ from kit import changelog_cmd, errors, generate, github, gitutil, overview, pref
 from kit.settings import Settings
 
 SESSION_ENV = [("claude", "CLAUDE_CODE_SESSION_ID"), ("codex", "CODEX_THREAD_ID"), ("antigravity", "ANTIGRAVITY_CONVERSATION_ID")]
-PEER_REVIEW = preflight.norm("Peer review (fresh session)")
-PEER_REVIEW_BY_GATEKEEPER = ("applied", "the Gatekeeper runs a fresh-session review after the full check (kit peer-review)")
-PEER_REVIEW_NO_ROWS = ("skipped", "kit-settings has no reviewer rows yet")
+DECIDED_IN_THIS_RELEASE = {preflight.norm("Peer review (fresh session)"): ("skipped", "peer review arrives in kit release 3")}
 
 
 def repo_from_url(url: str) -> str:
@@ -60,10 +58,10 @@ def changed_between(root: str, commit: str) -> Optional[List[str]]:
 
 def build_body(title: str, summary: str, session: str, plans: List[str], habits: List[str], previous: str,
                extra_marks: Optional[List[str]] = None, evidence: Optional[List[str]] = None,
-               proofs_ok: bool = False, has_reviewers: bool = False) -> str:
+               proofs_ok: bool = False) -> str:
     marks = preflight.parse_marks(previous)
     marks.update(preflight.parse_marks("\n".join("- " + m for m in extra_marks or [])))
-    decided: Dict[str, Tuple[str, str]] = {PEER_REVIEW: PEER_REVIEW_BY_GATEKEEPER if has_reviewers else PEER_REVIEW_NO_ROWS}
+    decided: Dict[str, Tuple[str, str]] = dict(DECIDED_IN_THIS_RELEASE)
     if plans:
         decided[preflight.norm("Plan first")] = ("applied", "plan: " + ", ".join(plans))
     if proofs_ok:
@@ -111,7 +109,7 @@ def run(root: str, settings: Settings, summary: str = "", title: str = "", sessi
     drive = proofs.load_summary(root)
     fresh = proofs.is_fresh(drive, lambda commit: changed_between(root, commit))
     body = build_body(title, summary, session_line(session), plans, habits, existing["body"] if existing else "", marks,
-                      proofs.body_section(drive, fresh), proofs.all_work(drive, fresh), bool(settings.of("reviewer")))
+                      proofs.body_section(drive, fresh), proofs.all_work(drive, fresh))
     if existing:
         gh.update_pr(repo, existing["number"], body=body)
         number = existing["number"]

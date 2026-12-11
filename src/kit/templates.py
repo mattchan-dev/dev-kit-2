@@ -31,21 +31,6 @@ no-skip  in={code_scope}
 # restrict "payments.charge("  in=server/billing.js
 # also-update docs/API.md  when=server/api/
 
-# doors: actions that need the Owner's yes. Each row locks the one command `kit door <name>` runs (run="...").
-# one-way = irreversible (yes every time, preflight list); ask-first = reversible (can be batch-approved)
-# door     app-store-release   one-way    run="./scripts/release.sh"
-# door     paid-api-call       ask-first  run="./scripts/paid-call.sh"
-# door     testflight-upload   ask-first  run="./scripts/upload.sh"
-# door     test-deploy         ask-first  run="./scripts/deploy.sh --test"
-
-# peer reviewers: run as the reviewer OS user in a fresh session, read-only. A row counts only with trusted=yes AND a
-# passing `kit peer-review --test <name>` on the Runner host for its current command and version; otherwise its review
-# is advice. timeout= is seconds per review (default 900). Starting rows (confirm with --test):
-# reviewer claude  run="claude -p --output-format json --allowedTools Read,Grep,Glob --disallowedTools Bash,Edit,Write,WebFetch,WebSearch"  session=json:session_id  version="claude --version"  trusted=no
-# reviewer codex   run="codex exec --json --sandbox read-only --skip-git-repo-check -"  session=json:thread_id  version="codex --version"  trusted=no
-# (agy: add its read-only flag to run= before trusted=yes; none is confirmed yet)
-# reviewer agy     run="agy -p --output-format json"  session=json:session_id  version="agy --version"  min-version=1.1.8  trusted=no
-
 # options
 option   backlog-prefix  B
 """

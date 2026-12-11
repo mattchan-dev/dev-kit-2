@@ -6,7 +6,7 @@
 
 One gate between coding agents and `main`: agents open PRs from their fork, a Runner host checks each PR as an unprivileged user, signs a pass certificate for the exact tree, and only the Gatekeeper App merges that tree after the Owner's yes. Anything else that reaches `main` gets a revert PR.
 
-Install in a project: `python3 kit.pyz install --dry-run`, then without `--dry-run`. `python3 kit.pyz --help` lists every command. Where things stand: [docs/STATUS.md](docs/STATUS.md). GitHub org and Gatekeeper App setup: [docs/setup/github-app.md](docs/setup/github-app.md). Doors and peer review: [docs/setup/doors-and-review.md](docs/setup/doors-and-review.md).
+Install in a project: `python3 kit.pyz install --dry-run`, then without `--dry-run`. `python3 kit.pyz --help` lists every command. Where things stand: [docs/STATUS.md](docs/STATUS.md). GitHub org and Gatekeeper App setup: [docs/setup/github-app.md](docs/setup/github-app.md).
 
 ## How it fits together
 

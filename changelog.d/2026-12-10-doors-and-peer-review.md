@@ -1,1 +1,0 @@
-Doors and peer review (kit door with the command locked in kit-settings, kit peer-review, trusted reviewers); a reviewer's skip agreement is a note, the Owner still ticks; kit host check both ways; PR body preflight list shows plain marks; kit pr finds the Agent's login from KIT_AGENT_GITHUB_TOKEN; macOS launchd logs and cross-user temp folders fixed

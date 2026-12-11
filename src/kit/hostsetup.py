@@ -5,11 +5,10 @@ Users: runner (runs PR code only), gatekeeper (holds the signing key and the App
 reviewer (holds peer-review logins; never runs PR code). Only the gatekeeper user may start commands as the runner.
 """
 import os
-import pwd
 import shlex
 import subprocess
 import sys
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Dict, List, Tuple
 
 from kit import errors
 
@@ -74,18 +73,10 @@ class MacOS(HostOS):
             " NFSHomeDirectory %s" % shlex.quote(self.home(user)), " IsHidden 1")) + " && createhomedir -c -u " + shlex.quote(user)
         return [["sh", "-c", "id -u %s >/dev/null 2>&1 || { %s; }" % (shlex.quote(user), make)]]
 
-    def log_dir(self) -> str:
-        """launchd opens StandardOutPath as the job's UserName before Python starts (exit 78 if it cannot), so the logs
-        live in a folder the gatekeeper user owns, never in root's /var/log."""
-        return self.home(self.users["gatekeeper"]) + "/.kit/logs"
-
     def job_files(self, python: str) -> Tuple[Dict[str, str], List[List[str]]]:
-        gatekeeper = self.users["gatekeeper"]
-        files, commands = {}, [["sudo", "-u", gatekeeper, "-H", "mkdir", "-p", self.log_dir()],
-                               ["sudo", "-u", gatekeeper, "-H", "chmod", "700", self.log_dir()]]
+        files, commands = {}, []
         for name, args, schedule in JOBS:
             label = "%s.%s" % (LABEL, name)
-            log = "%s/%s.log" % (self.log_dir(), label)
             program = "".join("<string>%s</string>" % a for a in [python, INSTALL_DIR + "/kit.pyz"] + args)
             timing = {"every": "<key>StartInterval</key><integer>%d</integer>" % POLL_EVERY_S,
                       "daily": "<key>StartCalendarInterval</key><dict><key>Hour</key><integer>6</integer></dict>",
@@ -95,9 +86,9 @@ class MacOS(HostOS):
                            '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict>'
                            "<key>Label</key><string>%s</string><key>UserName</key><string>%s</string>"
                            "<key>ProgramArguments</key><array>%s</array>%s<key>RunAtLoad</key><true/>"
-                           "<key>StandardOutPath</key><string>%s</string>"
-                           "<key>StandardErrorPath</key><string>%s</string></dict></plist>\n"
-                           % (label, gatekeeper, program, timing, log, log))
+                           "<key>StandardOutPath</key><string>/var/log/%s.log</string>"
+                           "<key>StandardErrorPath</key><string>/var/log/%s.log</string></dict></plist>\n"
+                           % (label, self.users["gatekeeper"], program, timing, label, label))
             commands.append(["sh", "-c", "launchctl bootout system %s 2>/dev/null; launchctl bootstrap system %s" % (path, path)])
         label = LABEL + ".keepawake"
         path = "/Library/LaunchDaemons/%s.plist" % label
@@ -160,8 +151,7 @@ def is_wsl() -> bool:
     if os.environ.get("KIT_FAKE_WSL"):
         return os.environ["KIT_FAKE_WSL"] == "1"
     try:
-        with open("/proc/version") as handle:
-            return "microsoft" in handle.read().lower()
+        return "microsoft" in open("/proc/version").read().lower()
     except OSError:
         return False
 
@@ -210,8 +200,7 @@ def plan(os_name: str, pyz_path: str, users: Dict[str, str], repos: List[str], f
     files, commands = host.job_files(host.python)
     steps.append(Step("scheduled jobs: poll every %d s, auto-revert sweep and permission audit daily, dashboard always" % POLL_EVERY_S,
                       commands, files))
-    steps.append(Step("check the separation: the runner user cannot read the signing key, the App key or the reviewer's "
-                      "logins, and the reviewer user cannot read the gatekeeper's keys or state",
+    steps.append(Step("check the separation: the runner user cannot read the signing key or the App key",
                       [["sudo", "-u", gatekeeper, "-H"] + host.kit() + ["host", "check"]]))
     return steps
 
@@ -250,55 +239,13 @@ def run_commands(step: "Step") -> None:
             raise errors.KitError("step failed: %s" % " ".join(command))
 
 
-# Where the reviewer tools keep their logins, relative to the reviewer's home. Checked one by one, because a home of
-# mode 711 hides its listing but still lets anyone open a file whose name they know.
-REVIEWER_LOGINS = [".claude.json", ".claude", ".claude/.credentials.json", ".codex", ".codex/auth.json", ".gemini",
-                   ".gemini/oauth_creds.json", ".config/gh/hosts.yml", ".config/gcloud", ".antigravity"]
-
-
-def sudo_can_read(user: str, path: str) -> Optional[bool]:
-    """Whether user can read path (True/False), or None when the test itself could not run (sudo rule missing?)."""
-    proc = subprocess.run(["sudo", "-n", "-u", user, "--", "test", "-r", path], capture_output=True, cwd="/")
-    return {0: True, 1: False}.get(proc.returncode)
-
-
-def user_home(user: str) -> Optional[str]:
-    try:
-        return pwd.getpwnam(user).pw_dir
-    except KeyError:
-        return None
-
-
-def check_separation(user: str, paths: List[str], can_read: Callable[[str, str], Optional[bool]] = sudo_can_read) -> List[str]:
-    """Problems: any of paths the user can read."""
+def check_separation(runner: str, paths: List[str]) -> List[str]:
+    """Problems: any of paths the runner user can read."""
     problems = []
     for path in paths:
-        found = can_read(user, path)
-        if found:
-            problems.append("the %s user can read %s" % (user, path))
-        elif found is None:
-            problems.append("could not test %s as %s (sudo rule missing?)" % (path, user))
-    return problems
-
-
-def separation_problems(users: Dict[str, str], gatekeeper_secrets: List[str],
-                        can_read: Callable[[str, str], Optional[bool]] = sudo_can_read,
-                        home_of: Callable[[str], Optional[str]] = user_home) -> List[str]:
-    """`kit host check`, both ways: the runner user (PR code) can read neither the gatekeeper's secrets nor the reviewer's
-    logins, and the reviewer user (AI tools reading untrusted PRs) cannot read the gatekeeper's secrets. A missing
-    runner or reviewer user is a failure, not a pass."""
-    runner, reviewer = users["runner"], users["reviewer"]
-    problems = []
-    homes = {}
-    for role, name in (("runner", runner), ("reviewer", reviewer)):
-        homes[role] = home_of(name)
-        if homes[role] is None:
-            problems.append("the %s user %s does not exist on this host; create it with `kit host setup`" % (role, name))
-    reviewer_paths = []
-    if homes["reviewer"]:
-        reviewer_paths = [homes["reviewer"]] + [os.path.join(homes["reviewer"], p) for p in REVIEWER_LOGINS]
-    if homes["runner"]:
-        problems += check_separation(runner, gatekeeper_secrets + reviewer_paths, can_read)
-    if homes["reviewer"]:
-        problems += check_separation(reviewer, gatekeeper_secrets, can_read)
+        proc = subprocess.run(["sudo", "-n", "-u", runner, "--", "test", "-r", path], capture_output=True, cwd="/")
+        if proc.returncode == 0:
+            problems.append("the runner user %s can read %s" % (runner, path))
+        elif proc.returncode != 1:
+            problems.append("could not test %s as %s (sudo rule missing?)" % (path, runner))
     return problems
