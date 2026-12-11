@@ -22,7 +22,7 @@ JOBS = [  # name, kit arguments, schedule
     ("audit", ["audit", "--all"], "daily"),
     ("nightly", ["runner", "nightly", "--all"], "daily"),
     ("maintenance", ["runner", "maintenance", "--all"], "daily"),
-    ("dashboard", ["dashboard"], "always"),
+    ("dashboard", ["dashboard", "--serve"], "always"),
 ]
 
 
@@ -218,7 +218,14 @@ def plan(os_name: str, pyz_path: str, users: Dict[str, str], repos: List[str], f
     return steps
 
 
-def render(steps: List[Step], os_name: str, apply: bool, hints: List[str] = ()) -> str:
+def app_configured(host_os: "HostOS", github_row: Dict[str, str]) -> bool:
+    """The Gatekeeper App is set up: its key is on disk, or the host config already has its ids."""
+    key = github_row.get("app-key") or host_os.home(host_os.users["gatekeeper"]) + "/.kit/gatekeeper-app.pem"
+    return bool(github_row.get("app-id")) or os.path.exists(key)
+
+
+def render(steps: List[Step], os_name: str, apply: bool, hints: List[str] = (), configured_gatekeeper: str = "") -> str:
+    """`configured_gatekeeper` is the gatekeeper user's name when its App is already set up (then the first-time checklist is skipped)."""
     lines = ["kit host setup for %s%s" % (os_name, "" if apply else " (plan only; run again with --apply as an admin to do it)")]
     for number, step in enumerate(steps, 1):
         lines.append("")
@@ -227,14 +234,18 @@ def render(steps: List[Step], os_name: str, apply: bool, hints: List[str] = ()) 
             lines.append("   write %s (%d lines)" % (path, text.count("\n")))
         for command in step.commands:
             lines.append("   $ " + " ".join(shlex.quote(c) for c in command))
-    lines += ["", "Then (Owner): `sudo python3 kit.pyz app create --org <org>` makes the Gatekeeper GitHub App and saves its key for the gatekeeper user; then `kit host set-app` and `kit host check` (docs/setup/github-app.md). Run the first `kit audit`."]
+    if configured_gatekeeper:
+        lines += ["", "Gatekeeper App is already configured. Verify with: sudo -u %s -H python3 %s/kit.pyz host check"
+                  % (configured_gatekeeper, INSTALL_DIR)]
+    else:
+        lines += ["", "Then (Owner): `sudo python3 kit.pyz app create --org <org>` makes the Gatekeeper GitHub App and saves its key for the gatekeeper user; then `kit host set-app` and `kit host check` (docs/setup/github-app.md). Run the first `kit audit`."]
     lines += ["Owner: " + h for h in hints]
     return "\n".join(lines)
 
 
 def execute(steps: List[Step]) -> None:
     if os.geteuid() != 0:
-        raise errors.KitError("kit host setup --apply needs an admin: run it with sudo")
+        raise errors.NeedsUser("kit host setup --apply makes users, folders and services, so it needs an admin")
     for step in steps:
         for path, text in step.files.items():
             os.makedirs(os.path.dirname(path), exist_ok=True)

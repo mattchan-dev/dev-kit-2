@@ -1,0 +1,98 @@
+"""The dashboard page: dark cards for each queue, the host, the repos and the logs; live polling of /status.json."""
+import json
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import urllib.request
+
+import harness
+
+from kit import dashboard
+
+SRC = os.path.join(harness.ROOT, "src")
+DATA = {"time": 1.0, "queues": {"express": {"slots": 15, "holders": [], "waiters": []},
+                                 "standard": {"slots": 3, "holders": [{"command": "sh run.sh", "by": "kit-runner", "seconds": 7}],
+                                              "waiters": [{"command": "make <b>x</b>", "by": "pr 3", "seconds": 2}]},
+                                 "heavy": {"slots": 1, "holders": [], "waiters": []}},
+        "logs": [{"name": "queue-a.log", "tail": "line <one>"}, {"name": "queue-b.log", "tail": "two"}],
+        "health": {"load": [3.2, 1.0, 0.5], "cpus": 2, "swap": {"used": 2048, "total": 4096}, "simulators": ["iPhone 17"]},
+        "hosts": {"active": "mac", "state": "active", "hosts": {"mac": {}, "wsl": {}}},
+        "repos": [{"repo": "org/app", "kit_version": "release-4", "tip": "abcdef1234567", "todos": 0, "stats": {"merges": 2, "mean_check_s": None},
+                   "last_poll": {"checked": 1, "merged": 0, "waiting": [],
+                                 "prs": [{"pr": 6, "title": "Fix <script>alert(1)</script>", "certificate": True, "ok": True, "failing": [],
+                                          "flaky": [], "reviews": ["claude: pass"], "sign_off": ["owner-only file changed: kit.lock"]}]}}]}
+
+
+class RenderTest(unittest.TestCase):
+    def setUp(self):
+        self.page = dashboard.render_html(DATA, "tok")
+
+    def test_dark_cards_for_queues_host_repos_and_logs(self):
+        for needle in ("#0d1117", "#161b22", "id='queue-express'", "id='queue-standard'", "id='queue-heavy'", "id=host", "id=repos",
+                       "id=logs", "1/3 busy", "1 waiting", "Make wsl the active host", "Booted simulators: 1", "Swap 2048 MB used of 4096 MB"):
+            self.assertIn(needle, self.page)
+        self.assertNotIn("Make mac the active host", self.page, "the active host has no switch button")
+
+    def test_it_polls_status_json_instead_of_reloading_the_page(self):
+        self.assertIn("/status.json", self.page)
+        self.assertIn("updated ", self.page)
+        self.assertNotIn("<meta http-equiv=refresh", self.page.replace("<noscript><meta http-equiv=refresh content=5></noscript>", ""))
+
+    def test_log_picker_lists_every_log_and_shows_the_first(self):
+        self.assertIn("<option value='queue-b.log'>queue-b.log</option>", self.page)
+        self.assertIn("line &lt;one&gt;", self.page)
+
+    def test_pull_requests_link_to_github_and_nothing_is_injected(self):
+        self.assertIn("https://github.com/org/app/pull/6", self.page)
+        self.assertIn("passed, certified", self.page)
+        self.assertNotIn("<script>alert(1)", self.page)
+        self.assertNotIn("<b>x</b>", self.page)
+
+    def test_cards_hold_the_same_html_as_the_first_paint(self):
+        for card_id, body in dashboard.cards(DATA, "tok").items():
+            self.assertIn(body, self.page, card_id)
+
+    def test_the_standalone_repo_view_is_styled_and_complete(self):
+        page = dashboard.repo_view_page(DATA["repos"][0])
+        self.assertIn("<style>", page)
+        self.assertIn("Compliant", page)
+        self.assertIn("<td>#6 ", page)
+
+
+class LiveTest(unittest.TestCase):
+    def test_status_json_carries_the_cards_and_the_page_needs_the_token(self):
+        work = tempfile.mkdtemp()
+        self.addCleanup(lambda: subprocess.run(["rm", "-rf", work]))
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        env = {k: v for k, v in os.environ.items() if not k.startswith("KIT_")}
+        env.update(HOME=work, PYTHONPATH=SRC, KIT_DASHBOARD_DIR=os.path.join(work, "d"), KIT_QUEUE_DIR=os.path.join(work, "q"),
+                   KIT_QUEUE_LOG_DIR=os.path.join(work, "l"), KIT_HOST_CONFIG=os.path.join(work, "none"))
+        proc = subprocess.Popen([sys.executable, "-m", "kit", "dashboard", "--serve", "--port", str(port)], cwd=SRC, env=env,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(lambda: (proc.terminate(), proc.communicate()))
+        url_file = os.path.join(work, "d", "url.txt")
+        for _ in range(100):
+            if os.path.exists(url_file):
+                break
+            time.sleep(0.1)
+        with open(url_file) as handle:
+            url = handle.read().strip()
+        token = url.split("token=")[1]
+        status = json.loads(urllib.request.urlopen("http://127.0.0.1:%d/status.json?token=%s" % (port, token), timeout=10).read())
+        self.assertEqual(sorted(k for k in status["cards"]), ["host", "queue-express", "queue-heavy", "queue-standard", "repos"])
+        page = urllib.request.urlopen(url, timeout=10)
+        self.assertIn("default-src 'none'", page.headers["Content-Security-Policy"])
+        self.assertIn("#0d1117", page.read().decode())
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            urllib.request.urlopen("http://127.0.0.1:%d/status.json" % port, timeout=10)
+        self.assertEqual(caught.exception.code, 403)
+
+
+if __name__ == "__main__":
+    unittest.main()

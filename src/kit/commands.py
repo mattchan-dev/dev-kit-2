@@ -1,5 +1,6 @@
 """The kit's commands. Each is registered once with its summary, a runnable example and its options."""
 import argparse
+import getpass
 import json
 import os
 import sys
@@ -108,7 +109,7 @@ def host_repos(args) -> List[str]:
         return [args.repo]
     repos = [row.name for row in hostmod.load().repos()]
     if not repos:
-        raise errors.KitError("no repos in the host config; add `repo <org>/<name>` rows or pass --repo")
+        raise errors.KitError("no repos in the host config (%s). Pass --repo <org>/<name>, or add a `repo <org>/<name> target=main` row to that file" % hostmod.config_path())
     return repos
 
 
@@ -190,7 +191,9 @@ def cmd_host_setup(args) -> int:
     pyz = args.pyz or runner.running_pyz() or "kit.pyz"
     steps = hostsetup.plan(args.os, pyz, users, args.repo, host_name=args.name, python=args.python)
     host_os = hostsetup.host_os(args.os, users)
-    print(hostsetup.render(steps, host_os.name, args.apply, host_os.owner_hints()))
+    host = hostmod.load()
+    done = hostsetup.app_configured(host_os, host.github())
+    print(hostsetup.render(steps, host_os.name, args.apply, host_os.owner_hints(), users["gatekeeper"] if done else ""))
     if args.apply:
         hostsetup.execute(steps)
     return 0
@@ -213,6 +216,8 @@ def cmd_host_check(args) -> int:
     host = hostmod.load()
     secrets = [host.signing_key(), host.state_dir()] + ([host.github()["app-key"]] if host.github().get("app-key") else [])
     problems = hostsetup.separation_problems(host.users(), secrets)
+    if any("sudo rule missing" in line for line in problems) and getpass.getuser() != host.users()["gatekeeper"] and os.geteuid() != 0:
+        raise errors.NeedsUser("host check tests the other users through the gatekeeper's sudo rule", host.users()["gatekeeper"])
     for line in problems:
         print("FAIL " + line)
     print("PASS: the runner user can read none of the keys or the reviewer's logins, and the reviewer user none of the "
@@ -354,22 +359,26 @@ def cmd_queue(args) -> int:
     return result.code
 
 
-@command("dashboard", "Serve the read-only live dashboard on the local network (token-protected)", "kit dashboard --port 8765",
+@command("dashboard", "Open the read-only live dashboard (token-protected); serves it first when nothing is serving yet", "kit dashboard --port 8765",
          [opt("--port", type=int, default=8765), opt("--bind", default="0.0.0.0"),
+          opt("--serve", action="store_true", help="only serve, never open a browser (what the background service runs)"),
           opt("--repo-view", metavar="FILE", help="write this repo's view (from refs/kit/status) to FILE as HTML and exit")],
          runnable_example=False)
 def cmd_dashboard(args) -> int:
+    import webbrowser
     from kit import dashboard, proofcmd
     if args.repo_view:
         status = proofcmd.published_status(repo_root())
         if not status:
             raise errors.KitError("no published status yet (refs/kit/status); the Runner writes it on every poll")
         with open(args.repo_view, "w", encoding="utf-8") as handle:
-            handle.write("<!doctype html><meta charset=utf-8><title>%s</title><h2>%s</h2>%s" % (
-                status.get("repo"), status.get("repo"), dashboard.repo_view_html(status)))
+            handle.write(dashboard.repo_view_page(status))
         print(args.repo_view)
         return 0
-    dashboard.serve(args.port, args.bind)
+    if not args.serve and dashboard.port_in_use(args.port):
+        return dashboard.open_running(args.port)
+    dashboard.serve(args.port, args.bind, None if args.serve else lambda url: print(
+        "Opened the dashboard in your browser." if webbrowser.open(url) else "Open it in a browser on this machine:\n  " + url))
     return 0
 
 

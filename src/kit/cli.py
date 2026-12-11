@@ -9,7 +9,7 @@ import os
 import sys
 from typing import Callable, Dict, List, Optional
 
-from kit import VERSION, errors
+from kit import VERSION, errors, friendly
 
 COMMANDS: Dict[str, "Command"] = {}
 
@@ -69,6 +69,10 @@ def main(argv: List[str]) -> int:
     if argv[0] in ("--version", "version"):
         print(VERSION)
         return 0
+    try:
+        os.getcwd()
+    except OSError:  # the shell's folder is private to another user (`sudo -u kit-gatekeeper` from inside /Users/<you>) or gone
+        os.chdir("/")
     cmd, rest = find(argv)
     if cmd is None:
         print("kit: unknown command `%s`. `kit --help` lists the commands." % " ".join(argv[:2]), file=sys.stderr)
@@ -77,6 +81,12 @@ def main(argv: List[str]) -> int:
     try:
         result = cmd.handler(args)
         return int(result or 0)
-    except errors.KitError as exc:
-        print("kit %s: %s" % (cmd.name, exc), file=sys.stderr)
+    except KeyboardInterrupt:
+        return 130
+    except BrokenPipeError:
+        return 1
+    except Exception as exc:  # no command ever shows a traceback: one plain line and the command to run (KIT_DEBUG=1 shows it)
+        if os.environ.get("KIT_DEBUG"):
+            raise
+        print("kit %s: %s" % (cmd.name, friendly.explain(exc, list(argv))), file=sys.stderr)
         return 1

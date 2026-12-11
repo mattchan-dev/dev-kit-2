@@ -20,7 +20,7 @@ maintenance  refresh-data  run="python3 scripts/refresh.py"  every=daily  title=
 
 The Runner writes stats into `refs/kit/status` on every poll: merges, auto-merges, reverts, owner-override pushes, full checks run and passed, mean full-check time, mean time from PR opened to merged. `kit stats` prints them with the auto-merge conditions.
 
-The dashboard (`kit dashboard`) shows a repo view per project: each open PR's full check and certificate, failing and flaky checks, peer review verdicts, what waits in its sign-off box, compliance (to-do count), stats and auto-merge. Any agent can regenerate it without the dashboard: `kit dashboard --repo-view view.html`.
+The dashboard (`kit dashboard`) opens in your browser (the background service serves it with `--serve`; if it runs under the gatekeeper user and you cannot read its bookmark, the command prints the exact `open "$(sudo cat ...)"` line). It shows a repo view per project: each open PR's full check and certificate, failing and flaky checks, peer review verdicts, what waits in its sign-off box, compliance (to-do count), stats and auto-merge. Any agent can regenerate it without the dashboard: `kit dashboard --repo-view view.html`.
 
 ## Auto-merge
 
