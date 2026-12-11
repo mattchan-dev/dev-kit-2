@@ -16,7 +16,7 @@ import tempfile
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
-from kit import VERSION, certs, hosts, checks, errors, generate, github, gitutil, host as hostmod, lockfile, preflight, proofs, queues, runas, secretguard
+from kit import VERSION, certs, hosts, checks, errors, generate, github, gitutil, host as hostmod, lockfile, preflight, proofs, queues, review, runas, secretguard
 from kit.settings import Settings, load_text
 
 STATUS_MARKER = "<!-- kit:status -->"
@@ -345,6 +345,65 @@ def render_status(record: Dict[str, Any]) -> str:
     return secretguard.scrub("\n".join(lines)) + "\n"
 
 
+def review_key(pr: Dict[str, Any]) -> str:
+    return "%d:%s" % (pr["number"], pr["head_sha"])
+
+
+def reviews_for(ws: Workspace, pr: Dict[str, Any]) -> List[Dict[str, Any]]:
+    return ws.load_state().get("reviews", {}).get(review_key(pr), [])
+
+
+def rules_text(ws: Workspace, base: str) -> str:
+    from kit import rules
+    lines = ["# Hard rules (kit-settings on the target)", ""]
+    settings = ws.settings_at(base)
+    for row in settings.rows:
+        if row.kind in rules.RULE_KINDS or row.kind in ("door", "no-skip"):
+            lines.append("- %s %s %s" % (row.kind, " ".join(row.args), " ".join("%s=%s" % kv for kv in sorted(row.opts.items()))))
+    return "\n".join(lines) + "\n\n# Preflight habits\n\n" + (ws.show(base, "PREFLIGHT.md") or "(none)\n")
+
+
+def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], settings: Settings,
+                tool_runner: review.ToolRunner) -> List[Dict[str, Any]]:
+    """Run every reviewer row on a PR that passed its full check (once per PR head) and keep the results in state."""
+    rows = review.reviewers(settings)
+    if not rows or not record.get("ok"):
+        return []
+    done = reviews_for(ws, pr)
+    if done:
+        return done
+    packet = tempfile.mkdtemp(prefix="kit-review-")
+    try:
+        os.chmod(packet, 0o755)
+        diff = gitutil.run(["diff", "%s...%s" % (record["base"], pr["head_sha"])], cwd=ws.git_dir).stdout
+        evidence = render_evidence(ws, record) if record.get("proofs") else "No feature proofs ran.\n"
+        review.write_packet(packet, diff, rules_text(ws, record["base"]), evidence, pr.get("body") or "")
+        tested = review.load_tested(ws.host.state_dir())
+        results = [review.run_review(row, pr, packet, tool_runner, tested) for row in rows]
+    finally:
+        shutil.rmtree(packet, ignore_errors=True)
+    state = ws.load_state()
+    state.setdefault("reviews", {})[review_key(pr)] = results
+    ws.save_state(state)
+    ws.gh.upsert_comment(ws.repo, pr["number"], review.MARKER, review.render(results, pr["head_sha"]))
+    return results
+
+
+def sign_off_items(record: Dict[str, Any], reviews: List[Dict[str, Any]]) -> List[Tuple[str, str]]:
+    """The sign-off lines left once trusted reviewers have accepted skips (a waiver always stays with the Owner)."""
+    accepted = set(review.accepted_skips(reviews, record.get("pr_head", "")))
+    items = []
+    for kind, text in (tuple(i) for i in record.get("sign_off", [])):
+        if kind == "skip" and preflight.norm(text.split(": skipped:", 1)[0]) in accepted:
+            continue
+        items.append((kind, text))
+    return items
+
+
+def owner_files_in(record: Dict[str, Any]) -> List[str]:
+    return [text for kind, text in (tuple(i) for i in record.get("sign_off", [])) if kind == "owner-file"]
+
+
 def allowed_authors(settings: Settings, gh: github.GitHub) -> List[str]:
     names = [settings.role_login("owner"), settings.role_login("agent"), gh.login]
     return [n for n in names if n]
@@ -358,8 +417,9 @@ def owner_approved(gh: github.GitHub, repo: str, pr: Dict[str, Any], owner: str)
     return bool(latest and latest["state"] == "APPROVED" and latest["commit_id"] == pr["head_sha"])
 
 
-def sign_off_waiting(gh: github.GitHub, repo: str, pr: Dict[str, Any], record: Dict[str, Any], owner: str, approved: bool) -> List[str]:
-    items = [tuple(i) for i in record.get("sign_off", [])]
+def sign_off_waiting(gh: github.GitHub, repo: str, pr: Dict[str, Any], record: Dict[str, Any], owner: str, approved: bool,
+                     reviews: Optional[List[Dict[str, Any]]] = None) -> List[str]:
+    items = sign_off_items(record, reviews or [])
     comment = gh.find_comment(repo, pr["number"], preflight.SIGN_OFF_MARKER)
     ticks: Dict[str, bool] = {}
     if comment and comment["author"] == gh.login:
@@ -375,9 +435,10 @@ def post_comments(gh: github.GitHub, repo: str, pr: Dict[str, Any], record: Dict
     post_sign_off(gh, repo, pr, record, owner)
 
 
-def post_sign_off(gh: github.GitHub, repo: str, pr: Dict[str, Any], record: Dict[str, Any], owner: str) -> None:
+def post_sign_off(gh: github.GitHub, repo: str, pr: Dict[str, Any], record: Dict[str, Any], owner: str,
+                  reviews: Optional[List[Dict[str, Any]]] = None) -> None:
     """Post or refresh the sign-off box. Only the Owner's own ticks are kept; any other tick is cleared again."""
-    items = [tuple(i) for i in record.get("sign_off", [])]
+    items = sign_off_items(record, reviews or [])
     comment = gh.find_comment(repo, pr["number"], preflight.SIGN_OFF_MARKER)
     keep: Dict[str, bool] = {}
     if comment and comment["author"] == gh.login:
@@ -402,7 +463,11 @@ def merge(ws: Workspace, number: int, settings: Settings, record: Optional[Dict[
     approved = owner_approved(gh, ws.repo, pr, owner)
     if not approved:
         raise errors.KitError("PR #%d waits for the Owner's approval on head %s" % (number, pr["head_sha"][:10]))
-    waiting = sign_off_waiting(gh, ws.repo, pr, record, owner, approved)
+    reviews = reviews_for(ws, pr)
+    problem = review.merge_problem(reviews, pr["head_sha"], settings, owner_files_in(record))
+    if problem:
+        raise errors.KitError("PR #%d: peer review: %s" % (number, problem))
+    waiting = sign_off_waiting(gh, ws.repo, pr, record, owner, approved, reviews)
     if waiting:
         raise errors.KitError("PR #%d: the sign-off box still waits on the Owner for: %s" % (number, "; ".join(waiting)))
     tree = record["tree"]
@@ -500,7 +565,8 @@ def publish_status(ws: Workspace, data: Dict[str, Any]) -> None:
     gitutil.run(["push", "-q", "-f", "origin", "%s:%s" % (STATUS_REF, STATUS_REF)], cwd=ws.git_dir, env=ws.gh.git_env(), check=False)
 
 
-def poll(repo: str, host: hostmod.Host, gh: Optional[github.GitHub] = None, judged: bool = False, merge_ready: bool = True) -> Dict[str, Any]:
+def poll(repo: str, host: hostmod.Host, gh: Optional[github.GitHub] = None, judged: bool = False, merge_ready: bool = True,
+         tool_runner: Optional[review.ToolRunner] = None) -> Dict[str, Any]:
     gh = gh or github.for_role("gatekeeper", host.github())
     ws = Workspace(repo, gh, host)
     ws.fetch()
@@ -548,8 +614,12 @@ def poll(repo: str, host: hostmod.Host, gh: Optional[github.GitHub] = None, judg
                 ws.save_state(state)
                 post_comments(gh, repo, pr, record, owner, ws)
                 summary["checked"].append({"pr": pr["number"], "ok": record["ok"]})
-            else:
-                post_sign_off(gh, repo, pr, record, owner)
+            reviews: List[Dict[str, Any]] = []
+            if record.get("ok") and review.reviewers(settings):
+                same_user = host.row("runner").get("mode") == "same-user"
+                runner_fn = tool_runner or review.host_runner(None if same_user else host.users().get("reviewer"))
+                reviews = peer_review(ws, pr, record, settings, runner_fn)
+            post_sign_off(gh, repo, pr, record, owner, reviews)
             if record.get("ok") and merge_ready:
                 try:
                     merge(ws, pr["number"], settings, record)
