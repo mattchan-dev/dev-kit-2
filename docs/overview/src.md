@@ -1,13 +1,13 @@
 # src
 
 covers: src/
-fingerprint: src/=45ed6c637e5b4485f24b4a5dca32d5c47434d38b
+fingerprint: src/=be083fe56fd56814dfd9d5957e42b6a88fcb8e4b
 
 The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9+, standard library only).
 
 - Entry: `cli.py` (command registry, help from each command's own definition; no command ever shows a traceback), `friendly.py` (plain-English messages with the exact `sudo ...` command to run), `commands.py` (every `kit` command).
 - Settings and rules: `settings.py` (parses `kit-settings`/`kit-todo`), `rules.py` (forbid, restrict, also-update, no-skip over `git grep`).
-- Checks: `checks.py` (levels instant / quick check / full check and the built-in checks), `preflight.py` (habit marks, sign-off box), `overview.py` (code-overview freshness), `generate.py` + `roller.py` (generated changelog, backlog index, overview, status line, AGENTS.md block).
+- Checks: `checks.py` (levels instant / quick check / full check and the built-in checks), `preflight.py` (habit marks, sign-off box), `overview.py` (code-overview freshness), `checkcache.py` (`kit check` on an agent's machine reuses a project check's pass on the exact same working tree, kit, tools and settings; never for the Runner, CI or failures), `generate.py` + `roller.py` (generated changelog, backlog index, overview, status line, AGENTS.md block).
 - Guards: `secretguard.py` (block and scrub secrets), `guard.py` (agent worktrees only).
 - Gate: `runner.py` (poll, supervise the full check as the runner user via `runas.py`, sign with `signer.py`, store `certs.py`, merge, auto-revert), `hosts.py` (Runner host registry, one active host), `lockfile.py` (`kit.lock`: kit checksum and each host's public key), `github.py` (real GitHub and a fake one for tests).
 - Host: `host.py` (reads `/etc/kit/host`), `osusers.py` (the only place that looks up OS users, their homes and admin rights; `KIT_FAKE_OS_USERS` replaces the machine's answers in kit's own tests), `hostsetup.py` (`kit host setup` for macOS, Linux and WSL2), `queues.py` (machine-wide express / standard / heavy queues), `dashboard.py` (dark page that polls `/status.json`: a strip of queue and host cards over side-by-side Open PRs and Logs panes with a draggable splitter; log tails read only the last 32 KB of each file; `kit dashboard` opens it in the browser, serving it first when needed; `--no-open` prints the address instead; the service runs `--serve`).

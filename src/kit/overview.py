@@ -16,25 +16,12 @@ def current_prints(root: str, covers: List[str], treeish: Optional[str] = None) 
     """Hashes of covered paths. Without treeish, from the working tree (index plus files), via a temporary index."""
     prints = {}
     if treeish is None:
-        tree = working_tree_hash(root)
+        tree = gitutil.working_tree_hash(root)
     else:
         tree = treeish
     for path in covers:
         prints[path] = gitutil.path_hash(tree, path, cwd=root) or "absent"
     return prints
-
-
-def working_tree_hash(root: str) -> str:
-    """Tree hash of the working tree as it is now (tracked and untracked, minus ignored), without touching the real index."""
-    index = os.path.join(gitutil.out(["rev-parse", "--absolute-git-dir"], cwd=root), "kit-overview-index")
-    env = {"GIT_INDEX_FILE": index}
-    try:
-        gitutil.run(["read-tree", "HEAD"], cwd=root, env=env)
-        gitutil.run(["add", "-A", "."], cwd=root, env=env)
-        return gitutil.out(["write-tree"], cwd=root, env=env)
-    finally:
-        if os.path.exists(index):
-            os.unlink(index)
 
 
 def stale_areas(root: str, changed: Set[str], treeish: Optional[str] = None) -> List[str]:

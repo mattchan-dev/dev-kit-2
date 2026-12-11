@@ -1,6 +1,8 @@
 """Thin wrappers over the git command line."""
 import os
+import shutil
 import subprocess
+import tempfile
 from typing import Dict, List, Optional
 
 from kit import errors
@@ -83,3 +85,16 @@ def worktree_count(cwd: Optional[str] = None) -> int:
 
 def current_branch(cwd: Optional[str] = None) -> str:
     return out(["rev-parse", "--abbrev-ref", "HEAD"], cwd=cwd)
+
+
+def working_tree_hash(root: str) -> str:
+    """Tree hash of the working tree as it is now (tracked and untracked, minus ignored), via a private temporary index
+    so the real index is never touched and parallel runs in one repo cannot collide."""
+    folder = tempfile.mkdtemp(prefix="kit-index-", dir=out(["rev-parse", "--absolute-git-dir"], cwd=root))
+    env = {"GIT_INDEX_FILE": os.path.join(folder, "index")}
+    try:
+        run(["read-tree", "HEAD"], cwd=root, env=env)
+        run(["add", "-A", "."], cwd=root, env=env)
+        return out(["write-tree"], cwd=root, env=env)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
