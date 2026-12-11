@@ -1,0 +1,27 @@
+# Owner-only. dev-kit-2's own CI: every test on the oldest supported Python, and a reproducible kit.pyz.
+# Fails when a command has no help text (tests/test_help.py).
+name: kit ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.9"
+      - name: identity for test commits
+        run: git config --global user.name ci && git config --global user.email ci@example.invalid
+      - name: tests
+        run: cd tests && python3 -m unittest discover -s . -v
+      - name: kit.pyz builds byte-for-byte the same twice
+        run: |
+          a=$(python3 scripts/build_pyz.py --version ci --out /tmp/a.pyz)
+          b=$(python3 scripts/build_pyz.py --version ci --out /tmp/b.pyz)
+          [ "$a" = "$b" ] || { echo "kit.pyz is not reproducible: $a vs $b"; exit 1; }
