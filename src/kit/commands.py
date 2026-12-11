@@ -182,11 +182,13 @@ def cmd_install(args) -> int:
          [opt("--os", default="auto", choices=["auto", "macos", "linux"]), opt("--apply", action="store_true", help="do it (as an admin)"),
           opt("--repo", action="append", default=[], help="repo this host serves (repeatable)"),
           opt("--name", default="", help="this host's name (default: its hostname)"),
-          opt("--pyz", help="kit.pyz to install on the host (default: this one)")])
+          opt("--pyz", help="kit.pyz to install on the host (default: this one)"),
+          opt("--python", default="", help="python3 the services run (default: /usr/bin/python3; on a Mac with Homebrew "
+                                           "/opt/homebrew/bin/python3 also works)")])
 def cmd_host_setup(args) -> int:
     users = hostmod.load().users()
     pyz = args.pyz or runner.running_pyz() or "kit.pyz"
-    steps = hostsetup.plan(args.os, pyz, users, args.repo, host_name=args.name)
+    steps = hostsetup.plan(args.os, pyz, users, args.repo, host_name=args.name, python=args.python)
     host_os = hostsetup.host_os(args.os, users)
     print(hostsetup.render(steps, host_os.name, args.apply, host_os.owner_hints()))
     if args.apply:

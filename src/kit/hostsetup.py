@@ -46,8 +46,10 @@ class HostOS:
     def job_files(self, python: str) -> Tuple[Dict[str, str], List[List[str]]]:
         raise NotImplementedError
 
+    python = "/usr/bin/python3"
+
     def kit(self) -> List[str]:
-        return ["/usr/bin/python3", INSTALL_DIR + "/kit.pyz"]
+        return [self.python, INSTALL_DIR + "/kit.pyz"]
 
     def extra_steps(self) -> List["Step"]:
         return []
@@ -65,8 +67,9 @@ class MacOS(HostOS):
 
     def make_user(self, user: str, uid: int) -> List[List[str]]:
         record = "/Users/" + user
-        make = " && ".join("dscl . -create %s" % shlex.quote(record) + extra for extra in (
-            "", " UserShell /bin/zsh", " RealName 'kit %s'" % user, " UniqueID %d" % uid, " PrimaryGroupID 20",
+        free_uid = "u=$(dscl . -list /Users UniqueID | awk '{print $2}' | sort -n | tail -1); u=$((u+1))"
+        make = free_uid + " && " + " && ".join("dscl . -create %s" % shlex.quote(record) + extra for extra in (
+            "", " UserShell /bin/zsh", " RealName 'kit %s'" % user, " UniqueID $u", " PrimaryGroupID 20",
             " NFSHomeDirectory %s" % shlex.quote(self.home(user)), " IsHidden 1")) + " && createhomedir -c -u " + shlex.quote(user)
         return [["sh", "-c", "id -u %s >/dev/null 2>&1 || { %s; }" % (shlex.quote(user), make)]]
 
@@ -86,8 +89,15 @@ class MacOS(HostOS):
                            "<key>StandardOutPath</key><string>/var/log/%s.log</string>"
                            "<key>StandardErrorPath</key><string>/var/log/%s.log</string></dict></plist>\n"
                            % (label, self.users["gatekeeper"], program, timing, label, label))
-            commands.append(["launchctl", "bootstrap", "system", path])
-        commands.append(["pmset", "-c", "sleep", "0"])
+            commands.append(["sh", "-c", "launchctl bootout system %s 2>/dev/null; launchctl bootstrap system %s" % (path, path)])
+        label = LABEL + ".keepawake"
+        path = "/Library/LaunchDaemons/%s.plist" % label
+        files[path] = ('<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
+                       '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict>'
+                       "<key>Label</key><string>%s</string><key>ProgramArguments</key><array><string>/usr/bin/caffeinate</string>"
+                       "<string>-s</string></array><key>KeepAlive</key><true/><key>RunAtLoad</key><true/></dict></plist>\n" % label)
+        commands.append(["sh", "-c", "launchctl bootout system %s 2>/dev/null; launchctl bootstrap system %s" % (path, path)])
+        commands.append(["pmset", "-c", "sleep", "0", "disksleep", "0", "autorestart", "1"])
         return files, commands
 
     def owner_hints(self) -> List[str]:
@@ -157,8 +167,9 @@ def host_os(name: str, users: Dict[str, str]) -> HostOS:
 
 
 def plan(os_name: str, pyz_path: str, users: Dict[str, str], repos: List[str], first_uid: int = 650,
-         host_name: str = "") -> List[Step]:
+         host_name: str = "", python: str = "") -> List[Step]:
     host = host_os(os_name, users)
+    host.python = python or host.python
     runner, gatekeeper, reviewer = users["runner"], users["gatekeeper"], users["reviewer"]
     host_name = host_name or os.uname().nodename.split(".")[0].lower()
     steps = list(host.extra_steps())
@@ -185,7 +196,7 @@ def plan(os_name: str, pyz_path: str, users: Dict[str, str], repos: List[str], f
     steps.append(Step("this host's signing key pair under the gatekeeper user (kept if it exists); add the printed "
                       "`host-key.%s=...` line to each kit.lock (Owner's yes)" % host_name,
                       [["sudo", "-u", gatekeeper, "-H"] + host.kit() + ["host", "keygen"]]))
-    files, commands = host.job_files("/usr/bin/python3")
+    files, commands = host.job_files(host.python)
     steps.append(Step("scheduled jobs: poll every %d s, auto-revert sweep and permission audit daily, dashboard always" % POLL_EVERY_S,
                       commands, files))
     steps.append(Step("check the separation: the runner user cannot read the signing key or the App key",

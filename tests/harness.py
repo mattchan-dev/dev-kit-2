@@ -187,10 +187,11 @@ class Sandbox:
 
     def open_pr(self, summary: str, confirm_overview: bool = True, marks: Optional[List[str]] = None) -> int:
         if confirm_overview:
-            out = git(["diff", "--name-only", "upstream/main...HEAD"], self.agent)
-            if any(p.startswith("app/") for p in out.split()):
-                self.kit_run(["overview", "confirm", "app", "--no-change", "test change"], self.agent, "agent")
-                git(["commit", "-qam", "confirm overview"], self.agent)
+            changed = git(["diff", "--name-only", "upstream/main...HEAD"], self.agent).split()
+            for area in ("app", "tests"):
+                if any(p.startswith(area + "/") for p in changed):
+                    self.kit_run(["overview", "confirm", area, "--no-change", "test change"], self.agent, "agent")
+                    git(["commit", "-qam", "confirm overview"], self.agent)
         marks = marks if marks is not None else ["%s: applied" % h for h, _ in preflight.HABITS if not h.startswith("Peer review")]
         args = ["pr", "--summary", summary, "--session", "test:session-1"]
         for mark in marks:

@@ -2,7 +2,8 @@
 
 Reused from the old kit's qa_dashboard.py (private token file, write_private, health(), scrubbed log tails), cut down
 to the 2.0 queues: holders and waiters of every queue, queue log tails, host health and the open PRs the runner last
-saw (from refs/kit/status in each repo's gatekeeper workspace). It controls nothing.
+saw (from refs/kit/status in each repo's gatekeeper workspace). It has one control, at the Owner's request: a button
+per registered Runner host that runs `kit host switch <name>` (a POST that needs the same token).
 """
 import hmac
 import html
@@ -100,6 +101,19 @@ def log_tails(limit: int = 5) -> List[Dict[str, Any]]:
     return tails
 
 
+def registered_hosts(host: hostmod.Host) -> Dict[str, Any]:
+    for row in host.repos():
+        repo_dir = os.path.join(host.state_dir(), re.sub(r"[^A-Za-z0-9._-]", "_", row.name), "repo")
+        if os.path.isdir(repo_dir):
+            proc = subprocess.run(["git", "show", "refs/kit/hosts:hosts.json"], cwd=repo_dir, capture_output=True, text=True)
+            if proc.returncode == 0:
+                try:
+                    return json.loads(proc.stdout)
+                except ValueError:
+                    pass
+    return {"hosts": {}, "active": None}
+
+
 def repo_status(host: hostmod.Host) -> List[Dict[str, Any]]:
     found = []
     for row in host.repos():
@@ -115,15 +129,22 @@ def repo_status(host: hostmod.Host) -> List[Dict[str, Any]]:
 
 
 def snapshot() -> Dict[str, Any]:
+    host = hostmod.load()
     return {"time": time.time(), "queues": queue_view(queues.queue_dir()), "logs": log_tails(), "health": health(),
-            "repos": repo_status(hostmod.load())}
+            "repos": repo_status(host), "hosts": registered_hosts(host)}
 
 
-def render_html(data: Dict[str, Any]) -> str:
+def render_html(data: Dict[str, Any], token: str = "") -> str:
     esc = lambda value: html.escape(str(value))
     parts = ["<!doctype html><meta charset=utf-8><meta http-equiv=refresh content=5><title>kit dashboard</title>",
              "<style>body{font:14px system-ui;margin:1em}pre{background:#f4f4f4;padding:.5em;overflow:auto}</style>",
              "<h1>kit dashboard</h1><p>Read-only. Load %s.</p>" % esc(data["health"].get("load"))]
+    registry = data.get("hosts") or {}
+    parts.append("<h2>Runner hosts</h2><p>Active: %s (%s)</p>" % (esc(registry.get("active")), esc(registry.get("state", ""))))
+    for name in sorted(registry.get("hosts", {})):
+        if name != registry.get("active"):
+            parts.append("<form method=post action=/switch><input type=hidden name=token value='%s'><input type=hidden name=to "
+                         "value='%s'><button>Make %s the active host</button></form>" % (esc(token), esc(name), esc(name)))
     for name, queue in data["queues"].items():
         parts.append("<h2>%s queue: %d/%d busy, %d waiting</h2><ul>" % (esc(name), len(queue["holders"]), queue["slots"], len(queue["waiters"])))
         parts += ["<li>running %ss: %s (%s)</li>" % (esc(h["seconds"]), esc(h["command"]), esc(h["by"])) for h in queue["holders"]]
@@ -139,10 +160,32 @@ def render_html(data: Dict[str, Any]) -> str:
     return "".join(parts)
 
 
+def switch_command(name: str) -> List[str]:
+    from kit import runner
+    pyz = runner.running_pyz()
+    return [sys.executable] + ([pyz] if pyz else ["-m", "kit"]) + ["host", "switch", name]
+
+
 def make_handler(token: str):
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, *_args) -> None:
             return
+
+        def do_POST(self) -> None:
+            length = min(int(self.headers.get("Content-Length") or 0), 4096)
+            form = urllib.parse.parse_qs(self.rfile.read(length).decode("utf-8", "replace"))
+            given = form.get("token", [""])[0]
+            name = form.get("to", [""])[0]
+            if urllib.parse.urlparse(self.path).path != "/switch" or not hmac.compare_digest(given.encode(), token.encode()) \
+                    or not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", name):
+                self.send_response(403)
+                self.end_headers()
+                return
+            proc = subprocess.run(switch_command(name), capture_output=True, text=True, timeout=120)
+            self.send_response(200 if proc.returncode == 0 else 500)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(secretguard.scrub(proc.stdout + proc.stderr).encode())
 
         def do_GET(self) -> None:
             url = urllib.parse.urlparse(self.path)
@@ -155,7 +198,7 @@ def make_handler(token: str):
                 self.wfile.write(b"token needed")
                 return
             data = snapshot()
-            body = json.dumps(data).encode() if url.path == "/status.json" else render_html(data).encode()
+            body = json.dumps(data).encode() if url.path == "/status.json" else render_html(data, token).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json" if url.path == "/status.json" else "text/html; charset=utf-8")
             self.send_header("Set-Cookie", "kit_token=%s; HttpOnly; SameSite=Strict" % token)
