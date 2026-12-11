@@ -305,7 +305,8 @@ def cmd_upgrade(args) -> int:
     version, branch, summary = upgrademod.prepare(root, args.to, args.source)
     print("%s on branch %s" % (summary, branch))
     if not args.no_pr:
-        result = prcmd.run(root, settings_here(root), args.summary or summary, summary, marks=args.mark)
+        result = prcmd.run(root, settings_here(root), args.summary or summary, summary, marks=args.mark,
+                           kit_made=upgrademod.PREFLIGHT_REASON)
         print("opened PR #%d" % result["number"])
     return 0
 

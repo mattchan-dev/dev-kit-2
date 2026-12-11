@@ -11,6 +11,8 @@ from typing import Optional, Tuple
 
 from kit import errors, gitutil, lockfile
 
+PREFLIGHT_REASON = "kit version change made by `kit upgrade`; only kit.pyz and kit.lock change"
+
 
 def release_number(version: str) -> int:
     match = re.match(r"release-(\d+)$", version)
