@@ -15,13 +15,13 @@ Kit release: release-1
 
 ## Pending (needs the Owner or real infrastructure)
 
-- Owner's Mac as Runner host: run `sudo python3 kit.pyz host setup --os macos --name mac --repo mattchan-dev/dev-kit-2 --apply` once, then add the printed `host-key.mac=...` line to `kit.lock` in a PR.
+- Owner's Mac as Runner host: `kit host setup` passed (Dec 10, 2026); its key is in `kit.lock` as `host-key.mac`.
 - Create the Gatekeeper GitHub App and put its `.pem` with the gatekeeper user only (APPENDIX, Before release 1, step 8).
 - Then on the real sandbox repo: rerun the "done when" list against real GitHub, including `kit merge` through the `dev-kit-2` ruleset with the App on the bypass list, the deploy-key audit, and a fresh session on another platform resuming from AGENTS.md and this file.
 
 ## Next step
 
-- Owner: review and merge the release 1 PR by hand (the gate is not on until the Mac's host key is in `kit.lock`).
+- Owner: review and merge the release 1 PR by hand; then create the Gatekeeper App and fill the `github` row in /etc/kit/host on the Mac.
 
 ## Flaky checks
 
