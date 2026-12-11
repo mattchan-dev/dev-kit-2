@@ -1,7 +1,7 @@
 """PREFLIGHT.md habits, the preflight list in each PR body, and the sign-off box.
 
-Every PR marks each habit **applied**, **skipped** with a reason, or **waived** (the Owner approves). Until peer review
-ships (release 3) a skip needs the Owner's tick, like a waiver. The Gatekeeper posts one sign-off box per PR listing
+Every PR marks each habit **applied**, **skipped** with a reason, or **waived** (the Owner approves). A skip needs the
+Owner's tick, like a waiver, unless a trusted peer reviewer accepts it (`ACCEPT-SKIP:`). The Gatekeeper posts one sign-off box per PR listing
 every skipped and waived item and every to-do item a migration leaves; a line counts as ticked only if the last edit of
 that line is the Owner's own.
 """
@@ -86,13 +86,14 @@ def template(habits: List[str], decided: Dict[str, Tuple[str, str]]) -> str:
 
 
 def sign_off_items(body: str, habits: List[str], owner_files: List[str], todo_items: List[str]) -> List[Tuple[str, str]]:
-    """(kind, text) for every line the Owner must clear: skipped and waived habits, owner-only files, new to-do items."""
+    """(kind, text) for every line the Owner must clear: skipped (`skip`) and waived (`waiver`) habits, owner-only files,
+    new to-do items. A trusted peer reviewer may accept a skip (release 3); a waiver stays with the Owner."""
     marks = parse_marks(body)
     items = []
     for habit in habits:
         mark = marks.get(norm(habit))
         if mark and mark[0] in ("skipped", "waived"):
-            items.append(("habit", "%s: %s: %s" % (habit, mark[0], mark[1])))
+            items.append(("skip" if mark[0] == "skipped" else "waiver", "%s: %s: %s" % (habit, mark[0], mark[1])))
     items += [("owner-file", "owner-only file changed: %s" % path) for path in owner_files]
     items += [("todo", "to-do item: %s" % text) for text in todo_items]
     return items
