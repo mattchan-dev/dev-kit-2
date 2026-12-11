@@ -1,2 +1,3 @@
-# dev-kit-2
-Agent-safe dev kit: gated merges with signed pass certificates
+# dev-kit 2.0
+
+Building release 1. See docs/STATUS.md.
