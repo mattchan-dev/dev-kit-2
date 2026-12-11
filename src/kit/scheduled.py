@@ -1,0 +1,168 @@
+"""Scheduled runs (release 4), started by the Runner host's clock as the gatekeeper user. Each opens a PR or posts a
+report (an issue); none merges anything. Output is scrubbed; a quiet run is one line.
+
+- `kit runner nightly`: full check and test-drive on the target's tip, the rules over every file, required docs present.
+  A failure is reported to the Owner (issue). The machine numbers that belong on main (the flaky list in
+  docs/STATUS.md) arrive as a PR from the Gatekeeper.
+- `kit runner release-run`: every feature proof and the verify driver on the tip, like a user going through the whole
+  app; the report lists what fails with the reproduce commands, for agents to pick up as fix PRs.
+- `kit runner maintenance`: each due `maintenance <name> run="..." every=daily` row runs as the runner user on a copy
+  of the tip; if it changed files, the Gatekeeper opens a PR with exactly that change.
+"""
+import os
+import subprocess
+import time
+from typing import Any, Dict, List, Optional
+
+from kit import automation, checks, errors, gitutil, preflight, proofs, runas, secretguard
+from kit.runner import Candidate, Workspace, flaky_report, make_bundle, run_level_as_runner
+from kit.settings import Settings
+
+ISSUE_NIGHTLY = "kit nightly: %s failed on %s"
+ISSUE_RELEASE = "kit release run %s: %s"
+
+
+def today() -> str:
+    return os.environ.get("KIT_TODAY") or time.strftime("%Y-%m-%d")
+
+
+def tip_candidate(ws: Workspace) -> Candidate:
+    tip = ws.tip()
+    return Candidate(tip, tip, tip, gitutil.out(["rev-parse", tip + "^{tree}"], cwd=ws.git_dir), [])
+
+
+def gatekeeper_pr(ws: Workspace, branch: str, title: str, summary: str, files: Dict[str, str]) -> Optional[int]:
+    """Commit files on a branch off the tip, push it to the repo and open a PR. None when nothing changed."""
+    tip = ws.tip()
+    with ws.worktree("bot-" + branch.replace("/", "-"), tip) as wt:
+        for path, text in files.items():
+            full = os.path.join(wt, path)
+            os.makedirs(os.path.dirname(full) or wt, exist_ok=True)
+            with open(full, "w", encoding="utf-8") as handle:
+                handle.write(text)
+        return commit_and_open(ws, wt, branch, title, summary)
+
+
+def commit_and_open(ws: Workspace, wt: str, branch: str, title: str, summary: str) -> Optional[int]:
+    gitutil.run(["add", "-A"], cwd=wt)
+    if gitutil.run(["diff", "--cached", "--quiet"], cwd=wt, check=False).returncode == 0:
+        return None
+    found = secretguard.scan_staged(wt, {})
+    if found:
+        raise errors.KitError("the bot's change holds a secret; nothing pushed:\n" + secretguard.report(found))
+    gitutil.run(["commit", "-q", "-m", title], cwd=wt)
+    gitutil.run(["push", "-q", "-f", "origin", "HEAD:refs/heads/%s" % branch], cwd=wt, env=ws.gh.git_env())
+    existing = ws.gh.find_pr(ws.repo, branch)
+    if existing:
+        return existing["number"]
+    habits = preflight.habits_from(ws.show(ws.tip(), "PREFLIGHT.md"))
+    decided = {preflight.norm(h): ("skipped", "scheduled run by the Gatekeeper; the Owner reviews it") for h in habits}
+    decided[preflight.norm("Script the chore")] = ("applied", "")
+    body = "%s\n\nOpened by a scheduled run. It merges only through the normal gate.\n\n%s\n" % (summary, preflight.template(habits, decided))
+    return ws.gh.create_pr(ws.repo, branch, ws.target, title, body)
+
+
+def report(ws: Workspace, title: str, body: str) -> int:
+    existing = ws.gh.find_issue(ws.repo, title)
+    if existing:
+        ws.gh.add_comment(ws.repo, existing, secretguard.scrub(body))
+        return existing
+    return ws.gh.open_issue(ws.repo, title, secretguard.scrub(body))
+
+
+def nightly(ws: Workspace, settings: Settings, runner_user: Optional[str]) -> Dict[str, Any]:
+    candidate = tip_candidate(ws)
+    out: Dict[str, Any] = {"run": "nightly", "tip": candidate.commit, "pr": None, "report": None}
+    with ws.worktree("nightly", candidate.commit) as wt:
+        results, proof_results, _ = run_level_as_runner(ws, wt, candidate, settings, runner_user, "nightly %s" % ws.repo, "", "nightly")
+        missing = [p for p in checks.REQUIRED_DOCS if not os.path.exists(os.path.join(wt, p))]
+        status_text = open(os.path.join(wt, "docs/STATUS.md"), encoding="utf-8").read() if "docs/STATUS.md" not in missing else ""
+    failed = [r for r in results if not r.ok and not r.advisory]
+    out["ok"] = not failed and not missing
+    if not out["ok"]:
+        lines = ["The nightly run on `%s` failed." % candidate.commit[:12], ""]
+        lines += ["- missing required file: %s" % p for p in missing]
+        for r in failed:
+            lines.append("- **%s**: %s" % (r.name, " / ".join(r.lines[:5])))
+        lines += ["", "Add a backlog ticket for the fix (`kit backlog add`)."]
+        out["report"] = report(ws, ISSUE_NIGHTLY % (today(), ws.target), "\n".join(lines))
+    history = ws.proof_history()
+    if status_text:
+        wanted = automation.replace_section(status_text, "Flaky checks", automation.flaky_lines(flaky_report(settings, history)))
+        if wanted != status_text:
+            out["pr"] = gatekeeper_pr(ws, "kit/nightly-numbers", "Nightly: flaky list in STATUS",
+                                      "Machine numbers from the nightly run of %s." % candidate.commit[:12], {"docs/STATUS.md": wanted})
+    out["line"] = "nightly %s: %s%s" % (candidate.commit[:10], "ok" if out["ok"] else "FAILED (issue #%s)" % out["report"],
+                                        ", PR #%s" % out["pr"] if out["pr"] else "")
+    return out
+
+
+def release_run(ws: Workspace, settings: Settings, runner_user: Optional[str]) -> Dict[str, Any]:
+    candidate = tip_candidate(ws)
+    every = [p.name for p in proofs.all_proofs(settings)]
+    if not every:
+        return {"run": "release-run", "line": "release run: no feature rows in kit-settings; nothing to drive", "report": None}
+    with ws.worktree("release-run", candidate.commit) as wt:
+        results, proof_results, _ = run_level_as_runner(ws, wt, candidate, settings, runner_user, "release run %s" % ws.repo, "", "release-run")
+    broken = [p for p in proof_results if not p.get("ok") and not p.get("skipped")]
+    lines = ["Release run on `%s`: every feature driven like a user. %d of %d work." % (candidate.commit[:12], len(every) - len(broken), len(every)), ""]
+    for p in proof_results:
+        state = "skipped (%s)" % p.get("why", "") if p.get("skipped") else ("works" if p.get("ok") else "**FAILS**")
+        lines.append("- %s: %s" % (p["feature"], state))
+        if not p.get("ok") and not p.get("skipped"):
+            lines.append("  reproduce: `kit test-drive --feature '%s'%s`" % (p["feature"], " --seed %s" % p["seed"] if p.get("seed") is not None else ""))
+    if broken:
+        lines += ["", "Agents: take one failure each, fix it in its own PR (`kit pr`), and link this issue."]
+    number = report(ws, ISSUE_RELEASE % (today(), candidate.commit[:10]), "\n".join(lines))
+    return {"run": "release-run", "report": number, "broken": [p["feature"] for p in broken],
+            "line": "release run %s: %d of %d features work (issue #%d)" % (candidate.commit[:10], len(every) - len(broken), len(every), number)}
+
+
+def maintenance(ws: Workspace, settings: Settings, runner_user: Optional[str], only: Optional[str] = None,
+                force: bool = False) -> List[Dict[str, Any]]:
+    out = []
+    state = ws.load_state()
+    for row in settings.of("maintenance"):
+        if only and row.name != only:
+            continue
+        if not row.opts.get("run"):
+            out.append({"bot": row.name, "line": "%s: no run= on its row; skipped" % row.name})
+            continue
+        if not force and not automation.due(state, row.name, row.opts.get("every", "daily")):
+            continue
+        out.append(run_bot(ws, row, runner_user))
+        state = ws.load_state()
+        state.setdefault("bots", {})[row.name] = time.time()
+        ws.save_state(state)
+    return out
+
+
+def run_bot(ws: Workspace, row, runner_user: Optional[str]) -> Dict[str, Any]:
+    """The bot runs as the runner user on its own copy; only its file changes come back, as a patch the Gatekeeper
+    applies to a fresh worktree, checks for secrets, and opens as a PR."""
+    candidate = tip_candidate(ws)
+    runner = runas.for_host(runner_user)
+    drop, bundle = make_bundle(ws, candidate)
+    try:
+        source = runner.prepare(bundle, candidate.commit)
+        ran = subprocess.run(runner.command("cd '%s' && %s" % (source, row.opts["run"])), capture_output=True, text=True,
+                             env=runner.env(), timeout=3600)
+        patch = subprocess.run(runner.command("cd '%s' && git add -A && git -c core.quotepath=off diff --cached --binary HEAD" % source),
+                               capture_output=True, text=True, env=runner.env()).stdout
+    finally:
+        runner.cleanup()
+        import shutil
+        shutil.rmtree(drop, ignore_errors=True)
+    if ran.returncode != 0:
+        number = report(ws, "kit maintenance bot %s failed" % row.name,
+                        "`%s` exited %d on `%s`.\n\n```\n%s\n```" % (row.opts["run"], ran.returncode, candidate.commit[:12],
+                                                               (ran.stdout + ran.stderr)[-3000:]))
+        return {"bot": row.name, "report": number, "line": "%s: FAILED (issue #%d)" % (row.name, number)}
+    if not patch.strip():
+        return {"bot": row.name, "pr": None, "line": "%s: nothing to change" % row.name}
+    branch = "kit/bot-%s" % row.name
+    with ws.worktree("bot-" + row.name, candidate.commit) as wt:
+        gitutil.run(["apply", "--index", "--binary", "-"], cwd=wt, input_text=patch)
+        number = commit_and_open(ws, wt, branch, "%s: %s" % (row.name, row.opts.get("title", "routine update")),
+                                 "Maintenance bot `%s` (`%s`)." % (row.name, row.opts["run"]))
+    return {"bot": row.name, "pr": number, "line": "%s: PR #%s" % (row.name, number)}

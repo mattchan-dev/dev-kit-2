@@ -19,6 +19,8 @@ DEFAULT_LEVELS = [
     Row("level", ["instant"], {"checks": "settings,secrets,rules", "queue": "express", "trigger": "any"}, 0, "default"),
     Row("level", ["quick-check"], {"checks": "instant,overview,docs,commits,preflight,@standard", "queue": "standard", "trigger": "any"}, 0, "default"),
     Row("level", ["full-check"], {"checks": "quick-check,@all,proofs", "queue": "heavy", "trigger": "runner"}, 0, "default"),
+    Row("level", ["nightly"], {"checks": "full-check", "queue": "heavy", "trigger": "scheduler"}, 0, "default"),
+    Row("level", ["release-run"], {"checks": "proofs", "queue": "heavy", "trigger": "scheduler"}, 0, "default"),
 ]
 REQUIRED_DOCS = ["README.md", "AGENTS.md", "PREFLIGHT.md", "docs/STATUS.md", "docs/CHANGELOG.md", "docs/BACKLOG.md",
                  "docs/GLOSSARY.md", "docs/CODE_OVERVIEW.md"]
@@ -268,7 +270,7 @@ def run_level(level: str, ctx: Context, project_runner: Optional[ProjectRunner] 
     project_runner = project_runner or local_project_runner(ctx.root)
     builtin_runner = builtin_runner or run_builtin
     results = []
-    quick = level != "full-check" and "@all" not in table[level].list_opt("checks")
+    quick = level not in ("full-check", "nightly") and "@all" not in table[level].list_opt("checks")
     for name in names:
         if name in BUILTIN:
             results.append(builtin_runner(name, ctx))

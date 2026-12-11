@@ -20,6 +20,8 @@ JOBS = [  # name, kit arguments, schedule
     ("poll", ["runner", "poll", "--all"], "every"),
     ("sweep", ["runner", "sweep", "--all"], "daily"),
     ("audit", ["audit", "--all"], "daily"),
+    ("nightly", ["runner", "nightly", "--all"], "daily"),
+    ("maintenance", ["runner", "maintenance", "--all"], "daily"),
     ("dashboard", ["dashboard"], "always"),
 ]
 
@@ -208,7 +210,7 @@ def plan(os_name: str, pyz_path: str, users: Dict[str, str], repos: List[str], f
                       "`host-key.%s=...` line to each kit.lock (Owner's yes)" % host_name,
                       [["sudo", "-u", gatekeeper, "-H"] + host.kit() + ["host", "keygen"]]))
     files, commands = host.job_files(host.python)
-    steps.append(Step("scheduled jobs: poll every %d s, auto-revert sweep and permission audit daily, dashboard always" % POLL_EVERY_S,
+    steps.append(Step("scheduled jobs: poll every %d s; auto-revert sweep, permission audit, nightly run and maintenance bots daily; dashboard always" % POLL_EVERY_S,
                       commands, files))
     steps.append(Step("check the separation: the runner user cannot read the signing key, the App key or the reviewer's "
                       "logins, and the reviewer user cannot read the gatekeeper's keys or state",
