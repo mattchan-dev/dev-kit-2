@@ -1,0 +1,27 @@
+{
+ "base": "38af049a5a1d947220246146602c218c18e9e1cd",
+ "candidate_commit": "9fa6f4898562f7a2b57557b979cd3dd32b6c1afd",
+ "check": "full-check",
+ "checks": [
+  "settings",
+  "secrets",
+  "rules",
+  "overview",
+  "docs",
+  "commits",
+  "preflight",
+  "tests",
+  "proofs"
+ ],
+ "host": "mac",
+ "issued_at": "2026-12-11T19:21:40Z",
+ "kind": "kit-pass-certificate",
+ "kit_checksum": "sha256:2e68b58ff3a2e44026ef5d2f03401d2bb41f511e7fcc9a98e41334c8761cf342",
+ "kit_version": "release-4",
+ "pr": 12,
+ "pr_head": "862bf2eb6df7038362211296b0e36822e3d5a160",
+ "repo": "mattchan-dev/dev-kit-2",
+ "signing_role": "gatekeeper",
+ "target": "main",
+ "tree": "9280f4750ff69d4105dfd2298a3c276c78240aff"
+}
