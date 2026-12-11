@@ -33,6 +33,7 @@ class InstallTest(unittest.TestCase):
             check = subprocess.run([sys.executable, "kit.pyz", "check", "--level", "quick-check", "--base", "main"],
                                    cwd=wt, env=env, capture_output=True, text=True)
             self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+            self.assertIn("ok   docs", check.stdout, "each check reports under its own name")
         finally:
             shutil.rmtree(root, ignore_errors=True)
 

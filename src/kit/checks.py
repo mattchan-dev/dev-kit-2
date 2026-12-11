@@ -175,8 +175,8 @@ def run_builtin(name: str, ctx: Context) -> Result:
                 lines.append("%s: the <!-- kit:%s --> block is generated; do not edit it by hand" % (path, block))
         for path in sorted(ctx.changed()):
             if path.startswith(generate.CHANGELOG_DIR + "/") and os.path.exists(os.path.join(ctx.root, path)):
-                name = path.split("/", 1)[1]
-                if name != ".gitkeep" and not generate.ENTRY_NAME.match(name):
+                entry = path.split("/", 1)[1]
+                if entry != ".gitkeep" and not generate.ENTRY_NAME.match(entry):
                     ok = False
                     lines.append("%s: changelog entries are named YYYY-MM-DD-<slug>.md; make them with `kit changelog add`" % path)
     elif name == "commits":
