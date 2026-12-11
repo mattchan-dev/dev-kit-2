@@ -59,7 +59,7 @@ def find(argv: List[str]) -> tuple:
 
 
 def main(argv: List[str]) -> int:
-    from kit import commands  # noqa: F401  (registers the commands)
+    from kit import commands  # registers the commands
     if not argv or argv[0] in ("-h", "--help", "help"):
         print(top_help())
         return 0

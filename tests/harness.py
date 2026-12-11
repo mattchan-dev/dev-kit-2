@@ -12,7 +12,7 @@ from typing import Dict, List, Optional
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "src"))
 
-from kit import preflight  # noqa: E402
+from kit import preflight
 
 _BUILT: Dict[str, str] = {}
 BUILD_DIR = tempfile.mkdtemp(prefix="kit-build-")

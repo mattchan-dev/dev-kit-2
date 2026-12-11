@@ -110,7 +110,9 @@ def check_rules(root: str, rows: List[Row], changed: Optional[Set[str]] = None) 
             scope = row.list_opt("in")
             markers = row.list_opt("markers") or NO_SKIP_MARKERS
             for marker in markers:
-                for path, line, _ in grep(root, marker, False):
+                for path, line, text in grep(root, marker, False):
+                    if not starts_a_word(text, marker):
+                        continue
                     if wanted(path) and in_any(path, scope) and not in_any(path, excepts):
                         found.append(Violation(row, path, line, row.opts.get("msg") or
                                                "`%s` skips a lint or test; fix the cause instead of skipping it" % marker))
@@ -123,6 +125,16 @@ def check_rules(root: str, rows: List[Row], changed: Optional[Set[str]] = None) 
     for violation in found:
         unique.setdefault((violation.rule_id, violation.path, violation.line), violation)
     return sorted(unique.values(), key=lambda v: (v.path, v.line, v.rule_id))
+
+
+def starts_a_word(text: str, marker: str) -> bool:
+    """True when the marker appears on its own, not as the tail of a longer name (`xit(` inside `sys.exit(`)."""
+    start = text.find(marker)
+    while start != -1:
+        if start == 0 or not (text[start - 1].isalnum() or text[start - 1] in "_.") or not marker[0].isalnum():
+            return True
+        start = text.find(marker, start + 1)
+    return False
 
 
 def split_by_todo(violations: List[Violation], todo_rows: List[Row]) -> tuple:

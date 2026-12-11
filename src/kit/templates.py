@@ -127,10 +127,14 @@ jobs:
 
 PRE_COMMIT_HOOK = """#!/bin/sh
 # kit: secret guard on the staged diff (an early warning; the Gatekeeper's hard block is the real one)
-exec python3 "$(git rev-parse --show-toplevel)/kit.pyz" secrets scan --staged
+kit="$(git rev-parse --show-toplevel)/kit.pyz"
+[ -f "$kit" ] || { echo "kit: no kit.pyz on this branch; secret guard skipped here (the Gatekeeper still blocks)"; exit 0; }
+exec python3 "$kit" secrets scan --staged
 """
 
 PRE_PUSH_HOOK = """#!/bin/sh
 # kit: hard block on pushing a secret. If one leaked, rotate the key.
-exec python3 "$(git rev-parse --show-toplevel)/kit.pyz" secrets scan --push
+kit="$(git rev-parse --show-toplevel)/kit.pyz"
+[ -f "$kit" ] || { echo "kit: no kit.pyz on this branch; secret guard skipped here (the Gatekeeper still blocks)"; exit 0; }
+exec python3 "$kit" secrets scan --push
 """

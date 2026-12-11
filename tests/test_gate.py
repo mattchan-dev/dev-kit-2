@@ -228,9 +228,13 @@ class UpgradeTest(unittest.TestCase):
             sb.cleanup()
 
 
-@unittest.skipUnless(can_sudo_nobody(), "needs `sudo -n -u nobody` to run PR code as a separate OS user")
 class SeparateRunnerUserTest(SandboxTest):
+    """Needs `sudo -n -u nobody` (GitHub's Ubuntu runners and the box have it). Without it this fails, never skips."""
     runner_user = "nobody"
+
+    def setUp(self):
+        self.assertTrue(can_sudo_nobody(), "this test needs `sudo -n -u nobody` to run PR code as a separate OS user")
+        super().setUp()
 
     def test_a_pr_whose_test_reads_the_signing_key_fails_and_gets_no_certificate(self):
         sb = self.sb

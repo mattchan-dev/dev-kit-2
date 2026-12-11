@@ -7,7 +7,7 @@ import unittest
 
 from harness import Sandbox
 
-from kit import cli, commands  # noqa: F401
+from kit import cli, commands
 
 
 def help_problems(registry) -> list:
