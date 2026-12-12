@@ -1,0 +1,127 @@
+{
+ "auto_merge": {
+  "conditions": [
+   {
+    "detail": "no permission audit yet",
+    "name": "protected main verified",
+    "ok": false
+   },
+   {
+    "detail": "0 merged since the last revert or owner-override push",
+    "name": "20 certified PRs, none reverted",
+    "ok": false
+   },
+   {
+    "detail": "none",
+    "name": "nothing through a one-way door without a yes",
+    "ok": true
+   },
+   {
+    "detail": "0 to-do items left",
+    "name": "compliant (to-do list empty)",
+    "ok": true
+   },
+   {
+    "detail": "no `reviewer ... trusted=yes` row",
+    "name": "a trusted peer reviewer is set up",
+    "ok": false
+   }
+  ],
+  "enabled": false,
+  "on": false
+ },
+ "flaky": [],
+ "kit_version": "release-4",
+ "last_poll": {
+  "actions": [],
+  "auto_merge": false,
+  "checked": [],
+  "host": "thinkpad",
+  "kit_version": "release-4",
+  "merged": [],
+  "prs": [
+   {
+    "certificate": "",
+    "failing": [
+     "tests"
+    ],
+    "flaky": [],
+    "ok": false,
+    "pr": 9,
+    "reviews": [],
+    "sign_off": [
+     "Every correction becomes a check: skipped: new feature, not a fix of a past mistake; the new behaviour is covered by the new tests in tests/test_dashboard.py",
+     "Peer review (fresh session): skipped: kit-settings has no reviewer rows yet; a separate agent session that did not write the change read the diff and drove the feature, but that is not a kit peer review",
+     "Doors: skipped: kit-settings has no door rows and the change touches nothing on a doors list",
+     "Property tests where useful: skipped: the only logic is a clamp to 30-75 and a 150-line tail, covered by the example tests at the limits",
+     "Formal model for hard state machines: skipped: no state machine in this change",
+     "Reusable verify driver: skipped: the repo has no verify row; tests/proofs/dashboard_split.py drives only this feature, and a shared driver needs a kit-settings verify row",
+     "Ban what is easy to misuse: skipped: the change adds no API or pattern that is easy to misuse",
+     "owner-only file changed: kit-settings"
+    ],
+    "title": "Dashboard: Open PRs and Logs side by side with a draggable splitter, 150-line log tails, kit dashboard --no-open"
+   },
+   {
+    "certificate": "",
+    "failing": [
+     "tests"
+    ],
+    "flaky": [],
+    "ok": false,
+    "pr": 10,
+    "reviews": [],
+    "sign_off": [
+     "Feature proof with evidence: skipped: no user-facing screen; the sandbox upgrade test drives the real command end to end",
+     "Peer review (fresh session): skipped: kit-settings has no reviewer rows yet",
+     "Doors: skipped: touches nothing on the doors list",
+     "Property tests where useful: skipped: small fixed set of habits; example tests cover it",
+     "Formal model for hard state machines: skipped: no state machine changes",
+     "Reusable verify driver: skipped: the existing sandbox harness drives it",
+     "Plan first: skipped: small fix; the plan was shared with the Owner in the project thread"
+    ],
+    "title": "Open every kit-made PR through one step that checks its preflight list"
+   },
+   {
+    "certificate": "",
+    "failing": [
+     "tests"
+    ],
+    "flaky": [],
+    "ok": false,
+    "pr": 11,
+    "reviews": [],
+    "sign_off": [
+     "Every correction becomes a check: skipped: (no fix here; settings parse is already checked)",
+     "Feature proof with evidence: skipped: (proof is `kit peer-review --test claude` on the Runner after merge; Owner runs it)",
+     "No comments: waived: (the comment block is kit's own template text explaining reviewer rows)",
+     "Clean up old patterns: skipped: (no old pattern touched)",
+     "Property tests where useful: skipped: (settings row only)",
+     "Formal model for hard state machines: skipped: (no state machine)",
+     "Reusable verify driver: skipped: (no product behaviour changed)",
+     "Ban what is easy to misuse: skipped: (nothing new to ban)",
+     "Plan first: skipped: (one settings row; the Owner's plan covers it)",
+     "Script the chore: skipped: (kit peer-review already scripts it)",
+     "owner-only file changed: kit-settings"
+    ],
+    "title": "Add read-only Claude peer reviewer row to kit-settings"
+   }
+  ],
+  "repo": "mattchan-dev/dev-kit-2",
+  "tip": "9fa6f4898562f7a2b57557b979cd3dd32b6c1afd"
+ },
+ "proof_history": [],
+ "repo": "mattchan-dev/dev-kit-2",
+ "stats": {
+  "auto_merges": 0,
+  "full_checks": 3,
+  "full_checks_passed": 0,
+  "mean_full_check_s": 128.3,
+  "mean_pr_to_main_s": null,
+  "merges": 0,
+  "owner_overrides": 0,
+  "reverts": 2
+ },
+ "tip": "9fa6f4898562f7a2b57557b979cd3dd32b6c1afd",
+ "todos": 0,
+ "updated": 1797076621.4938807
+}
