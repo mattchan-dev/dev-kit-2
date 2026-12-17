@@ -3,6 +3,7 @@ import io
 import json
 import os
 import signal
+import random
 import socket
 import subprocess
 import sys
@@ -16,7 +17,7 @@ from unittest import mock
 
 import harness
 
-from kit import dashboard
+from kit import dashboard, runner
 
 SRC = os.path.join(harness.ROOT, "src")
 DATA = {"time": 1.0, "queues": {"express": {"slots": 15, "holders": [], "waiters": []},
@@ -70,37 +71,104 @@ class RenderTest(unittest.TestCase):
         for card_id, body in dashboard.cards(DATA, "tok").items():
             self.assertIn(body, self.page, card_id)
 
-    def test_each_repo_says_when_the_runner_last_polled_and_goes_red_when_it_stopped(self):
+    def test_the_host_card_says_when_the_runner_last_polled_and_goes_red_when_it_stopped(self):
         repo = dict(DATA["repos"][0], updated=1000.0, last_poll=dict(DATA["repos"][0]["last_poll"], host="thinkpad"))
-        fresh = dashboard.repo_section(repo, now=1040.0)
+        fresh = dashboard.cards(dict(DATA, time=1040.0, repos=[repo]), "tok")["host"]
         self.assertIn("<div class=ok>Runner thinkpad last polled 40s ago</div>", fresh)
-        stale = dashboard.repo_section(repo, now=1000.0 + dashboard.STALE_POLL_SECONDS + 3600)
+        stale = dashboard.cards(dict(DATA, time=1000.0 + dashboard.STALE_POLL_SECONDS + 3600, repos=[repo]), "tok")["host"]
         self.assertIn("<div class=bad><b>Runner thinkpad last polled 1h 10m ago</b>: its poll job may have stopped", stale)
         self.assertIn("kit host check", stale)
-        self.assertIn("Runner: this status has no poll time", dashboard.repo_section({"repo": "org/app"}, now=5.0))
+        self.assertIn("Runner: no poll recorded yet", dashboard.cards(dict(DATA, repos=[]), "tok")["host"])
         for bad in ("2026-12-17T10:00:00Z", None, [1], {"t": 1}):
-            self.assertIn("this status has no poll time", dashboard.repo_section(dict(repo, updated=bad), now=5.0), bad)
-        at_limit = dashboard.repo_section(repo, now=1000.0 + dashboard.STALE_POLL_SECONDS)
-        self.assertIn("<div class=ok>", at_limit)
+            self.assertIn("no poll time in its status", dashboard.repo_section(dict(repo, updated=bad), now=5.0), bad)
 
-    def test_a_standby_host_says_its_repo_data_is_old_and_names_the_active_host(self):
+    def test_a_standby_host_says_it_is_not_the_active_runner_and_how_old_its_data_is(self):
         data = dict(DATA, time=90000.0, me="wsl", repos=[dict(DATA["repos"][0], updated=86400.0)])
         section = dashboard.cards(data, "tok")["repos"]
-        self.assertIn("Standby host wsl: old data from 1970-01-02 00:00 UTC.", section)
+        self.assertIn("Standby host wsl is not the active Runner: this data is old, from 1970-01-02 00:00 UTC, 1h 0m ago.", section)
         self.assertIn("The active Runner is mac", section)
-        self.assertNotIn("may have stopped", section)
+        self.assertNotIn("polled", section)
         self.assertNotIn("Standby", dashboard.cards(dict(data, me="mac"), "tok")["repos"])
 
     def test_checked_and_merged_show_as_counts(self):
-        poll = {"checked": [{"pr": 3, "ok": True}, {"pr": 4, "ok": False}], "merged": [3], "waiting": []}
+        poll = {"checked": [{"pr": 3, "ok": True}, {"pr": 4, "ok": False}, {"pr": 5, "ok": False, "needs_update": True}],
+                "merged": [3], "waiting": []}
         section = dashboard.repo_section(dict(DATA["repos"][0], last_poll=poll, updated=1.0), now=2.0)
-        self.assertIn("last poll: checked 2 (1 failed) &middot; merged 1", section)
+        self.assertIn("last poll: checked 3 PRs: 1 passed, 1 failed, 1 needs an update from main &middot; merged 1 PR", section)
         self.assertNotIn("&#x27;pr&#x27;", section)
-        self.assertIn("checked 1 &middot; merged 0", dashboard.repo_section(DATA["repos"][0], now=2.0))
+        self.assertIn("last poll: checked 1 PR &middot; merged 0 PRs", dashboard.repo_section(DATA["repos"][0], now=2.0))
+        stuck = {"checked": [{"pr": n, "ok": False, "needs_update": True} for n in range(13)], "merged": []}
+        self.assertIn("checked 13 PRs: 0 passed, 13 need an update from main &middot; merged 0 PRs", dashboard.poll_counts(stuck))
 
-    def test_the_last_poll_age_is_counted_from_the_snapshot_time(self):
-        data = dict(DATA, time=1120.0, repos=[dict(DATA["repos"][0], updated=1000.0)])
-        self.assertIn("<div class=ok>Runner last polled 2m ago</div>", dashboard.cards(data, "tok")["repos"])
+    def test_a_pr_that_does_not_merge_onto_main_needs_an_update_instead_of_failing(self):
+        repo = dict(DATA["repos"][0], last_poll={"prs": [{"pr": 7, "title": "t", "ok": False, "failing": ["merge"]},
+                                                         {"pr": 8, "title": "u", "ok": False, "failing": ["tests"]}]})
+        view = dashboard.repo_view_html(repo, "org/app")
+        self.assertIn("<span class='pill warn'>needs update from main</span>", view)
+        self.assertIn("<span class='pill bad'>failed</span>", view)
+        self.assertTrue(runner.needs_update({"results": [{"name": "merge", "ok": False, "lines": ["conflict"]}]}))
+        self.assertFalse(runner.needs_update({"results": [{"name": "merge", "ok": True}, {"name": "tests", "ok": False}]}))
+        self.assertFalse(runner.needs_update({"ok": True, "results": [{"name": "tests", "ok": True}]}))
+
+    def test_the_newest_poll_of_any_repo_counts_for_the_runner(self):
+        repos = [dict(DATA["repos"][0], updated=100.0), dict(DATA["repos"][0], repo="org/other", updated=1000.0)]
+        self.assertIn("Runner last polled 20s ago", dashboard.runner_line(repos, 1020.0))
+
+    def test_stale_starts_just_past_five_poll_intervals(self):
+        repo = dict(DATA["repos"][0], updated=0.0)
+        self.assertIn("class=ok", dashboard.runner_line([repo], float(dashboard.STALE_POLL_SECONDS)))
+        self.assertIn("class=bad", dashboard.runner_line([repo], dashboard.STALE_POLL_SECONDS + 1.0))
+        self.assertIn("<span class=bad>polled %s ago</span>" % dashboard.ago(dashboard.STALE_POLL_SECONDS + 1),
+                      dashboard.repo_section(repo, now=dashboard.STALE_POLL_SECONDS + 1.0))
+
+    def test_generated_poll_times_are_green_only_when_fresh(self):
+        rand = random.Random(35)
+        now = 1_000_000.0
+        cases = []
+        for _ in range(200):
+            fresh = now - rand.uniform(0, dashboard.STALE_POLL_SECONDS - 2)
+            cases.append((rand.choice([fresh, str(fresh), int(fresh)]), "green"))
+            old = now - rand.uniform(dashboard.STALE_POLL_SECONDS + 1, 1e9)
+            cases.append((rand.choice([old, str(old)]), "red"))
+            ahead = now + rand.uniform(dashboard.CLOCK_SLACK_SECONDS + 1, 1e9)
+            cases.append((rand.choice([ahead, str(ahead)]), "clock"))
+        cases += [(v, "none") for v in (None, "", "x", "nan", "inf", "-inf", "1e999", "-1e999", [], {}, float("nan"), float("inf"))]
+        for updated, expected in cases:
+            line = dashboard.runner_line([dict(DATA["repos"][0], updated=updated)], now)
+            self.assertEqual("<div class=ok>" in line, expected == "green", (updated, line))
+            self.assertEqual("its poll job may have stopped" in line, expected == "red", (updated, line))
+            self.assertEqual("ahead of this machine's clock" in line, expected == "clock", (updated, line))
+            self.assertEqual("no poll recorded yet" in line, expected == "none", (updated, line))
+
+    def test_a_poll_from_a_host_that_is_not_the_active_one_is_flagged(self):
+        repo = dict(DATA["repos"][0], updated=1000.0, last_poll={"host": "mac"})
+        line = dashboard.runner_line([repo], 1010.0, active="thinkpad")
+        self.assertIn("The last poll came from mac, but the active host is thinkpad", line)
+        self.assertNotIn("active host", dashboard.runner_line([repo], 1010.0, active="mac"))
+
+    def test_one_repo_ahead_of_the_clock_does_not_hide_the_others(self):
+        ok = dict(DATA["repos"][0], updated=990.0)
+        ahead = dict(DATA["repos"][0], updated=5000.0)
+        line = dashboard.runner_line([ok, ahead], 1000.0)
+        self.assertIn("<div class=ok>Runner last polled 10s ago</div>", line)
+        self.assertIn("1 repo status has a poll time up to 1h 6m ahead of this machine's clock", line)
+
+    def test_a_poll_time_ahead_of_this_clock_is_flagged_not_shown_as_fresh(self):
+        repo = dict(DATA["repos"][0], updated=2000.0)
+        self.assertIn("1 repo status has a poll time up to 16m ahead of this machine's clock", dashboard.runner_line([repo], 1000.0))
+        self.assertIn("<span class=warn>polled 16m ahead of this clock</span>", dashboard.repo_section(repo, now=1000.0))
+        self.assertIn("class=ok", dashboard.runner_line([repo], 1950.0), "a few seconds of clock gap is normal")
+
+    def test_each_repo_row_shows_its_own_poll_age(self):
+        self.assertIn("<span class=ok>polled 2m ago</span>", dashboard.repo_section(dict(DATA["repos"][0], updated=1000.0), now=1120.0))
+
+    def test_a_malformed_poll_time_does_not_break_the_page(self):
+        for updated in ("2026-12-17T10:00:00Z", None, [], {"x": 1}, "nan-ish", "nan", "inf", "-inf", "1e999", float("nan"), float("-inf")):
+            repo = dict(DATA["repos"][0], updated=updated)
+            data = dict(DATA, repos=[repo])
+            cards = dashboard.cards(data, "tok")
+            self.assertIn("no poll time in its status", cards["repos"])
+            self.assertIn("Runner: no poll recorded yet", cards["host"])
 
     def test_a_malformed_status_does_not_break_the_repo_view(self):
         for prs in ([{"pr": 1}], [{}], ["junk"], None, [{"pr": 2, "failing": None, "reviews": [3], "sign_off": "x"}]):
@@ -216,6 +284,23 @@ class ServeStartTest(unittest.TestCase):
                 mock.patch("http.server.ThreadingHTTPServer.serve_forever"):
             dashboard.serve(port)
         lookup.assert_called_once_with(15)
+
+
+class RunnerStatusTest(harness.SandboxTest):
+    def test_the_status_the_runner_publishes_feeds_the_last_poll_lines(self):
+        self.sb.poll()
+        first = json.loads(harness.git(["show", "refs/kit/status:status.json"], self.sb.base))["updated"]
+        before = time.time()
+        self.sb.poll()
+        status = json.loads(harness.git(["show", "refs/kit/status:status.json"], self.sb.base))
+        self.assertGreater(status["updated"], first, "a poll with nothing to do still rewrites the poll time")
+        self.assertIsInstance(status["updated"], float)
+        self.assertGreaterEqual(status["updated"], before)
+        host = status["last_poll"]["host"]
+        self.assertTrue(host)
+        line = dashboard.runner_line([status], status["updated"] + 30)
+        self.assertIn("<div class=ok>Runner %s last polled 30s ago</div>" % host, line)
+        self.assertIn("<span class=ok>polled 30s ago</span>", dashboard.repo_section(status, now=status["updated"] + 30))
 
 
 class LiveTest(unittest.TestCase):

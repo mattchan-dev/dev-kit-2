@@ -168,8 +168,10 @@ class AutoMergeTest(SandboxTest):
         self.assertEqual(status["stats"]["merges"], 5, "4 seeded + 1 real")
         self.assertTrue(status["auto_merge"]["on"])
         section = dashboard.repo_section(status, now=status["updated"] + 30)
-        self.assertIn("<div class=ok>Runner %s last polled 30s ago</div>" % status["last_poll"]["host"], section)
-        self.assertIn("last poll: checked 1 &middot; merged 0", section)
+        self.assertIn("<div class=ok>Runner %s last polled 30s ago</div>" % status["last_poll"]["host"],
+                      dashboard.runner_line([status], status["updated"] + 30))
+        self.assertIn("<span class=ok>polled 30s ago</span>", section)
+        self.assertIn("last poll: checked 1 PR: 1 passed &middot; merged 0 PRs", section)
         view = os.path.join(sb.dir, "view.html")
         git(["fetch", "-q", "upstream"], sb.agent)
         sb.kit_run(["dashboard", "--repo-view", view], sb.agent, "agent")

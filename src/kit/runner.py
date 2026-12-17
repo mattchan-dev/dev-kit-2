@@ -598,6 +598,11 @@ def post_sign_off(gh: github.GitHub, repo: str, pr: Dict[str, Any], record: Dict
     gh.upsert_comment(repo, pr["number"], preflight.SIGN_OFF_MARKER, preflight.render_sign_off(items, keep, not_ready))
 
 
+def needs_update(record: Dict[str, Any]) -> bool:
+    """The full check stopped because the PR does not merge onto main: the author must merge main in, nothing else failed."""
+    return [r.get("name") for r in record.get("results") or [] if not r.get("ok")] == ["merge"]
+
+
 def check_failed_early(record: Dict[str, Any]) -> str:
     """Why the full check stopped before it listed owner-only files and to-do items (a merge conflict, say)."""
     for result in record.get("results") or []:
@@ -807,7 +812,7 @@ def poll(repo: str, host: hostmod.Host, gh: Optional[github.GitHub] = None, judg
                 ws.update_state(lambda state: state.setdefault("verdicts", {}).__setitem__(key, fresh))
                 count_round(ws, pr)
                 post_comments(gh, repo, pr, record, ws)
-                summary["checked"].append({"pr": pr["number"], "ok": record["ok"]})
+                summary["checked"].append({"pr": pr["number"], "ok": record["ok"], "needs_update": needs_update(record)})
             reviews: List[Dict[str, Any]] = []
             if record.get("ok") and review.reviewers(settings):
                 runner_fn, isolated = reviewer_setup(host, gh)

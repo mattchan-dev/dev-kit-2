@@ -11,6 +11,7 @@ import hmac
 import html
 import http.server
 import json
+import math
 import os
 import re
 import secrets
@@ -33,6 +34,7 @@ TAIL_LINES = 150
 TAIL_BYTES = 32768
 SPLIT_DEFAULT, SPLIT_MIN, SPLIT_MAX = 60, 30, 75
 STALE_POLL_SECONDS = 5 * hostsetup.POLL_EVERY_S
+CLOCK_SLACK_SECONDS = 60
 
 
 def config_dir() -> str:
@@ -353,6 +355,7 @@ def hosts_part(data: Dict[str, Any], token: str) -> str:
     esc = _esc
     registry = data.get("hosts") or {}
     out = ["<h3>Runner hosts</h3><div>Active: <b>%s</b> %s</div>" % (esc(registry.get("active") or "none"), esc(registry.get("state", "")))]
+    out.append(runner_line(data.get("repos") or [], data["time"], str(registry.get("active") or "")))
     for name in sorted(registry.get("hosts", {})):
         if name != registry.get("active"):
             out.append("<form class=switch method=post action=/switch><input type=hidden name=token value='%s'>"
@@ -370,39 +373,83 @@ def ago(seconds: float) -> str:
     return "%dh %dm" % (seconds // 3600, seconds % 3600 // 60)
 
 
-def last_poll_line(repo: Dict[str, Any], now: float) -> str:
-    """When the Runner last polled this repo (the status's `updated`, epoch seconds, and `last_poll.host`, both written by
-    runner.poll), red once it is older than five poll intervals. A status without a readable time says so in red."""
-    host = str((repo.get("last_poll") or {}).get("host") or "")
-    who = _esc("Runner " + host if host else "Runner")
+def poll_time(repo: Dict[str, Any]) -> Optional[float]:
     try:
-        age = now - float(repo["updated"])
-    except (KeyError, TypeError, ValueError):
-        return "<div class=bad>%s: this status has no poll time</div>" % who
-    if age > STALE_POLL_SECONDS:
-        return ("<div class=bad><b>%s last polled %s ago</b>: its poll job may have stopped. On %s run "
-                "<code>kit host check</code> and look at the kit jobs (<code>launchctl list | grep kit</code> on macOS, "
-                "<code>systemctl list-timers | grep kit</code> on Linux)</div>" % (who, ago(age), _esc(host or "the Runner host")))
-    return "<div class=ok>%s last polled %s ago</div>" % (who, ago(age))
+        value = float(repo.get("updated"))
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return value if math.isfinite(value) else None
 
 
-def standby_line(repo: Dict[str, Any], me: str, active: str) -> str:
+def stale(age: float) -> bool:
+    return age > STALE_POLL_SECONDS
+
+
+def runner_line(repos: List[Dict[str, Any]], now: float, active: str = "") -> str:
+    polls = [(poll_time(r), str((r.get("last_poll") or {}).get("host") or "")) for r in repos if isinstance(r, dict)]
+    polls = [p for p in polls if p[0] is not None]
+    ahead = [p for p in polls if now - p[0] < -CLOCK_SLACK_SECONDS]
+    usable = [p for p in polls if p not in ahead]
+    out = []
+    if usable:
+        updated, host = max(usable, key=lambda poll: poll[0])
+        who, age = _esc("Runner " + host if host else "Runner"), now - updated
+        if stale(age):
+            out.append("<div class=bad><b>%s last polled %s ago</b>: its poll job may have stopped. On %s run "
+                       "<code>kit host check</code> and look at the kit jobs (<code>launchctl list | grep kit</code> on macOS, "
+                       "<code>systemctl list-timers | grep kit</code> on Linux)</div>" % (who, ago(age), _esc(host or "the Runner host")))
+        else:
+            out.append("<div class=ok>%s last polled %s ago</div>" % (who, ago(age)))
+        if active and host and host != active:
+            out.append("<div class=warn>The last poll came from %s, but the active host is %s: check %s's poll job, or make %s "
+                       "the active host</div>" % (_esc(host), _esc(active), _esc(active), _esc(host)))
+    elif not ahead:
+        out.append("<div class=bad>Runner: no poll recorded yet</div>")
+    if ahead:
+        out.append("<div class=warn>%d repo status%s a poll time up to %s ahead of this machine's clock; check both clocks</div>"
+                   % (len(ahead), " has" if len(ahead) == 1 else "es have", ago(max(p[0] for p in ahead) - now)))
+    return "".join(out)
+
+
+def repo_poll_age(repo: Dict[str, Any], now: float) -> str:
+    updated = poll_time(repo)
+    if updated is None:
+        return "<span class=bad>no poll time in its status</span>"
+    age = now - updated
+    if age < -CLOCK_SLACK_SECONDS:
+        return "<span class=warn>polled %s ahead of this clock</span>" % ago(-age)
+    return "<span class=%s>polled %s ago</span>" % ("bad" if stale(age) else "ok", ago(age))
+
+
+def standby_line(repo: Dict[str, Any], me: str, active: str, now: float) -> str:
     """On a host that is not the active Runner, the repo status is whatever this host last wrote, so say how old it is."""
-    updated = repo.get("updated")
-    when = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(float(updated))) if updated is not None else "no date"
-    return ("<div class=warn><b>Standby host %s: old data from %s.</b> The active Runner is %s; open its dashboard "
-            "(<code>kit dashboard --remote &lt;user&gt;@%s</code>) for current status.</div>"
+    updated = poll_time(repo)
+    when = "no date" if updated is None else "%s, %s ago" % (time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(updated)), ago(max(0.0, now - updated)))
+    return ("<div class=warn><b>Standby host %s is not the active Runner: this data is old, from %s.</b> The active Runner is %s; "
+            "open its dashboard (<code>kit dashboard --remote &lt;user&gt;@%s</code>) for current status.</div>"
             % (_esc(me), _esc(when), _esc(active), _esc(active)))
 
 
 def poll_counts(poll: Dict[str, Any]) -> str:
-    """The last poll's checked and merged PRs as counts; the Runner records them as lists, older status files as numbers."""
+    """The last poll's checked and merged PRs as counts; the Runner records them as lists, older status files as numbers.
+    A PR whose full check stopped at the merge step needs an update from main, which is not a failure of its own."""
     def count(value: Any) -> int:
-        return value if isinstance(value, int) else len(value or [])
+        return value if isinstance(value, int) and not isinstance(value, bool) else len(value) if isinstance(value, list) else 0
+
+    def prs(n: int) -> str:
+        return "%d PR%s" % (n, "" if n == 1 else "s")
 
     checked = poll.get("checked")
-    failed = len([c for c in checked if isinstance(c, dict) and not c.get("ok")]) if isinstance(checked, list) else 0
-    return "checked %d%s &middot; merged %d" % (count(checked), " (%d failed)" % failed if failed else "", count(poll.get("merged")))
+    text = "checked %s" % prs(count(checked))
+    if isinstance(checked, list) and checked:
+        rows = [c for c in checked if isinstance(c, dict)]
+        update = len([c for c in rows if c.get("needs_update")])
+        failed = len([c for c in rows if not c.get("ok") and not c.get("needs_update")])
+        parts = ["%d passed" % len([c for c in rows if c.get("ok")])]
+        parts += ["%d failed" % failed] if failed else []
+        parts += ["%d %s an update from main" % (update, "needs" if update == 1 else "need")] if update else []
+        text += ": " + ", ".join(parts)
+    return "%s &middot; merged %s" % (text, prs(count(poll.get("merged"))))
 
 
 def repo_section(repo: Dict[str, Any], now: Optional[float] = None, me: str = "", active: str = "") -> str:
@@ -410,10 +457,12 @@ def repo_section(repo: Dict[str, Any], now: Optional[float] = None, me: str = ""
     poll = repo.get("last_poll") or {}
     name = str(repo.get("repo"))
     standby = bool(me and active and me != active)
+    when = time.time() if now is None else now
     out = ["<div class=row><h3><a href='https://github.com/%s' target=_blank rel=noreferrer>%s</a></h3>" % (esc(name), esc(name)),
-           standby_line(repo, me, active) if standby else last_poll_line(repo, time.time() if now is None else now),
-           "<div class=dim>kit %s &middot; main %s &middot; last poll: %s &middot; waiting %s</div>"
-           % (esc(repo.get("kit_version")), esc(str(repo.get("tip"))[:10]), poll_counts(poll), esc(len(poll.get("waiting", []))))]
+           standby_line(repo, me, active, when) if standby else "",
+           "<div class=dim>kit %s &middot; main %s &middot; %slast poll: %s &middot; waiting %s</div>"
+           % (esc(repo.get("kit_version")), esc(str(repo.get("tip"))[:10]), "" if standby else repo_poll_age(repo, when) + " &middot; ",
+              poll_counts(poll), esc(len(poll.get("waiting", []))))]
     flagged = [f["feature"] for f in repo.get("flaky", []) if f.get("flagged")]
     if flagged:
         out.append("<p class=warn><b>Flaky (retries over the limit):</b> %s</p>" % esc(", ".join(flagged)))
@@ -432,6 +481,7 @@ def logs_body(data: Dict[str, Any]) -> str:
 
 def cards(data: Dict[str, Any], token: str = "") -> Dict[str, str]:
     """The inner HTML of each live card by element id: one source of truth for the first paint and for /status.json."""
+    data = dict(data, time=float(data.get("time") or time.time()))
     found = {"queue-" + name: queue_body(name, queue) for name, queue in data["queues"].items()}
     found["host"] = host_body(data, token)
     me, active = str(data.get("me") or ""), str((data.get("hosts") or {}).get("active") or "")
@@ -474,7 +524,8 @@ def repo_view_html(repo: Dict[str, Any], name: str = "") -> str:
     for pr in (repo.get("last_poll") or {}).get("prs") or []:
         if not isinstance(pr, dict):
             continue
-        verdict = ("ok", "passed, certified") if pr.get("certificate") else (("warn", "passed") if pr.get("ok") else ("bad", "failed"))
+        verdict = ("ok", "passed, certified") if pr.get("certificate") else ("warn", "passed") if pr.get("ok") else \
+            ("warn", "needs update from main") if pr.get("failing") == ["merge"] else ("bad", "failed")
         parts.append("<tr><td>#%s <a href='https://github.com/%s/pull/%s' target=_blank rel=noreferrer>%s</a></td>"
                      "<td><span class='pill %s'>%s</span></td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
                          esc(pr.get("pr", "?")), esc(name), esc(pr.get("pr", "")), esc(pr.get("title", "")), verdict[0], verdict[1],
