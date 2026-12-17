@@ -5,13 +5,12 @@ Users: runner (runs PR code only), gatekeeper (holds the signing key and the App
 reviewer (holds peer-review logins; never runs PR code). Only the gatekeeper user may start commands as the runner.
 """
 import os
-import pwd
 import shlex
 import subprocess
 import sys
 from typing import Callable, Dict, List, Optional, Tuple
 
-from kit import errors
+from kit import errors, osusers
 
 INSTALL_DIR = "/usr/local/lib/kit"
 POLL_EVERY_S = 120
@@ -244,7 +243,7 @@ def render(steps: List[Step], os_name: str, apply: bool, hints: List[str] = (), 
 
 
 def execute(steps: List[Step]) -> None:
-    if os.geteuid() != 0:
+    if not osusers.is_admin():
         raise errors.NeedsUser("kit host setup --apply makes users, folders and services, so it needs an admin")
     for step in steps:
         for path, text in step.files.items():
@@ -276,10 +275,7 @@ def sudo_can_read(user: str, path: str) -> Optional[bool]:
 
 
 def user_home(user: str) -> Optional[str]:
-    try:
-        return pwd.getpwnam(user).pw_dir
-    except KeyError:
-        return None
+    return osusers.home(user)
 
 
 def check_separation(user: str, paths: List[str], can_read: Callable[[str, str], Optional[bool]] = sudo_can_read) -> List[str]:

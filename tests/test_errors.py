@@ -115,9 +115,11 @@ class GatekeeperCommandsTest(Dir):
     def test_the_hint_names_the_gatekeeper_user_and_the_exact_command(self):
         installed = os.path.join(self.dir, "kit.pyz")
         open(installed, "w").close()
-        exc = PermissionError(13, "Permission denied", "/Users/kit-gatekeeper/.kit")
+        home = os.path.join(self.dir, "srv", "gatekeeper")
+        exc = PermissionError(13, "Permission denied", os.path.join(home, ".kit"))
         with mock.patch.object(friendly, "INSTALLED_PYZ", installed), mock.patch.object(friendly, "getpass") as gp, \
-                mock.patch.object(friendly, "kit_users", return_value=USERS):
+                mock.patch.object(friendly, "kit_users", return_value=USERS), \
+                mock.patch.dict(os.environ, harness.fake_os_users(self.dir, {"kit-gatekeeper": home})):
             gp.getuser.return_value = "alice"
             text = friendly.explain(exc, ["audit"])
         self.assertIn("needs the kit-gatekeeper user", text)
@@ -126,7 +128,7 @@ class GatekeeperCommandsTest(Dir):
     def test_kit_audit_without_access_to_the_gatekeepers_files_prints_the_sudo_command(self):
         home = pwd.getpwnam("root").pw_dir  # stands in for the gatekeeper's home: another user's private folder
         if os.access(home, os.R_OK):
-            return  # running as an admin: nothing is private from this user
+            self.skipTest("this user can read root's home, so no real folder is private to test against")
         config = os.path.join(self.dir, "host")
         with open(config, "w") as handle:
             handle.write("users    runner=kit-runner gatekeeper=root reviewer=kit-reviewer\nrepo     org/app target=main\n"
@@ -140,9 +142,7 @@ class GatekeeperCommandsTest(Dir):
             self.assertIn(" ".join(argv), text)
 
     def test_host_setup_apply_without_root_prints_the_sudo_command(self):
-        if os.geteuid() == 0:
-            return  # already an admin: the command is allowed
-        proc = kit(["host", "setup", "--apply", "--repo", "org/app"], clean_env(self.dir))
+        proc = kit(["host", "setup", "--apply", "--repo", "org/app"], clean_env(self.dir, **harness.fake_os_users(self.dir)))
         self.assertEqual(proc.returncode, 1)
         self.assertNotIn(TRACE, proc.stdout + proc.stderr)
         self.assertIn("needs an admin", proc.stderr)
@@ -150,7 +150,7 @@ class GatekeeperCommandsTest(Dir):
 
     def test_a_system_file_without_admin_rights_says_to_use_sudo(self):
         exc = PermissionError(13, "Permission denied", "/etc/kit/host")
-        with mock.patch("os.geteuid", return_value=501):
+        with mock.patch.dict(os.environ, harness.fake_os_users(self.dir, admin=False)):
             self.assertRegex(friendly.explain(exc, ["host", "set-app", "--app-id", "1"]), r"sudo .*host set-app --app-id 1")
 
     def test_other_failures_are_plain(self):
