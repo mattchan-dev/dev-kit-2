@@ -1,7 +1,7 @@
 # src
 
 covers: src/
-fingerprint: src/=28f1a02aa18371320b9f5b3b32a01b4e9124560f
+fingerprint: src/=7cbbd955f293d93c5dfd6c3550e3099fdab0f085
 
 The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9+, standard library only).
 
@@ -14,4 +14,4 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 - Proof (release 2): `proofs.py` (feature and property rows, retry once, required or advisory, evidence collection and the PR comment), `proofcmd.py` (`kit test-drive`, `kit verify`, `kit flaky`, `kit report tests`, `kit ios ...`), `layout.py` (iOS layout rules, ported from 1.x), `appcmd.py` (`kit app create` by GitHub's App manifest flow, `kit host set-app`).
 - Doors and review (release 3): `doors.py` (door rows with their locked command, the Owner's yes read from the "kit: door requests" issue), `review.py` (reviewer rows, fresh-session check, trust bound to command and version, last-line verdict, skip agreement notes, per-row timeout, merge rule), `reviewcmd.py` (`kit door`, `kit peer-review`). `runas.shared_dir` makes folders under /tmp that the runner and reviewer users can read.
 - Automation (release 4): `automation.py` (stats, the opt-in auto-merge and its five conditions, door slips from trusted authors only), `scheduled.py` (nightly run, release run, maintenance bots; each opens a PR or a report and merges nothing), `autocmd.py` (`kit runner nightly/release-run/maintenance`, `kit stats`); the repo view lives in `dashboard.py`.
-- Projects: `install.py` + `templates.py` (`kit install`), `prcmd.py` (`kit pr`: titles a new PR from `--summary` or else its first commit, refuses a branch with no commits, and its own changelog and fingerprint commits name the Agent), `changelog_cmd.py`, `upgrade.py`, `audit.py` (permission audit).
+- Projects: `install.py` + `templates.py` (`kit install`), `prcmd.py` (`kit pr`: refuses a branch with no commits before making any commit, titles a new PR from the first line of `--summary` or else its first commit, and its own changelog and fingerprint commits name the Agent), `changelog_cmd.py`, `upgrade.py`, `audit.py` (permission audit).
