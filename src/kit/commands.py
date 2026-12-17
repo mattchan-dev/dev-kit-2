@@ -7,7 +7,7 @@ import sys
 from typing import List, Optional
 
 from kit import (VERSION, audit as auditmod, changelog_cmd, checks, errors, generate, github, gitutil, guard, host as hostmod,
-                 hosts, hostsetup, install as installmod, lockfile, osusers, overview, prcmd, queues, runner, secretguard, signer,
+                 friendly, hosts, hostsetup, install as installmod, lockfile, osusers, overview, prcmd, queues, runner, secretguard, signer,
                  upgrade as upgrademod)
 from kit.cli import command, opt
 from kit.settings import load
@@ -130,18 +130,23 @@ def cmd_runner_poll(args) -> int:
          "kit runner sweep --repo my-org/my-app", [opt("--repo"), opt("--all", action="store_true")], runnable_example=False)
 def cmd_runner_sweep(args) -> int:
     host = hostmod.load()
+    failed = 0
     for repo in host_repos(args):
         gh = github.for_role("gatekeeper", host.github())
         ws = runner.Workspace(repo, gh, host)
         ws.fetch()
+        code = runner.run_pinned(ws, runner.argv_for(repo))
+        if code is not None:
+            failed += code != 0
+            continue
         registry, _ = hosts.load(ws.git_dir, env=gh.git_env())
         if registry.get("active") not in (None, host.name()):
             print("%s: standby host; the active host (%s) sweeps" % (repo, registry.get("active")))
             continue
         settings = ws.settings_at(ws.tip())
         actions = ws.update_state(lambda state: runner.auto_revert(ws, settings, state))
-        print("%s: %s" % (repo, "; ".join(actions) or "every commit has a pass certificate"))
-    return 0
+        print("%s: kit %s: %s" % (repo, VERSION, "; ".join(actions) or "every commit has a pass certificate"))
+    return 1 if failed else 0
 
 
 @command("install", "Put the kit in a new or existing repo on a branch (old kit removed, docs, rules to-do list, hot-file scan)",
@@ -217,6 +222,8 @@ def cmd_host_check(args) -> int:
     problems = hostsetup.separation_problems(host.users(), secrets)
     if any("sudo rule missing" in line for line in problems) and getpass.getuser() != host.users()["gatekeeper"] and not osusers.is_admin():
         raise errors.NeedsUser("host check tests the other users through the gatekeeper's sudo rule", host.users()["gatekeeper"])
+    for line in runner.launcher_warnings(host, friendly.INSTALLED_PYZ):
+        print("WARN " + line)
     for line in problems:
         print("FAIL " + line)
     print("PASS: the runner user can read none of the keys or the reviewer's logins, and the reviewer user none of the "
@@ -289,6 +296,10 @@ def cmd_audit(args) -> int:
     repos = host_repos(args)
     ws = runner.Workspace(repos[0], gh, host)
     ws.fetch()
+    code = runner.run_pinned(ws, sys.argv[1:])
+    if code is not None:
+        return code
+    print("permission audit by kit %s" % VERSION)
     report = auditmod.run(repos, ws.settings_at(ws.tip()), host, gh)
     auditmod.save(host, report)
     if args.json:
@@ -410,7 +421,9 @@ def cmd_dashboard(args) -> int:
         raise errors.KitError("no dashboard is running on port %d. Start it with `kit dashboard`" % args.port)
     if not args.serve and dashboard.port_in_use(args.port):
         return dashboard.open_running(args.port, opener, print_url=args.print_url)
-    dashboard.serve(args.port, args.bind, None if args.serve else lambda url: dashboard.show_url(url, opener(url)))
+    if args.serve:
+        dashboard.hand_over_to_pinned()
+    dashboard.serve(args.port, args.bind, None if args.serve else lambda url: dashboard.show_url(url, opener(url)), watch=args.serve)
     return 0
 
 

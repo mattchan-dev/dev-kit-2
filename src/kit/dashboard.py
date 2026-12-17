@@ -19,6 +19,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -26,7 +27,7 @@ import urllib.request
 import webbrowser
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from kit import errors, friendly, host as hostmod, queues, secretguard
+from kit import VERSION, errors, friendly, gitutil, host as hostmod, queues, runner, secretguard
 
 TAIL_LINES = 150
 TAIL_BYTES = 32768
@@ -168,7 +169,7 @@ def repo_status(host: hostmod.Host) -> List[Dict[str, Any]]:
 
 def snapshot() -> Dict[str, Any]:
     host = hostmod.load()
-    return {"time": time.time(), "queues": queue_view(queues.queue_dir()), "logs": log_tails(),
+    return {"time": time.time(), "kit_version": VERSION, "queues": queue_view(queues.queue_dir()), "logs": log_tails(),
             "health": cached("health", 15, health), "repos": cached("repos", 5, lambda: repo_status(host)),
             "hosts": cached("hosts", 5, lambda: registered_hosts(host))}
 
@@ -366,8 +367,8 @@ def render_html(data: Dict[str, Any], token: str = "") -> str:
     grid = "<div class=strip>%s</div><div class=panes>%s</div>" % (strip, panes)
     return ("<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
             "<noscript><meta http-equiv=refresh content=5></noscript><title>kit dashboard</title><style>%s</style></head><body>"
-            "<header><h1>kit dashboard</h1><span><span id=age class=dim></span> <span id=badge class=dim>connecting&hellip;</span> "
-            "<span id=toast></span></span></header>%s<script>%s</script></body></html>" % (CSS, grid, SCRIPT))
+            "<header><h1>kit dashboard <span class=dim>kit %s</span></h1><span><span id=age class=dim></span> <span id=badge class=dim>connecting&hellip;</span> "
+            "<span id=toast></span></span></header>%s<script>%s</script></body></html>" % (CSS, _esc(VERSION), grid, SCRIPT))
 
 
 def repo_view_page(repo: Dict[str, Any]) -> str:
@@ -672,7 +673,49 @@ def open_remote(target: str, port: int, local_port: int, remote_kit: Optional[st
     return 1 if hint else 0
 
 
-def serve(port: int, bind: str = "127.0.0.1", on_ready: Optional[Callable[[str], None]] = None) -> None:
+PIN_CHECK_SECONDS = 60
+
+
+def hand_over_to_pinned() -> None:
+    """The background service starts in the kit main pins, so a new pin in kit.lock needs no install on the host. A
+    pinned kit that fails its checksum is not run; the dashboard is read-only, so it serves with this kit and says so."""
+    if os.environ.get(runner.HANDED_OVER) or not runner.running_pyz():
+        return
+    host = hostmod.load()
+    try:
+        pinned = runner.pinned_for_host(host)
+    except errors.KitError as exc:
+        print("dashboard: %s; serving with kit %s" % (exc, VERSION), file=sys.stderr, flush=True)
+        return
+    judge = runner.judge_path(pinned[0], pinned[1], host.state_dir()) if pinned else None
+    if judge:
+        print("dashboard: kit %s hands over to %s, the kit main pins" % (VERSION, pinned[0].get("version", "?")), file=sys.stderr, flush=True)
+        os.execve(sys.executable, [sys.executable, judge] + sys.argv[1:], dict(os.environ, **{runner.HANDED_OVER: "1"}))
+
+
+def watch_pin(server: http.server.HTTPServer, every: float) -> None:
+    """Stop serving when main pins another kit; the service (launchd KeepAlive, systemd Restart=always) starts the
+    launcher again, which hands over to the new pin."""
+    started = runner.running_checksum()
+    if not started:
+        return
+
+    def loop() -> None:
+        while True:
+            time.sleep(every)
+            try:
+                pinned = runner.pinned_for_host(hostmod.load())
+            except errors.KitError:
+                continue
+            if pinned and pinned[0]["checksum"] != started:
+                print("dashboard: main now pins %s; stopping so the service restarts in it" % pinned[0].get("version", "?"),
+                      file=sys.stderr, flush=True)
+                server.shutdown()
+                return
+    threading.Thread(target=loop, daemon=True).start()
+
+
+def serve(port: int, bind: str = "127.0.0.1", on_ready: Optional[Callable[[str], None]] = None, watch: bool = False) -> None:
     try:  # bind first: a taken port must not rewrite the token or the bookmark of the dashboard already running
         server = http.server.ThreadingHTTPServer((bind, port), http.server.BaseHTTPRequestHandler)
     except OSError as exc:
@@ -687,4 +730,6 @@ def serve(port: int, bind: str = "127.0.0.1", on_ready: Optional[Callable[[str],
     print("dashboard on port %d; the bookmark with its token is in %s/url.txt" % (port, config_dir()), file=sys.stderr, flush=True)
     if on_ready:
         on_ready(url)
+    if watch:
+        watch_pin(server, float(os.environ.get("KIT_PIN_CHECK_SECONDS") or PIN_CHECK_SECONDS))
     server.serve_forever()

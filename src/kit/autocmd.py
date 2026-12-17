@@ -5,15 +5,16 @@ import os
 import sys
 from typing import Callable, Optional
 
-from kit import automation, errors, friendly, gitutil, github, host as hostmod, proofcmd, scheduled
+from kit import VERSION, automation, errors, friendly, gitutil, github, host as hostmod, proofcmd, scheduled
 from kit.cli import command, opt
+from kit import runner
 from kit.runner import Workspace
 from kit.settings import Settings
 
 
 def _each_repo(args, work: Callable[[Workspace, Settings, Optional[str]], None]) -> int:
-    """Run work(ws, settings, runner_user) for each repo. One repo that fails is reported (friendly.report) and the
-    rest still run; the exit code is 1 when any failed."""
+    """Run work(ws, settings, runner_user) for each repo with the kit its main pins (handed over when that is another
+    kit). One repo that fails is reported (friendly.report) and the rest still run; the exit code is 1 when any failed."""
     from kit.commands import host_repos
     host = hostmod.load()
     failed = 0
@@ -22,6 +23,11 @@ def _each_repo(args, work: Callable[[Workspace, Settings, Optional[str]], None])
             gh = github.for_role("gatekeeper", host.github())
             ws = Workspace(repo, gh, host)
             ws.fetch()
+            code = runner.run_pinned(ws, runner.argv_for(repo))
+            if code is not None:
+                failed += code != 0
+                continue
+            print("%s: kit %s" % (repo, VERSION), flush=True)
             same_user = host.row("runner").get("mode") == "same-user"
             work(ws, ws.settings_at(ws.tip()), None if same_user else host.users().get("runner"))
         except Exception as exc:  # isolate repos: the next one still runs
