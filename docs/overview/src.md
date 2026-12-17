@@ -1,7 +1,7 @@
 # src
 
 covers: src/
-fingerprint: src/=79d55bfd3da5cb26c7db966318d0d36b03cd5292
+fingerprint: src/=9feca3ee68f621dd0559ea70493229397f165c8e
 
 The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9+, standard library only).
 
@@ -11,7 +11,7 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 - Guards: `secretguard.py` (block and scrub secrets), `guard.py` (agent worktrees only).
 - Gate: `runner.py` (poll, supervise the full check as the runner user via `runas.py`, sign with `signer.py`, store `certs.py`, merge, auto-revert), `hosts.py` (Runner host registry, one active host), `lockfile.py` (`kit.lock`: kit checksum and each host's public key), `github.py` (real GitHub and a fake one for tests).
 - Host: `host.py` (reads `/etc/kit/host`), `hostsetup.py` (`kit host setup` for macOS, Linux and WSL2), `queues.py` (machine-wide express / standard / heavy queues), `dashboard.py` (dark card page that polls `/status.json`; `kit dashboard` opens the one already running; the service runs `--serve`).
-- Proof (release 2): `proofs.py` (feature and property rows, retry once, required or advisory, evidence collection and the PR comment), `proofcmd.py` (`kit test-drive`, `kit verify`, `kit flaky`, `kit report tests`, `kit ios ...`), `layout.py` (iOS layout rules, ported from 1.x), `appcmd.py` (`kit app create` by GitHub's App manifest flow, `kit host set-app`).
+- Proof (release 2): `proofs.py` (feature and property rows, retry once, required or advisory, evidence collection, the PR comment with text evidence shown as its last lines, and `publish_evidence`: the one step that writes `refs/kit/evidence/pr-<n>` for the Runner and for `kit pr`), `proofcmd.py` (`kit test-drive`, `kit verify`, `kit flaky`, `kit report tests`, `kit ios ...`), `layout.py` (iOS layout rules, ported from 1.x), `appcmd.py` (`kit app create` by GitHub's App manifest flow, `kit host set-app`).
 - Doors and review (release 3): `doors.py` (door rows with their locked command, the Owner's yes read from the "kit: door requests" issue), `review.py` (reviewer rows, fresh-session check, trust bound to command and version, last-line verdict, skip agreement notes, per-row timeout, merge rule), `reviewcmd.py` (`kit door`, `kit peer-review`). `runas.shared_dir` makes folders under /tmp that the runner and reviewer users can read.
 - Automation (release 4): `automation.py` (stats, the opt-in auto-merge and its five conditions, door slips from trusted authors only), `scheduled.py` (nightly run, release run, maintenance bots; each opens a PR or a report and merges nothing), `autocmd.py` (`kit runner nightly/release-run/maintenance`, `kit stats`); the repo view lives in `dashboard.py`.
-- Projects: `install.py` + `templates.py` (`kit install`), `prcmd.py` (`kit pr`, and `open_or_update`: the one step that opens every PR the kit makes, refusing an incomplete preflight list), `changelog_cmd.py`, `upgrade.py`, `audit.py` (permission audit).
+- Projects: `install.py` + `templates.py` (`kit install`), `prcmd.py` (`kit pr`, and `open_or_update`: the one step that opens every PR the kit makes, refusing an incomplete preflight list; after a fresh `kit test-drive` it pushes the author's evidence ref to the fork and keeps one `kit:author-evidence` comment), `changelog_cmd.py`, `upgrade.py`, `audit.py` (permission audit).
