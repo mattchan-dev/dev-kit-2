@@ -685,13 +685,12 @@ def hand_over_to_pinned() -> None:
     host = hostmod.load()
     try:
         pinned = runner.pinned_for_host(host)
-    except errors.KitError as exc:
+        judge = runner.judge_path(pinned[0], pinned[1], host.state_dir()) if pinned else None
+        if judge:
+            print("dashboard: kit %s hands over to %s, the kit main pins" % (VERSION, pinned[0].get("version", "?")), file=sys.stderr, flush=True)
+            os.execve(sys.executable, [sys.executable, judge] + sys.argv[1:], dict(os.environ, **{runner.HANDED_OVER: "1"}))
+    except (errors.KitError, OSError) as exc:
         print("dashboard: %s; serving with kit %s" % (exc, VERSION), file=sys.stderr, flush=True)
-        return
-    judge = runner.judge_path(pinned[0], pinned[1], host.state_dir()) if pinned else None
-    if judge:
-        print("dashboard: kit %s hands over to %s, the kit main pins" % (VERSION, pinned[0].get("version", "?")), file=sys.stderr, flush=True)
-        os.execve(sys.executable, [sys.executable, judge] + sys.argv[1:], dict(os.environ, **{runner.HANDED_OVER: "1"}))
 
 
 def watch_pin(server: http.server.HTTPServer, every: float, changed: threading.Event) -> None:
@@ -706,7 +705,7 @@ def watch_pin(server: http.server.HTTPServer, every: float, changed: threading.E
             time.sleep(every)
             try:
                 pinned = runner.pinned_for_host(hostmod.load())
-            except errors.KitError:
+            except (errors.KitError, OSError):
                 continue
             if pinned and pinned[0]["checksum"] != started:
                 print("dashboard: main now pins %s; stopping so the service restarts in it" % pinned[0].get("version", "?"),

@@ -129,29 +129,14 @@ def cmd_runner_poll(args) -> int:
 @command("runner sweep", "Auto-revert sweep: every commit on main needs a pass certificate; others get a revert PR",
          "kit runner sweep --repo my-org/my-app", [opt("--repo"), opt("--all", action="store_true")], runnable_example=False)
 def cmd_runner_sweep(args) -> int:
-    host = hostmod.load()
-    failed = 0
-    for repo in host_repos(args):
-        gh = github.for_role("gatekeeper", host.github())
-        ws = runner.Workspace(repo, gh, host)
-        ws.fetch()
-        try:
-            code = runner.run_pinned(ws, runner.argv_for(repo))
-        except errors.KitError as exc:
-            failed += 1
-            friendly.report(exc, "kit runner sweep (%s)" % repo, sys.argv[1:])
-            continue
-        if code is not None:
-            failed += code != 0
-            continue
-        registry, _ = hosts.load(ws.git_dir, env=gh.git_env())
-        if registry.get("active") not in (None, host.name()):
-            print("%s: standby host; the active host (%s) sweeps" % (repo, registry.get("active")))
-            continue
-        settings = ws.settings_at(ws.tip())
+    def work(ws: runner.Workspace, settings, _runner_user) -> None:
+        registry, _ = hosts.load(ws.git_dir, env=ws.gh.git_env())
+        if registry.get("active") not in (None, ws.host.name()):
+            print("%s: standby host; the active host (%s) sweeps" % (ws.repo, registry.get("active")))
+            return
         actions = ws.update_state(lambda state: runner.auto_revert(ws, settings, state))
-        print("%s: kit %s: %s" % (repo, VERSION, "; ".join(actions) or "every commit has a pass certificate"))
-    return 1 if failed else 0
+        print("%s: %s" % (ws.repo, "; ".join(actions) or "every commit has a pass certificate"))
+    return autocmd.each_repo(args, work)
 
 
 @command("install", "Put the kit in a new or existing repo on a branch (old kit removed, docs, rules to-do list, hot-file scan)",
@@ -304,7 +289,7 @@ def cmd_audit(args) -> int:
     code = runner.run_pinned(ws, sys.argv[1:])
     if code is not None:
         return code
-    print("permission audit by kit %s" % VERSION)
+    print("permission audit by kit %s (the kit %s pins)" % (VERSION, repos[0]))
     report = auditmod.run(repos, ws.settings_at(ws.tip()), host, gh)
     auditmod.save(host, report)
     if args.json:

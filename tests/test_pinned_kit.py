@@ -101,9 +101,24 @@ class EachRepoTest(unittest.TestCase):
                 mock.patch.object(autocmd.runner, "Workspace", side_effect=lambda repo, gh, host: mock.Mock(repo=repo)), \
                 mock.patch.object(autocmd.runner, "run_pinned", side_effect=pinned), \
                 mock.patch.object(friendly, "report", return_value=1) as reported:
-            code = autocmd._each_repo(mock.Mock(), lambda ws, settings, user: done.append(ws.repo))
+            code = autocmd.each_repo(mock.Mock(), lambda ws, settings, user: done.append(ws.repo))
         self.assertEqual((code, done), (1, ["org/d"]))
         self.assertEqual(reported.call_count, 1)
+
+
+class DashboardFallbackTest(unittest.TestCase):
+    def test_a_failure_to_cache_or_start_the_pinned_kit_serves_with_this_kit_instead_of_crash_looping(self):
+        from kit import dashboard
+        lock = {"version": "release-9", "checksum": "sha256:" + "0" * 64}
+        for failure in (mock.patch.object(runner, "judge_path", side_effect=PermissionError("judges folder not writable")),
+                        mock.patch.object(dashboard.os, "execve", side_effect=OSError("exec format error"))):
+            with mock.patch.dict(os.environ, {}, clear=False), mock.patch.object(runner, "running_pyz", return_value="/k.pyz"), \
+                    mock.patch.object(runner, "pinned_for_host", return_value=(lock, b"x")), \
+                    mock.patch.object(runner, "judge_path", return_value="/judges/x.pyz"), failure, \
+                    mock.patch("sys.stderr") as err:
+                os.environ.pop(runner.HANDED_OVER, None)
+                dashboard.hand_over_to_pinned()
+            self.assertIn("; serving with kit", "".join(c.args[0] for c in err.write.call_args_list))
 
 
 class ServiceRestartTest(unittest.TestCase):
@@ -134,7 +149,7 @@ class PinnedKitJobsTest(SandboxTest):
     def test_the_pinned_kit_runs_its_job_itself(self):
         out = job(self.sb, ["runner", "sweep"]).stdout
         self.assertNotIn("hands over", out)
-        self.assertIn("org/app: kit release-1: ", out)
+        self.assertIn("org/app: kit release-1\n", out)
 
     def test_a_kit_pyz_that_fails_its_checksum_makes_every_job_refuse(self):
         sb = self.sb

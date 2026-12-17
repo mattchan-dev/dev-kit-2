@@ -11,7 +11,7 @@ from kit import runner
 from kit.settings import Settings
 
 
-def _each_repo(args, work: Callable[[runner.Workspace, Settings, Optional[str]], None]) -> int:
+def each_repo(args, work: Callable[[runner.Workspace, Settings, Optional[str]], None]) -> int:
     """Run work(ws, settings, runner_user) for each repo with the kit its main pins (handed over when that is another
     kit). One repo that fails is reported (friendly.report) and the rest still run; the exit code is 1 when any failed."""
     from kit.commands import host_repos
@@ -45,13 +45,13 @@ def _print(result) -> None:
 @command("runner nightly", "Scheduled: full check and test-drive on main, rules over every file; reports failures, PRs the flaky list",
          "kit runner nightly --repo my-org/my-app", [opt("--repo"), opt("--all", action="store_true")], runnable_example=False)
 def cmd_nightly(args) -> int:
-    return _each_repo(args, lambda ws, settings, runner_user: _print(scheduled.nightly(ws, settings, runner_user)))
+    return each_repo(args, lambda ws, settings, runner_user: _print(scheduled.nightly(ws, settings, runner_user)))
 
 
 @command("runner release-run", "Scheduled or on request: drive every feature on main like a user; report what fails for fix PRs",
          "kit runner release-run --repo my-org/my-app", [opt("--repo"), opt("--all", action="store_true")], runnable_example=False)
 def cmd_release_run(args) -> int:
-    return _each_repo(args, lambda ws, settings, runner_user: _print(scheduled.release_run(ws, settings, runner_user)))
+    return each_repo(args, lambda ws, settings, runner_user: _print(scheduled.release_run(ws, settings, runner_user)))
 
 
 @command("runner maintenance", "Scheduled: run each due maintenance bot as the runner user; a change becomes a PR",
@@ -65,7 +65,7 @@ def cmd_maintenance(args) -> int:
             print("%s: no maintenance bot due" % ws.repo)
         for result in results:
             _print(result)
-    return _each_repo(args, work)
+    return each_repo(args, work)
 
 
 @command("stats", "Merges, reverts, time per PR, full-check speed and the auto-merge conditions (from refs/kit/status)",

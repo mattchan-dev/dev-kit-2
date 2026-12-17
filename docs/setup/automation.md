@@ -2,7 +2,15 @@
 
 ## Scheduled runs
 
-`kit host setup` installs these jobs on the Runner host (launchd on macOS, systemd timers on Linux), run as the gatekeeper user. Each job starts from the installed launcher (`/usr/local/lib/kit/kit.pyz`) and hands over to the kit `kit.lock` pins on main, checksum-checked, so a new release (or a rollback) needs no install on the host; a `kit.pyz` that does not match its checksum makes the job refuse. The dashboard service (also the gatekeeper user) restarts itself into a new pin within a minute, following the first host repo's pin. No job replaces the launcher (it is root-owned); `kit host check` warns when it is old and prints the line an admin runs to update it (it downloads into a fresh `mktemp -d` folder and checks the checksum before and after `sudo install`). Each opens a PR or posts a report (a GitHub issue). None merges anything: their PRs go through the same gate and the Owner's yes.
+`kit host setup` installs these jobs on the Runner host (launchd on macOS, systemd timers on Linux), run as the gatekeeper user. Each opens a PR or posts a report (a GitHub issue). None merges anything: their PRs go through the same gate and the Owner's yes.
+
+Which kit runs them:
+
+- Each job starts from the installed launcher (`/usr/local/lib/kit/kit.pyz`) and, for each repo, hands over to the kit that repo's `kit.lock` pins on main. A new release, or a rollback, needs no install on the host.
+- A `kit.pyz` on main that does not match the checksum in `kit.lock` makes the job refuse for that repo; the other repos still run.
+- `kit audit` checks every repo in one report, so it follows the first repo's pin.
+- The dashboard service also runs as the gatekeeper user. It follows the first repo's pin and restarts itself into a new pin within a minute (it exits with code 75; launchd or systemd starts it again).
+- No job replaces the launcher: it is root-owned. `kit host check` warns when it is old and prints the line an admin runs to update it. That line downloads into a fresh `mktemp -d` folder and checks the checksum before and after `sudo install`.
 
 | Run | Command | When | Output |
 |---|---|---|---|
