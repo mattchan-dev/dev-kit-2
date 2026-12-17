@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -77,7 +78,7 @@ _CACHE: Dict[str, Any] = {}
 
 
 def cached(key: str, seconds: float, make: Callable[[], Any]) -> Any:
-    """The page polls every few seconds; slow lookups (xcrun, git) are redone at most this often."""
+    """The page polls every few seconds; git lookups are redone at most this often."""
     found = _CACHE.get(key)
     if found is None or time.time() - found[0] > seconds:
         found = _CACHE[key] = (time.time(), make())
@@ -105,6 +106,33 @@ def health() -> Dict[str, Any]:
     except (OSError, KeyError, ValueError):
         pass
     return found
+
+
+_HEALTH: Dict[str, Any] = {"at": 0.0, "value": None, "running": False}
+_HEALTH_LOCK = threading.Lock()
+
+
+def refresh_health() -> None:
+    try:
+        value = health()
+        with _HEALTH_LOCK:
+            _HEALTH["value"] = value
+    finally:
+        with _HEALTH_LOCK:
+            _HEALTH.update(at=time.time(), running=False)
+
+
+def latest_health(seconds: float = 15) -> Optional[Dict[str, Any]]:
+    """The last host health found, at once; slow lookups (xcrun simctl) run in a background thread at most this often.
+    None until the first lookup finishes."""
+    with _HEALTH_LOCK:
+        start = not _HEALTH["running"] and time.time() - _HEALTH["at"] > seconds
+        if start:
+            _HEALTH["running"] = True
+        value = _HEALTH["value"]
+    if start:
+        threading.Thread(target=refresh_health, name="kit-dashboard-health", daemon=True).start()
+    return value
 
 
 def queue_view(root: str) -> Dict[str, Any]:
@@ -168,7 +196,7 @@ def repo_status(host: hostmod.Host) -> List[Dict[str, Any]]:
 def snapshot() -> Dict[str, Any]:
     host = hostmod.load()
     return {"time": time.time(), "queues": queue_view(queues.queue_dir()), "logs": log_tails(),
-            "health": cached("health", 15, health), "repos": cached("repos", 5, lambda: repo_status(host)),
+            "health": latest_health(15), "repos": cached("repos", 5, lambda: repo_status(host)),
             "hosts": cached("hosts", 5, lambda: registered_hosts(host))}
 
 
@@ -295,7 +323,9 @@ def queue_body(name: str, queue: Dict[str, Any]) -> str:
 
 def host_body(data: Dict[str, Any], token: str) -> str:
     esc = _esc
-    health_data = data.get("health") or {}
+    if data.get("health") is None:
+        return "<h2>Host health</h2><div class=dim>checking&hellip;</div>" + hosts_part(data, token)
+    health_data = data["health"]
     out = ["<h2>Host health</h2>"]
     load, cpus = health_data.get("load"), health_data.get("cpus") or 1
     if load:
@@ -312,8 +342,13 @@ def host_body(data: Dict[str, Any], token: str) -> str:
     sims = health_data.get("simulators")
     out.append("<div>%s</div>" % ("Simulators: none (no Xcode)" if sims is None else "Booted simulators: %d" % len(sims)))
     out += ["<div class=dim>&bull; %s</div>" % esc(name) for name in sims or []]
+    return "".join(out) + hosts_part(data, token)
+
+
+def hosts_part(data: Dict[str, Any], token: str) -> str:
+    esc = _esc
     registry = data.get("hosts") or {}
-    out.append("<h3>Runner hosts</h3><div>Active: <b>%s</b> %s</div>" % (esc(registry.get("active") or "none"), esc(registry.get("state", ""))))
+    out = ["<h3>Runner hosts</h3><div>Active: <b>%s</b> %s</div>" % (esc(registry.get("active") or "none"), esc(registry.get("state", "")))]
     for name in sorted(registry.get("hosts", {})):
         if name != registry.get("active"):
             out.append("<form class=switch method=post action=/switch><input type=hidden name=token value='%s'>"
