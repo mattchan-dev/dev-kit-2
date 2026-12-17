@@ -98,7 +98,8 @@ OVERVIEW_AREA = """# {title}
 covers: {covers}
 fingerprint:
 
-What this area does, its main files, and how it talks to the other areas.
+What this area does and how it talks to the other areas. Then one bullet per covered file, sorted by file name, with a
+blank line between bullets, each starting with the file name in backticks and a colon.
 """
 
 README_DIAGRAM = """
