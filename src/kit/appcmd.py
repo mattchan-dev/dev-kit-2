@@ -10,7 +10,6 @@ import html
 import http.server
 import json
 import os
-import pwd
 import secrets
 import shutil
 import sys
@@ -20,7 +19,7 @@ import urllib.request
 import webbrowser
 from typing import Any, Dict, Optional, Tuple
 
-from kit import errors, host as hostmod
+from kit import errors, host as hostmod, osusers
 from kit.cli import command, opt
 
 # APPENDIX, Before release 1, step 8. Issues is a Repository permission (not "Issue types" or "Issue fields").
@@ -96,11 +95,8 @@ def write_key(path: str, pem: str, owner: Optional[Tuple[int, int]] = None, forc
         raise
 
 
-def gatekeeper_entry() -> Optional["pwd.struct_passwd"]:
-    try:
-        return pwd.getpwnam(hostmod.load().users()["gatekeeper"])
-    except KeyError:
-        return None
+def gatekeeper_entry() -> Optional[osusers.User]:
+    return osusers.entry(hostmod.load().users()["gatekeeper"])
 
 
 def default_key_path() -> str:
@@ -111,7 +107,7 @@ def default_key_path() -> str:
     if entry is None:
         raise errors.KitError("the gatekeeper user (%s) does not exist on this machine; run `kit host setup --apply` first, "
                               "or pass --key-path" % hostmod.load().users()["gatekeeper"])
-    return os.path.join(entry.pw_dir, ".kit", "gatekeeper-app.pem")
+    return os.path.join(entry.home, ".kit", "gatekeeper-app.pem")
 
 
 def run_flow(org: str, name: str, key_path: str, port: int, web: str, api: str, open_browser: bool,
@@ -221,17 +217,17 @@ def cmd_app_create(args) -> int:
     key_path = args.key_path or default_key_path()
     entry = gatekeeper_entry()
     owner = None
-    if os.geteuid() == 0:
+    if osusers.is_admin():
         if entry is None:
             raise errors.KitError("the gatekeeper user (%s) does not exist; run `kit host setup --apply` first"
                                   % hostmod.load().users()["gatekeeper"])
-        owner = (entry.pw_uid, entry.pw_gid)
+        owner = (entry.uid, entry.gid)
     else:
         print("warning: not running as root, so the key will not be handed to the gatekeeper user; chown it yourself, or rerun with sudo",
               file=sys.stderr)
-    harden = entry is not None and os.path.dirname(os.path.abspath(key_path)) == os.path.join(entry.pw_dir, ".kit")
+    harden = entry is not None and os.path.dirname(os.path.abspath(key_path)) == os.path.join(entry.home, ".kit")
     check_writable(key_path, args.force)
-    browser = not args.no_browser and os.geteuid() != 0
+    browser = not args.no_browser and not osusers.is_admin()
     app = run_flow(args.org, args.name, key_path, args.port, args.web, args.api, browser, args.timeout, owner, args.force, harden)
     print("")
     print("Created GitHub App %s (app id %s). Its private key is in %s (mode 600)." % (app.get("slug"), app.get("id"), key_path))

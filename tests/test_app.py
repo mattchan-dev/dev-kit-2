@@ -81,7 +81,7 @@ class AppCreateTest(unittest.TestCase):
         with open(self.host, "w") as handle:
             handle.write("host     name=mac\nusers    runner=kit-runner gatekeeper=kit-gatekeeper reviewer=kit-reviewer\n"
                          "# github  app-id=<id> installation-id=<id> app-key=/Users/kit-gatekeeper/.kit/gatekeeper-app.pem app-slug=kit-gatekeeper\n")
-        self.env = dict(os.environ, KIT_HOST_CONFIG=self.host)
+        self.env = dict(os.environ, KIT_HOST_CONFIG=self.host, **harness.fake_os_users(self.dir))
         FakeGitHub.seen = {}
 
     def tearDown(self):
@@ -174,6 +174,7 @@ if __name__ == "__main__":
         return port, proc
 
     def test_without_the_gatekeeper_user_it_says_run_host_setup_and_does_not_guess_a_mac_path(self):
+        self.env.update(harness.fake_os_users(self.dir, {}))
         port, proc = self.create()
         out, err = proc.communicate(timeout=30)
         self.assertEqual(proc.returncode, 1)
