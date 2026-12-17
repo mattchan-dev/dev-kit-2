@@ -55,7 +55,8 @@ def main() -> int:
                                                 "$ git ls-tree -r --name-only %s\n%s\n" % (listing, ref, files))
         found = sb.fake("agent").find_comment("org/app", number, proofs.AUTHOR_EVIDENCE_MARKER)
         body = found["body"] if found else ""
-        save(evidence, "author-evidence-comment.md", body or "(no kit:author-evidence comment on the PR)\n")
+        shown = body.replace(proofs.AUTHOR_EVIDENCE_MARKER, "[kit:author-evidence marker]")
+        save(evidence, "author-evidence-comment.md", shown or "(no kit:author-evidence comment on the PR)\n")
         save(evidence, "pr-body.md", sb.fake("agent").get_pr("org/app", number)["body"])
         problems = []
         if not commit:
