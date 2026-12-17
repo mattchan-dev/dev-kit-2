@@ -18,6 +18,7 @@ import time
 from typing import Callable, Dict, List, Optional
 
 from kit import gitutil, tofix
+from kit.settings import Settings
 
 HEARTBEAT_STALE_S = 300
 
@@ -47,20 +48,28 @@ def alive(folder: str, number: int, now: Optional[float] = None) -> bool:
     return (now or time.time()) - float(data.get("at", 0)) < HEARTBEAT_STALE_S
 
 
-def results_for(gh, repo: str, number: int, head: str) -> Optional[str]:
-    comment = gh.find_comment(repo, number, tofix.MARKER)
+def gatekeeper_login(settings: Settings) -> str:
+    return settings.role_login("gatekeeper", "app") or settings.role_login("gatekeeper")
+
+
+def results_for(gh, repo: str, number: int, head: str, gatekeeper: str) -> Optional[str]:
+    """The Gatekeeper's To fix comment for this head. Anyone can comment on a public repo, so a comment by anyone else
+    never reaches the agent, and with no Gatekeeper login there is nothing to read."""
+    if not gatekeeper:
+        return None
+    comment = gh.find_comment(repo, number, tofix.MARKER, gatekeeper)
     if comment and tofix.is_for_head(comment["body"], head):
         return comment["body"]
     return None
 
 
 def wait(gh, repo: str, number: int, head: str, folder: str, timeout_s: float, interval_s: float,
-         sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.time) -> Dict[str, object]:
+         sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.time, *, gatekeeper: str) -> Dict[str, object]:
     deadline = clock() + timeout_s
     try:
         while True:
             beat(folder, number, head)
-            body = results_for(gh, repo, number, head)
+            body = results_for(gh, repo, number, head, gatekeeper)
             if body is not None:
                 return {"ready": True, "body": body, "open": tofix.open_count(body) or 0}
             if clock() >= deadline:
@@ -76,6 +85,8 @@ def wait(gh, repo: str, number: int, head: str, folder: str, timeout_s: float, i
 def exit_code(result: Dict[str, object]) -> int:
     if not result["ready"]:
         return 2
+    if tofix.STOPPED_LINE in str(result.get("body") or ""):
+        return 4
     return 3 if result["open"] else 0
 
 
@@ -83,7 +94,8 @@ def started_path(folder: str, number: int, head: str) -> str:
     return os.path.join(folder, "started-%d-%s" % (number, head[:12]))
 
 
-def sweep(gh, repo: str, folder: str, command: str, cwd: str, start: Optional[Callable[[str, str, str], None]] = None) -> List[int]:
+def sweep(gh, repo: str, folder: str, command: str, cwd: str, start: Optional[Callable[[str, str, str], None]] = None, *,
+          gatekeeper: str) -> List[int]:
     """Start the agent command for every PR that needs a new session. Returns the PR numbers started."""
     start = start or start_detached
     started = []
@@ -91,11 +103,11 @@ def sweep(gh, repo: str, folder: str, command: str, cwd: str, start: Optional[Ca
         if pr.get("author") != gh.login:
             continue
         number, head = pr["number"], pr["head_sha"]
-        body = results_for(gh, repo, number, head)
+        body = results_for(gh, repo, number, head, gatekeeper)
         if not body or not tofix.open_count(body) or alive(folder, number) or os.path.exists(started_path(folder, number, head)):
             continue
-        open(started_path(folder, number, head), "w").close()
         start(command, body, cwd)
+        open(started_path(folder, number, head), "w").close()
         started.append(number)
     return started
 

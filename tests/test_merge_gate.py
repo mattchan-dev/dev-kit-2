@@ -1,5 +1,5 @@
-"""The merge gate on the To fix list: Owner items block until the Owner ticks them or approves; a trusted reviewer's
-blocker blocks until the Owner ticks it; an advice-only blocker never blocks."""
+"""The merge gate on the To fix list: an Owner item raised after the Owner's latest approval blocks until the Owner
+ticks it; a trusted reviewer's blocker blocks until the Owner ticks it; an advice-only blocker never blocks."""
 import json
 import unittest
 
@@ -13,18 +13,29 @@ def item(tag, trusted=False, ident="aaaaaaaa"):
 
 
 class MergeBlockersTest(unittest.TestCase):
-    def test_owner_items_clear_with_a_tick_or_an_approval(self):
-        self.assertEqual(len(tofix.merge_blockers([item("owner")], {}, False)), 1)
-        self.assertEqual(tofix.merge_blockers([item("owner")], {}, True), [])
-        self.assertEqual(tofix.merge_blockers([item("owner")], {"aaaaaaaa": True}, False), [])
+    def test_owner_items_clear_only_with_a_tick(self):
+        self.assertEqual(len(tofix.merge_blockers([item("owner")], {})), 1)
+        self.assertEqual(tofix.merge_blockers([item("owner")], {"aaaaaaaa": True}), [])
+
+    def test_an_owner_comment_after_the_approval_still_blocks_and_one_before_it_does_not(self):
+        reviews = [{"id": 9, "user": "boss", "state": "APPROVED", "submitted_at": 100.0, "body": ""}]
+        comments = [{"id": 1, "author": "boss", "body": "fine so far", "created_at": 50.0},
+                    {"id": 2, "author": "boss", "body": "hold on, X is wrong", "created_at": 150.0}]
+        items = tofix.collect({"pr_head": "h" * 40, "base": "b" * 40, "results": []}, [], comments, reviews, "boss", "agent")
+        self.assertEqual([i["text"] for i in items if i["tag"] == "owner"], ["hold on, X is wrong"])
+        self.assertEqual(len(tofix.merge_blockers(items, {})), 1)
 
     def test_trusted_blockers_clear_only_with_a_tick(self):
-        self.assertEqual(len(tofix.merge_blockers([item("blocker", trusted=True)], {}, True)), 1)
-        self.assertEqual(tofix.merge_blockers([item("blocker", trusted=True)], {"aaaaaaaa": True}, True), [])
+        self.assertEqual(len(tofix.merge_blockers([item("blocker", trusted=True)], {})), 1)
+        self.assertEqual(tofix.merge_blockers([item("blocker", trusted=True)], {"aaaaaaaa": True}), [])
+
+    def test_an_agent_answer_alone_does_not_release_a_trusted_blocker(self):
+        answered = dict(item("blocker", trusted=True), answer="won't fix: by design")
+        self.assertEqual(len(tofix.merge_blockers([answered], {})), 1)
 
     def test_advice_only_blockers_should_fix_notes_and_checks_do_not_block(self):
         items = [item("blocker"), item("should-fix", True, "b" * 8), item("note", True, "c" * 8), item("check", True, "d" * 8)]
-        self.assertEqual(tofix.merge_blockers(items, {}, False), [])
+        self.assertEqual(tofix.merge_blockers(items, {}), [])
 
     def test_the_list_says_which_items_block(self):
         text = tofix.render([item("blocker", trusted=True), item("note", ident="b" * 8)], {}, "h" * 40, 1, 3, False)

@@ -262,7 +262,7 @@ def cmd_pr(args) -> int:
     head = gitutil.rev("HEAD", cwd=root)
     print("waiting for the Runner's results on %s (up to %ds)..." % (head[:10], args.watch_timeout), flush=True)
     found = watch.wait(github.for_role("agent"), result["repo"], result["number"], head, watch.state_dir(root),
-                       args.watch_timeout, args.watch_interval)
+                       args.watch_timeout, args.watch_interval, gatekeeper=watch.gatekeeper_login(settings_here(root)))
     print(found["body"] if found["ready"] else "no results for %s yet; run `kit pr --watch` again later" % head[:10])
     return watch.exit_code(found)
 
@@ -295,8 +295,10 @@ def cmd_answer(args) -> int:
          runnable_example=False)
 def cmd_watch(args) -> int:
     root = repo_root()
-    repo = prcmd.detect_repo(root, settings_here(root))
-    started = watch.sweep(github.for_role("agent"), repo, watch.state_dir(root), args.agent_command, root)
+    settings = settings_here(root)
+    repo = prcmd.detect_repo(root, settings)
+    started = watch.sweep(github.for_role("agent"), repo, watch.state_dir(root), args.agent_command, root,
+                          gatekeeper=watch.gatekeeper_login(settings))
     print("started a session for PR %s" % ", ".join("#%d" % n for n in started) if started else "nothing waits on the agent")
     return 0
 

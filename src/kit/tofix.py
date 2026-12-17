@@ -32,6 +32,7 @@ ANSWER = re.compile(r"^\s*kit answer\s+(?P<id>[0-9a-f]{8})\s*:\s*(?P<text>.+?)\s
 ITEM_LINE = re.compile(r"^\s*[-*]\s*\[(?P<mark>[ xX])\]\s*`(?P<id>[0-9a-f]{8})`")
 OPEN_LINE = re.compile(r"^Open for the agent: (?P<count>\d+)", re.M)
 HEAD_LINE = "head `%s`"
+STOPPED_LINE = "Loop stopped: the Owner decides."
 TEXT_LIMIT = 400
 
 
@@ -57,7 +58,8 @@ def collect(record: Dict[str, Any], reviews: List[Dict[str, Any]], comments: Lis
     items: List[Dict[str, Any]] = []
 
     def add(tag: str, raised: str, text: str, key: str, trusted: bool = False) -> None:
-        items.append({"id": item_id(tag, key, text), "tag": tag, "raised": raised, "text": short(text), "trusted": trusted, "answer": ""})
+        stable = item_id(tag, key) if tag == "owner" else item_id(tag, key, text)
+        items.append({"id": stable, "tag": tag, "raised": raised, "text": short(text), "trusted": trusted, "answer": ""})
 
     for result in record.get("results", []):
         if not result.get("ok") and not result.get("advisory"):
@@ -119,6 +121,8 @@ def render(items: List[Dict[str, Any]], ticks: Dict[str, bool], head: str, round
         lines.append("- [%s] `%s` **%s** (%s): %s%s" % ("x" if ticks.get(item["id"]) else " ", item["id"], item["tag"], item["raised"],
                                                        item["text"], note))
     lines += ["", "Open for the agent: %d" % (0 if stopped else len(owed))]
+    if stopped:
+        lines.append(STOPPED_LINE)
     return secretguard.scrub("\n".join(lines)) + "\n"
 
 
@@ -126,13 +130,12 @@ def blocks_merge(item: Dict[str, Any]) -> bool:
     return item["tag"] == "owner" or (item["tag"] == "blocker" and bool(item.get("trusted")))
 
 
-def merge_blockers(items: List[Dict[str, Any]], ticks: Dict[str, bool], owner_approved: bool) -> List[str]:
-    """Why the To fix list still blocks the merge (empty when it does not)."""
+def merge_blockers(items: List[Dict[str, Any]], ticks: Dict[str, bool]) -> List[str]:
+    """Why the To fix list still blocks the merge (empty when it does not). `collect` already drops the Owner's items
+    from before their latest approval, so an Owner item left here was raised after it and clears only with a tick."""
     waiting = []
     for item in items:
         if ticks.get(item["id"]) or not blocks_merge(item):
-            continue
-        if item["tag"] == "owner" and owner_approved:
             continue
         waiting.append("`%s` %s (%s)" % (item["id"], item["tag"], item["raised"]))
     return waiting

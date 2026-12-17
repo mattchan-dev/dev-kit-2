@@ -16,8 +16,8 @@ from kit import tofix
 def main() -> int:
     out_dir = os.environ.get("KIT_EVIDENCE_DIR") or os.getcwd()
     os.makedirs(out_dir, exist_ok=True)
-    tool = tempfile.mktemp(prefix="kit-proof-reviewer-", suffix=".sh")
-    with open(tool, "w") as handle:
+    handle_fd, tool = tempfile.mkstemp(prefix="kit-proof-reviewer-", suffix=".sh")
+    with os.fdopen(handle_fd, "w") as handle:
         handle.write(FAKE_REVIEWER)
     with open(tool + ".env", "w") as handle:
         handle.write("FAKE_SESSION='fresh-2'\nFAKE_NOTE='\\nBLOCKER: handle an empty list'\n")
