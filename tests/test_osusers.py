@@ -81,6 +81,26 @@ class FakeUsersTest(unittest.TestCase):
                         lookup()
                     self.assertIn(missing, str(caught.exception))
 
+    def test_a_broken_fake_record_is_a_plain_error_for_every_lookup(self):
+        good = {"uid": 601, "gid": 601, "home": "/srv/gk"}
+        broken = {"null record": None, "number record": 5, "text uid": dict(good, uid="abc"), "bool gid": dict(good, gid=True),
+                  "negative uid": dict(good, uid=-1), "empty home": dict(good, home=""), "number home": dict(good, home=7)}
+        for label, record in broken.items():
+            path = os.path.join(self.dir, "broken.json")
+            harness.write_owner_only(path, json.dumps({"users": {"kit-gatekeeper": good, "kit-runner": record}}))
+            with mock.patch.dict(os.environ, {osusers.FAKE_ENV: path}):
+                for lookup in (lambda: osusers.entry("kit-gatekeeper"), lambda: osusers.name_of(601), osusers.is_admin):
+                    with self.assertRaises(errors.KitError, msg=label) as caught:
+                        lookup()
+                    self.assertIn("kit-runner", str(caught.exception), label)
+
+    def test_a_fake_file_of_the_wrong_shape_is_a_plain_error(self):
+        for label, data in {"list": [], "users list": {"users": []}, "admin text": {"admin": "yes", "users": {}}}.items():
+            path = os.path.join(self.dir, "shape.json")
+            harness.write_owner_only(path, json.dumps(data))
+            with mock.patch.dict(os.environ, {osusers.FAKE_ENV: path}), self.assertRaises(errors.KitError, msg=label):
+                osusers.is_admin()
+
     def test_without_the_fake_it_asks_the_machine(self):
         env = {k: v for k, v in os.environ.items() if k != osusers.FAKE_ENV}
         with mock.patch.dict(os.environ, env, clear=True):
