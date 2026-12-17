@@ -3,7 +3,7 @@ batch yes clears only the ask-first one; a review by the authoring session is re
 cannot read the reviewer user's logins. Plus: the door's command is locked in kit-settings, a door runs only clean,
 pushed code, only the Owner's unedited comments count, one-way yes is single-use, the doors list comes from the target
 branch, issue text is scrubbed, trusted-tool gating, skip agreement keeps the Owner's tick, one hung reviewer does not
-stop the poll, and the second model for owner-only files."""
+stop the poll, and the trusted tools owner-only files need (one by default, a second model when the Owner asks)."""
 import json
 import os
 import re
@@ -322,16 +322,12 @@ class ReviewTest(ReviewBase):
         self.assertNotIn(number, result["merged"])
         self.assertIn("has not passed on this host", self.review_comment(number))
 
-    def test_owner_only_files_need_a_second_model(self):
+    def test_owner_only_files_need_one_trusted_tool_by_default(self):
         sb = self.sb
         self.trust_tools("test")
         number = self.pr({".github/workflows/extra.yml": "name: extra\n"}, "Add a workflow")
         sb.poll()
         sb.approve(number)
-        result = sb.poll()
-        self.assertIn("second model", json.dumps(result.get("waiting")), result)
-        self.trust_tools("other")
-        sb.kit_run(["peer-review", "--pr", str(number), "--again", "--repo", "org/app"], sb.dir, "kit-gatekeeper[bot]")
         self.assertIn(number, sb.poll()["merged"])
 
     def test_a_pr_without_a_session_line_is_told_to_add_one(self):
@@ -343,6 +339,23 @@ class ReviewTest(ReviewBase):
         gh.update_pr("org/app", number, body=re.sub(r"(?m)^session:.*$", "", body))
         sb.poll()
         self.assertIn("add one (`kit pr` writes it", self.review_comment(number))
+
+
+class SecondModelTest(ReviewBase):
+    def more_reviewers(self):
+        return "option  owner-only-review-tools  2\n"
+
+    def test_owner_only_files_need_a_second_model_when_the_owner_asks(self):
+        sb = self.sb
+        self.trust_tools("test")
+        number = self.pr({".github/workflows/extra.yml": "name: extra\n"}, "Add a workflow")
+        sb.poll()
+        sb.approve(number)
+        result = sb.poll()
+        self.assertIn("2 different trusted tools must approve", json.dumps(result.get("waiting")), result)
+        self.trust_tools("other")
+        sb.kit_run(["peer-review", "--pr", str(number), "--again", "--repo", "org/app"], sb.dir, "kit-gatekeeper[bot]")
+        self.assertIn(number, sb.poll()["merged"])
 
 
 class HungReviewerTest(ReviewBase):

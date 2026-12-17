@@ -16,8 +16,8 @@ seconds (default 900); a tool that hangs, crashes or prints garbage gets no verd
 A review counts only when its tool row is trusted (the Owner set trusted=yes and `kit peer-review --test <tool>`
 passed on this host for the tool's current version and the row's current command), its session is not the author's
 (`session:` line in the PR body), and the tool ran as a separate reviewer user (never in `runner mode=same-user`).
-A PR whose author session is unknown gets an advisory review only. Owner-only-file changes need two counting
-approvals from different tools (a second model).
+A PR whose author session is unknown gets an advisory review only. Owner-only-file changes need counting approvals
+from `option owner-only-review-tools N` different tools (default 1; 2 asks for a second model).
 """
 import hashlib
 import json
@@ -292,6 +292,15 @@ def counting(reviews: List[Dict[str, Any]], head: str, base: Optional[str] = Non
     return [r for r in current(reviews, head, base) if r.get("counts") and r.get("verdict") == "approve"]
 
 
+OWNER_ONLY_TOOLS = 1
+
+
+def owner_only_tools(settings: Settings) -> Optional[int]:
+    """How many different trusted tools must approve owner-only changes; None for a value that is not 1 or more."""
+    raw = settings.option("owner-only-review-tools", str(OWNER_ONLY_TOOLS))
+    return int(raw) if raw.isdigit() and int(raw) >= 1 else None
+
+
 def merge_problem(reviews: List[Dict[str, Any]], head: str, settings: Settings, owner_files: List[str],
                   base: Optional[str] = None) -> str:
     """Why the reviews do not yet allow a merge, or "" when they do. Without a trusted=yes row reviews are advice only."""
@@ -302,8 +311,13 @@ def merge_problem(reviews: List[Dict[str, Any]], head: str, settings: Settings, 
         return "a trusted reviewer asked for changes"
     if not good:
         return "no approving review from a trusted reviewer in a fresh session yet"
-    if owner_files and len({r["tool"] for r in good}) < 2:
-        return "owner-only files changed: a second model (another trusted tool) must also approve"
+    need = owner_only_tools(settings)
+    if owner_files and need is None:
+        return "option owner-only-review-tools must be a whole number, 1 or more; fix kit-settings"
+    tools = len({r["tool"] for r in good})
+    if owner_files and tools < need:
+        return "owner-only files changed: %d different trusted tools must approve (option owner-only-review-tools %d); %d did" \
+            % (need, need, tools)
     return ""
 
 
@@ -404,6 +418,9 @@ def host_runner(reviewer_user: Optional[str]) -> ToolRunner:
 
 def settings_problems(settings: Settings) -> List[str]:
     problems = []
+    if owner_only_tools(settings) is None:
+        problems.append("option owner-only-review-tools %s: use a whole number, 1 or more (how many different trusted tools "
+                        "must approve owner-only changes)" % settings.option("owner-only-review-tools"))
     for row in reviewers(settings):
         if not row.opts.get("run"):
             problems.append("%s: reviewer %s needs run=\"<command>\"" % (row.where(), row.name))

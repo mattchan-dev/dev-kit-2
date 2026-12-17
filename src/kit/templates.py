@@ -45,6 +45,8 @@ no-skip  in={code_scope}
 # reviewer codex   run="codex exec --json --sandbox read-only --skip-git-repo-check -"  session=json:thread_id  version="codex --version"  trusted=no
 # (agy: add its read-only flag to run= before trusted=yes; none is confirmed yet)
 # reviewer agy     run="agy -p --output-format json"  session=json:session_id  version="agy --version"  min-version=1.1.8  trusted=no
+# changes to owner-only files need approvals from this many different trusted tools (default 1; 2 = a second model):
+# option   owner-only-review-tools  2
 
 # maintenance bots: routine chores run by the Runner host as the runner user; a change becomes a PR (never merged by the bot)
 # maintenance  refresh-data  run="python3 scripts/refresh.py"  every=daily  title="refresh data"
