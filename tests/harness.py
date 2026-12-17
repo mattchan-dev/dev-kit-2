@@ -42,6 +42,21 @@ option   repo  org/app
 
 
 
+KIT_USERS = {"runner": "kit-runner", "gatekeeper": "kit-gatekeeper", "reviewer": "kit-reviewer"}
+
+
+def fake_os_users(folder: str, users: Optional[Dict[str, str]] = None, admin: bool = False) -> Dict[str, str]:
+    """Env that makes kit see only these OS users (name -> home; default: the three kit users with homes under
+    folder/home) and admin rights only when asked, so a test gets the same answer on any machine, whoever runs it and
+    whichever real users exist there. Merge it into a subprocess env, or into os.environ with mock.patch.dict."""
+    homes = users if users is not None else {name: os.path.join(folder, "home", name) for name in KIT_USERS.values()}
+    path = os.path.join(folder, "fake-os-users.json")
+    with open(path, "w") as handle:
+        json.dump({"admin": admin, "users": {name: {"uid": 60000 + i, "gid": 60000 + i, "home": home}
+                                             for i, (name, home) in enumerate(sorted(homes.items()))}}, handle)
+    return {"KIT_FAKE_OS_USERS": path}
+
+
 def pyz(version: str = "release-1") -> str:
     if version not in _BUILT:
         out = os.path.join(BUILD_DIR, version, "kit.pyz")
