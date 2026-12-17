@@ -2,6 +2,7 @@
 import io
 import json
 import os
+import signal
 import socket
 import subprocess
 import sys
@@ -203,6 +204,20 @@ class RenderTest(unittest.TestCase):
         self.assertIn("<td>#6 ", page)
 
 
+class ServeStartTest(unittest.TestCase):
+    def test_serve_starts_the_first_health_lookup_before_any_page_asks(self):
+        work = tempfile.mkdtemp()
+        self.addCleanup(lambda: subprocess.run(["rm", "-rf", work]))
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        with mock.patch.dict(os.environ, {"KIT_DASHBOARD_DIR": os.path.join(work, "d")}), \
+                mock.patch.object(dashboard, "latest_health") as lookup, \
+                mock.patch("http.server.ThreadingHTTPServer.serve_forever"):
+            dashboard.serve(port)
+        lookup.assert_called_once_with(15)
+
+
 class LiveTest(unittest.TestCase):
     def test_status_json_carries_the_cards_and_the_page_needs_the_token(self):
         work = tempfile.mkdtemp()
@@ -289,8 +304,14 @@ class LiveTest(unittest.TestCase):
                    KIT_QUEUE_LOG_DIR=os.path.join(work, "l"), KIT_HOST_CONFIG=os.path.join(work, "none"),
                    PATH=stubs + os.pathsep + env.get("PATH", os.defpath))
         proc = subprocess.Popen([sys.executable, "-m", "kit", "dashboard", "--serve", "--port", str(port)], cwd=SRC, env=env,
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        self.addCleanup(lambda: (proc.terminate(), proc.communicate()))
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+
+        def stop_dashboard_and_its_stubs():
+            if proc.returncode is not None:
+                return
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.communicate(timeout=5)
+        self.addCleanup(stop_dashboard_and_its_stubs)
         url_file = os.path.join(work, "d", "url.txt")
         for _ in range(100):
             if os.path.exists(url_file):

@@ -769,6 +769,7 @@ def serve(port: int, bind: str = "127.0.0.1", on_ready: Optional[Callable[[str],
     url = local_url(port, token)
     write_private(os.path.join(config_dir(), "url.txt"), url + "\n")
     print("dashboard on port %d; the bookmark with its token is in %s/url.txt" % (port, config_dir()), file=sys.stderr, flush=True)
+    latest_health(15)
     if on_ready:
         on_ready(url)
     server.serve_forever()

@@ -1,0 +1,6 @@
+# Overview note for tests
+
+Written by `kit overview confirm`; the Runner folds it into docs/overview/tests.md at merge and deletes it.
+
+area: tests
+fingerprint: tests/=a4645618c5521bc424ef88bba658e905a5d152c6
