@@ -1,10 +1,12 @@
-"""Runner hosts use a new kit release on their own: every scheduled job and the dashboard service hand over to the kit
-main pins in kit.lock (checksum-checked, as the poll does), so a host needs no install when the pin moves, up or down.
-The root-owned launcher is never replaced by a job; `kit host check` warns when it is not the pinned kit."""
+"""Runner hosts use a new kit release on their own: the scheduled jobs (but the sweep and the audit, which stay on the
+installed launcher) and the dashboard service hand over to the kit main pins in kit.lock (checksum-checked, as the poll
+does), so a host needs no install when the pin moves, up or down. The root-owned launcher is never replaced by a job;
+`kit host check` warns when it is not the pinned kit."""
 import argparse
 import json
 import os
 import random
+import shlex
 import shutil
 import socket
 import subprocess
@@ -18,7 +20,7 @@ from unittest import mock
 
 from harness import Sandbox, SandboxTest, git, pyz
 
-from kit import errors, host as hostmod, hostsetup, lockfile, runner
+from kit import errors, host as hostmod, hostsetup, launcher, lockfile, runner
 
 JOBS = [[a for a in args if a != "--all"] for name, args, schedule in hostsetup.JOBS
         if schedule != "always" and name not in ("poll", "sweep", "audit")]
@@ -36,7 +38,8 @@ def kit_before_this_change() -> str:
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         archive = subprocess.run(["git", "-C", root, "archive", BEFORE_THIS_CHANGE, "src", "scripts"], capture_output=True)
         if archive.returncode:
-            raise AssertionError("commit %s is not in this clone: %s" % (BEFORE_THIS_CHANGE, archive.stderr.decode().strip()))
+            raise AssertionError("this test needs the full history (commit %s); fetch it, or clone without --depth: %s"
+                                 % (BEFORE_THIS_CHANGE, archive.stderr.decode().strip()))
         folder = tempfile.mkdtemp()
         subprocess.run(["tar", "-x", "-C", folder], input=archive.stdout, check=True)
         out = os.path.join(folder, "kit.pyz")
@@ -63,15 +66,15 @@ def job(sb: Sandbox, args, kit=None, check=True) -> subprocess.CompletedProcess:
 class ArgvTest(unittest.TestCase):
     def test_every_command_line_parses_back_to_the_same_args(self):
         from kit import cli, commands
+        covered = 0
         for name, cmd in cli.COMMANDS.items():
-            argv = cmd.example.split()[1 + len(name.split()):]
-            try:
-                args = cmd.parser().parse_args(argv)
-            except SystemExit:
-                continue
+            args = cmd.parser().parse_args(shlex.split(cmd.example)[1 + len(name.split()):])
+            covered += 1
             rebuilt = cli.argv_of(name, args)
             self.assertEqual(rebuilt[:len(name.split())], name.split())
             self.assertEqual(vars(cmd.parser().parse_args(rebuilt[len(name.split()):])), vars(args), (name, rebuilt))
+        self.assertEqual(covered, len(cli.COMMANDS))
+        self.assertGreater(covered, 30)
 
     def test_every_kind_of_option_survives(self):
         from kit import cli
@@ -128,7 +131,7 @@ class InstallCommandTest(unittest.TestCase):
         os.makedirs(os.path.dirname(self.target))
 
     def run_line(self, lock):
-        line = runner.install_command(lock, self.target)
+        line = launcher.install_command(lock, self.target)
         self.assertIn("sudo install -m 755 \"$d/kit.pyz\" ", line)
         return subprocess.run(["bash", "-c", line.replace("sudo ", "")], capture_output=True, text=True)
 
@@ -137,7 +140,7 @@ class InstallCommandTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         with open(self.target, "rb") as handle:
             self.assertEqual(handle.read(), b"pinned kit")
-        self.assertIn("d=$(mktemp -d)", runner.install_command(self.lock, self.target))
+        self.assertIn("d=$(mktemp -d)", launcher.install_command(self.lock, self.target))
 
     def test_a_wrong_checksum_installs_nothing(self):
         proc = self.run_line(dict(self.lock, checksum=lockfile.checksum(b"another kit")))
@@ -164,9 +167,9 @@ class InstallCommandTest(unittest.TestCase):
 
     def test_a_github_release_or_url_source(self):
         self.assertIn("gh release download release-5 -R org/kit -p kit.pyz -D \"$d\"",
-                      runner.install_command(dict(self.lock, source="https://github.com/org/kit/releases/download"), "/k.pyz"))
+                      launcher.install_command(dict(self.lock, source="https://github.com/org/kit/releases/download"), "/k.pyz"))
         self.assertIn("curl -fsSL https://x.example/rel/release-5/kit.pyz -o \"$d/kit.pyz\"",
-                      runner.install_command(dict(self.lock, source="https://x.example/rel/"), "/k.pyz"))
+                      launcher.install_command(dict(self.lock, source="https://x.example/rel/"), "/k.pyz"))
 
 
 class EachRepoTest(unittest.TestCase):
@@ -302,6 +305,27 @@ class JudgeCacheWritersTest(unittest.TestCase):
         shutil.rmtree(state)
 
 
+class LauncherPinsDisagreeTest(unittest.TestCase):
+    def test_no_install_line_when_repos_pin_different_kits(self):
+        installed = os.path.join(tempfile.mkdtemp(), "kit.pyz")
+        with open(installed, "wb") as handle:
+            handle.write(b"launcher")
+        rows = [mock.Mock(), mock.Mock()]
+        rows[0].name, rows[1].name = "org/a", "org/b"
+        host = mock.Mock(repos=lambda: rows, state_dir=lambda: tempfile.gettempdir())
+        pins = {"org/a": ({"version": "release-6", "checksum": "sha256:" + "6" * 64}, b""),
+                "org/b": ({"version": "release-7", "checksum": "sha256:" + "7" * 64}, b"")}
+        with mock.patch.object(runner, "pinned_for_repo", side_effect=lambda h, row: pins[row.name]):
+            out = launcher.warnings(host, installed)
+            self.assertEqual(len(out), 1)
+            self.assertIn("they disagree (org/a pins release-6, org/b pins release-7)", out[0])
+            self.assertNotIn("sudo install", out[0])
+            pins["org/b"] = pins["org/a"]
+            out = launcher.warnings(host, installed)
+            self.assertIn("(org/a pins release-6, org/b pins release-6)", out[0])
+            self.assertIn("sudo install", out[0])
+
+
 class FirstRepoTest(unittest.TestCase):
     def test_the_dashboard_follows_the_first_repo_it_can_run(self):
         host = mock.Mock(repos=lambda: ["broken", "good", "later"])
@@ -372,6 +396,8 @@ class PinnedKitJobsTest(SandboxTest):
         for version, lock_version in (("release-2", ""), ("release-2", "release-1")):
             pin(sb, version, lock_version=lock_version)
             proc = job(sb, ["audit"], check=False)
+            self.assertIn("org/app:", proc.stdout, proc.stderr)
+            self.assertTrue("PASS: only the Owner" in proc.stdout or "FAIL: remove write access" in proc.stdout, proc.stdout)
             self.assertNotIn("hands over", proc.stdout + proc.stderr)
             self.assertNotIn("refusing", proc.stdout + proc.stderr)
             self.assertNotIn("kit release-2", proc.stdout + proc.stderr)
@@ -391,23 +417,24 @@ class LauncherCheckTest(SandboxTest):
         sb = self.sb
         with mock.patch.dict(os.environ, {"KIT_HOST_CONFIG": sb.hosts["wsl-a"]}):
             host = hostmod.load()
-            self.assertEqual(runner.launcher_warnings(host, pyz("release-2")), [], "no state clone yet: nothing to compare")
+            self.assertEqual(launcher.warnings(host, pyz("release-2")), [], "no state clone yet: nothing to compare")
             sb.poll()
-            warning = runner.launcher_warnings(host, pyz("release-2"))
+            warning = launcher.warnings(host, pyz("release-2"))
             self.assertEqual(len(warning), 1)
-            self.assertIn("is not release-1, the kit org/app pins. Jobs and the dashboard hand over", warning[0])
+            self.assertIn("is not release-1 (org/app pins release-1). Jobs and the dashboard hand over", warning[0])
+            self.assertIn("chosen by whoever merged to main, and this check does not review it", warning[0])
             self.assertIn("sudo install -m 755 \"$d/kit.pyz\" %s" % pyz("release-2"), warning[0])
-            self.assertEqual(runner.launcher_warnings(host, pyz("release-1")), [])
-            self.assertEqual(runner.launcher_warnings(host, os.path.join(sb.dir, "missing.pyz")), [])
+            self.assertEqual(launcher.warnings(host, pyz("release-1")), [])
+            self.assertEqual(launcher.warnings(host, os.path.join(sb.dir, "missing.pyz")), [])
             repo_dir = os.path.join(sb.dir, "hosts", "wsl-a", "state", "org_app", "repo")
             os.chmod(repo_dir, 0)
             try:
-                self.assertIn("cannot read org/app's state clone", runner.launcher_warnings(host, pyz("release-2"))[0])
+                self.assertIn("cannot read org/app's state clone", launcher.warnings(host, pyz("release-2"))[0])
             finally:
                 os.chmod(repo_dir, 0o755)
             pin(sb, "release-2", lock_version="release-1")
             sb.poll(check=False)
-            self.assertIn("refusing to run it", runner.launcher_warnings(host, pyz("release-1"))[0])
+            self.assertIn("refusing to run it", launcher.warnings(host, pyz("release-1"))[0])
 
 
 class PinnedDashboardTest(SandboxTest):

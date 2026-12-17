@@ -10,7 +10,7 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 
 - `kit/audit.py`: the permission audit.
 
-- `kit/autocmd.py`: `kit runner nightly/release-run/maintenance` and `kit stats` (release 4); each repo runs with the kit its main pins.
+- `kit/autocmd.py`: `kit runner nightly/release-run/maintenance/sweep` and `kit stats`; one per-repo loop; each repo's nightly, release run and maintenance run with the kit its main pins, the sweep always with the installed launcher.
 
 - `kit/automation.py`: stats, the opt-in auto-merge and its five conditions, door slips from trusted authors only (release 4).
 
@@ -46,6 +46,8 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 
 - `kit/install.py`: `kit install` (with `templates.py`).
 
+- `kit/launcher.py`: the installed launcher: `kit host check`'s warning when it is not the kit the repos pin, and the checked install line an admin runs (none when the repos disagree).
+
 - `kit/layout.py`: iOS layout rules, ported from 1.x (release 2).
 
 - `kit/lockfile.py`: `kit.lock`: kit checksum and each host's public key.
@@ -74,7 +76,7 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 
 - `kit/runas.py`: runs the full check as the runner user; `runas.shared_dir` makes folders under /tmp that the runner and reviewer users can read.
 
-- `kit/runner.py`: the gate: hand-over to the kit `kit.lock` pins (poll and every scheduled job; checksum-checked; the launcher warning for `kit host check`), poll, supervise the full check as the runner user via `runas.py`, sign with `signer.py`, store `certs.py`, merge, auto-revert.
+- `kit/runner.py`: the gate: hand-over to the kit `kit.lock` pins (poll, nightly, release run, maintenance, dashboard; not the sweep or the audit; checksum-checked), poll, supervise the full check as the runner user via `runas.py`, sign with `signer.py`, store `certs.py`, merge, auto-revert.
 
 - `kit/scheduled.py`: nightly run, release run, maintenance bots; each opens a PR or a report and merges nothing (release 4).
 

@@ -9,7 +9,7 @@ from typing import List, Optional
 from kit import (VERSION, audit as auditmod, changelog_cmd, checks, errors, generate, github, gitutil, guard, host as hostmod,
                  friendly, hosts, hostsetup, install as installmod, lockfile, osusers, overview, prcmd, queues, runner, secretguard, signer,
                  upgrade as upgrademod)
-from kit import cli
+from kit import cli, launcher
 from kit.cli import command, opt
 from kit.settings import load
 
@@ -200,7 +200,7 @@ def cmd_host_check(args) -> int:
     problems = hostsetup.separation_problems(host.users(), secrets)
     if any("sudo rule missing" in line for line in problems) and getpass.getuser() != host.users()["gatekeeper"] and not osusers.is_admin():
         raise errors.NeedsUser("host check tests the other users through the gatekeeper's sudo rule", host.users()["gatekeeper"])
-    for line in runner.launcher_warnings(host, friendly.INSTALLED_PYZ):
+    for line in launcher.warnings(host, friendly.INSTALLED_PYZ):
         print("WARN " + line)
     for line in problems:
         print("FAIL " + line)

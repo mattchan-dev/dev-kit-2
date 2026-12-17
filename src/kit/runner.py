@@ -239,59 +239,6 @@ def pinned_for_host(host: hostmod.Host) -> Optional[Tuple[Dict[str, str], bytes]
     return None
 
 
-SHA256_CHECK = "python3 -c 'import hashlib,sys; sys.exit(hashlib.sha256(open(sys.argv[1],\"rb\").read()).hexdigest() != sys.argv[2])'"
-
-
-def install_command(lock: Dict[str, str], installed: str) -> str:
-    """What an admin runs to put the pinned kit at the launcher's path: download into a fresh private folder (mktemp -d,
-    so no other user can swap the file between the check and the install), check the checksum, install, check again."""
-    version = shlex.quote(lock.get("version", "?"))
-    source = lock.get("source", "").rstrip("/")
-    sha = shlex.quote(lock["checksum"].split(":", 1)[1])
-    github_release = re.match(r"https://github\.com/([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)/releases/download$", source)
-    if github_release:
-        fetch = "gh release download %s -R %s -p kit.pyz -D \"$d\"" % (version, shlex.quote(github_release.group(1)))
-    elif re.match(r"https?://", source):
-        fetch = "curl -fsSL %s -o \"$d/kit.pyz\"" % shlex.quote("%s/%s/kit.pyz" % (source, lock.get("version", "?")))
-    else:
-        fetch = "cp %s \"$d/kit.pyz\"" % shlex.quote(os.path.join(source or "<release folder>", lock.get("version", "?"), "kit.pyz"))
-    target = shlex.quote(installed)
-    steps = ["d=$(mktemp -d)", "trap 'rm -rf \"$d\"' EXIT", fetch, "%s \"$d/kit.pyz\" %s" % (SHA256_CHECK, sha),
-             "sudo install -m 755 \"$d/kit.pyz\" %s" % target, "%s %s %s" % (SHA256_CHECK, target, sha), "echo installed"]
-    return "(%s)" % " && ".join(steps)
-
-
-def launcher_warnings(host: hostmod.Host, installed: str) -> List[str]:
-    """The installed launcher only starts jobs, which hand over to each repo's pinned kit, so an old one is a warning.
-    Jobs never replace it: it is root-owned, and a job that could write it could get root."""
-    if not os.path.isfile(installed):
-        return []
-    try:
-        with open(installed, "rb") as handle:
-            mine = lockfile.checksum(handle.read())
-    except OSError:
-        return []
-    out = []
-    for row in host.repos():
-        repo_dir = os.path.join(host.state_dir(), slug(row.name), "repo")
-        if os.path.isdir(repo_dir) and not os.access(repo_dir, os.R_OK | os.X_OK):
-            out.append("cannot read %s's state clone (%s) as this user; run `kit host check` as the gatekeeper user to compare "
-                       "the launcher with its pinned kit" % (row.name, repo_dir))
-            continue
-        try:
-            pinned = pinned_for_repo(host, row)
-        except errors.KitError as exc:
-            out.append("the kit %s pins cannot be run: %s" % (row.name, exc))
-            continue
-        except OSError:
-            continue
-        if pinned and pinned[0]["checksum"] != mine:
-            out.append("%s is not %s, the kit %s pins. Jobs and the dashboard hand over to the pinned kit, so nothing is stale; "
-                       "to update the launcher too, an admin runs:\n  %s"
-                       % (installed, pinned[0].get("version", "?"), row.name, install_command(pinned[0], installed)))
-    return out
-
-
 def run_pinned(ws: Workspace, argv: List[str]) -> Optional[int]:
     """Scheduled jobs run with the kit main pins, as the poll does: None when that is this kit (the pinned kit, run by a
     hand-over, finds its own checksum pinned, so it never hands over again); else the exit code of argv run by the pinned
