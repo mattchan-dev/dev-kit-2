@@ -5,6 +5,7 @@ to the 2.0 queues: holders and waiters of every queue, queue log tails, host hea
 saw (from refs/kit/status in each repo's gatekeeper workspace). It has one control, at the Owner's request: a button
 per registered Runner host that runs `kit host switch <name>` (a POST that needs the same token).
 """
+import codecs
 import errno
 import hmac
 import html
@@ -23,7 +24,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import webbrowser
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from kit import errors, friendly, host as hostmod, queues, secretguard
 
@@ -501,13 +502,9 @@ def service_url_file() -> str:
     return os.path.join(home, ".config", "kit-dashboard", "url.txt")
 
 
-def usable_url(path: str, port: int) -> Optional[str]:
-    """The bookmark in path as a local address, when this user may read it and the dashboard accepts its token."""
-    try:
-        with open(path, encoding="utf-8") as handle:
-            found = re.search(r"token=([A-Za-z0-9_-]+)", handle.read())
-    except OSError:
-        return None
+def checked_url(text: str, port: int) -> Optional[str]:
+    """The token in text as a local address, when the dashboard on this port accepts it."""
+    found = re.search(r"token=([A-Za-z0-9_-]+)", text)
     if not found:
         return None
     url = local_url(port, found.group(1))
@@ -518,23 +515,163 @@ def usable_url(path: str, port: int) -> Optional[str]:
     return url
 
 
-def open_running(port: int, opener: Callable[[str], bool] = webbrowser.open) -> int:
-    """`kit dashboard` when one already serves on this port: open it, or say exactly how this user can."""
-    if not is_dashboard(port):
-        raise errors.KitError("port %d is used by something that is not the kit dashboard. Pick another with --port <number>" % port)
+def usable_url(path: str, port: int) -> Optional[str]:
+    """The bookmark in path as a local address, when this user may read it and the dashboard accepts its token."""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            return checked_url(handle.read(), port)
+    except OSError:
+        return None
+
+
+def url_with_sudo(port: int) -> Optional[str]:
+    """Read the background service's bookmark as the gatekeeper user; sudo may ask for this user's password."""
+    gatekeeper, path = friendly.kit_users()["gatekeeper"], service_url_file()
+    if not shutil.which("sudo"):
+        return None
+    print("The dashboard runs as %s. Reading its address with sudo (it may ask for your password)." % gatekeeper, file=sys.stderr, flush=True)
+    proc = subprocess.run(["sudo", "-u", gatekeeper, "cat", path], stdout=subprocess.PIPE, text=True)
+    return checked_url(proc.stdout, port) if proc.returncode == 0 else None
+
+
+def find_url(port: int) -> Optional[str]:
+    """The address with its token of the dashboard on this port: this user's bookmark, the service's, then sudo."""
     for path in (os.path.join(config_dir(), "url.txt"), service_url_file()):
         url = usable_url(path, port)
         if url:
-            if opener(url):
-                print("The dashboard is already running. Opened it in your browser.")
-            else:
-                print("The dashboard is already running. Open it in a browser on this machine:\n  " + url)
-            return 0
-    path = service_url_file()
+            return url
+    return url_with_sudo(port)
+
+
+def show_url(url: str, opened: bool, already: bool = False) -> None:
+    start = "The dashboard is already running. " if already else ""
+    print(start + ("Opened it in your browser. Its address:" if opened else "Open it in a browser on this machine:"))
+    print("  " + url, flush=True)
+
+
+def open_running(port: int, opener: Callable[[str], bool] = webbrowser.open, print_url: bool = False) -> int:
+    """`kit dashboard` when one already serves on this port: print its address and open it."""
+    if not is_dashboard(port):
+        raise errors.KitError("port %d is used by something that is not the kit dashboard. Pick another with --port <number>" % port)
+    url = find_url(port)
+    if not url and print_url:
+        raise errors.KitError("could not read the dashboard's address. Run `sudo cat %s` to see it" % service_url_file())
+    if print_url:
+        print(url)
+        return 0
+    if url:
+        show_url(url, opener(url), already=True)
+        return 0
     gatekeeper = friendly.kit_users()["gatekeeper"]
     opener_cmd = "open" if sys.platform == "darwin" else "xdg-open"
-    print("Dashboard is already running under %s. Open it with:\n  %s \"$(sudo cat %s)\"" % (gatekeeper, opener_cmd, path))
+    print("Dashboard is already running under %s. Open it with:\n  %s \"$(sudo cat %s)\"" % (gatekeeper, opener_cmd, service_url_file()))
     return 0
+
+
+REMOTE_KIT_FALLBACK = "python3 /usr/local/lib/kit/kit.pyz"
+URL_LINE = re.compile(r"https?://\S+token=[A-Za-z0-9_-]+")
+
+
+def run_on_terminal(command: List[str]) -> Tuple[int, Optional[str]]:
+    """Run an `ssh -t` command: everything it prints reaches this terminal (so a sudo prompt shows) except the
+    dashboard address, which is kept. Returns (exit code, address or None)."""
+    proc = subprocess.Popen(command, stdout=subprocess.PIPE)
+    decoder = codecs.getincrementaldecoder("utf-8")("replace")
+    pending, found = "", None
+    while True:
+        raw = os.read(proc.stdout.fileno(), 4096)
+        if not raw:
+            break
+        chunk = decoder.decode(raw).replace("\r", "")
+        pending += chunk
+        *lines, pending = pending.split("\n")
+        for line in lines:
+            match = URL_LINE.search(line)
+            if match:
+                found = match.group(0)
+            elif line:
+                print(line, file=sys.stderr, flush=True)
+        if pending and not ("http".startswith(pending) or pending.startswith("http")):
+            sys.stderr.write(pending)
+            sys.stderr.flush()
+            pending = ""
+    match = URL_LINE.search(pending)
+    found = match.group(0) if match else found
+    return proc.wait(), found
+
+
+def remote_url(target: str, port: int, remote_kit: Optional[str]) -> str:
+    """The remote dashboard's address with its token, from `kit dashboard --print-url` run there over ssh -t."""
+    for kit_command in [remote_kit] if remote_kit else ["kit", REMOTE_KIT_FALLBACK]:
+        code, url = run_on_terminal(["ssh", "-t", "--", target, "%s dashboard --print-url --port %d" % (kit_command, port)])
+        if code == 0 and url:
+            return url
+        if code != 127 or remote_kit:
+            break
+    raise errors.KitError("could not get the dashboard address from %s. Check that `kit dashboard` works there, or name the kit "
+                          "command with --remote-kit \"%s\"" % (target, REMOTE_KIT_FALLBACK))
+
+
+def remote_text(target: str, command: str) -> Optional[str]:
+    proc = subprocess.run(["ssh", "--", target, command], capture_output=True, text=True)
+    return proc.stdout.replace("\r", "") if proc.returncode == 0 else None
+
+
+def tunnel(target: str, local_port: int, remote_port: int, token: str) -> str:
+    """A local address for the remote dashboard: reuses a tunnel already on local_port, else starts one in the background."""
+    url = local_url(local_port, token)
+    if is_dashboard(local_port):
+        if checked_url(url, local_port):
+            print("Reusing the tunnel already on port %d." % local_port, file=sys.stderr)
+            return url
+        raise errors.KitError("port %d serves another dashboard. Pick another with --local-port <number>" % local_port)
+    if port_in_use(local_port):
+        raise errors.KitError("port %d is taken (an old tunnel to a dashboard that stopped?). Stop it with "
+                              "`pkill -f \"ssh -f -N .*-L %d:\"` or pick another --local-port" % (local_port, local_port))
+    proc = subprocess.run(["ssh", "-f", "-N", "-o", "ExitOnForwardFailure=yes", "-L",
+                           "%d:127.0.0.1:%d" % (local_port, remote_port), "--", target])
+    for _ in range(50 if proc.returncode == 0 else 0):
+        if checked_url(url, local_port):
+            print("Started a tunnel to %s on port %d. Stop it with: pkill -f \"ssh -f -N .*-L %d:\"" % (target, local_port, local_port),
+                  file=sys.stderr)
+            return url
+        time.sleep(0.1)
+    raise errors.KitError("the ssh tunnel to %s on port %d did not start. Try `ssh %s` by hand" % (target, local_port, target))
+
+
+def tailscale_url(target: str, port: int, token: str, name: Optional[str]) -> Tuple[str, Optional[str]]:
+    """The tailnet https address of the remote dashboard, and a hint when `tailscale serve` does not forward its port."""
+    if not name:
+        status = remote_text(target, "tailscale status --json")
+        try:
+            name = json.loads(status or "")["Self"]["DNSName"].rstrip(".")
+        except (ValueError, KeyError, TypeError):
+            raise errors.KitError("could not read the tailnet name of %s. Pass it with --tailscale-host <name>" % target)
+    serving = remote_text(target, "tailscale serve status --json") or ""
+    hint = None
+    if not re.search(r"(127\.0\.0\.1|localhost):%d\b" % port, serving):
+        hint = "tailscale serve does not forward port %d on %s yet. On that machine run: tailscale serve --bg %d" % (port, target, port)
+    return "https://%s/?token=%s" % (name, token), hint
+
+
+def open_remote(target: str, port: int, local_port: int, remote_kit: Optional[str], via_tailscale: bool,
+                tailscale_host: Optional[str], print_url: bool, opener: Callable[[str], bool] = webbrowser.open) -> int:
+    """`kit dashboard --remote <ssh target>`: the dashboard of another machine, through an ssh tunnel or the tailnet."""
+    found = remote_url(target, port, remote_kit)
+    remote_port = urllib.parse.urlparse(found).port or port
+    token = re.search(r"token=([A-Za-z0-9_-]+)", found).group(1)
+    hint = None
+    if via_tailscale:
+        url, hint = tailscale_url(target, remote_port, token, tailscale_host)
+    else:
+        url = tunnel(target, local_port, remote_port, token)
+    if hint:
+        print(hint, file=sys.stderr)
+    if print_url:
+        print(url)
+        return 1 if hint else 0
+    show_url(url, False if hint else opener(url))
+    return 1 if hint else 0
 
 
 def serve(port: int, bind: str = "127.0.0.1", on_ready: Optional[Callable[[str], None]] = None) -> None:

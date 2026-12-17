@@ -362,7 +362,13 @@ def cmd_queue(args) -> int:
          [opt("--port", type=int, default=8765), opt("--bind", default="127.0.0.1", help="address to listen on (default: this machine only; 0.0.0.0 serves the LAN)"),
           opt("--serve", action="store_true", help="serve in this process and never open a browser, even when a dashboard already runs on the port (what the background service runs)"),
           opt("--no-open", action="store_true", help="like plain `kit dashboard` (serve, or use the dashboard already running) but print the address instead of opening a browser (for scripts and tests)"),
-          opt("--repo-view", metavar="FILE", help="write this repo's view (from refs/kit/status) to FILE as HTML and exit")],
+          opt("--repo-view", metavar="FILE", help="write this repo's view (from refs/kit/status) to FILE as HTML and exit"),
+          opt("--print-url", action="store_true", help="print only the address with its token (no browser); uses sudo if the service owns it"),
+          opt("--remote", metavar="SSH_TARGET", help="open another machine's dashboard (e.g. you@thinkpad) through an ssh tunnel"),
+          opt("--local-port", type=int, default=8766, help="this machine's end of the --remote tunnel (default 8766)"),
+          opt("--remote-kit", help="the kit command on the --remote machine (default: kit, then \"python3 /usr/local/lib/kit/kit.pyz\")"),
+          opt("--via-tailscale", action="store_true", help="with --remote: use the tailnet https address instead of a tunnel"),
+          opt("--tailscale-host", help="with --via-tailscale: the tailnet name (default: read from `tailscale status` there)")],
          runnable_example=False)
 def cmd_dashboard(args) -> int:
     import webbrowser
@@ -376,10 +382,16 @@ def cmd_dashboard(args) -> int:
         print(args.repo_view)
         return 0
     opener = (lambda url: False) if args.no_open else webbrowser.open
+    if args.remote:
+        return dashboard.open_remote(args.remote, args.port, args.local_port, args.remote_kit, args.via_tailscale,
+                                     args.tailscale_host, args.print_url, opener)
+    if args.via_tailscale or args.tailscale_host:
+        raise errors.KitError("--via-tailscale and --tailscale-host go with --remote <ssh target>")
+    if args.print_url and not dashboard.port_in_use(args.port):
+        raise errors.KitError("no dashboard is running on port %d. Start it with `kit dashboard`" % args.port)
     if not args.serve and dashboard.port_in_use(args.port):
-        return dashboard.open_running(args.port, opener)
-    dashboard.serve(args.port, args.bind, None if args.serve else lambda url: print(
-        "Opened the dashboard in your browser." if opener(url) else "Open it in a browser on this machine:\n  " + url, flush=True))
+        return dashboard.open_running(args.port, opener, print_url=args.print_url)
+    dashboard.serve(args.port, args.bind, None if args.serve else lambda url: dashboard.show_url(url, opener(url)))
     return 0
 
 
