@@ -65,6 +65,8 @@ def argv_of(name: str, args: argparse.Namespace, drop: tuple = ()) -> List[str]:
         elif isinstance(action, argparse._AppendAction):
             out += ["%s=%s" % (action.option_strings[-1], v) for v in values]
         elif isinstance(value, list):
+            if any(v.startswith("-") for v in values):
+                raise errors.KitError("%s: a value of %s starts with a dash, so it cannot be passed on" % (name, action.option_strings[-1]))
             out += [action.option_strings[-1]] + values
         else:
             out.append("%s=%s" % (action.option_strings[-1], values[0]))

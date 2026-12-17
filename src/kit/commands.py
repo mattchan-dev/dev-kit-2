@@ -274,10 +274,6 @@ def cmd_audit(args) -> int:
     repos = host_repos(args)
     ws = runner.Workspace(repos[0], gh, host)
     ws.fetch()
-    code = runner.run_pinned(ws, cli.argv_of("audit", args))
-    if code is not None:
-        return code
-    print("permission audit by kit %s (the kit %s pins)" % (VERSION, repos[0]))
     report = auditmod.run(repos, ws.settings_at(ws.tip()), host, gh)
     auditmod.save(host, report)
     if args.json:
@@ -399,9 +395,11 @@ def cmd_dashboard(args) -> int:
         raise errors.KitError("no dashboard is running on port %d. Start it with `kit dashboard`" % args.port)
     if not args.serve and dashboard.port_in_use(args.port):
         return dashboard.open_running(args.port, opener, print_url=args.print_url)
+    pin_at_start = None
     if args.serve:
-        dashboard.hand_over_to_pinned(cli.argv_of("dashboard", args))
-    if dashboard.serve(args.port, args.bind, None if args.serve else lambda url: dashboard.show_url(url, opener(url)), watch=args.serve):
+        pin_at_start = dashboard.hand_over_to_pinned(cli.argv_of("dashboard", args))
+    if dashboard.serve(args.port, args.bind, None if args.serve else lambda url: dashboard.show_url(url, opener(url)), watch=args.serve,
+                       pin_at_start=pin_at_start):
         return dashboard.PIN_CHANGED_EXIT
     return 0
 

@@ -1,1 +1,0 @@
-Every scheduled job and the dashboard service run with the kit main pins in kit.lock (checksum-checked), so a new release or a rollback needs no install on the host; kit host check warns when the launcher is old

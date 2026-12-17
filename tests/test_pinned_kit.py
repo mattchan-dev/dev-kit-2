@@ -1,6 +1,7 @@
 """Runner hosts use a new kit release on their own: every scheduled job and the dashboard service hand over to the kit
 main pins in kit.lock (checksum-checked, as the poll does), so a host needs no install when the pin moves, up or down.
 The root-owned launcher is never replaced by a job; `kit host check` warns when it is not the pinned kit."""
+import argparse
 import json
 import os
 import random
@@ -12,6 +13,7 @@ import tempfile
 import time
 import unittest
 import urllib.request
+from typing import Dict
 from unittest import mock
 
 from harness import Sandbox, SandboxTest, git, pyz
@@ -19,26 +21,29 @@ from harness import Sandbox, SandboxTest, git, pyz
 from kit import errors, host as hostmod, hostsetup, lockfile, runner
 
 JOBS = [[a for a in args if a != "--all"] for name, args, schedule in hostsetup.JOBS
-        if schedule != "always" and name not in ("poll", "sweep")]
+        if schedule != "always" and name not in ("poll", "sweep", "audit")]
 JOBS.append(["runner", "release-run"])
 BEFORE_THIS_CHANGE = "01a746a757"
 
 
+_BEFORE: Dict[str, str] = {}
+
+
 def kit_before_this_change() -> str:
-    """kit.pyz built from the commit this change started from (it has no hand-over), whatever the repo pins later."""
-    out = os.path.join(tempfile.gettempdir(), "kit-before-pinned-jobs", "kit.pyz")
-    if os.path.isfile(out):
-        return out
-    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    src = tempfile.mkdtemp()
-    archive = subprocess.run(["git", "-C", root, "archive", BEFORE_THIS_CHANGE, "src", "scripts"], capture_output=True)
-    if archive.returncode:
-        raise unittest.SkipTest("commit %s is not in this clone" % BEFORE_THIS_CHANGE)
-    subprocess.run(["tar", "-x", "-C", src], input=archive.stdout, check=True)
-    subprocess.run([sys.executable, os.path.join(src, "scripts", "build_pyz.py"), "--version", "release-5", "--out", out],
-                   check=True, capture_output=True)
-    shutil.rmtree(src)
-    return out
+    """kit.pyz built from the commit this change started from (it has no hand-over), whatever the repo pins later. It
+    is built afresh in a private folder in each test run."""
+    if "pyz" not in _BEFORE:
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        archive = subprocess.run(["git", "-C", root, "archive", BEFORE_THIS_CHANGE, "src", "scripts"], capture_output=True)
+        if archive.returncode:
+            raise AssertionError("commit %s is not in this clone: %s" % (BEFORE_THIS_CHANGE, archive.stderr.decode().strip()))
+        folder = tempfile.mkdtemp()
+        subprocess.run(["tar", "-x", "-C", folder], input=archive.stdout, check=True)
+        out = os.path.join(folder, "kit.pyz")
+        subprocess.run([sys.executable, os.path.join(folder, "scripts", "build_pyz.py"), "--version", "release-5", "--out", out],
+                       check=True, capture_output=True)
+        _BEFORE["pyz"] = out
+    return _BEFORE["pyz"]
 
 
 def pin(sb: Sandbox, version: str, lock_version: str = "", kit_path: str = "") -> None:
@@ -79,6 +84,15 @@ class ArgvTest(unittest.TestCase):
                 args = parser.parse_args(argv)
                 rebuilt = cli.argv_of("probe", args)
                 self.assertEqual(vars(parser.parse_args(rebuilt[1:])), vars(args), rebuilt)
+
+    def test_a_dash_value_that_cannot_be_passed_on_fails_loudly(self):
+        from kit import cli
+        with mock.patch.dict(cli.COMMANDS, {"probe": cli.Command("probe", "s", "kit probe", [cli.opt("--pair", nargs=2)], None, False)}):
+            parser = cli.COMMANDS["probe"].parser()
+            ok = parser.parse_args(["--pair", "a", "b"])
+            self.assertEqual(vars(parser.parse_args(cli.argv_of("probe", ok)[1:])), vars(ok))
+            with self.assertRaises(errors.KitError):
+                cli.argv_of("probe", argparse.Namespace(pair=["-a", "b"]))
 
     def test_options_with_values_flags_and_repeats_survive(self):
         from kit import cli, commands
@@ -201,6 +215,22 @@ class DashboardFallbackTest(unittest.TestCase):
             dashboard.watch_pin(server, 0.01, changed)
             self.assertTrue(changed.wait(2))
 
+    def test_a_pin_that_moves_right_after_the_hand_over_still_restarts_the_service(self):
+        from kit import dashboard
+        server, changed = mock.Mock(), dashboard.threading.Event()
+        moved = dict(self.LOCK, checksum="sha256:" + "1" * 64)
+        with mock.patch.object(runner, "running_pyz", return_value="/k.pyz"), \
+                mock.patch.object(dashboard, "current_pin", return_value=moved), mock.patch("sys.stderr"):
+            dashboard.watch_pin(server, 0.01, changed, started=self.LOCK["checksum"])
+            self.assertTrue(changed.wait(2))
+
+    def test_the_hand_over_reports_the_pin_it_decided_on(self):
+        from kit import dashboard
+        with mock.patch.object(runner, "running_pyz", return_value="/k.pyz"), mock.patch.object(dashboard.hostmod, "load"), \
+                mock.patch.object(runner, "pinned_for_host", return_value=(self.LOCK, b"x")), \
+                mock.patch.object(runner, "judge_path", return_value=None):
+            self.assertEqual(dashboard.hand_over_to_pinned(["dashboard", "--serve"]), self.LOCK["checksum"])
+
     def test_the_watcher_survives_an_unexpected_error(self):
         from kit import dashboard
         moved = dict(self.LOCK, checksum="sha256:" + "1" * 64)
@@ -241,6 +271,34 @@ class JudgeCacheTest(unittest.TestCase):
             self.assertEqual(runner.judge_path(lock, data, state), path)
         with open(path, "rb") as handle:
             self.assertEqual(handle.read(), data)
+        shutil.rmtree(state)
+
+
+class JudgeCacheWritersTest(unittest.TestCase):
+    def test_many_writers_at_once_never_leave_a_partial_judge(self):
+        import threading
+        data = os.urandom(4 << 20)
+        lock = {"checksum": lockfile.checksum(data)}
+        state = tempfile.mkdtemp()
+        failures = []
+
+        def write() -> None:
+            try:
+                for _ in range(5):
+                    path = runner.judge_path(lock, data, state)
+                    with open(path, "rb") as handle:
+                        if lockfile.checksum(handle.read()) != lock["checksum"]:
+                            failures.append("partial judge")
+            except Exception as exc:
+                failures.append(repr(exc))
+        with mock.patch.object(runner, "running_checksum", return_value="sha256:other"):
+            writers = [threading.Thread(target=write) for _ in range(8)]
+            for writer in writers:
+                writer.start()
+            for writer in writers:
+                writer.join()
+        self.assertEqual(failures, [])
+        self.assertEqual(os.listdir(os.path.join(state, "judges")), [lock["checksum"].split(":", 1)[1] + ".pyz"])
         shutil.rmtree(state)
 
 
@@ -308,6 +366,15 @@ class PinnedKitJobsTest(SandboxTest):
             self.assertNotIn("refusing", proc.stdout + proc.stderr)
             self.assertIn("org/app: kit release-1\n", proc.stdout)
             self.assertIn("org/app: ", proc.stdout.split("org/app: kit release-1\n", 1)[1])
+
+    def test_the_audit_never_runs_a_kit_main_pins(self):
+        sb = self.sb
+        for version, lock_version in (("release-2", ""), ("release-2", "release-1")):
+            pin(sb, version, lock_version=lock_version)
+            proc = job(sb, ["audit"], check=False)
+            self.assertNotIn("hands over", proc.stdout + proc.stderr)
+            self.assertNotIn("refusing", proc.stdout + proc.stderr)
+            self.assertNotIn("kit release-2", proc.stdout + proc.stderr)
 
     def test_a_kit_pyz_that_fails_its_checksum_makes_every_job_refuse(self):
         sb = self.sb

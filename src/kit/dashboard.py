@@ -677,20 +677,28 @@ PIN_CHECK_SECONDS = 60
 PIN_CHANGED_EXIT = 75
 
 
-def hand_over_to_pinned(argv: List[str]) -> None:
+def hand_over_to_pinned(argv: List[str]) -> Optional[str]:
     """The background service starts in the kit main pins, so a new pin in kit.lock needs no install on the host. A
-    pinned kit that fails its checksum is not run; the dashboard is read-only, so it serves with this kit and says so."""
+    pinned kit that fails its checksum is not run; the dashboard is read-only, so it serves with this kit and says so.
+    Returns the pin's checksum this decision was made on, for the pin watcher to compare with (None: no pin)."""
     if not runner.running_pyz():
-        return
+        return None
     host = hostmod.load()
     try:
         pinned = runner.pinned_for_host(host)
-        judge = runner.judge_path(pinned[0], pinned[1], host.state_dir()) if pinned else None
+    except (errors.KitError, OSError) as exc:
+        print("dashboard: %s; serving with kit %s" % (exc, VERSION), file=sys.stderr, flush=True)
+        return None
+    if not pinned:
+        return None
+    try:
+        judge = runner.judge_path(pinned[0], pinned[1], host.state_dir())
         if judge:
             print("dashboard: kit %s hands over to %s, the kit main pins" % (VERSION, pinned[0].get("version", "?")), file=sys.stderr, flush=True)
             os.execv(sys.executable, [sys.executable, judge] + argv)
     except (errors.KitError, OSError) as exc:
         print("dashboard: %s; serving with kit %s" % (exc, VERSION), file=sys.stderr, flush=True)
+    return pinned[0].get("checksum")
 
 
 def current_pin() -> Dict[str, str]:
@@ -702,17 +710,19 @@ def current_pin() -> Dict[str, str]:
     return pinned[0] if pinned else {}
 
 
-def watch_pin(server: http.server.HTTPServer, every: float, changed: threading.Event) -> None:
+def watch_pin(server: http.server.HTTPServer, every: float, changed: threading.Event, started: Optional[str] = None) -> None:
     """Stop serving when main pins another kit than the one pinned at start (and set changed): the service (launchd
     KeepAlive, systemd Restart=always) starts the launcher again, which hands over to the new pin. Comparing with the
-    pin at start, not the running kit, keeps a dashboard whose hand-over failed from restarting every minute."""
+    pin at start, not the running kit, keeps a dashboard whose hand-over failed from restarting every minute. started is
+    the pin the hand-over decided on, so a pin that moves between the hand-over and here is still seen as a change."""
     if not runner.running_pyz():
         return
-    try:
-        started = current_pin().get("checksum") or runner.running_checksum()
-    except Exception as exc:
-        print("dashboard: pin check failed (%s); following the running kit" % exc, file=sys.stderr, flush=True)
-        started = runner.running_checksum()
+    if not started:
+        try:
+            started = current_pin().get("checksum") or runner.running_checksum()
+        except Exception as exc:
+            print("dashboard: pin check failed (%s); following the running kit" % exc, file=sys.stderr, flush=True)
+            started = runner.running_checksum()
 
     def loop() -> None:
         while True:
@@ -731,7 +741,8 @@ def watch_pin(server: http.server.HTTPServer, every: float, changed: threading.E
     threading.Thread(target=loop, daemon=True).start()
 
 
-def serve(port: int, bind: str = "127.0.0.1", on_ready: Optional[Callable[[str], None]] = None, watch: bool = False) -> bool:
+def serve(port: int, bind: str = "127.0.0.1", on_ready: Optional[Callable[[str], None]] = None, watch: bool = False,
+          pin_at_start: Optional[str] = None) -> bool:
     """Serve until stopped; True when it stopped because main pins another kit (with watch)."""
     try:  # bind first: a taken port must not rewrite the token or the bookmark of the dashboard already running
         server = http.server.ThreadingHTTPServer((bind, port), http.server.BaseHTTPRequestHandler)
@@ -749,6 +760,6 @@ def serve(port: int, bind: str = "127.0.0.1", on_ready: Optional[Callable[[str],
         on_ready(url)
     changed = threading.Event()
     if watch:
-        watch_pin(server, float(os.environ.get("KIT_PIN_CHECK_SECONDS") or PIN_CHECK_SECONDS), changed)
+        watch_pin(server, float(os.environ.get("KIT_PIN_CHECK_SECONDS") or PIN_CHECK_SECONDS), changed, pin_at_start)
     server.serve_forever()
     return changed.is_set()
