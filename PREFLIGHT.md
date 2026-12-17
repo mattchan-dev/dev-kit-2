@@ -3,7 +3,7 @@
 Kit-managed and owner-only. Every PR marks each habit. The kit sets every mark it can prove from evidence (`kit marks`); the agent writes only the judgment lines. A mark is **applied**, **not used** (a fact the kit states; it is not a skip), **skipped** with a reason, or **waived** (the Owner approves). Only skipped and waived marks go to the Owner's sign-off box. `kit pr` writes the list; the preflight check fails if one is missing.
 
 1. **Plan and design first:** make the mistake impossible in code or structure first. A new feature, data or API change, a one-way door, or anything the Owner asks to plan starts with a short plan in `docs/plans/<name>.md`. The kit marks it applied when the PR adds a plan; otherwise write one line on the design and why no plan was needed.
-2. **Every correction becomes a check:** a fix that could recur is covered by a test, lint or rule. A small change to an existing test counts the same as a new one.
+2. **Every correction becomes a check:** a fix that could recur is covered by a test, lint or rule. A small change to an existing test counts the same as a new one. With a `fix-proof` row the Runner marks it applied when a changed test fails on main and passes on the PR.
 3. **Feature proof with evidence:** "done" means shown working like a user would use it (screenshots, logs, video). The kit marks it applied when the proofs passed on this commit and the evidence is on the PR.
 4. **Peer review (fresh session):** a session that did not write the change reviews it. The Runner marks it from the review that ran on this commit.
 5. **One-way doors:** an irreversible decision (a one-way `door` row) needs the Owner's yes. The kit lists the yes ids, or says no one-way door was used. Prefer archive to delete.
