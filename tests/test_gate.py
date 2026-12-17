@@ -229,8 +229,7 @@ class UpgradeTest(unittest.TestCase):
         finally:
             sb.cleanup()
 
-
-    def test_upgrade_with_no_marks_opens_a_pr_whose_preflight_list_passes(self):
+    def test_upgrade_opens_a_pr_whose_preflight_list_passes_and_keeps_the_callers_mark(self):
         sb = Sandbox(version="release-2")
         try:
             releases = os.path.join(sb.dir, "releases")
@@ -246,10 +245,32 @@ class UpgradeTest(unittest.TestCase):
             number = int(out.stdout.split("opened PR #")[1].split()[0])
             body = sb.fake("x").get_pr("org/app", number)["body"]
             self.assertEqual(preflight.check_body(body, [h for h, _ in preflight.HABITS]), [])
-            self.assertIn("Design first: applied", body)
-            self.assertIn("Formal model for hard state machines: skipped: kit version change made by `kit upgrade`", body)
+            self.assertIn("Plan and design first: applied", body)
+            self.assertIn("Clean up old patterns: skipped: kit version change made by `kit upgrade`", body)
             self.assertIn("Script the chore: applied", body)
             self.assertEqual(sb.poll(kit=pyz("release-1"))["checked"], [{"pr": number, "ok": True}])
+        finally:
+            sb.cleanup()
+
+    def test_upgrade_refuses_a_branch_that_changes_more_than_the_kit(self):
+        sb = Sandbox(version="release-2")
+        try:
+            releases = os.path.join(sb.dir, "releases")
+            os.makedirs(os.path.join(releases, "release-1"))
+            for name in ("kit.pyz", "kit.pyz.sha256"):
+                src = pyz("release-1") if name == "kit.pyz" else pyz("release-1") + ".sha256"
+                shutil.copy(src, os.path.join(releases, "release-1", name))
+            git(["fetch", "-q", "upstream"], sb.agent)
+            git(["checkout", "-q", "-B", "work", "upstream/main"], sb.agent)
+            with open(os.path.join(sb.agent, "app.txt"), "w") as handle:
+                handle.write("work riding along\n")
+            git(["add", "app.txt"], sb.agent)
+            git(["commit", "-q", "-m", "Work riding along"], sb.agent)
+            out = sb.kit_run(["upgrade", "--to", "release-1", "--source", releases], sb.agent, "agent", kit=pyz("release-2"), check=False)
+            self.assertNotEqual(out.returncode, 0)
+            self.assertIn("may change only kit.pyz, kit.lock", out.stdout + out.stderr)
+            self.assertIn("app.txt", out.stdout + out.stderr)
+            self.assertEqual(sb.fake("x").list_open_prs("org/app"), [])
         finally:
             sb.cleanup()
 

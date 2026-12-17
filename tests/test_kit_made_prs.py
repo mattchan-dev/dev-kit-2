@@ -33,7 +33,7 @@ class KitMadeTest(unittest.TestCase):
         self.assertEqual(preflight.check_body(body, HABITS), [])
         marks = preflight.parse_marks(body)
         self.assertEqual(marks[preflight.norm("Script the chore")][0], "applied")
-        self.assertEqual(marks[preflight.norm("Design first")], ("skipped", "version bump only"))
+        self.assertEqual(marks[preflight.norm("Plan and design first")], ("skipped", "version bump only"))
 
     def test_an_incomplete_list_is_refused_and_nothing_is_opened(self):
         gh = RecordingGitHub()
@@ -49,9 +49,9 @@ class KitMadeTest(unittest.TestCase):
         self.assertEqual((gh.created, gh.updated), ([], [(3, body)]))
 
     def test_upgrade_body_keeps_a_mark_the_caller_passed(self):
-        body = prcmd.build_body("t", "s", "session: x", [], HABITS, "", ["Design first: applied"], kit_made="bump")
+        body = prcmd.build_body("t", "s", "session: x", [], HABITS, "", ["Plan and design first: applied"], kit_made="bump")
         self.assertEqual(preflight.check_body(body, HABITS), [])
-        self.assertEqual(preflight.parse_marks(body)[preflight.norm("Design first")], ("applied", ""))
+        self.assertEqual(preflight.parse_marks(body)[preflight.norm("Plan and design first")], ("applied", ""))
 
     def test_only_the_shared_step_opens_a_pr(self):
         callers = []
@@ -60,7 +60,7 @@ class KitMadeTest(unittest.TestCase):
                 with open(os.path.join(SRC, name), encoding="utf-8") as handle:
                     if re.search(r"\.create_pr\(", handle.read()):
                         callers.append(name)
-        self.assertEqual(callers, [], "open PRs with prcmd.open_or_update so the preflight list is checked first")
+        self.assertEqual(callers, [], "open PRs with prcmd.open_or_update so the preflight list is checked first (this lint looks only for .create_pr( calls)")
 
 
 if __name__ == "__main__":
