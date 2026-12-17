@@ -360,8 +360,8 @@ def cmd_queue(args) -> int:
 
 @command("dashboard", "Open the read-only live dashboard in your browser (token-protected); serves it first when nothing is serving yet", "kit dashboard --port 8765",
          [opt("--port", type=int, default=8765), opt("--bind", default="127.0.0.1", help="address to listen on (default: this machine only; 0.0.0.0 serves the LAN)"),
-          opt("--serve", action="store_true", help="only serve, never open a browser (what the background service runs)"),
-          opt("--no-open", action="store_true", help="never open a browser; print the address instead (for scripts and tests)"),
+          opt("--serve", action="store_true", help="serve in this process and never open a browser, even when a dashboard already runs on the port (what the background service runs)"),
+          opt("--no-open", action="store_true", help="like plain `kit dashboard` (serve, or use the dashboard already running) but print the address instead of opening a browser (for scripts and tests)"),
           opt("--repo-view", metavar="FILE", help="write this repo's view (from refs/kit/status) to FILE as HTML and exit")],
          runnable_example=False)
 def cmd_dashboard(args) -> int:
