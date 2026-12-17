@@ -1,7 +1,7 @@
 # src
 
 covers: src/
-fingerprint: src/=42f130835d66c45996e5274a8ee4c5c06489e8e7
+fingerprint: src/=e34b4adebdf1a777abf0a73f55d9c006d7e5ca31
 
 The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9+, standard library only).
 
@@ -10,7 +10,7 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 - Checks: `checks.py` (levels instant / quick check / full check and the built-in checks), `preflight.py` (habit marks, sign-off box), `marks.py` (`kit marks`: every mark the kit proves from evidence; `kit pr` previews it, the Runner writes it into the PR body; it also hints "consider a ... row" when the diff shows a habit's trigger and no row covers it), `nocomments.py` (the comment check), `tofix.py` (the To fix list: failed checks, tagged reviewer findings and the Owner's comments, the agent's answers, the Owner's ticks, the round limit, the merge gate), `watch.py` (`kit pr --watch` and the scheduled `kit watch`), `overview.py` (code-overview freshness), `generate.py` + `roller.py` (generated changelog, backlog index, overview, status line, AGENTS.md block).
 - Guards: `secretguard.py` (block and scrub secrets), `guard.py` (agent worktrees only).
 - Gate: `runner.py` (poll, supervise the full check as the runner user via `runas.py`, sign with `signer.py`, store `certs.py`, merge, auto-revert), `hosts.py` (Runner host registry, one active host), `lockfile.py` (`kit.lock`: kit checksum and each host's public key), `github.py` (real GitHub and a fake one for tests).
-- Host: `host.py` (reads `/etc/kit/host`), `hostsetup.py` (`kit host setup` for macOS, Linux and WSL2), `queues.py` (machine-wide express / standard / heavy queues), `dashboard.py` (dark card page that polls `/status.json`; `kit dashboard` opens the one already running; the service runs `--serve`).
+- Host: `host.py` (reads `/etc/kit/host`), `osusers.py` (the only place that looks up OS users, their homes and admin rights; `KIT_FAKE_OS_USERS` replaces the machine's answers in kit's own tests), `hostsetup.py` (`kit host setup` for macOS, Linux and WSL2), `queues.py` (machine-wide express / standard / heavy queues), `dashboard.py` (dark card page that polls `/status.json`; `kit dashboard` opens the one already running; the service runs `--serve`).
 - Proof (release 2): `proofs.py` (feature and property rows, retry once, required or advisory, evidence collection and the PR comment), `proofcmd.py` (`kit test-drive`, `kit verify`, `kit flaky`, `kit report tests`, `kit ios ...`), `layout.py` (iOS layout rules, ported from 1.x), `appcmd.py` (`kit app create` by GitHub's App manifest flow, `kit host set-app`).
 - Doors and review (release 3): `doors.py` (door rows with their locked command, the Owner's yes read from the "kit: door requests" issue), `review.py` (reviewer rows, fresh-session check, trust bound to command and version, last-line verdict, skip agreement notes, per-row timeout, merge rule), `reviewcmd.py` (`kit door`, `kit peer-review`). `runas.shared_dir` makes folders under /tmp that the runner and reviewer users can read.
 - Automation (release 4): `automation.py` (stats, the opt-in auto-merge and its five conditions, door slips from trusted authors only), `scheduled.py` (nightly run, release run, maintenance bots; each opens a PR or a report and merges nothing), `autocmd.py` (`kit runner nightly/release-run/maintenance`, `kit stats`); the repo view lives in `dashboard.py`.

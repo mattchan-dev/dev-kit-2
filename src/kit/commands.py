@@ -7,8 +7,8 @@ import sys
 from typing import List, Optional
 
 from kit import (VERSION, audit as auditmod, changelog_cmd, checks, errors, generate, github, gitutil, guard, host as hostmod,
-                 hosts, hostsetup, install as installmod, lockfile, marks, overview, prcmd, preflight, queues, runner, secretguard,
-                 signer, tofix, upgrade as upgrademod, watch)
+                 hosts, hostsetup, install as installmod, lockfile, marks, osusers, overview, prcmd, preflight, queues, runner,
+                 secretguard, signer, tofix, upgrade as upgrademod, watch)
 from kit.cli import command, opt
 from kit.settings import load
 
@@ -215,7 +215,7 @@ def cmd_host_check(args) -> int:
     host = hostmod.load()
     secrets = [host.signing_key(), host.state_dir()] + ([host.github()["app-key"]] if host.github().get("app-key") else [])
     problems = hostsetup.separation_problems(host.users(), secrets)
-    if any("sudo rule missing" in line for line in problems) and getpass.getuser() != host.users()["gatekeeper"] and os.geteuid() != 0:
+    if any("sudo rule missing" in line for line in problems) and getpass.getuser() != host.users()["gatekeeper"] and not osusers.is_admin():
         raise errors.NeedsUser("host check tests the other users through the gatekeeper's sudo rule", host.users()["gatekeeper"])
     for line in problems:
         print("FAIL " + line)
