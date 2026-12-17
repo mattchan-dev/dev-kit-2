@@ -29,6 +29,15 @@ DATA = {"time": 1.0, "queues": {"express": {"slots": 15, "holders": [], "waiters
                                           "flaky": [], "reviews": ["claude: pass"], "sign_off": ["owner-only file changed: kit.lock"]}]}}]}
 
 
+def fake_browser(work):
+    marker = os.path.join(work, "browser-opened")
+    script = os.path.join(work, "fake-browser.sh")
+    with open(script, "w") as handle:
+        handle.write('#!/bin/sh\necho "$1" > %s\n' % marker)
+    os.chmod(script, 0o755)
+    return script, marker
+
+
 class RenderTest(unittest.TestCase):
     def setUp(self):
         self.page = dashboard.render_html(DATA, "tok")
@@ -118,6 +127,8 @@ class LiveTest(unittest.TestCase):
         env = {k: v for k, v in os.environ.items() if not k.startswith("KIT_")}
         env.update(HOME=work, PYTHONPATH=SRC, KIT_DASHBOARD_DIR=os.path.join(work, "d"), KIT_QUEUE_DIR=os.path.join(work, "q"),
                    KIT_QUEUE_LOG_DIR=os.path.join(work, "l"), KIT_HOST_CONFIG=os.path.join(work, "none"))
+        browser, marker = fake_browser(work)
+        env.update(BROWSER=browser, DISPLAY="")
         proc = subprocess.Popen([sys.executable, "-m", "kit", "dashboard", "--serve", "--port", str(port)], cwd=SRC, env=env,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         self.addCleanup(lambda: (proc.terminate(), proc.communicate()))
@@ -150,6 +161,13 @@ class LiveTest(unittest.TestCase):
                                capture_output=True, text=True, timeout=60)
         self.assertEqual(again.returncode, 0, again.stderr)
         self.assertIn("already running. Open it in a browser on this machine:\n  " + url, again.stdout)
+        self.assertFalse(os.path.exists(marker), "--no-open never starts a browser")
+        opened = subprocess.run([sys.executable, "-m", "kit", "dashboard", "--port", str(port)], cwd=SRC, env=env,
+                                capture_output=True, text=True, timeout=60)
+        self.assertEqual(opened.returncode, 0, opened.stderr)
+        self.assertIn("already running. Opened it in your browser.", opened.stdout)
+        with open(marker) as handle:
+            self.assertEqual(handle.read().strip(), url)
 
     def test_no_open_serves_and_prints_the_address_without_a_browser(self):
         work = tempfile.mkdtemp()
@@ -159,12 +177,15 @@ class LiveTest(unittest.TestCase):
             port = sock.getsockname()[1]
         env = {k: v for k, v in os.environ.items() if not k.startswith("KIT_")}
         env.update(HOME=work, PYTHONPATH=SRC, KIT_DASHBOARD_DIR=os.path.join(work, "d"), KIT_QUEUE_DIR=os.path.join(work, "q"),
-                   KIT_QUEUE_LOG_DIR=os.path.join(work, "l"), KIT_HOST_CONFIG=os.path.join(work, "none"), BROWSER="false", DISPLAY="")
+                   KIT_QUEUE_LOG_DIR=os.path.join(work, "l"), KIT_HOST_CONFIG=os.path.join(work, "none"))
+        browser, marker = fake_browser(work)
+        env.update(BROWSER=browser, DISPLAY="")
         proc = subprocess.Popen([sys.executable, "-m", "kit", "dashboard", "--no-open", "--port", str(port)], cwd=SRC, env=env,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         self.addCleanup(lambda: (proc.terminate(), proc.communicate()))
         self.assertEqual(proc.stdout.readline().strip(), "Open it in a browser on this machine:")
         self.assertRegex(proc.stdout.readline().strip(), r"^http://127\.0\.0\.1:%d/\?token=[A-Za-z0-9_-]{24,}$" % port)
+        self.assertFalse(os.path.exists(marker), "--no-open never starts a browser")
 
 
 if __name__ == "__main__":
