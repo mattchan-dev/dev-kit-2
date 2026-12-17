@@ -5,6 +5,7 @@ to the 2.0 queues: holders and waiters of every queue, queue log tails, host hea
 saw (from refs/kit/status in each repo's gatekeeper workspace). It has one control, at the Owner's request: a button
 per registered Runner host that runs `kit host switch <name>` (a POST that needs the same token).
 """
+import codecs
 import errno
 import hmac
 import html
@@ -533,11 +534,13 @@ def run_on_terminal(command: List[str]) -> Tuple[int, Optional[str]]:
     """Run an `ssh -t` command: everything it prints reaches this terminal (so a sudo prompt shows) except the
     dashboard address, which is kept. Returns (exit code, address or None)."""
     proc = subprocess.Popen(command, stdout=subprocess.PIPE)
+    decoder = codecs.getincrementaldecoder("utf-8")("replace")
     pending, found = "", None
     while True:
-        chunk = os.read(proc.stdout.fileno(), 4096).decode("utf-8", "replace").replace("\r", "")
-        if not chunk:
+        raw = os.read(proc.stdout.fileno(), 4096)
+        if not raw:
             break
+        chunk = decoder.decode(raw).replace("\r", "")
         pending += chunk
         *lines, pending = pending.split("\n")
         for line in lines:
@@ -558,7 +561,7 @@ def run_on_terminal(command: List[str]) -> Tuple[int, Optional[str]]:
 def remote_url(target: str, port: int, remote_kit: Optional[str]) -> str:
     """The remote dashboard's address with its token, from `kit dashboard --print-url` run there over ssh -t."""
     for kit_command in [remote_kit] if remote_kit else ["kit", REMOTE_KIT_FALLBACK]:
-        code, url = run_on_terminal(["ssh", "-t", target, "%s dashboard --print-url --port %d" % (kit_command, port)])
+        code, url = run_on_terminal(["ssh", "-t", "--", target, "%s dashboard --print-url --port %d" % (kit_command, port)])
         if code == 0 and url:
             return url
         if code != 127 or remote_kit:
@@ -568,7 +571,7 @@ def remote_url(target: str, port: int, remote_kit: Optional[str]) -> str:
 
 
 def remote_text(target: str, command: str) -> Optional[str]:
-    proc = subprocess.run(["ssh", target, command], capture_output=True, text=True)
+    proc = subprocess.run(["ssh", "--", target, command], capture_output=True, text=True)
     return proc.stdout.replace("\r", "") if proc.returncode == 0 else None
 
 
@@ -581,11 +584,12 @@ def tunnel(target: str, local_port: int, remote_port: int, token: str) -> str:
             return url
         raise errors.KitError("port %d serves another dashboard. Pick another with --local-port <number>" % local_port)
     if port_in_use(local_port):
-        raise errors.KitError("port %d is taken. Pick another with --local-port <number>" % local_port)
+        raise errors.KitError("port %d is taken (an old tunnel to a dashboard that stopped?). Stop it with "
+                              "`pkill -f \"ssh -f -N .*-L %d:\"` or pick another --local-port" % (local_port, local_port))
     proc = subprocess.run(["ssh", "-f", "-N", "-o", "ExitOnForwardFailure=yes", "-L",
-                           "%d:127.0.0.1:%d" % (local_port, remote_port), target])
-    for _ in range(50):
-        if proc.returncode == 0 and checked_url(url, local_port):
+                           "%d:127.0.0.1:%d" % (local_port, remote_port), "--", target])
+    for _ in range(50 if proc.returncode == 0 else 0):
+        if checked_url(url, local_port):
             print("Started a tunnel to %s on port %d. Stop it with: pkill -f \"ssh -f -N .*-L %d:\"" % (target, local_port, local_port),
                   file=sys.stderr)
             return url

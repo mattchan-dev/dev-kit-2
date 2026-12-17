@@ -25,7 +25,7 @@ def write_script(path: str, body: str) -> None:
     os.chmod(path, 0o755)
 
 
-def make_fakes(work: str, served_url_file: str, serve_port: str = "", kit_on_path: bool = True) -> Dict[str, str]:
+def make_fakes(work: str, served_url_file: str, serve_port: str = "", kit_on_path: bool = True, prompt_seen_file: str = "") -> Dict[str, str]:
     """Fake bin folders under work; returns the variables to add to the local environment."""
     local_bin, remote_bin = os.path.join(work, "bin-local"), os.path.join(work, "bin-remote")
     remote_home = os.path.join(work, "remote-dashboard")
@@ -47,7 +47,8 @@ def make_fakes(work: str, served_url_file: str, serve_port: str = "", kit_on_pat
     log = os.path.join(work, "fake.log")
     remote_env = {"PATH": remote_bin + os.pathsep + "/usr/bin:/bin", "PYTHONPATH": SRC, "HOME": work,
                   "KIT_DASHBOARD_DIR": remote_home, "KIT_HOST_CONFIG": host_config, "FAKE_SUDO_FILE": served_url_file,
-                  "FAKE_LOG": log, "FAKE_TAILSCALE_SERVE": serve_port, "FAKE_SUDO_PROMPT": "1"}
+                  "FAKE_LOG": log, "FAKE_TAILSCALE_SERVE": serve_port, "FAKE_SUDO_PROMPT": "1",
+                  "FAKE_SUDO_SEEN": prompt_seen_file}
     return {"PATH": local_bin + os.pathsep + os.environ.get("PATH", ""), "FAKE_REMOTE_ENV": json.dumps(remote_env),
             "FAKE_LOG": log, "FAKE_PIDS": os.path.join(work, "pids"), "FAKE_SUDO_FILE": served_url_file,
             "BROWSER": os.path.join(local_bin, "fake-browser") + " %s"}
@@ -81,8 +82,18 @@ def log(argv) -> None:
 def fake_sudo(args) -> int:
     log(["sudo"] + args)
     if os.environ.get("FAKE_SUDO_PROMPT"):
-        sys.stderr.write("[sudo] password for tester: \n")
+        sys.stderr.write("[sudo] password for tester: ")
         sys.stderr.flush()
+        seen = os.environ.get("FAKE_SUDO_SEEN")
+        for _ in range(100 if seen else 0):
+            if os.path.exists(seen):
+                break
+            time.sleep(0.05)
+        else:
+            if seen:
+                sys.stderr.write("\nfake sudo: nobody saw the password prompt\n")
+                return 1
+        sys.stderr.write("\n")
     if len(args) != 4 or args[0] != "-u" or args[2] != "cat" or not args[3].endswith("/.config/kit-dashboard/url.txt"):
         sys.stderr.write("fake sudo: unexpected command\n")
         return 1
@@ -163,9 +174,14 @@ def fake_ssh(args) -> int:
     env = json.loads(os.environ["FAKE_REMOTE_ENV"])
     if "-t" not in flags:
         return subprocess.call(["/bin/sh", "-c", command], env=env, cwd=env["HOME"])
-    proc = subprocess.run(["/bin/sh", "-c", command], env=env, cwd=env["HOME"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    sys.stdout.buffer.write(proc.stdout.replace(b"\n", b"\r\n"))
-    return proc.returncode
+    proc = subprocess.Popen(["/bin/sh", "-c", command], env=env, cwd=env["HOME"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    while True:
+        chunk = os.read(proc.stdout.fileno(), 4096)
+        if not chunk:
+            break
+        sys.stdout.buffer.write(chunk.replace(b"\n", b"\r\n"))
+        sys.stdout.buffer.flush()
+    return proc.wait()
 
 
 if __name__ == "__main__":

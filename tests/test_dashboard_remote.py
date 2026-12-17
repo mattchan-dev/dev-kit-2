@@ -55,6 +55,19 @@ class FakeDashboard:
         self.server.server_close()
 
 
+class PromptWatcher(io.StringIO):
+    """This terminal: marks when the remote sudo prompt (no newline, waiting for a password) reaches it."""
+
+    def __init__(self, seen_file):
+        super().__init__()
+        self.seen_file = seen_file
+
+    def write(self, text):
+        if "password for" in self.getvalue() + text:
+            open(self.seen_file, "w").close()
+        return super().write(text)
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         self.work = tempfile.mkdtemp(prefix="kit-dash-remote-")
@@ -82,8 +95,8 @@ class Base(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
 
-    def capture(self, call):
-        out, err = io.StringIO(), io.StringIO()
+    def capture(self, call, err=None):
+        out, err = io.StringIO(), err or io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = call()
         return code, out.getvalue(), err.getvalue()
@@ -147,10 +160,10 @@ class LocalTest(Base):
 
 
 class RemoteTest(Base):
-    def open_remote(self, local_port, **kwargs):
+    def open_remote(self, local_port, err=None, **kwargs):
         options = dict(remote_kit=None, via_tailscale=False, tailscale_host=None, print_url=False)
         options.update(kwargs)
-        return self.capture(lambda: dashboard.open_remote("tester@thinkpad", self.dash.port, local_port, options["remote_kit"],
+        return self.capture(err=err, call=lambda: dashboard.open_remote("tester@thinkpad", self.dash.port, local_port, options["remote_kit"],
                                                           options["via_tailscale"], options["tailscale_host"], options["print_url"],
                                                           self.opener(True)))
 
@@ -158,20 +171,21 @@ class RemoteTest(Base):
         return [c for c in remote_fakes.calls(self.work) if c[0] == "ssh"]
 
     def test_remote_opens_the_thinkpad_dashboard_through_a_tunnel_and_reuses_it(self):
-        self.fakes()
+        seen = os.path.join(self.work, "prompt-seen")
+        self.fakes(prompt_seen_file=seen)
         local = free_port()
-        code, out, err = self.open_remote(local)
+        code, out, err = self.open_remote(local, err=PromptWatcher(seen))
         local_url = "http://127.0.0.1:%d/?token=%s" % (local, TOKEN)
         self.assertEqual(code, 0, err)
         self.assertEqual(self.opened, [local_url])
         self.assertEqual(out.splitlines()[-1], "  " + local_url)
-        self.assertIn("[sudo] password for tester:", err, "the remote sudo prompt reaches this terminal")
+        self.assertIn("[sudo] password for tester:", err, "the remote sudo prompt reaches this terminal while sudo waits")
         self.assertNotIn(TOKEN, err)
         self.assertIn(b"kit dashboard", urllib.request.urlopen(local_url, timeout=10).read())
         calls = self.ssh_calls()
-        self.assertEqual(calls[0], ["ssh", "-t", "tester@thinkpad", "kit dashboard --print-url --port %d" % self.dash.port])
+        self.assertEqual(calls[0], ["ssh", "-t", "--", "tester@thinkpad", "kit dashboard --print-url --port %d" % self.dash.port])
         self.assertEqual(calls[1], ["ssh", "-f", "-N", "-o", "ExitOnForwardFailure=yes", "-L",
-                                    "%d:127.0.0.1:%d" % (local, self.dash.port), "tester@thinkpad"])
+                                    "%d:127.0.0.1:%d" % (local, self.dash.port), "--", "tester@thinkpad"])
         code, out, err = self.open_remote(local, print_url=True)
         self.assertEqual((code, out), (0, local_url + "\n"))
         self.assertIn("Reusing the tunnel", err)
@@ -181,7 +195,7 @@ class RemoteTest(Base):
         self.fakes(kit_on_path=False)
         code, _, err = self.open_remote(free_port())
         self.assertEqual(code, 0, err)
-        commands = [c[3] for c in self.ssh_calls() if c[1] == "-t"]
+        commands = [c[4] for c in self.ssh_calls() if c[1] == "-t"]
         self.assertEqual(commands, ["kit dashboard --print-url --port %d" % self.dash.port,
                                     "python3 /usr/local/lib/kit/kit.pyz dashboard --print-url --port %d" % self.dash.port])
 
@@ -189,7 +203,7 @@ class RemoteTest(Base):
         self.fakes(kit_on_path=False)
         code, _, err = self.open_remote(free_port(), remote_kit="python3 /usr/local/lib/kit/kit.pyz")
         self.assertEqual(code, 0, err)
-        self.assertEqual([c[3] for c in self.ssh_calls() if c[1] == "-t"],
+        self.assertEqual([c[4] for c in self.ssh_calls() if c[1] == "-t"],
                          ["python3 /usr/local/lib/kit/kit.pyz dashboard --print-url --port %d" % self.dash.port])
 
     def test_a_remote_without_kit_says_what_to_pass(self):
