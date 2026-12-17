@@ -358,9 +358,10 @@ def cmd_queue(args) -> int:
     return result.code
 
 
-@command("dashboard", "Open the read-only live dashboard (token-protected); serves it first when nothing is serving yet", "kit dashboard --port 8765",
+@command("dashboard", "Open the read-only live dashboard in your browser (token-protected); serves it first when nothing is serving yet", "kit dashboard --port 8765",
          [opt("--port", type=int, default=8765), opt("--bind", default="127.0.0.1", help="address to listen on (default: this machine only; 0.0.0.0 serves the LAN)"),
           opt("--serve", action="store_true", help="only serve, never open a browser (what the background service runs)"),
+          opt("--no-open", action="store_true", help="never open a browser; print the address instead (for scripts and tests)"),
           opt("--repo-view", metavar="FILE", help="write this repo's view (from refs/kit/status) to FILE as HTML and exit")],
          runnable_example=False)
 def cmd_dashboard(args) -> int:
@@ -374,10 +375,11 @@ def cmd_dashboard(args) -> int:
             handle.write(dashboard.repo_view_page(status))
         print(args.repo_view)
         return 0
+    opener = (lambda url: False) if args.no_open else webbrowser.open
     if not args.serve and dashboard.port_in_use(args.port):
-        return dashboard.open_running(args.port)
+        return dashboard.open_running(args.port, opener)
     dashboard.serve(args.port, args.bind, None if args.serve else lambda url: print(
-        "Opened the dashboard in your browser." if webbrowser.open(url) else "Open it in a browser on this machine:\n  " + url))
+        "Opened the dashboard in your browser." if opener(url) else "Open it in a browser on this machine:\n  " + url, flush=True))
     return 0
 
 

@@ -13,6 +13,7 @@ target   main        check=full-check  approver=owner  signing-role=gatekeeper
 
 # project checks: wrap the existing tests (`suite=` limits the quick check to changes in that suite's folders)
 check    tests  run="cd tests && python3 -m unittest discover -s ."   queue=standard
+feature  "dashboard split layout"  proof="python3 tests/proofs/dashboard_split.py"  suite=src
 # suites own folders, so only the right tests run
 suite    scripts    folders=scripts/
 suite    src        folders=src/
@@ -31,8 +32,6 @@ reviewer claude  run="claude -p --output-format json --allowedTools Read,Grep,Gl
 # options
 option   backlog-prefix  B
 
-# doors: actions that need the Owner's yes (`kit door <name>`; docs/setup/doors-and-review.md)
 door     release-tag  one-way  run="python3 scripts/release_tag.py"  msg="tags main as the next release-N; kit.pyz is published from it"
 
-# feature proofs (`kit test-drive`)
 feature  release-door  proof="python3 tests/proofs/release_door.py"
