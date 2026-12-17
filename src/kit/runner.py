@@ -199,8 +199,8 @@ def judge_path(lock: Dict[str, str], data: bytes, state_dir: str) -> Optional[st
     else:
         cached_ok = False
     if not cached_ok:
-        handle, temporary = tempfile.mkstemp(dir=folder, suffix=".tmp")
-        with os.fdopen(handle, "wb") as out:
+        descriptor, temporary = tempfile.mkstemp(dir=folder, suffix=".tmp")
+        with os.fdopen(descriptor, "wb") as out:
             out.write(data)
         os.chmod(temporary, 0o644)
         os.replace(temporary, path)

@@ -3,6 +3,7 @@ installed launcher) and the dashboard service hand over to the kit main pins in 
 does), so a host needs no install when the pin moves, up or down. The root-owned launcher is never replaced by a job;
 `kit host check` warns when it is not the pinned kit."""
 import argparse
+import atexit
 import json
 import os
 import random
@@ -41,6 +42,7 @@ def kit_before_this_change() -> str:
             raise AssertionError("this test needs the full history (commit %s); fetch it, or clone without --depth: %s"
                                  % (BEFORE_THIS_CHANGE, archive.stderr.decode().strip()))
         folder = tempfile.mkdtemp()
+        atexit.register(shutil.rmtree, folder, True)
         subprocess.run(["tar", "-x", "-C", folder], input=archive.stdout, check=True)
         out = os.path.join(folder, "kit.pyz")
         subprocess.run([sys.executable, os.path.join(folder, "scripts", "build_pyz.py"), "--version", "release-5", "--out", out],
@@ -141,6 +143,15 @@ class InstallCommandTest(unittest.TestCase):
         with open(self.target, "rb") as handle:
             self.assertEqual(handle.read(), b"pinned kit")
         self.assertIn("d=$(mktemp -d)", launcher.install_command(self.lock, self.target))
+
+    def test_a_copy_that_fails_its_check_after_install_never_replaces_the_launcher(self):
+        with open(self.target, "wb") as handle:
+            handle.write(b"old launcher")
+        line = launcher.install_command(self.lock, self.target).replace("sudo install -m 755", "sudo sh -c 'echo corrupt > \"$2\"' -")
+        proc = subprocess.run(["bash", "-c", line.replace("sudo ", "")], capture_output=True, text=True)
+        self.assertNotEqual(proc.returncode, 0)
+        with open(self.target, "rb") as handle:
+            self.assertEqual(handle.read(), b"old launcher")
 
     def test_a_wrong_checksum_installs_nothing(self):
         proc = self.run_line(dict(self.lock, checksum=lockfile.checksum(b"another kit")))
@@ -421,9 +432,11 @@ class LauncherCheckTest(SandboxTest):
             sb.poll()
             warning = launcher.warnings(host, pyz("release-2"))
             self.assertEqual(len(warning), 1)
-            self.assertIn("is not release-1 (org/app pins release-1). Jobs and the dashboard hand over", warning[0])
+            self.assertIn("is not release-1 (org/app pins release-1).", warning[0])
+            self.assertIn("the sweep and the audit still run this old launcher, so update it", warning[0])
+            self.assertNotIn("nothing is stale", warning[0])
             self.assertIn("chosen by whoever merged to main, and this check does not review it", warning[0])
-            self.assertIn("sudo install -m 755 \"$d/kit.pyz\" %s" % pyz("release-2"), warning[0])
+            self.assertIn("sudo install -m 755 \"$d/kit.pyz\" %s.new" % pyz("release-2"), warning[0])
             self.assertEqual(launcher.warnings(host, pyz("release-1")), [])
             self.assertEqual(launcher.warnings(host, os.path.join(sb.dir, "missing.pyz")), [])
             repo_dir = os.path.join(sb.dir, "hosts", "wsl-a", "state", "org_app", "repo")
