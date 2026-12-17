@@ -74,6 +74,14 @@ class GitHub:
     def add_comment(self, repo: str, number: int, body: str) -> int:
         raise NotImplementedError
 
+    def list_tags(self, repo: str, prefix: str) -> List[str]:
+        """Names of the repo's tags that start with prefix."""
+        raise NotImplementedError
+
+    def create_tag(self, repo: str, name: str, sha: str) -> None:
+        """Create tag `name` at sha; fails if the tag exists."""
+        raise NotImplementedError
+
     def clone_url(self, repo: str) -> str:
         raise NotImplementedError
 
@@ -280,6 +288,17 @@ class FakeGitHub(GitHub):
                                       "created_at": time.time(), "revisions": [{"editor": self.login, "body": body}]})
             return comment_id
 
+    def list_tags(self, repo: str, prefix: str) -> List[str]:
+        proc = subprocess.run(["git", "for-each-ref", "--format=%(refname:strip=2)", "refs/tags/" + prefix + "*"],
+                              cwd=self.clone_url(repo), capture_output=True, text=True, check=True)
+        return proc.stdout.split()
+
+    def create_tag(self, repo: str, name: str, sha: str) -> None:
+        proc = subprocess.run(["git", "update-ref", "refs/tags/" + name, sha, "0" * 40], cwd=self.clone_url(repo),
+                              capture_output=True, text=True)
+        if proc.returncode != 0:
+            raise errors.KitError("GitHub refused to create tag %s: %s" % (name, proc.stderr.strip()))
+
 
 class RealGitHub(GitHub):
     """REST/GraphQL client. Tokens are held in memory only and never printed."""
@@ -437,6 +456,13 @@ class RealGitHub(GitHub):
 
     def add_comment(self, repo: str, number: int, body: str) -> int:
         return self._call("POST", "/repos/%s/issues/%d/comments" % (repo, number), {"body": body})["id"]
+
+    def list_tags(self, repo: str, prefix: str) -> List[str]:
+        refs = self._call("GET", "/repos/%s/git/matching-refs/tags/%s" % (repo, urllib.parse.quote(prefix))) or []
+        return [r["ref"][len("refs/tags/"):] for r in refs]
+
+    def create_tag(self, repo: str, name: str, sha: str) -> None:
+        self._call("POST", "/repos/%s/git/refs" % repo, {"ref": "refs/tags/" + name, "sha": sha})
 
     def clone_url(self, repo: str) -> str:
         return "https://github.com/%s.git" % repo

@@ -142,16 +142,52 @@ class Workspace:
         gitutil.run(["push", "-q", "origin", refspec], cwd=self.git_dir, env=self.gh.git_env())
 
 
-@contextlib.contextmanager
 def pr_lock(ws: Workspace, number: int):
     """Stops the same PR running twice on this host."""
-    with open(ws.state_path("pr-%d.lock" % number), "a+") as handle:
+    return job_lock(ws, "pr-%d" % number)
+
+
+@contextlib.contextmanager
+def job_lock(ws: Workspace, name: str):
+    """Yields False when another run on this host holds the lock."""
+    with open(ws.state_path(name + ".lock"), "a+") as handle:
         try:
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             yield False
             return
         yield True
+
+
+def release_tags(ws: Workspace, settings: Settings, tip: str) -> List[Dict[str, Any]]:
+    """Answer tag requests in the doors issue: create release-N at the requested commit once the Owner's yes for the
+    release door was spent by its `used` marker (doors.tag_decisions), exactly once per yes. Needs a one-way
+    `door release-tag` row on the target."""
+    row = doors.door_rows(settings).get(doors.RELEASE_DOOR)
+    if row is None or doors.kind_of(row) != "one-way":
+        return []
+    owner, agent, gh = settings.role_login("owner"), settings.role_login("agent"), ws.gh
+    issue = gh.find_issue(ws.repo, doors.ISSUE_TITLE, [a for a in (owner, agent) if a])
+    if issue is None:
+        return []
+    command_line = doors.command_of(row)
+    with job_lock(ws, "release-tags") as mine:
+        if not mine:
+            return []
+        comments = doors.mark_tampered(gh, ws.repo, gh.list_comments(ws.repo, issue))
+        decisions = doors.tag_decisions(
+            comments, owner, [agent], gh.login,
+            lambda commit: doors.request_id(ws.repo, doors.RELEASE_DOOR, command_line, "one-way", commit),
+            lambda commit: gitutil.run(["merge-base", "--is-ancestor", commit, tip], cwd=ws.git_dir, check=False).returncode == 0,
+            gh.list_tags(ws.repo, "release-"))
+        for decision in decisions:
+            if decision["ok"]:
+                try:
+                    gh.create_tag(ws.repo, decision["tag"], decision["commit"])
+                except errors.KitError as exc:
+                    decision.update(ok=False, why=str(exc))
+            gh.add_comment(ws.repo, issue, doors.tag_result_text(decision))
+    return [{"tag": d["tag"], "commit": d["commit"][:12], "created": d["ok"], "why": d["why"]} for d in decisions]
 
 
 def resolve_judge(ws: Workspace) -> Optional[str]:
@@ -725,6 +761,10 @@ def poll(repo: str, host: hostmod.Host, gh: Optional[github.GitHub] = None, judg
         summary["standby"] = True
         return summary
     summary["actions"] = ws.update_state(lambda state: auto_revert(ws, settings, state))
+    try:
+        summary["release_tags"] = release_tags(ws, settings, tip)
+    except errors.KitError as exc:
+        summary["release_tags"] = [{"error": str(exc)}]
     auto = auto_merge_status(ws, settings)
     summary["auto_merge"] = auto["on"]
     authors = allowed_authors(settings, gh)

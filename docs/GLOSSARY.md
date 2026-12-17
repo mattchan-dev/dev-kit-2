@@ -7,5 +7,7 @@ The users' own words for features, alphabetical. Feature proofs are named with t
 - **fix proof**: a test the PR changed fails on main and passes on the PR, which shows the correction is caught by a check.
 - **kit pr posts evidence**: after the Agent's `kit test-drive`, `kit pr` puts that proof on the PR: the files on an evidence ref in the Agent's fork, and one comment showing each proof's result, pictures and the last lines of its logs and output.
 - **merge gate**: the Runner holds the merge while the Owner's To fix items or a trusted reviewer's blocker are not ticked.
+- **release-door**: the Agent asks for the next release with `kit door release-tag`; after the Owner's yes, the Gatekeeper tags `main` as `release-N` (once per yes), and kit.pyz is published from that tag.
 - **review loop**: every problem on a PR goes back to the agent through one To fix list until it is fixed, answered or ticked by the Owner.
 - **scripted marks**: the kit sets the preflight marks it can prove and writes them in the PR body; the agent marks only judgment habits.
+- **two-way door**: a door whose action can be undone; the Owner may say yes to all of them for a while (`kit door yes two-way`). Its old name was ask-first. A one-way door cannot be undone and needs a yes for every run.

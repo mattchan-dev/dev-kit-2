@@ -32,11 +32,11 @@ no-skip  in={code_scope}
 # also-update docs/API.md  when=server/api/
 
 # doors: actions that need the Owner's yes. Each row locks the one command `kit door <name>` runs (run="...").
-# one-way = irreversible (yes every time, preflight list); ask-first = reversible (can be batch-approved)
+# one-way = irreversible (yes every time, preflight list); two-way = reversible (can be batch-approved)
 # door     app-store-release   one-way    run="./scripts/release.sh"
-# door     paid-api-call       ask-first  run="./scripts/paid-call.sh"
-# door     testflight-upload   ask-first  run="./scripts/upload.sh"
-# door     test-deploy         ask-first  run="./scripts/deploy.sh --test"
+# door     paid-api-call       two-way    run="./scripts/paid-call.sh"
+# door     testflight-upload   two-way    run="./scripts/upload.sh"
+# door     test-deploy         two-way    run="./scripts/deploy.sh --test"
 
 # peer reviewers: run as the reviewer OS user in a fresh session, read-only. A row counts only with trusted=yes AND a
 # passing `kit peer-review --test <name>` on the Runner host for its current command and version; otherwise its review
