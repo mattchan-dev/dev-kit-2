@@ -1,7 +1,7 @@
 # tests
 
 covers: tests/
-fingerprint: tests/=13f682895ecf78dcfb7ec6fc55da9f8f3eacfea7
+fingerprint: tests/=f352b2e34582af0f0169d07498095ae2ecfede5f
 last-confirmed: no overview change (Isolated KIT_QUEUE_DIR in tests/test_errors.py clean_env)
 
 Run them with `python3 -m unittest discover -s tests`. Most tests drive the real kit.pyz in a sandbox; small unit cases (such as `LayoutTest`, `FoldTest` and `NotesPropertyTest` in `test_overview_notes.py`) import `kit` directly.

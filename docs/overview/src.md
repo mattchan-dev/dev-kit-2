@@ -1,7 +1,7 @@
 # src
 
 covers: src/
-fingerprint: src/=a19d8ed370aefdd9aa94cc400a3aec4d558065d8
+fingerprint: src/=a4be9e8e3b5fc2da2cab44de2ee89a202fd3157d
 
 The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9+, standard library only).
 
