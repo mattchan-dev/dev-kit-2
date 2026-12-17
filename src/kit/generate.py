@@ -250,6 +250,7 @@ def agents_section() -> str:
         "- Then watch it: `kit pr --watch` wakes you when the Runner's results for your commit are in. Answer every item on the To fix list: fix it and push, or `kit answer <id> \"won't fix: reason\"`.",
         "- Never hand-edit generated files: `docs/CHANGELOG.md`, `docs/BACKLOG.md`, `docs/CODE_OVERVIEW.md`, or blocks between `<!-- kit:... -->` markers. Use `kit changelog add`, `kit backlog add` and `kit overview confirm`.",
         "- Owner-only files (`kit-settings`, `kit-todo`, `kit.lock`, `PREFLIGHT.md`, `AGENTS.md`, CI workflows) change only with the Owner's yes.",
+        "- When a preflight habit fits your change and `kit-settings` has no row for it (`property`, `verify`, `feature`, or a formal model), add the row in your PR; the Owner approves it.",
         "- `kit --help` lists every command.",
     ])
 

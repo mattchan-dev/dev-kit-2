@@ -24,6 +24,8 @@ The kit sets every preflight mark it can prove from evidence. The agent writes o
 
 "Not used" is a new status. It is a fact the kit states. It is not a skip, and it stays out of the sign-off box. Only skipped and waived marks, owner-only files and to-do items go to the sign-off box. Old 14-line lists still parse.
 
+"Not used" must not stop agents from thinking about a habit. Habits 8, 9 and 10 say when to add a row: a parser, serializer or encoder gets a property row; a state machine with more than a few states gets a formal model; the third feature proof gets a verify row. When the diff shows one of these and kit-settings has no row for it, `kit marks` and the "not used" reason say "consider a ... row", so the author can add it and a reviewer can raise it. It is a hint, never a mark. The kit-managed AGENTS.md block tells agents to add a missing row in their PR, for the Owner to approve.
+
 ## One script: `kit marks`
 
 `kit pr` runs it to preview. The Runner runs it on the checked commit and writes those lines into the PR body, so the agent cannot type over them. Proven marks show as ✅. The Runner recomputes the marks and rebuilds the sign-off box on every poll, so it follows body edits and new reviews. The certificate stays tied to the head commit.
@@ -43,7 +45,8 @@ The kit sets every preflight mark it can prove from evidence. The agent writes o
 
 - PREFLIGHT.md: 13 habits, "not used", the kit sets marks.
 - kit-settings: turn on the comment check, `review-rounds 3`.
-- AGENTS.md: add the loop step (watch the PR and answer every To fix item).
+- AGENTS.md: add the loop step (watch the PR and answer every To fix item), and the line telling agents to add a missing habit row in their PR.
+- PREFLIGHT.md: one "when to add a row" line each for habits 8, 9 and 10.
 
 ## Delivery
 
