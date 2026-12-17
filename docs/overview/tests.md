@@ -48,7 +48,7 @@ Run them with `python3 -m unittest discover -s tests`. Most tests drive the real
 
 - `test_fix_proof.py`: the fix proof (a changed test that fails on main and passes on the PR; helpers go on main with the tests; a proof error never blocks the certificate).
 
-- `test_gate.py`: release 1's "done when" tests, and that `kit pr` titles a new PR from the first line of its summary or else its first commit, keeps that title on a rerun, refuses a branch with no commits and leaves no commit behind, and makes its own commits as the Agent even when the clone's git config and the GIT_AUTHOR/GIT_COMMITTER env name someone else.
+- `test_gate.py`: release 1's "done when" tests, and that `kit pr` titles a new PR from the first line of its summary or else its first commit, keeps that title on a rerun, refuses a branch with no commits with or without `--summary` or `--title` and leaves no commit behind, and makes its changelog and overview commits as the Agent even when the clone's git config and the GIT_AUTHOR/GIT_COMMITTER env name someone else.
 
 - `test_help.py`: the help-text rule.
 
