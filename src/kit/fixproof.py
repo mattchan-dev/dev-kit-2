@@ -5,7 +5,9 @@
 The Runner takes the PR's changed or added test files (the ones files= matches), puts them on main's code, and runs
 each one there and on the PR, as the runner user in the heavy queue. `{file}` is the test file's path from the repo
 root. A test file that fails on main and passes on the PR proves the fix is covered; a small change to an existing
-test counts the same as a new one. No such file: the mark says "not used".
+test counts the same as a new one. Changed helper files under the test folders go on main with them. No test file
+changed and no other code changed: the mark says "not used"; other code changed without a test that fails on main
+first: the mark is a skip for the Owner.
 """
 import os
 import shlex
@@ -26,6 +28,18 @@ def row_of(settings: Settings) -> Optional[Row]:
 
 def test_files(row: Row, changed: List[str], exists: Callable[[str], bool]) -> List[str]:
     return sorted(p for p in changed if rules.in_any(p, row.list_opt("files")) and exists(p))
+
+
+def test_folders(row: Row) -> List[str]:
+    """The top folder of each files= glob (tests/ for tests/test_*.py): helpers there go on main with the tests."""
+    return sorted({glob.split("/", 1)[0] + "/" for glob in row.list_opt("files") if "/" in glob})
+
+
+def overlay_files(row: Row, changed: List[str], exists: Callable[[str], bool]) -> List[str]:
+    """The test files plus every changed file under the test folders (helpers, fixtures), so a new test that imports a
+    new helper fails on main for the fix it proves, not for a missing import."""
+    folders = tuple(test_folders(row))
+    return sorted(p for p in changed if exists(p) and (rules.in_any(p, row.list_opt("files")) or (folders and p.startswith(folders))))
 
 
 def command(row: Row, path: str) -> str:

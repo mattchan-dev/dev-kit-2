@@ -43,6 +43,17 @@ class FixProofRulesTest(unittest.TestCase):
         self.assertEqual(marks.correction_mark(evidence(fix_proof_row=True, fix_proof=fixproof.result(["t"], {"t": 0}, {"t": 0}))),
                          ("not used", "kit: no changed test fails on main (1 ran)"))
 
+    def test_code_changed_without_a_test_that_fails_on_main_is_a_skip(self):
+        code = {"fix_proof_row": True, "code_changed": ["app/x.py"]}
+        self.assertEqual(marks.correction_mark(evidence(**code)), ("skipped", "kit: code changed (app/x.py) but no test file changed"))
+        self.assertEqual(marks.correction_mark(evidence(fix_proof=fixproof.result(["t"], {"t": 0}, {"t": 0}), **code)),
+                         ("skipped", "kit: no changed test fails on main (1 ran)"))
+
+    def test_changed_helpers_under_the_test_folder_go_on_main_too(self):
+        row = fixproof.row_of(load_text(ROW))
+        changed = ["tests/check_a.sh", "tests/helpers.sh", "app/x.py", "tests/gone.sh"]
+        self.assertEqual(fixproof.overlay_files(row, changed, lambda p: p != "tests/gone.sh"), ["tests/check_a.sh", "tests/helpers.sh"])
+
 
 class FixProofRunnerTest(unittest.TestCase):
     def setUp(self):
@@ -71,6 +82,15 @@ class FixProofRunnerTest(unittest.TestCase):
         sb.branch("tidy")
         sb.commit({"tests/check_hello.sh": "python3 app/main.py | grep -q hel\n"}, "Loosen the check")
         number = sb.open_pr("Loosen the check", marks=MARKS)
+        sb.poll()
+        self.assertEqual(self.mark(number), ("not used", "kit: no changed test fails on main (1 ran)"))
+
+    def test_a_new_helper_goes_on_main_so_a_missing_import_proves_nothing(self):
+        sb = self.sb
+        sb.branch("helper")
+        sb.commit({"tests/greeting.sh": "WANT=hello\n", "tests/check_greeting.sh": ". tests/greeting.sh && python3 app/main.py | grep -q $WANT\n"},
+                  "Add a greeting check with a helper")
+        number = sb.open_pr("Add a greeting check with a helper", marks=MARKS)
         sb.poll()
         self.assertEqual(self.mark(number), ("not used", "kit: no changed test fails on main (1 ran)"))
 

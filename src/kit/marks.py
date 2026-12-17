@@ -70,6 +70,7 @@ class Evidence:
         self.doors: Optional[List[Tuple[str, bool]]] = None
         self.fix_proof_row = False
         self.test_files: List[str] = []
+        self.code_changed: List[str] = []
         self.fix_proof: Optional[Dict[str, Any]] = None
         self.parsers_added: List[str] = []
         self.state_machines_added: List[str] = []
@@ -98,6 +99,9 @@ def from_git(root: str, base: str, head: str, main_settings: Settings) -> Eviden
     if row is not None:
         evidence.fix_proof_row = True
         evidence.test_files = fixproof.test_files(row, changed, lambda path: gitutil.show(head, path, cwd=root) is not None)
+        folders = tuple(fixproof.test_folders(row))
+        evidence.code_changed = sorted(p for p in changed if nocomments.is_code(p) and not (folders and p.startswith(folders))
+                                       and p not in evidence.test_files)
     evidence.parsers_added, evidence.state_machines_added = row_triggers(root, head, added)
     after = parse_rows(gitutil.show(head, "kit-settings", cwd=root) or "")
     evidence.feature_rows_after = len([r for r in after if r.kind == "feature"])
@@ -208,14 +212,22 @@ def correction_mark(e: Evidence) -> Optional[Mark]:
     if e.fix_proof is None:
         if e.test_files:
             return "skipped", PENDING + "the Runner runs the changed tests on main: " + ", ".join(e.test_files)
-        return preflight.NOT_USED, KIT + "no test file changed"
+        return untested(e)
     proven = e.fix_proof.get("proven") or []
     if proven:
         return "applied", KIT + "%s fail%s on main and pass%s on this PR" % (
             ", ".join(proven), "s" if len(proven) == 1 else "", "es" if len(proven) == 1 else "")
     if not e.fix_proof.get("files"):
-        return preflight.NOT_USED, KIT + "no test file changed"
-    return preflight.NOT_USED, KIT + "no changed test fails on main (%d ran)" % len(e.fix_proof["files"])
+        return untested(e)
+    status = "skipped" if e.code_changed else preflight.NOT_USED
+    return status, KIT + "no changed test fails on main (%d ran)" % len(e.fix_proof["files"])
+
+
+def untested(e: Evidence) -> Mark:
+    """No test file changed: "not used" when no code changed either, a skip for the Owner when code did."""
+    if e.code_changed:
+        return "skipped", KIT + "code changed (%s) but no test file changed" % ", ".join(e.code_changed[:3] + (["..."] if len(e.code_changed) > 3 else []))
+    return preflight.NOT_USED, KIT + "no test file changed"
 
 
 def proof_mark(e: Evidence) -> Optional[Mark]:
