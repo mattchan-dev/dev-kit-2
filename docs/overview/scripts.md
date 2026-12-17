@@ -1,7 +1,7 @@
 # scripts
 
 covers: scripts/
-fingerprint: scripts/=9822e56d0a0bcfcbef382b4e19058fcf7675c7cb
+fingerprint: scripts/=7a1018752e2081997e534b8c15167b9491f99128
 
 Build tooling.
 

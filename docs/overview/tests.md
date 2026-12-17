@@ -1,7 +1,7 @@
 # tests
 
 covers: tests/
-fingerprint: tests/=57d9005b7b66b445d7a0a1b23944c0c07c8fbc3f
+fingerprint: tests/=a477abb3fcb4276b520227130700254244fbd76f
 last-confirmed: no overview change (Isolated KIT_QUEUE_DIR in tests/test_errors.py clean_env)
 
 Run them with `python3 -m unittest discover -s tests`. Each test drives the real kit.pyz in a sandbox.
