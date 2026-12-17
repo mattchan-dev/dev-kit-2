@@ -49,7 +49,7 @@ class GateTest(SandboxTest):
         made = git(["log", "--format=%an <%ae>|%cn <%ce>|%s", "upstream/main..HEAD"], sb.agent).splitlines()
         agent = "agent <agent@users.noreply.github.com>"
         own = sorted(line.rsplit("|", 1)[1] for line in made if line.startswith(agent + "|" + agent + "|"))
-        self.assertEqual(own, ["Add changelog entry", "Refresh overview fingerprint for app"], made)
+        self.assertEqual(own, ["Add changelog entry", "Confirm overview for app"], made)
         self.assertNotIn("Env Person", "\n".join(made))
 
     def test_kit_pr_without_a_summary_titles_a_new_pr_from_the_first_commit(self):
