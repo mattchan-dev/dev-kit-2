@@ -1,0 +1,45 @@
+thinkpad $ kit dashboard --print-url --port 39191
+stdout:
+http://127.0.0.1:39191/?token=REDACTED
+stderr:
+The dashboard runs as kit-fake-gatekeeper. Reading its address with sudo (it may ask for your password).
+[sudo] password for tester: 
+(exit 0)
+
+thinkpad $ kit dashboard --port 39191
+The dashboard runs as kit-fake-gatekeeper. Reading its address with sudo (it may ask for your password).
+[sudo] password for tester: 
+The dashboard is already running. Opened it in your browser. Its address:
+  http://127.0.0.1:39191/?token=REDACTED
+(exit 0)
+
+mac $ kit dashboard --remote tester@thinkpad --port 39191 --local-port 35537
+The dashboard runs as kit-fake-gatekeeper. Reading its address with sudo (it may ask for your password).
+[sudo] password for tester: 
+Opened it in your browser. Its address:
+  http://127.0.0.1:35537/?token=REDACTED
+Started a tunnel to tester@thinkpad on port 35537. Stop it with: pkill -f "ssh -f -N .*-L 35537:"
+(exit 0)
+
+mac $ kit dashboard --remote tester@thinkpad --port 39191 --local-port 35537 --print-url
+stdout:
+http://127.0.0.1:35537/?token=REDACTED
+stderr:
+The dashboard runs as kit-fake-gatekeeper. Reading its address with sudo (it may ask for your password).
+[sudo] password for tester: 
+Reusing the tunnel already on port 35537.
+(exit 0)
+
+mac $ kit dashboard --remote tester@thinkpad --port 39191 --via-tailscale
+The dashboard runs as kit-fake-gatekeeper. Reading its address with sudo (it may ask for your password).
+[sudo] password for tester: Open it in a browser on this machine:
+  https://thinkpad.tail1234.ts.net/?token=REDACTED
+tailscale serve does not forward port 39191 on tester@thinkpad yet. On that machine run: tailscale serve --bg 39191
+(exit 1)
+
+mac $ kit dashboard --remote tester@thinkpad --port 39191 --via-tailscale
+The dashboard runs as kit-fake-gatekeeper. Reading its address with sudo (it may ask for your password).
+[sudo] password for tester: 
+Opened it in your browser. Its address:
+  https://thinkpad.tail1234.ts.net/?token=REDACTED
+(exit 0)
