@@ -68,7 +68,7 @@ def build_body(title: str, summary: str, session: str, plans: List[str], habits:
     if plans:
         decided[preflight.norm("Plan first")] = ("applied", "plan: " + ", ".join(plans))
     if proofs_ok:
-        decided[preflight.norm(preflight.FEATURE_PROOF)] = ("applied", preflight.feature_reason(proofs_ok))
+        decided[preflight.norm(preflight.FEATURE_PROOF)] = ("applied", "kit test-drive on this commit: %s work" % ", ".join(proofs_ok))
     decided.update({k: v for k, v in marks.items()})
     parts = [summary or title, "", session]
     if plans:
@@ -104,7 +104,10 @@ def run(root: str, settings: Settings, summary: str = "", title: str = "", sessi
         raise errors.KitError("no feature or property named %s; kit-settings has: %s"
                               % (", ".join('"%s"' % n for n in unknown), ", ".join('"%s"' % n for n in known) or "none"))
     if features:
-        checks.run_builtin("proofs", checks.Context(root, settings, base=None, role="agent", only=list(features)))
+        drove = checks.run_builtin("proofs", checks.Context(root, settings, base=None, role="agent", only=list(features)))
+        if not drove.ok:
+            raise errors.KitError("the proof of a feature this PR names does not work yet, so the PR was not updated:\n"
+                                  + "\n".join(drove.lines))
         marks = list(marks or []) + [preflight.feature_mark(list(features))]
     found = secretguard.scan_range(root, base, "HEAD", secretguard.local_values(root))
     if found:

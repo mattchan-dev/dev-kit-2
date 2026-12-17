@@ -1,4 +1,4 @@
-# Plan: PRs run only the feature proofs they touch
+# Plan: PRs run only the feature proofs they touch or name
 
 ## Why
 

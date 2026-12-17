@@ -56,7 +56,7 @@ class Context:
         self.touched = touched
         self.unknown_named: List[str] = []
         if touched is not None:
-            named, self.unknown_named = proofs.named_in_pr(pr_body, [p.name for p in proofs.all_proofs(settings)])
+            named, self.unknown_named = proofs.named_in_pr(pr_body, [p.name for p in proofs.all_proofs(settings)] + list(touched))
             self.touched = dict(named, **touched)
             if only is None:
                 self.only = sorted(self.touched)
@@ -161,8 +161,9 @@ def run_builtin(name: str, ctx: Context) -> Result:
                       'Valid names: %s' % (n, ", ".join('"%s"' % p.name for p in every) or "none") for n in ctx.unknown_named]
         if ctx.touched is not None and every:
             lines += proofs.scope_lines(ctx.touched, [r["feature"] for r in results], {p.name: p.kind for p in every})
-            lines += ['%s "%s": its command names no file in the repo, so a PR runs it only when its row changes or the PR names it'
-                      % (p.kind, p.name) for p in every if not proofs.proof_files(p.command) and p.name not in ctx.touched]
+            if ctx.role == "agent":
+                lines += ['%s "%s": its command names no file in the repo, so a PR runs it only when its row changes or the PR names it'
+                          % (p.kind, p.name) for p in every if not proofs.proof_files(p.command) and p.name not in ctx.touched]
         return Result(name, not failed and not ctx.unknown_named, lines or ["no feature proofs yet (`feature` rows)"],
                       False, time.time() - started, "heavy", results)
     elif name == "secrets":

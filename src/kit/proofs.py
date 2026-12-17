@@ -20,7 +20,8 @@ Otherwise its failure is a note, not a red PR. Existing tests wrapped as `check`
 
 Which proofs run: a PR's full check runs the features the PR touches and the ones it names. Touched: its row is new
 or changed in kit-settings, a file its command names changed (any spelling of the path, or the file of `-m module`), or
-a helper changed (a file in that file's folder or below that no proof names). Named: the PR fixes or adds the feature
+a helper changed (a file in that file's folder or below that no proof names; only for a folder at least two deep, such
+as tests/proofs, so a proof kept straight in tests/ does not fire on every test change). Named: the PR fixes or adds the feature
 and says so in its Feature proof mark, `applied: feature "name"` (`kit pr --feature "name"` writes it); an unknown name
 fails the check. An applied mark that names nothing, on a PR that touches no row or proof, fails the preflight check.
 `kit test-drive` runs the touched features. "Still works" is the tests' job on a PR. A proof's `suite=` only groups it
@@ -109,7 +110,7 @@ def touched_features(base_settings: Optional[str], head_settings: Optional[str],
     for name, row in after.items():
         old = before.get(name)
         own = set(files[name])
-        folders = {os.path.dirname(path) for path in own if os.path.dirname(path)}
+        folders = {os.path.dirname(path) for path in own if os.path.dirname(path).count("/") >= 1}
         if old is None:
             touched[name] = "new in this PR"
         elif (old.kind, old.args, old.opts) != (row.kind, row.args, row.opts):

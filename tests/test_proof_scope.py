@@ -52,6 +52,11 @@ class TouchedFeaturesTest(unittest.TestCase):
         removed = BASE + 'feature "old"  proof="sh tests/proofs/old.sh"\n'
         self.assertEqual(proofs.touched_features(removed, BASE, ["tests/proofs/old.sh"]), {})
 
+    def test_a_proof_kept_straight_in_a_top_folder_has_no_helpers(self):
+        row = 'feature "top"  proof="sh tests/top_proof.sh"\n'
+        self.assertEqual(proofs.touched_features(row, row, ["tests/test_unrelated.py"]), {})
+        self.assertEqual(proofs.touched_features(row, row, ["tests/top_proof.sh"]), {"top": "its proof changed"})
+
     def test_dash_m_on_a_package_names_its_main_file(self):
         row = 'feature "pkg"  proof="python3 -m tests.proofs.pkg"\n'
         self.assertEqual(proofs.touched_features(row, row, ["tests/proofs/pkg/__main__.py"]), {"pkg": "its proof changed"})
@@ -221,6 +226,27 @@ class ProofScopeTest(SandboxTest):
         status = comment(sb, number, "<!-- kit:status -->")
         self.assertIn("FAIL **preflight**", status)
         self.assertIn('applied but names no feature', status)
+
+    def test_a_new_row_named_in_the_mark_does_not_turn_the_pr_red(self):
+        sb = self.sb
+        sb.branch("new-named")
+        with open(os.path.join(sb.agent, "kit-settings")) as handle:
+            settings = handle.read()
+        glossary = FILES["docs/GLOSSARY.md"] + "- **pays the bill**: pays.\n"
+        sb.commit({"kit-settings": settings + 'feature "pays the bill"  proof="true"\n', "docs/GLOSSARY.md": glossary}, "New feature row")
+        number = sb.open_pr("New feature row", marks=marks_naming("pays the bill"))
+        self.assertEqual(sb.poll()["checked"], [{"pr": number, "ok": True}])
+        self.assertIn('feature "pays the bill": new in this PR', comment(sb, number, "<!-- kit:status -->"))
+
+    def test_kit_pr_feature_refuses_when_the_named_proof_fails(self):
+        sb = self.sb
+        sb.branch("still-broken")
+        sb.commit({"app/main.py": "print('helo')\n"}, "Try to fix the greeting")
+        bad = sb.kit_run(["pr", "--summary", "Greeting", "--session", "test:s", "--feature", "greets the user"], sb.agent, "agent", check=False)
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertIn("does not work yet, so the PR was not updated", bad.stdout + bad.stderr)
+        self.assertIn("expected hello", bad.stdout + bad.stderr)
+        self.assertEqual(sb.fake("x").list_open_prs("org/app"), [])
 
     def test_kit_pr_feature_test_drives_and_names_the_feature(self):
         sb = self.sb
