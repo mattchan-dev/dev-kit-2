@@ -26,12 +26,12 @@ import urllib.request
 import webbrowser
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from kit import errors, friendly, host as hostmod, queues, secretguard
+from kit import errors, friendly, host as hostmod, hostsetup, queues, secretguard
 
 TAIL_LINES = 150
 TAIL_BYTES = 32768
 SPLIT_DEFAULT, SPLIT_MIN, SPLIT_MAX = 60, 30, 75
-STALE_POLL_SECONDS = 600
+STALE_POLL_SECONDS = 5 * hostsetup.POLL_EVERY_S
 
 
 def config_dir() -> str:
@@ -316,6 +316,7 @@ def host_body(data: Dict[str, Any], token: str) -> str:
     out += ["<div class=dim>&bull; %s</div>" % esc(name) for name in sims or []]
     registry = data.get("hosts") or {}
     out.append("<h3>Runner hosts</h3><div>Active: <b>%s</b> %s</div>" % (esc(registry.get("active") or "none"), esc(registry.get("state", ""))))
+    out.append(runner_line(data.get("repos") or [], float(data.get("time") or time.time())))
     for name in sorted(registry.get("hosts", {})):
         if name != registry.get("active"):
             out.append("<form class=switch method=post action=/switch><input type=hidden name=token value='%s'>"
@@ -333,19 +334,37 @@ def ago(seconds: float) -> str:
     return "%dh %dm" % (seconds // 3600, seconds % 3600 // 60)
 
 
-def last_poll_line(repo: Dict[str, Any], now: float) -> str:
-    """When the Runner last polled this repo, red once it is older than STALE_POLL_SECONDS (the poll job runs every two minutes)."""
-    host = str((repo.get("last_poll") or {}).get("host") or "")
-    who = _esc("Runner " + host if host else "Runner")
-    updated = repo.get("updated")
-    if not updated:
-        return "<div class=bad>%s: no poll recorded yet</div>" % who
-    age = now - float(updated)
-    if age > STALE_POLL_SECONDS:
+def poll_time(repo: Dict[str, Any]) -> Optional[float]:
+    try:
+        return float(repo.get("updated"))
+    except (TypeError, ValueError):
+        return None
+
+
+def stale(age: float) -> bool:
+    return age > STALE_POLL_SECONDS
+
+
+def runner_line(repos: List[Dict[str, Any]], now: float) -> str:
+    polls = [(poll_time(r), str((r.get("last_poll") or {}).get("host") or "")) for r in repos if isinstance(r, dict)]
+    polls = [p for p in polls if p[0] is not None]
+    if not polls:
+        return "<div class=bad>Runner: no poll recorded yet</div>"
+    updated, host = max(polls)
+    who, age = _esc("Runner " + host if host else "Runner"), now - updated
+    if stale(age):
         return ("<div class=bad><b>%s last polled %s ago</b>: its poll job may have stopped. On %s run "
                 "<code>kit host check</code> and look at the kit jobs (<code>launchctl list | grep kit</code> on macOS, "
                 "<code>systemctl list-timers | grep kit</code> on Linux)</div>" % (who, ago(age), _esc(host or "the Runner host")))
     return "<div class=ok>%s last polled %s ago</div>" % (who, ago(age))
+
+
+def repo_poll_age(repo: Dict[str, Any], now: float) -> str:
+    updated = poll_time(repo)
+    if updated is None:
+        return "<span class=bad>no poll time in its status</span>"
+    age = now - updated
+    return "<span class=%s>polled %s ago</span>" % ("bad" if stale(age) else "ok", ago(age))
 
 
 def repo_section(repo: Dict[str, Any], now: Optional[float] = None) -> str:
@@ -353,10 +372,9 @@ def repo_section(repo: Dict[str, Any], now: Optional[float] = None) -> str:
     poll = repo.get("last_poll") or {}
     name = str(repo.get("repo"))
     out = ["<div class=row><h3><a href='https://github.com/%s' target=_blank rel=noreferrer>%s</a></h3>" % (esc(name), esc(name)),
-           last_poll_line(repo, time.time() if now is None else now),
-           "<div class=dim>kit %s &middot; main %s &middot; checked %s &middot; merged %s &middot; waiting %s</div>"
-           % (esc(repo.get("kit_version")), esc(str(repo.get("tip"))[:10]), esc(poll.get("checked")), esc(poll.get("merged")),
-              esc(len(poll.get("waiting", []))))]
+           "<div class=dim>kit %s &middot; main %s &middot; %s &middot; checked %s &middot; merged %s &middot; waiting %s</div>"
+           % (esc(repo.get("kit_version")), esc(str(repo.get("tip"))[:10]), repo_poll_age(repo, time.time() if now is None else now),
+              esc(poll.get("checked")), esc(poll.get("merged")), esc(len(poll.get("waiting", []))))]
     flagged = [f["feature"] for f in repo.get("flaky", []) if f.get("flagged")]
     if flagged:
         out.append("<p class=warn><b>Flaky (retries over the limit):</b> %s</p>" % esc(", ".join(flagged)))

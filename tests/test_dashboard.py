@@ -14,7 +14,7 @@ from unittest import mock
 
 import harness
 
-from kit import dashboard
+from kit import dashboard, hostsetup
 
 SRC = os.path.join(harness.ROOT, "src")
 DATA = {"time": 1.0, "queues": {"express": {"slots": 15, "holders": [], "waiters": []},
@@ -68,18 +68,36 @@ class RenderTest(unittest.TestCase):
         for card_id, body in dashboard.cards(DATA, "tok").items():
             self.assertIn(body, self.page, card_id)
 
-    def test_each_repo_says_when_the_runner_last_polled_and_goes_red_when_it_stopped(self):
+    def test_the_host_card_says_when_the_runner_last_polled_and_goes_red_when_it_stopped(self):
         repo = dict(DATA["repos"][0], updated=1000.0, last_poll=dict(DATA["repos"][0]["last_poll"], host="thinkpad"))
-        fresh = dashboard.repo_section(repo, now=1040.0)
+        fresh = dashboard.cards(dict(DATA, time=1040.0, repos=[repo]), "tok")["host"]
         self.assertIn("<div class=ok>Runner thinkpad last polled 40s ago</div>", fresh)
-        stale = dashboard.repo_section(repo, now=1000.0 + dashboard.STALE_POLL_SECONDS + 3600)
+        stale = dashboard.cards(dict(DATA, time=1000.0 + dashboard.STALE_POLL_SECONDS + 3600, repos=[repo]), "tok")["host"]
         self.assertIn("<div class=bad><b>Runner thinkpad last polled 1h 10m ago</b>: its poll job may have stopped", stale)
         self.assertIn("kit host check", stale)
-        self.assertIn("Runner: no poll recorded yet", dashboard.repo_section({"repo": "org/app"}, now=5.0))
+        self.assertIn("Runner: no poll recorded yet", dashboard.cards(dict(DATA, repos=[]), "tok")["host"])
 
-    def test_the_last_poll_age_is_counted_from_the_snapshot_time(self):
-        data = dict(DATA, time=1120.0, repos=[dict(DATA["repos"][0], updated=1000.0)])
-        self.assertIn("<div class=ok>Runner last polled 2m ago</div>", dashboard.cards(data, "tok")["repos"])
+    def test_the_newest_poll_of_any_repo_counts_for_the_runner(self):
+        repos = [dict(DATA["repos"][0], updated=100.0), dict(DATA["repos"][0], repo="org/other", updated=1000.0)]
+        self.assertIn("Runner last polled 20s ago", dashboard.runner_line(repos, 1020.0))
+
+    def test_stale_starts_just_past_five_poll_intervals(self):
+        self.assertEqual(dashboard.STALE_POLL_SECONDS, 5 * hostsetup.POLL_EVERY_S)
+        repo = dict(DATA["repos"][0], updated=0.0)
+        self.assertIn("class=ok", dashboard.runner_line([repo], float(dashboard.STALE_POLL_SECONDS)))
+        self.assertIn("class=bad", dashboard.runner_line([repo], dashboard.STALE_POLL_SECONDS + 1.0))
+        self.assertIn("<span class=bad>polled 10m ago</span>", dashboard.repo_section(repo, now=dashboard.STALE_POLL_SECONDS + 1.0))
+
+    def test_each_repo_row_shows_its_own_poll_age(self):
+        self.assertIn("<span class=ok>polled 2m ago</span>", dashboard.repo_section(dict(DATA["repos"][0], updated=1000.0), now=1120.0))
+
+    def test_a_malformed_poll_time_does_not_break_the_page(self):
+        for updated in ("2026-12-17T10:00:00Z", None, [], {"x": 1}, "nan-ish"):
+            repo = dict(DATA["repos"][0], updated=updated)
+            data = dict(DATA, repos=[repo])
+            cards = dashboard.cards(data, "tok")
+            self.assertIn("no poll time in its status", cards["repos"])
+            self.assertIn("Runner: no poll recorded yet", cards["host"])
 
     def test_a_malformed_status_does_not_break_the_repo_view(self):
         for prs in ([{"pr": 1}], [{}], ["junk"], None, [{"pr": 2, "failing": None, "reviews": [3], "sign_off": "x"}]):
@@ -148,6 +166,20 @@ class RenderTest(unittest.TestCase):
         self.assertIn("<style>", page)
         self.assertIn("Compliant", page)
         self.assertIn("<td>#6 ", page)
+
+
+class RunnerStatusTest(harness.SandboxTest):
+    def test_the_status_the_runner_publishes_feeds_the_last_poll_lines(self):
+        before = time.time()
+        self.sb.poll()
+        status = json.loads(harness.git(["show", "refs/kit/status:status.json"], self.sb.base))
+        self.assertIsInstance(status["updated"], float)
+        self.assertGreaterEqual(status["updated"], before)
+        host = status["last_poll"]["host"]
+        self.assertTrue(host)
+        line = dashboard.runner_line([status], status["updated"] + 30)
+        self.assertIn("<div class=ok>Runner %s last polled 30s ago</div>" % host, line)
+        self.assertIn("<span class=ok>polled 30s ago</span>", dashboard.repo_section(status, now=status["updated"] + 30))
 
 
 class LiveTest(unittest.TestCase):

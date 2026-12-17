@@ -22,6 +22,10 @@ kit dashboard --remote you@thinkpad --via-tailscale                             
 
 `--via-tailscale` needs `tailscale serve --bg 8765` run once on the remote machine. Stop a tunnel with `pkill -f "ssh -f -N .*-L 8766:"`.
 
+## Code overview
+
+`docs/overview/` holds one file per code area, with one bullet per covered file. Agents never edit an area's `fingerprint:` or `last-confirmed:` lines: `kit overview confirm <area>` writes a note in `docs/overview.d/` for the branch, and the Runner turns the notes into those lines when it builds the merge, so open PRs do not conflict with each other. One bullet per file, with a blank line between bullets, lets git merge two PRs that describe different files; the cost is that an area reads as a file list, so how the parts work together goes in the paragraph above the bullets. A branch made before notes moves onto them once with `kit overview migrate`.
+
 ## How it fits together
 
 ```mermaid
@@ -29,5 +33,5 @@ flowchart LR
     scripts[scripts: build kit.pyz] --> pyz[kit.pyz + kit.lock in each project]
     src[src/kit] --> scripts
     tests[tests: sandbox with fake GitHub] --> src
-    pyz --> runner[Runner host: full check, sign, merge]
+    pyz --> runner[Runner host: build the merge and fold changelog and overview notes, full check, sign, merge]
 ```
