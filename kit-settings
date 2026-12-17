@@ -23,5 +23,8 @@ no-skip  in=scripts/,src/,tests/  except=src/kit/rules.py,tests/test_rules.py
 # restrict "payments.charge("  in=server/billing.js
 # also-update docs/API.md  when=server/api/
 
+# feature proofs (each shows a feature working the way a user would use it; `kit test-drive` runs them)
+feature  "kit pr posts evidence"  proof="python3 tests/proofs/pr_evidence.py"
+
 # options
 option   backlog-prefix  B
