@@ -9,6 +9,7 @@ import codecs
 import errno
 import hmac
 import html
+import math
 import http.server
 import json
 import os
@@ -32,6 +33,7 @@ TAIL_LINES = 150
 TAIL_BYTES = 32768
 SPLIT_DEFAULT, SPLIT_MIN, SPLIT_MAX = 60, 30, 75
 STALE_POLL_SECONDS = 5 * hostsetup.POLL_EVERY_S
+CLOCK_SLACK_SECONDS = 60
 
 
 def config_dir() -> str:
@@ -336,9 +338,10 @@ def ago(seconds: float) -> str:
 
 def poll_time(repo: Dict[str, Any]) -> Optional[float]:
     try:
-        return float(repo.get("updated"))
-    except (TypeError, ValueError):
+        value = float(repo.get("updated"))
+    except (TypeError, ValueError, OverflowError):
         return None
+    return value if math.isfinite(value) else None
 
 
 def stale(age: float) -> bool:
@@ -350,8 +353,11 @@ def runner_line(repos: List[Dict[str, Any]], now: float) -> str:
     polls = [p for p in polls if p[0] is not None]
     if not polls:
         return "<div class=bad>Runner: no poll recorded yet</div>"
-    updated, host = max(polls)
+    updated, host = max(polls, key=lambda poll: poll[0])
     who, age = _esc("Runner " + host if host else "Runner"), now - updated
+    if age < -CLOCK_SLACK_SECONDS:
+        return ("<div class=warn>%s last polled at a time %s ahead of this machine's clock; check both clocks</div>"
+                % (who, ago(-age)))
     if stale(age):
         return ("<div class=bad><b>%s last polled %s ago</b>: its poll job may have stopped. On %s run "
                 "<code>kit host check</code> and look at the kit jobs (<code>launchctl list | grep kit</code> on macOS, "
@@ -364,6 +370,8 @@ def repo_poll_age(repo: Dict[str, Any], now: float) -> str:
     if updated is None:
         return "<span class=bad>no poll time in its status</span>"
     age = now - updated
+    if age < -CLOCK_SLACK_SECONDS:
+        return "<span class=warn>polled %s ahead of this clock</span>" % ago(-age)
     return "<span class=%s>polled %s ago</span>" % ("bad" if stale(age) else "ok", ago(age))
 
 

@@ -2,6 +2,7 @@
 import io
 import json
 import os
+import random
 import socket
 import subprocess
 import sys
@@ -14,7 +15,7 @@ from unittest import mock
 
 import harness
 
-from kit import dashboard, hostsetup
+from kit import dashboard
 
 SRC = os.path.join(harness.ROOT, "src")
 DATA = {"time": 1.0, "queues": {"express": {"slots": 15, "holders": [], "waiters": []},
@@ -82,17 +83,37 @@ class RenderTest(unittest.TestCase):
         self.assertIn("Runner last polled 20s ago", dashboard.runner_line(repos, 1020.0))
 
     def test_stale_starts_just_past_five_poll_intervals(self):
-        self.assertEqual(dashboard.STALE_POLL_SECONDS, 5 * hostsetup.POLL_EVERY_S)
         repo = dict(DATA["repos"][0], updated=0.0)
         self.assertIn("class=ok", dashboard.runner_line([repo], float(dashboard.STALE_POLL_SECONDS)))
         self.assertIn("class=bad", dashboard.runner_line([repo], dashboard.STALE_POLL_SECONDS + 1.0))
         self.assertIn("<span class=bad>polled 10m ago</span>", dashboard.repo_section(repo, now=dashboard.STALE_POLL_SECONDS + 1.0))
 
+    def test_any_json_value_as_the_poll_time_renders_without_a_false_green(self):
+        rand = random.Random(35)
+        values = [None, True, "", "x", "nan", "inf", "-inf", "1e999", "-1e999", [], {}, float("nan"), float("inf"), float("-inf")]
+        for _ in range(300):
+            values.append(rand.choice([rand.uniform(-1e12, 1e12), str(rand.uniform(-1e6, 1e6)), rand.randint(-10 ** 20, 10 ** 20)]))
+        now = 1_000_000.0
+        for updated in values:
+            repo = dict(DATA["repos"][0], updated=updated)
+            cards = dashboard.cards(dict(DATA, time=now, repos=[repo]), "tok")
+            parsed = dashboard.poll_time(repo)
+            if parsed is None or now - parsed > dashboard.STALE_POLL_SECONDS:
+                self.assertNotIn("<div class=ok>", cards["host"], repr(updated))
+            if parsed is not None and now - parsed < -dashboard.CLOCK_SLACK_SECONDS:
+                self.assertIn("ahead of this machine's clock", cards["host"], repr(updated))
+
+    def test_a_poll_time_ahead_of_this_clock_is_flagged_not_shown_as_fresh(self):
+        repo = dict(DATA["repos"][0], updated=2000.0)
+        self.assertIn("<div class=warn>Runner last polled at a time 16m ahead of this machine's clock", dashboard.runner_line([repo], 1000.0))
+        self.assertIn("<span class=warn>polled 16m ahead of this clock</span>", dashboard.repo_section(repo, now=1000.0))
+        self.assertIn("class=ok", dashboard.runner_line([repo], 1950.0), "a few seconds of clock gap is normal")
+
     def test_each_repo_row_shows_its_own_poll_age(self):
         self.assertIn("<span class=ok>polled 2m ago</span>", dashboard.repo_section(dict(DATA["repos"][0], updated=1000.0), now=1120.0))
 
     def test_a_malformed_poll_time_does_not_break_the_page(self):
-        for updated in ("2026-12-17T10:00:00Z", None, [], {"x": 1}, "nan-ish"):
+        for updated in ("2026-12-17T10:00:00Z", None, [], {"x": 1}, "nan-ish", "nan", "inf", "-inf", "1e999", float("nan"), float("-inf")):
             repo = dict(DATA["repos"][0], updated=updated)
             data = dict(DATA, repos=[repo])
             cards = dashboard.cards(data, "tok")
