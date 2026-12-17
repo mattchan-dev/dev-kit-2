@@ -17,7 +17,7 @@ import threading
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from kit import VERSION, automation, certs, hosts, checks, errors, generate, github, gitutil, host as hostmod, lockfile, marks, preflight, proofs, queues, review, runas, secretguard, doors
+from kit import VERSION, automation, certs, hosts, checks, errors, generate, github, gitutil, host as hostmod, lockfile, marks, preflight, proofs, queues, review, runas, secretguard, doors, tofix
 from kit.settings import Settings, load_text
 
 STATUS_MARKER = "<!-- kit:status -->"
@@ -411,7 +411,9 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
     try:
         diff = gitutil.run(["diff", "%s...%s" % (base, pr["head_sha"])], cwd=ws.git_dir).stdout
         evidence = render_evidence(ws, record) if record.get("proofs") else "No feature proofs ran.\n"
-        review.write_packet(packet, diff, rules_text(ws, base), evidence, pr.get("body") or "")
+        earlier = ws.gh.find_comment(ws.repo, pr["number"], tofix.MARKER)
+        history = earlier["body"] if earlier and earlier["author"] == ws.gh.login else ""
+        review.write_packet(packet, diff, rules_text(ws, base), evidence, pr.get("body") or "", history)
         tested = review.load_tested(ws.host.state_dir())
         for row in rows:
             if row.name in finished:
@@ -446,7 +448,7 @@ def refresh_marks(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], rev
     return new_body
 
 
-def sign_off_items(record: Dict[str, Any], reviews: List[Dict[str, Any]], body: str) -> List[Tuple[str, str, str]]:
+def sign_off_items(record: Dict[str, Any], reviews: List[Dict[str, Any]], body: str, extra: Optional[List[tuple]] = None) -> List[Tuple[str, str, str]]:
     """(kind, text, note) for every sign-off line: skipped and waived marks read from the PR body as it is now (so
     the box follows every edit), and the owner-only files and to-do items of the checked commit. Every line stays the
     Owner's to clear; a skip that an approving trusted reviewer agreed with only carries a note saying so."""
@@ -454,10 +456,38 @@ def sign_off_items(record: Dict[str, Any], reviews: List[Dict[str, Any]], body: 
     habits = record.get("habits") or [name for name, _ in preflight.HABITS]
     fixed = [tuple(i) for i in record.get("sign_off", []) if i[0] not in ("skip", "waiver")]
     items = []
-    for kind, text in preflight.sign_off_items(body, habits, [], []) + fixed:
+    for kind, text in preflight.sign_off_items(body, habits, [], []) + fixed + list(extra or []):
         tools = agreed.get(preflight.norm(text.split(": skipped:", 1)[0])) if kind == "skip" else None
         items.append((kind, text, "reviewer agrees (%s)" % ", ".join(sorted(set(tools))) if tools else ""))
     return items
+
+
+def to_fix_state(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], reviews: List[Dict[str, Any]], settings: Settings) -> Dict[str, Any]:
+    """The To fix list as it is now: items, the Owner's ticks, the round and whether the loop has stopped."""
+    gh, number = ws.gh, pr["number"]
+    owner = settings.role_login("owner")
+    comments = doors.mark_tampered(gh, ws.repo, gh.list_comments(ws.repo, number))
+    items = tofix.collect(record, reviews, comments, gh.reviews(ws.repo, number), owner, settings.role_login("agent"))
+    existing = gh.find_comment(ws.repo, number, tofix.MARKER)
+    ticks = tofix.owner_ticks(gh.comment_revisions(ws.repo, existing["id"]), owner) if existing and existing["author"] == gh.login else {}
+    heads = ws.load_state().get("rounds", {}).get(str(number), [])
+    round_number = heads.index(pr["head_sha"]) + 1 if pr["head_sha"] in heads else max(1, len(heads))
+    limit = tofix.rounds_limit(settings)
+    stopped = round_number >= limit and bool(tofix.open_for_agent(items, ticks))
+    return {"items": items, "ticks": ticks, "round": round_number, "limit": limit, "stopped": stopped}
+
+
+def post_to_fix(ws: Workspace, pr: Dict[str, Any], state: Dict[str, Any]) -> None:
+    ws.gh.upsert_comment(ws.repo, pr["number"], tofix.MARKER,
+                         tofix.render(state["items"], state["ticks"], pr["head_sha"], state["round"], state["limit"], state["stopped"]))
+
+
+def count_round(ws: Workspace, pr: Dict[str, Any]) -> None:
+    def change(state: Dict[str, Any]) -> None:
+        heads = state.setdefault("rounds", {}).setdefault(str(pr["number"]), [])
+        if pr["head_sha"] not in heads:
+            heads.append(pr["head_sha"])
+    ws.update_state(change)
 
 
 def owner_files_in(record: Dict[str, Any]) -> List[str]:
@@ -478,8 +508,8 @@ def owner_approved(gh: github.GitHub, repo: str, pr: Dict[str, Any], owner: str)
 
 
 def sign_off_waiting(gh: github.GitHub, repo: str, pr: Dict[str, Any], record: Dict[str, Any], owner: str, approved: bool,
-                     reviews: Optional[List[Dict[str, Any]]] = None) -> List[str]:
-    items = sign_off_items(record, reviews or [], pr.get("body") or "")
+                     reviews: Optional[List[Dict[str, Any]]] = None, extra: Optional[List[tuple]] = None) -> List[str]:
+    items = sign_off_items(record, reviews or [], pr.get("body") or "", extra)
     comment = gh.find_comment(repo, pr["number"], preflight.SIGN_OFF_MARKER)
     ticks: Dict[str, bool] = {}
     if comment and comment["author"] == gh.login:
@@ -494,9 +524,9 @@ def post_comments(gh: github.GitHub, repo: str, pr: Dict[str, Any], record: Dict
 
 
 def post_sign_off(gh: github.GitHub, repo: str, pr: Dict[str, Any], record: Dict[str, Any], owner: str,
-                  reviews: Optional[List[Dict[str, Any]]] = None) -> None:
+                  reviews: Optional[List[Dict[str, Any]]] = None, extra: Optional[List[tuple]] = None) -> None:
     """Post or refresh the sign-off box. Only the Owner's own ticks are kept; any other tick is cleared again."""
-    items = sign_off_items(record, reviews or [], pr.get("body") or "")
+    items = sign_off_items(record, reviews or [], pr.get("body") or "", extra)
     comment = gh.find_comment(repo, pr["number"], preflight.SIGN_OFF_MARKER)
     keep: Dict[str, bool] = {}
     if comment and comment["author"] == gh.login:
@@ -547,7 +577,8 @@ def merge(ws: Workspace, number: int, settings: Settings, record: Optional[Dict[
     problem = review.merge_problem(reviews, pr["head_sha"], settings, owner_files_in(record), base)
     if problem:
         raise errors.KitError("PR #%d: peer review: %s" % (number, problem))
-    waiting = sign_off_waiting(gh, ws.repo, pr, record, owner, approved, reviews)
+    fix = to_fix_state(ws, pr, record, reviews, settings)
+    waiting = sign_off_waiting(gh, ws.repo, pr, record, owner, approved, reviews, tofix.loop_sign_off(fix))
     if waiting:
         raise errors.KitError("PR #%d: the sign-off box still waits on the Owner for: %s" % (number, "; ".join(waiting)))
     tree = record["tree"]
@@ -696,6 +727,7 @@ def poll(repo: str, host: hostmod.Host, gh: Optional[github.GitHub] = None, judg
                 record = supervise(ws, pr, base, settings, None if same_user else host.users().get("runner"))
                 fresh = record  # supervise() takes minutes: patch only this verdict into the state as it is now
                 ws.update_state(lambda state: state.setdefault("verdicts", {}).__setitem__(key, fresh))
+                count_round(ws, pr)
                 post_comments(gh, repo, pr, record, ws)
                 summary["checked"].append({"pr": pr["number"], "ok": record["ok"]})
             reviews: List[Dict[str, Any]] = []
@@ -703,7 +735,9 @@ def poll(repo: str, host: hostmod.Host, gh: Optional[github.GitHub] = None, judg
                 runner_fn, isolated = reviewer_setup(host, gh)
                 reviews = peer_review(ws, pr, record, settings, tool_runner or runner_fn, isolated)
             refresh_marks(ws, pr, record, reviews, settings)
-            post_sign_off(gh, repo, pr, record, owner, reviews)
+            fix = to_fix_state(ws, pr, record, reviews, settings)
+            post_to_fix(ws, pr, fix)
+            post_sign_off(gh, repo, pr, record, owner, reviews, tofix.loop_sign_off(fix))
             summary.setdefault("prs", []).append(pr_view(pr, record, reviews))
             if record.get("ok") and merge_ready:
                 try:

@@ -247,6 +247,7 @@ def agents_section() -> str:
         "- Run `kit check` before you push (`kit check --level instant` for a few-second check). Only the Runner's full check earns a pass certificate.",
         "- A feature is done when it is shown working like a user would use it: run `kit test-drive` (its proofs are `feature` rows) before `kit pr`; the Runner posts the evidence that counts.",
         "- Open or update your PR with `kit pr --summary \"one line\"`; it writes the changelog entry, the `session:` line and the preflight list.",
+        "- Then watch it: `kit pr --watch` wakes you when the Runner's results for your commit are in. Answer every item on the To fix list: fix it and push, or `kit answer <id> \"won't fix: reason\"`.",
         "- Never hand-edit generated files: `docs/CHANGELOG.md`, `docs/BACKLOG.md`, `docs/CODE_OVERVIEW.md`, or blocks between `<!-- kit:... -->` markers. Use `kit changelog add`, `kit backlog add` and `kit overview confirm`.",
         "- Owner-only files (`kit-settings`, `kit-todo`, `kit.lock`, `PREFLIGHT.md`, `AGENTS.md`, CI workflows) change only with the Owner's yes.",
         "- `kit --help` lists every command.",

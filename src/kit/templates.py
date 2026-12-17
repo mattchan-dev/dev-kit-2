@@ -56,6 +56,7 @@ no-skip  in={code_scope}
 
 # options
 option   backlog-prefix  B
+# option   review-rounds  3    (review loop: after this many pushes with open To fix items, the Owner decides)
 # option   no-comments  on     (the comment check: a new code comment fails it, and it sets the "No comments" mark)
 """
 
