@@ -1,8 +1,8 @@
 # src
 
 covers: src/
-fingerprint: src/=c0525f9ccddf1805855fb52211dd638d3269c415
-last-confirmed: no overview change (flush on three stderr lines)
+fingerprint: src/=e1ab7d826681f9b939e63d0ba38c7256b53d8207
+last-confirmed: no overview change (stderr made line-buffered in cli.main)
 
 The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9+, standard library only).
 
