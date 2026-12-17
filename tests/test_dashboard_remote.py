@@ -204,6 +204,21 @@ class RemoteTest(Base):
         self.assertTrue(proc.stdout.endswith("Open it in a browser on this machine:\n  http://127.0.0.1:%d/?token=%s\n" % (local, TOKEN)))
         self.assertFalse(os.path.exists(os.path.join(self.work, "opened.txt")), "--no-open never starts a browser")
 
+    def test_notes_reach_a_shared_log_before_the_address_even_when_stderr_is_buffered(self):
+        self.fakes(serve_port="")
+        local = free_port()
+        env = dict(os.environ, PYTHONPATH=SRC, HOME=self.work, KIT_HOST_CONFIG=os.path.join(self.work, "none"),
+                   **harness.fake_os_users(self.work, {}))
+        buffered = ("import io, runpy, sys; sys.stderr = io.TextIOWrapper(open(2, 'wb', closefd=False), line_buffering=False); "
+                    "sys.argv = ['kit'] + sys.argv[1:]; runpy.run_module('kit', run_name='__main__')")
+        for extra, note, address in ((["--local-port", str(local)], "Started a tunnel", "http://127.0.0.1:%d/" % local),
+                                     (["--via-tailscale"], "tailscale serve --bg", "https://%s/" % remote_fakes.TAILNET_NAME)):
+            proc = subprocess.run([sys.executable, "-c", buffered, "dashboard", "--remote", "tester@thinkpad", "--port", str(self.dash.port),
+                                   "--no-open"] + extra, cwd=SRC, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                  stderr=subprocess.STDOUT, text=True, timeout=60)
+            self.assertIn(note, proc.stdout)
+            self.assertLess(proc.stdout.index(note), proc.stdout.index(address), proc.stdout)
+
     def test_remote_tries_the_kit_pyz_when_kit_is_not_on_path(self):
         self.fakes(kit_on_path=False)
         code, _, err = self.open_remote(free_port())

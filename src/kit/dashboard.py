@@ -620,7 +620,7 @@ def tunnel(target: str, local_port: int, remote_port: int, token: str) -> str:
     url = local_url(local_port, token)
     if is_dashboard(local_port):
         if checked_url(url, local_port):
-            print("Reusing the tunnel already on port %d." % local_port, file=sys.stderr)
+            print("Reusing the tunnel already on port %d." % local_port, file=sys.stderr, flush=True)
             return url
         raise errors.KitError("port %d serves another dashboard. Pick another with --local-port <number>" % local_port)
     if port_in_use(local_port):
@@ -631,7 +631,7 @@ def tunnel(target: str, local_port: int, remote_port: int, token: str) -> str:
     for _ in range(50 if proc.returncode == 0 else 0):
         if checked_url(url, local_port):
             print("Started a tunnel to %s on port %d. Stop it with: pkill -f \"ssh -f -N .*-L %d:\"" % (target, local_port, local_port),
-                  file=sys.stderr)
+                  file=sys.stderr, flush=True)
             return url
         time.sleep(0.1)
     raise errors.KitError("the ssh tunnel to %s on port %d did not start. Try `ssh %s` by hand" % (target, local_port, target))
@@ -664,7 +664,7 @@ def open_remote(target: str, port: int, local_port: int, remote_kit: Optional[st
     else:
         url = tunnel(target, local_port, remote_port, token)
     if hint:
-        print(hint, file=sys.stderr)
+        print(hint, file=sys.stderr, flush=True)
     if print_url:
         print(url)
         return 1 if hint else 0
