@@ -1,6 +1,7 @@
 """OS users come from one module: with KIT_FAKE_OS_USERS kit sees exactly the fake users and admin flag, whoever runs
 the tests and whichever real users exist; and no other module asks the machine directly."""
 import ast
+import json
 import os
 import tempfile
 import unittest
@@ -45,6 +46,31 @@ class FakeUsersTest(unittest.TestCase):
                 osusers.is_admin()
         self.assertIn("missing.json", str(caught.exception))
 
+    def test_a_fake_file_someone_else_owns_is_ignored(self):
+        env = harness.fake_os_users(self.dir, {"kit-gatekeeper": "/srv/gk"}, admin=True)
+        with mock.patch.dict(os.environ, env), mock.patch("os.getuid", return_value=os.getuid() + 1):
+            self.assertEqual(osusers.is_admin(), os.geteuid() == 0)
+            self.assertNotEqual(osusers.home("kit-gatekeeper"), "/srv/gk")
+
+    def test_a_fake_file_others_can_write_is_ignored(self):
+        env = harness.fake_os_users(self.dir, {"kit-gatekeeper": "/srv/gk"})
+        os.chmod(env[osusers.FAKE_ENV], 0o666)
+        with mock.patch.dict(os.environ, env):
+            self.assertNotEqual(osusers.home("kit-gatekeeper"), "/srv/gk")
+
+    def test_a_fake_user_without_uid_gid_or_home_is_a_plain_error(self):
+        for missing in ("uid", "gid", "home"):
+            user = {"uid": 601, "gid": 601, "home": "/srv/gk"}
+            del user[missing]
+            path = os.path.join(self.dir, "fake-%s.json" % missing)
+            with open(path, "w") as handle:
+                json.dump({"users": {"kit-gatekeeper": user}}, handle)
+            with mock.patch.dict(os.environ, {osusers.FAKE_ENV: path}):
+                for lookup in (lambda: osusers.entry("kit-gatekeeper"), lambda: osusers.name_of(601)):
+                    with self.assertRaises(errors.KitError) as caught:
+                        lookup()
+                    self.assertIn(missing, str(caught.exception))
+
     def test_without_the_fake_it_asks_the_machine(self):
         env = {k: v for k, v in os.environ.items() if k != osusers.FAKE_ENV}
         with mock.patch.dict(os.environ, env, clear=True):
@@ -52,22 +78,34 @@ class FakeUsersTest(unittest.TestCase):
             self.assertIsNone(osusers.entry("kit-no-such-user-zz"))
 
 
+def banned_uses(source, name="<source>"):
+    found = []
+    for node in ast.walk(ast.parse(source, name)):
+        if isinstance(node, ast.Import) and any(alias.name == "pwd" for alias in node.names):
+            found.append("%s:%d imports pwd" % (name, node.lineno))
+        elif isinstance(node, ast.ImportFrom) and node.module == "pwd":
+            found.append("%s:%d imports from pwd" % (name, node.lineno))
+        elif isinstance(node, ast.ImportFrom) and node.module == "os" and any(a.name == "geteuid" for a in node.names):
+            found.append("%s:%d imports geteuid from os" % (name, node.lineno))
+        elif isinstance(node, ast.Attribute) and node.attr == "geteuid":
+            found.append("%s:%d uses geteuid" % (name, node.lineno))
+    return found
+
+
 class OneModuleTest(unittest.TestCase):
     def test_no_other_module_reads_os_users_or_admin_rights_directly(self):
         found = []
         for name in sorted(os.listdir(SRC_KIT)):
-            if not name.endswith(".py") or name == "osusers.py":
-                continue
-            with open(os.path.join(SRC_KIT, name), encoding="utf-8") as handle:
-                tree = ast.parse(handle.read(), name)
-            for node in ast.walk(tree):
-                if isinstance(node, ast.Import) and any(alias.name == "pwd" for alias in node.names):
-                    found.append("%s:%d imports pwd" % (name, node.lineno))
-                elif isinstance(node, ast.ImportFrom) and node.module == "pwd":
-                    found.append("%s:%d imports from pwd" % (name, node.lineno))
-                elif isinstance(node, ast.Attribute) and node.attr == "geteuid":
-                    found.append("%s:%d uses geteuid" % (name, node.lineno))
+            if name.endswith(".py") and name != "osusers.py":
+                with open(os.path.join(SRC_KIT, name), encoding="utf-8") as handle:
+                    found += banned_uses(handle.read(), name)
         self.assertEqual(found, [], "use kit.osusers (entry, home, name_of, is_admin) instead")
+
+    def test_the_ban_sees_every_way_of_asking_directly(self):
+        for source in ("import pwd", "import pwd as users", "from pwd import getpwnam", "from os import geteuid",
+                       "from os import path, geteuid as euid", "import os\nos.geteuid()"):
+            self.assertTrue(banned_uses(source), source)
+        self.assertEqual(banned_uses("import os\nos.getcwd()\nfrom os import path"), [])
 
 
 if __name__ == "__main__":

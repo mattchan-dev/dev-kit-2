@@ -4,7 +4,8 @@ which users happen to exist on the machine running kit's tests.
 
 KIT_FAKE_OS_USERS names a JSON file that replaces the machine's answers, for kit's own tests only, like
 KIT_GITHUB_FAKE: {"admin": false, "users": {"kit-gatekeeper": {"uid": 601, "gid": 601, "home": "/tmp/x/gk"}}}.
-A user not in that file does not exist, wherever the tests run.
+A user not in that file does not exist, wherever the tests run. The file counts only when the user running kit owns it
+and nobody else can write it, so a stray variable cannot change who kit thinks owns a key or whether it is admin.
 """
 import json
 import os
@@ -29,9 +30,19 @@ def _fake() -> Optional[Dict[str, Any]]:
         return None
     try:
         with open(path, encoding="utf-8") as handle:
+            info = os.fstat(handle.fileno())
+            if info.st_uid != os.getuid() or info.st_mode & 0o022:
+                return None
             return json.load(handle)
     except (OSError, ValueError) as exc:
         raise errors.KitError("%s=%s is not a readable JSON file (%s)" % (FAKE_ENV, path, exc))
+
+
+def _fake_user(name: str, record: Dict[str, Any]) -> User:
+    missing = [key for key in ("uid", "gid", "home") if key not in record]
+    if missing:
+        raise errors.KitError("%s: fake user %s has no %s" % (FAKE_ENV, name, ", ".join(missing)))
+    return User(name, int(record["uid"]), int(record["gid"]), str(record["home"]))
 
 
 def entry(name: Optional[str]) -> Optional[User]:
@@ -40,7 +51,7 @@ def entry(name: Optional[str]) -> Optional[User]:
     fake = _fake()
     if fake is not None:
         found = fake.get("users", {}).get(name)
-        return User(name, int(found.get("uid", 0)), int(found.get("gid", 0)), str(found["home"])) if found else None
+        return _fake_user(name, found) if found is not None else None
     try:
         record = pwd.getpwnam(name)
     except KeyError:
@@ -56,7 +67,7 @@ def home(name: Optional[str]) -> Optional[str]:
 def name_of(uid: int) -> str:
     fake = _fake()
     if fake is not None:
-        return next((n for n, u in fake.get("users", {}).items() if int(u.get("uid", -1)) == uid), str(uid))
+        return next((n for n, u in fake.get("users", {}).items() if _fake_user(n, u).uid == uid), str(uid))
     try:
         return pwd.getpwuid(uid).pw_name
     except KeyError:
