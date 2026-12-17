@@ -2,6 +2,7 @@
 import io
 import json
 import os
+import signal
 import socket
 import subprocess
 import sys
@@ -244,7 +245,7 @@ class LiveTest(unittest.TestCase):
         stubs = os.path.join(work, "bin")
         os.makedirs(stubs)
         with open(os.path.join(stubs, "xcrun"), "w") as handle:
-            handle.write("#!/bin/sh\nexec sleep 20\n")
+            handle.write("#!/bin/sh\necho $$ > %s\nexec sleep 20\n" % os.path.join(work, "xcrun.pid"))
         os.chmod(os.path.join(stubs, "xcrun"), 0o755)
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
@@ -254,8 +255,14 @@ class LiveTest(unittest.TestCase):
                    KIT_QUEUE_LOG_DIR=os.path.join(work, "l"), KIT_HOST_CONFIG=os.path.join(work, "none"),
                    PATH=stubs + os.pathsep + env.get("PATH", os.defpath))
         proc = subprocess.Popen([sys.executable, "-m", "kit", "dashboard", "--serve", "--port", str(port)], cwd=SRC, env=env,
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        self.addCleanup(lambda: (proc.terminate(), proc.communicate()))
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+
+        def stop_dashboard_and_its_stubs():
+            if proc.returncode is not None:
+                return
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.communicate(timeout=5)
+        self.addCleanup(stop_dashboard_and_its_stubs)
         url_file = os.path.join(work, "d", "url.txt")
         for _ in range(100):
             if os.path.exists(url_file):
@@ -267,6 +274,23 @@ class LiveTest(unittest.TestCase):
         status = json.loads(urllib.request.urlopen("http://127.0.0.1:%d/status.json?token=%s" % (port, token), timeout=30).read())
         self.assertLess(time.time() - started, 1.0, "a slow xcrun simctl never holds up /status.json")
         self.assertIn("checking&hellip;", status["cards"]["host"])
+        pid_file = os.path.join(work, "xcrun.pid")
+        for _ in range(50):
+            if os.path.exists(pid_file) and open(pid_file).read().strip():
+                break
+            time.sleep(0.1)
+        stub = int(open(pid_file).read())
+        started = time.time()
+        stop_dashboard_and_its_stubs()
+        self.assertLess(time.time() - started, 2.0, "stopping the dashboard never waits on the slow xcrun")
+        for _ in range(50):
+            try:
+                os.kill(stub, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.1)
+        else:
+            self.fail("the slow xcrun stub outlived the dashboard")
 
 
 if __name__ == "__main__":
