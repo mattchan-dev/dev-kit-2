@@ -5,6 +5,7 @@ Newest first. Each PR adds a file in `changelog.d/` with `kit changelog add`; th
 ## 2026-12-17
 
 - The Runner no longer posts a new sign-off box on every poll when another comment quotes the box's tag
+- Overview fingerprints are written by the Runner at merge time, so open PRs stop conflicting
 
 ## 2026-12-16
 

@@ -201,7 +201,7 @@ def build_candidate(ws: Workspace, wt: str, base: str, pr: Dict[str, Any], setti
     merged = gitutil.run(["merge", "-q", "--no-ff", "--no-commit", head], cwd=wt, check=False)
     if merged.returncode != 0:
         raise errors.KitError("PR #%d does not merge cleanly into %s; rebase the branch on %s" % (pr["number"], ws.target, ws.target))
-    generated = generate.generate(wt, settings)
+    generated = generate.generate(wt, settings, fold_notes=True)
     gitutil.run(["add", "-A"], cwd=wt)
     tree = gitutil.out(["write-tree"], cwd=wt)
     message = "Merge PR #%d: %s\n\nCertified by the kit (tree %s)." % (pr["number"], pr["title"], tree)
