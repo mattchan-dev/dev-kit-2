@@ -24,7 +24,7 @@ Run them with `python3 -m unittest discover -s tests`. Most tests drive the real
 
 - `test_comment_upsert.py`: checks that an Agent comment quoting the sign-off tag gets no new box per poll, the box matching rules against a stubbed real GitHub, and the dedupe script's selection.
 
-- `test_dashboard.py`: renders the dashboard cards and the split layout, the Runner last-poll lines (fresh, stale at the boundary, none, malformed and non-finite poll times, a poll time ahead of the clock, generated poll-time values, and the status a real Runner poll publishes), checks the 150-line log tails (reading only the last 32 KB of a big log) and that `--no-open` never starts a browser (a fake `BROWSER` script leaves a marker), and drives a live one.
+- `test_dashboard.py`: renders the dashboard cards and the split layout, the Runner last-poll lines (fresh, stale at the boundary, none, malformed and non-finite poll times, a poll time ahead of the clock, a poll from a host that is not the active one, generated poll times green only when fresh, and the status a real Runner poll publishes), checks the 150-line log tails (reading only the last 32 KB of a big log) and that `--no-open` never starts a browser (a fake `BROWSER` script leaves a marker), and drives a live one.
 
 - `test_dashboard_remote.py`: covers the sudo fallback, `--print-url`, `--remote` and `--via-tailscale` with the fakes in `proofs/remote_fakes.py`.
 

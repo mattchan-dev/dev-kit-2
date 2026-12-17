@@ -86,26 +86,44 @@ class RenderTest(unittest.TestCase):
         repo = dict(DATA["repos"][0], updated=0.0)
         self.assertIn("class=ok", dashboard.runner_line([repo], float(dashboard.STALE_POLL_SECONDS)))
         self.assertIn("class=bad", dashboard.runner_line([repo], dashboard.STALE_POLL_SECONDS + 1.0))
-        self.assertIn("<span class=bad>polled 10m ago</span>", dashboard.repo_section(repo, now=dashboard.STALE_POLL_SECONDS + 1.0))
+        self.assertIn("<span class=bad>polled %s ago</span>" % dashboard.ago(dashboard.STALE_POLL_SECONDS + 1),
+                      dashboard.repo_section(repo, now=dashboard.STALE_POLL_SECONDS + 1.0))
 
-    def test_any_json_value_as_the_poll_time_renders_without_a_false_green(self):
+    def test_generated_poll_times_are_green_only_when_fresh(self):
         rand = random.Random(35)
-        values = [None, True, "", "x", "nan", "inf", "-inf", "1e999", "-1e999", [], {}, float("nan"), float("inf"), float("-inf")]
-        for _ in range(300):
-            values.append(rand.choice([rand.uniform(-1e12, 1e12), str(rand.uniform(-1e6, 1e6)), rand.randint(-10 ** 20, 10 ** 20)]))
         now = 1_000_000.0
-        for updated in values:
-            repo = dict(DATA["repos"][0], updated=updated)
-            cards = dashboard.cards(dict(DATA, time=now, repos=[repo]), "tok")
-            parsed = dashboard.poll_time(repo)
-            if parsed is None or now - parsed > dashboard.STALE_POLL_SECONDS:
-                self.assertNotIn("<div class=ok>", cards["host"], repr(updated))
-            if parsed is not None and now - parsed < -dashboard.CLOCK_SLACK_SECONDS:
-                self.assertIn("ahead of this machine's clock", cards["host"], repr(updated))
+        cases = []
+        for _ in range(200):
+            fresh = now - rand.uniform(0, dashboard.STALE_POLL_SECONDS)
+            cases.append((rand.choice([fresh, str(fresh), int(fresh)]), "green"))
+            old = now - rand.uniform(dashboard.STALE_POLL_SECONDS + 1, 1e9)
+            cases.append((rand.choice([old, str(old)]), "red"))
+            ahead = now + rand.uniform(dashboard.CLOCK_SLACK_SECONDS + 1, 1e9)
+            cases.append((rand.choice([ahead, str(ahead)]), "clock"))
+        cases += [(v, "none") for v in (None, "", "x", "nan", "inf", "-inf", "1e999", "-1e999", [], {}, float("nan"), float("inf"))]
+        for updated, expected in cases:
+            line = dashboard.runner_line([dict(DATA["repos"][0], updated=updated)], now)
+            self.assertEqual("<div class=ok>" in line, expected == "green", (updated, line))
+            self.assertEqual("its poll job may have stopped" in line, expected == "red", (updated, line))
+            self.assertEqual("ahead of this machine's clock" in line, expected == "clock", (updated, line))
+            self.assertEqual("no poll recorded yet" in line, expected == "none", (updated, line))
+
+    def test_a_poll_from_a_host_that_is_not_the_active_one_is_flagged(self):
+        repo = dict(DATA["repos"][0], updated=1000.0, last_poll={"host": "mac"})
+        line = dashboard.runner_line([repo], 1010.0, active="thinkpad")
+        self.assertIn("The last poll came from mac, but the active host is thinkpad", line)
+        self.assertNotIn("active host", dashboard.runner_line([repo], 1010.0, active="mac"))
+
+    def test_one_repo_ahead_of_the_clock_does_not_hide_the_others(self):
+        ok = dict(DATA["repos"][0], updated=990.0)
+        ahead = dict(DATA["repos"][0], updated=5000.0)
+        line = dashboard.runner_line([ok, ahead], 1000.0)
+        self.assertIn("<div class=ok>Runner last polled 10s ago</div>", line)
+        self.assertIn("1 repo status has a poll time up to 1h 6m ahead of this machine's clock", line)
 
     def test_a_poll_time_ahead_of_this_clock_is_flagged_not_shown_as_fresh(self):
         repo = dict(DATA["repos"][0], updated=2000.0)
-        self.assertIn("<div class=warn>Runner last polled at a time 16m ahead of this machine's clock", dashboard.runner_line([repo], 1000.0))
+        self.assertIn("1 repo status has a poll time up to 16m ahead of this machine's clock", dashboard.runner_line([repo], 1000.0))
         self.assertIn("<span class=warn>polled 16m ahead of this clock</span>", dashboard.repo_section(repo, now=1000.0))
         self.assertIn("class=ok", dashboard.runner_line([repo], 1950.0), "a few seconds of clock gap is normal")
 

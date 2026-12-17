@@ -9,9 +9,9 @@ import codecs
 import errno
 import hmac
 import html
-import math
 import http.server
 import json
+import math
 import os
 import re
 import secrets
@@ -318,7 +318,7 @@ def host_body(data: Dict[str, Any], token: str) -> str:
     out += ["<div class=dim>&bull; %s</div>" % esc(name) for name in sims or []]
     registry = data.get("hosts") or {}
     out.append("<h3>Runner hosts</h3><div>Active: <b>%s</b> %s</div>" % (esc(registry.get("active") or "none"), esc(registry.get("state", ""))))
-    out.append(runner_line(data.get("repos") or [], float(data.get("time") or time.time())))
+    out.append(runner_line(data.get("repos") or [], data["time"], str(registry.get("active") or "")))
     for name in sorted(registry.get("hosts", {})):
         if name != registry.get("active"):
             out.append("<form class=switch method=post action=/switch><input type=hidden name=token value='%s'>"
@@ -348,21 +348,30 @@ def stale(age: float) -> bool:
     return age > STALE_POLL_SECONDS
 
 
-def runner_line(repos: List[Dict[str, Any]], now: float) -> str:
+def runner_line(repos: List[Dict[str, Any]], now: float, active: str = "") -> str:
     polls = [(poll_time(r), str((r.get("last_poll") or {}).get("host") or "")) for r in repos if isinstance(r, dict)]
     polls = [p for p in polls if p[0] is not None]
-    if not polls:
-        return "<div class=bad>Runner: no poll recorded yet</div>"
-    updated, host = max(polls, key=lambda poll: poll[0])
-    who, age = _esc("Runner " + host if host else "Runner"), now - updated
-    if age < -CLOCK_SLACK_SECONDS:
-        return ("<div class=warn>%s last polled at a time %s ahead of this machine's clock; check both clocks</div>"
-                % (who, ago(-age)))
-    if stale(age):
-        return ("<div class=bad><b>%s last polled %s ago</b>: its poll job may have stopped. On %s run "
-                "<code>kit host check</code> and look at the kit jobs (<code>launchctl list | grep kit</code> on macOS, "
-                "<code>systemctl list-timers | grep kit</code> on Linux)</div>" % (who, ago(age), _esc(host or "the Runner host")))
-    return "<div class=ok>%s last polled %s ago</div>" % (who, ago(age))
+    ahead = [p for p in polls if now - p[0] < -CLOCK_SLACK_SECONDS]
+    usable = [p for p in polls if p not in ahead]
+    out = []
+    if usable:
+        updated, host = max(usable, key=lambda poll: poll[0])
+        who, age = _esc("Runner " + host if host else "Runner"), now - updated
+        if stale(age):
+            out.append("<div class=bad><b>%s last polled %s ago</b>: its poll job may have stopped. On %s run "
+                       "<code>kit host check</code> and look at the kit jobs (<code>launchctl list | grep kit</code> on macOS, "
+                       "<code>systemctl list-timers | grep kit</code> on Linux)</div>" % (who, ago(age), _esc(host or "the Runner host")))
+        else:
+            out.append("<div class=ok>%s last polled %s ago</div>" % (who, ago(age)))
+        if active and host and host != active:
+            out.append("<div class=warn>The last poll came from %s, but the active host is %s: check %s's poll job, or make %s "
+                       "the active host</div>" % (_esc(host), _esc(active), _esc(active), _esc(host)))
+    elif not ahead:
+        out.append("<div class=bad>Runner: no poll recorded yet</div>")
+    if ahead:
+        out.append("<div class=warn>%d repo status%s a poll time up to %s ahead of this machine's clock; check both clocks</div>"
+                   % (len(ahead), " has" if len(ahead) == 1 else "es have", ago(max(p[0] for p in ahead) - now)))
+    return "".join(out)
 
 
 def repo_poll_age(repo: Dict[str, Any], now: float) -> str:
@@ -401,6 +410,7 @@ def logs_body(data: Dict[str, Any]) -> str:
 
 def cards(data: Dict[str, Any], token: str = "") -> Dict[str, str]:
     """The inner HTML of each live card by element id: one source of truth for the first paint and for /status.json."""
+    data = dict(data, time=float(data.get("time") or time.time()))
     found = {"queue-" + name: queue_body(name, queue) for name, queue in data["queues"].items()}
     found["host"] = host_body(data, token)
     found["repos"] = "<h2>Repos and open PRs</h2>" + ("".join(repo_section(r, data.get("time")) for r in data["repos"])
