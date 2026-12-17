@@ -148,10 +148,16 @@ def unique_habits(habits: List[str]) -> List[str]:
 
 
 def template(habits: List[str], decided: Dict[str, Tuple[str, str]]) -> str:
+    """The preflight list for habits as the target's PREFLIGHT.md names them. A target still on the old list (Plan first
+    and Design first apart) is judged by a kit that knows neither merged names nor "not used", so every old name gets its
+    line and a "not used" fact is written as a skip that says so."""
     lines = [SECTION, ""]
-    for habit in unique_habits(habits):
+    legacy = len(unique_habits(habits)) != len(habits)
+    for habit in habits if legacy else unique_habits(habits):
         status, reason = decided.get(norm(habit), ("", ""))
         reason = " ".join(reason.split())
+        if legacy and status == NOT_USED:
+            status, reason = "skipped", (reason + " (not used)").strip()
         if status:
             mark = {"applied": APPLIED_MARK, NOT_USED: NOT_USED_MARK}.get(status, OPEN_MARK)
             lines.append("- %s %s: %s%s" % (mark, habit, status, (": " + reason) if reason else ""))

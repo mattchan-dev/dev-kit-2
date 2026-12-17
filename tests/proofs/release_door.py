@@ -3,8 +3,10 @@
 makes no second tag. Writes release-door.log to KIT_EVIDENCE_DIR (or the folder given as the one argument)."""
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 
 TESTS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ROOT = os.path.dirname(TESTS)
@@ -57,9 +59,22 @@ def issue_comments(sb):
     return gh.list_comments("org/app", gh.find_issue("org/app", doors.ISSUE_TITLE, ["agent", "owner"]))
 
 
+def python39_shim(folder):
+    """release_tag.py runs the tests on Python 3.9; a Runner host may have no 3.9, so the proof brings a python3.9 that
+    passes the version probe and runs the scratch repo's smoke test on this interpreter."""
+    path = os.path.join(folder, "python3.9")
+    with open(path, "w") as handle:
+        handle.write('#!/bin/sh\ncase "$2" in *version_info*) exit 0;; esac\nexec "%s" "$@"\n' % sys.executable)
+    os.chmod(path, 0o755)
+    os.environ["PATH"] = folder + os.pathsep + os.environ.get("PATH", "")
+
+
 def run(evidence):
     os.makedirs(evidence, exist_ok=True)
     proof = Proof(os.path.join(evidence, "release-door.log"))
+    shim = tempfile.mkdtemp(prefix="kit-py39-")
+    python39_shim(shim)
+    proof.say("python3.9 for release_tag.py: a shim that runs %s" % sys.executable)
     sb = Sandbox(extra_settings=DOOR, extra_files=scratch_files())
     try:
         marks = []
@@ -117,6 +132,7 @@ def run(evidence):
     finally:
         if not os.environ.get("KIT_KEEP_SANDBOX"):
             sb.cleanup()
+        shutil.rmtree(shim, ignore_errors=True)
     proof.say("RESULT: %s" % ("feature works" if not proof.failures else "FAILED: " + "; ".join(proof.failures)))
     proof.log.close()
     return proof.failures
