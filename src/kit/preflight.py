@@ -17,7 +17,8 @@ HABITS = [
                               "`docs/plans/<name>.md`. The kit marks it applied when the PR adds a plan; otherwise write one "
                               "line on the design and why no plan was needed."),
     ("Every correction becomes a check", "a fix that could recur is covered by a test, lint or rule. A small change to an "
-                                         "existing test counts the same as a new one."),
+                                         "existing test counts the same as a new one. With a `fix-proof` row the Runner "
+                                         "marks it applied when a changed test fails on main and passes on the PR."),
     ("Feature proof with evidence", "\"done\" means shown working like a user would use it (screenshots, logs, video). The kit "
                                     "marks it applied when the proofs passed on this commit and the evidence is on the PR."),
     ("Peer review (fresh session)", "a session that did not write the change reviews it. The Runner marks it from the review "

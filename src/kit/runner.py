@@ -17,7 +17,7 @@ import threading
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from kit import VERSION, automation, certs, hosts, checks, errors, generate, github, gitutil, host as hostmod, lockfile, marks, preflight, proofs, queues, review, runas, secretguard, doors
+from kit import VERSION, automation, certs, hosts, checks, errors, fixproof, generate, github, gitutil, host as hostmod, lockfile, marks, preflight, proofs, queues, review, runas, secretguard, doors
 from kit.settings import Settings, load_text
 
 STATUS_MARKER = "<!-- kit:status -->"
@@ -285,6 +285,7 @@ def supervise(ws: Workspace, pr: Dict[str, Any], base: str, settings: Settings, 
                       results=[r.to_dict() for r in results], seconds=round(time.time() - started, 1), habits=habits,
                       sign_off=preflight.sign_off_items("", habits, checks.owner_files_changed(changed), todo_new))
         if ok:
+            record["fix_proof"] = run_fix_proof(ws, candidate, settings, runner_user, "fix proof %s#%d" % (ws.repo, pr["number"]))
             lock = lockfile.parse(ws.show(base, "kit.lock"))
             data = certs.new(ws.repo, ws.target, base, pr["number"], candidate.pr_head, candidate.commit, candidate.tree,
                              VERSION, lock.get("checksum", ""), [r.name for r in results], host=ws.host.name())
@@ -292,6 +293,37 @@ def supervise(ws: Workspace, pr: Dict[str, Any], base: str, settings: Settings, 
             ws.push("+%s:%s" % (ref, ref))
             record["certificate"] = ref
     return record
+
+
+def run_fix_proof(ws: Workspace, candidate: Candidate, settings: Settings, runner_user: Optional[str], label: str) -> Optional[Dict[str, Any]]:
+    """Habit 2's evidence: each changed test file, run on main's code and on the PR (see kit.fixproof)."""
+    row = fixproof.row_of(settings)
+    if row is None:
+        return None
+    changed = gitutil.changed_paths(candidate.base, candidate.pr_head, cwd=ws.git_dir)
+    files = fixproof.test_files(row, changed, lambda path: ws.show(candidate.pr_head, path) is not None)
+    if not files:
+        return fixproof.result([], {}, {})
+    commit, tree = fixproof.overlay_commit(ws.git_dir, candidate.base, candidate.pr_head, files)
+    on_main = run_test_files(ws, Candidate(candidate.base, candidate.pr_head, commit, tree, []), row, files, runner_user, label)
+    on_pr = run_test_files(ws, candidate, row, files, runner_user, label)
+    return fixproof.result(files, on_main, on_pr)
+
+
+def run_test_files(ws: Workspace, candidate: Candidate, row: Any, files: List[str], runner_user: Optional[str], label: str) -> Dict[str, int]:
+    runner = runas.for_host(runner_user)
+    drop, bundle = make_bundle(ws, candidate)
+    codes: Dict[str, int] = {}
+    try:
+        source = runner.prepare(bundle, candidate.commit)
+        with queues.slot("heavy", label, "fix-proof"):
+            for path in files:
+                line = "cd %s && %s" % (shlex.quote(source), fixproof.command(row, path))
+                codes[path] = queues.run("heavy", runner.command(line), check="fix proof " + path, env=runner.env()).code
+    finally:
+        runner.cleanup()
+        shutil.rmtree(drop, ignore_errors=True)
+    return codes
 
 
 EVIDENCE_MARKER = "<!-- kit:evidence -->"
@@ -434,6 +466,7 @@ def refresh_marks(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], rev
     base, head = record["base"], record["pr_head"]
     found = marks.from_git(ws.git_dir, base, head, settings)
     found.proofs = record.get("proofs") or []
+    found.fix_proof = record.get("fix_proof")
     found.evidence_posted = bool((record.get("evidence") or {}).get("commit"))
     found.reviews = review.current(reviews, head, base) if record.get("ok") else None
     if found.one_way_rows:

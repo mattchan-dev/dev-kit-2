@@ -1,6 +1,8 @@
 """`kit marks`: every preflight mark the kit can prove from evidence. The agent writes only the judgment lines.
 
     Plan and design first     applied when the PR adds docs/plans/*.md; otherwise the agent's line
+    Every correction          with a `fix-proof` row on main: applied when a changed test fails on main and passes on
+                              the PR, else "not used"; without one, the agent's line
     Feature proof             applied when every feature proof passed on this commit and the evidence is on the PR;
                               otherwise the agent's line
     Peer review               from the fresh-session review that ran on this commit, using main's reviewer rows
@@ -18,13 +20,14 @@ the Owner's sign-off box. "pending:" marks are previews of what only the Runner 
 """
 from typing import Any, Dict, List, Optional, Tuple
 
-from kit import doors, errors, generate, gitutil, nocomments, preflight, rules
+from kit import doors, errors, fixproof, generate, gitutil, nocomments, preflight, rules
 from kit.settings import Settings, parse_rows
 
 KIT = "kit: "
 PENDING = "pending: "
 PROSE_FILES = ("AGENTS.md", "CLAUDE.md", "PREFLIGHT.md")
 PLAN = preflight.norm("Plan and design first")
+CORRECTION = preflight.norm("Every correction becomes a check")
 PROOF = preflight.norm("Feature proof with evidence")
 REVIEW = preflight.norm("Peer review (fresh session)")
 DOORS = preflight.norm("One-way doors")
@@ -57,6 +60,9 @@ class Evidence:
         self.reviews: Optional[List[Dict[str, Any]]] = None
         self.one_way_rows = 0
         self.doors: Optional[List[Tuple[str, bool]]] = None
+        self.fix_proof_row = False
+        self.test_files: List[str] = []
+        self.fix_proof: Optional[Dict[str, Any]] = None
 
 
 def from_git(root: str, base: str, head: str, main_settings: Settings) -> Evidence:
@@ -76,6 +82,10 @@ def from_git(root: str, base: str, head: str, main_settings: Settings) -> Eviden
     evidence.property_rows = len(main_settings.of("property"))
     evidence.reviewer_rows = len(main_settings.of("reviewer"))
     evidence.one_way_rows = len([r for r in main_settings.of("door") if r.args[1:2] == ["one-way"]])
+    row = fixproof.row_of(main_settings)
+    if row is not None:
+        evidence.fix_proof_row = True
+        evidence.test_files = fixproof.test_files(row, changed, lambda path: gitutil.show(head, path, cwd=root) is not None)
     return evidence
 
 
@@ -143,6 +153,22 @@ def door_requests(gh: Any, repo: str, main_settings: Settings, root: str, base: 
 
 def plan_mark(e: Evidence) -> Optional[Mark]:
     return ("applied", KIT + "plan " + ", ".join(e.plans)) if e.plans else None
+
+
+def correction_mark(e: Evidence) -> Optional[Mark]:
+    if not e.fix_proof_row:
+        return None
+    if e.fix_proof is None:
+        if e.test_files:
+            return "skipped", PENDING + "the Runner runs the changed tests on main: " + ", ".join(e.test_files)
+        return preflight.NOT_USED, KIT + "no test file changed"
+    proven = e.fix_proof.get("proven") or []
+    if proven:
+        return "applied", KIT + "%s fail%s on main and pass%s on this PR" % (
+            ", ".join(proven), "s" if len(proven) == 1 else "", "es" if len(proven) == 1 else "")
+    if not e.fix_proof.get("files"):
+        return preflight.NOT_USED, KIT + "no test file changed"
+    return preflight.NOT_USED, KIT + "no changed test fails on main (%d ran)" % len(e.fix_proof["files"])
 
 
 def proof_mark(e: Evidence) -> Optional[Mark]:
@@ -226,7 +252,7 @@ def thin_mark(e: Evidence) -> Optional[Mark]:
 def compute(e: Evidence) -> Dict[str, Mark]:
     """{normalised habit: (status, reason)} for every habit the kit can decide; the rest are the agent's."""
     found: Dict[str, Optional[Mark]] = {
-        PLAN: plan_mark(e), PROOF: proof_mark(e), REVIEW: review_mark(e), DOORS: doors_mark(e), COMMENTS: comments_mark(e),
+        PLAN: plan_mark(e), CORRECTION: correction_mark(e), PROOF: proof_mark(e), REVIEW: review_mark(e), DOORS: doors_mark(e), COMMENTS: comments_mark(e),
         PROPERTY: property_mark(e), FORMAL: (preflight.NOT_USED, KIT + "no model-check rows (the kit has no such row type yet)"),
         VERIFY: verify_mark(e), THIN: thin_mark(e)}
     return {habit: mark for habit, mark in found.items() if mark is not None}
