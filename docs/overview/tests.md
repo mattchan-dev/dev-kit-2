@@ -4,7 +4,7 @@ covers: tests/
 fingerprint: tests/=a477abb3fcb4276b520227130700254244fbd76f
 last-confirmed: no overview change (Isolated KIT_QUEUE_DIR in tests/test_errors.py clean_env)
 
-Run them with `python3 -m unittest discover -s tests`. Each test drives the real kit.pyz in a sandbox.
+Run them with `python3 -m unittest discover -s tests`. Most tests drive the real kit.pyz in a sandbox; small unit cases (such as `LayoutTest`, `FoldTest` and `NotesPropertyTest` in `test_overview_notes.py`) import `kit` directly.
 
 - `harness.py`: builds a sandbox per test: a fake GitHub (bare repos with a pre-receive hook that plays the ruleset and write access), the Owner's and the Agent's clones, and one or two Runner host configs with their own signing keys. The sandbox host config names users no real account has and the sandbox's kit gets none of the outer run's `KIT_*` variables, so the suite gives the same result when the Runner's own user runs it; a test that needs OS users or admin rights takes them from `harness.fake_os_users` (only those users exist, admin only when asked), so it passes the same on the Mac, the ThinkPad, CI and cloud sessions; tests that need `sudo -n -u nobody` fail on GitHub Actions and are reported as skipped where that user has no sudo (`require_sudo_nobody`).
 
@@ -46,7 +46,7 @@ Run them with `python3 -m unittest discover -s tests`. Each test drives the real
 
 - `test_osusers.py`: fails if any module asks the machine for OS users directly.
 
-- `test_overview_notes.py`: overview notes: two PRs that both change the code and the overview both merge with no new push, a PR without a note fails, a stale note fails until the author confirms again, a legacy fresh fingerprint line still passes, `kit overview migrate` moves a conflicting legacy branch onto notes and writes no note for an area the branch never confirmed, the Runner checks the layout of area text the PR changed; the bullet layout check (including this repo's own area files) and the fold step, in and outside git.
+- `test_overview_notes.py`: overview notes: two PRs that both change the code and the overview both merge with no new push, a PR without a note fails, a stale note fails until the author confirms again, a branch holding a fresh note passes the local quick-check and keeps its note, a note for a missing area fails, a legacy fresh fingerprint line still passes, `kit overview migrate` moves a conflicting legacy branch onto notes writes no note for an area the branch never confirmed and saves text edits it cannot fold, the Runner checks the layout of area text the PR changed; the bullet layout check (including this repo's own area files) and the fold step, in and outside git, against the real tree hash; round-trip property cases for fingerprint values, note names and a repeated fold.
 
 - `test_pr_body_login.py`: the PR body shows plain marks the preflight check still reads, and the Agent's login comes from its own token.
 

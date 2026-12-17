@@ -411,7 +411,7 @@ def cmd_dashboard(args) -> int:
     return 0
 
 
-@command("generate", "Write the generated files (changelog, backlog index, overview pointers, status line) the way the runner does",
+@command("generate", "Write the generated files (changelog, backlog index, overview pointers, status line) the way the runner does; overview notes stay",
          "kit generate --dry-run", [opt("--dry-run", action="store_true", help="list what would change, in a scratch copy")])
 def cmd_generate(args) -> int:
     root = repo_root()

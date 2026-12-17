@@ -308,8 +308,9 @@ def agents_section() -> str:
     ])
 
 
-def generate(root: str, settings: Optional[Settings] = None) -> List[str]:
-    """Write every generated file under root. Returns the paths that changed."""
+def generate(root: str, settings: Optional[Settings] = None, fold_notes: bool = False) -> List[str]:
+    """Write every generated file under root. Returns the paths that changed. Only the Runner's candidate build passes
+    fold_notes: everywhere else a branch's overview notes stay, since its own checks read them."""
     changed: List[str] = []
     fold_changelog(root, changed)
     build_backlog(root, settings, changed)
@@ -326,5 +327,6 @@ def generate(root: str, settings: Optional[Settings] = None) -> List[str]:
     agents = _read(root, "AGENTS.md")
     if agents is not None:
         _write(root, "AGENTS.md", set_block(agents, "kit", agents_section()), changed)
-    fold_overview_notes(root, changed)
+    if fold_notes:
+        fold_overview_notes(root, changed)
     return sorted(set(changed))
