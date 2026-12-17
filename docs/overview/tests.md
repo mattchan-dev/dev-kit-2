@@ -32,7 +32,7 @@ Run them with `python3 -m unittest discover -s tests`. Most tests drive the real
 
 - `test_errors.py`: runs every command where it cannot work (no repo, unreadable host config, another user's files, a taken dashboard port) and fails on any Python traceback; it also covers the error layer (scrubbed messages, last-error.log, a kit bug's trace on a non-terminal stderr, the gatekeeper-only retry hint).
 
-- `test_gate.py`: release 1's "done when" tests.
+- `test_gate.py`: release 1's "done when" tests, and that `kit pr` titles a new PR from the first line of its summary or else its first commit, keeps that title on a rerun, refuses a branch with no commits with or without `--summary` or `--title` and leaves no commit behind, and makes its changelog and overview commits as the Agent even when the clone's git config and the GIT_AUTHOR/GIT_COMMITTER env name someone else.
 
 - `test_help.py`: the help-text rule.
 

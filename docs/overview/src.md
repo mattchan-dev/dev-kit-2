@@ -53,7 +53,7 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 
 - `kit/overview.py`: code-overview freshness: `kit overview confirm` writes a per-branch note in docs/overview.d/; an area is fresh when a note or (older PRs) its own fingerprint line matches the PR head; the bullet layout check; `kit overview migrate` moves a branch made before notes onto them.
 
-- `kit/prcmd.py`: `kit pr`; writes this branch's overview note for each area whose text it edited.
+- `kit/prcmd.py`: `kit pr`; refuses a branch with no commits before making any commit, titles a new PR from the first line of `--summary` or else its first commit, writes this branch's overview note for each area whose text it edited, and its own changelog and overview commits name the Agent.
 
 - `kit/preflight.py`: habit marks, sign-off box.
 
