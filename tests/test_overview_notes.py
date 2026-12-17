@@ -136,7 +136,7 @@ class OverviewNotesTest(SandboxTest):
         first = sb.open_pr("Say alpha", confirm_overview=False)
         sb.approve(first)
         self.assertIn(first, sb.poll().get("merged", []))
-        self.assertEqual(sb.poll()["checked"], [{"pr": legacy, "ok": False}])
+        self.assertEqual(sb.poll()["checked"], [{"pr": legacy, "ok": False, "needs_update": True}])
         self.assertIn("does not merge cleanly", sb.fake("x").find_comment("org/app", legacy, "<!-- kit:status -->")["body"])
         git(["checkout", "-q", "legacy"], sb.agent)
         out = sb.kit_run(["overview", "migrate"], sb.agent, "agent").stdout

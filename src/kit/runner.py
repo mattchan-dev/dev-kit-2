@@ -812,7 +812,7 @@ def poll(repo: str, host: hostmod.Host, gh: Optional[github.GitHub] = None, judg
                 ws.update_state(lambda state: state.setdefault("verdicts", {}).__setitem__(key, fresh))
                 count_round(ws, pr)
                 post_comments(gh, repo, pr, record, ws)
-                summary["checked"].append({"pr": pr["number"], "ok": record["ok"], "needs_update": needs_update(record)})
+                summary["checked"].append(dict({"pr": pr["number"], "ok": record["ok"]}, **({"needs_update": True} if needs_update(record) else {})))
             reviews: List[Dict[str, Any]] = []
             if record.get("ok") and review.reviewers(settings):
                 runner_fn, isolated = reviewer_setup(host, gh)
