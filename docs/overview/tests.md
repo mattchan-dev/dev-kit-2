@@ -38,7 +38,7 @@ Run them with `python3 -m unittest discover -s tests`. Most tests drive the real
 
 - `test_comment_upsert.py`: checks that an Agent comment quoting the sign-off tag gets no new box per poll, the box matching rules against a stubbed real GitHub, and the dedupe script's selection.
 
-- `test_dashboard.py`: renders the dashboard cards and the split layout, checks the 150-line log tails (reading only the last 32 KB of a big log) and that `--no-open` never starts a browser (a fake `BROWSER` script leaves a marker), and drives a live one.
+- `test_dashboard.py`: renders the dashboard cards and the split layout, the per-repo last-poll line (green, red when stale, none yet), checks that host health is looked up in the background (with a fake `xcrun` that sleeps 20 s, `/status.json` still answers in under a second and the card says checking), checks the 150-line log tails (reading only the last 32 KB of a big log and never showing the partial line that cut leaves) and that `--no-open` never starts a browser (a fake `BROWSER` script leaves a marker), and drives a live one.
 
 - `test_dashboard_remote.py`: covers the sudo fallback, `--print-url`, `--remote` and `--via-tailscale` with the fakes in `proofs/remote_fakes.py`.
 
@@ -48,7 +48,7 @@ Run them with `python3 -m unittest discover -s tests`. Most tests drive the real
 
 - `test_fix_proof.py`: the fix proof (a changed test that fails on main and passes on the PR; helpers go on main with the tests; a proof error never blocks the certificate).
 
-- `test_gate.py`: release 1's "done when" tests.
+- `test_gate.py`: release 1's "done when" tests, and that `kit pr` titles a new PR from the first line of its summary or else its first commit, keeps that title on a rerun, refuses a branch with no commits and leaves no commit behind, and makes its own commits as the Agent even when the clone's git config and the GIT_AUTHOR/GIT_COMMITTER env name someone else.
 
 - `test_help.py`: the help-text rule.
 
@@ -66,7 +66,7 @@ Run them with `python3 -m unittest discover -s tests`. Most tests drive the real
 
 - `test_merge_gate.py`: the To fix merge gate (Owner items, trusted blockers, the Owner's tick override, an Owner comment after approval still holds the merge).
 
-- `test_osusers.py`: fails if any module asks the machine for OS users directly.
+- `test_osusers.py`: fails if any module asks the machine for OS users directly (`import pwd`, `from pwd import ...`, `os.geteuid`, `from os import geteuid`), checks that a fake file owned by someone else or writable by others is refused, and that a broken record or a file of the wrong shape is a plain error for every lookup; `harness.fake_os_users` writes it mode 600 whatever the umask.
 
 - `test_overview_notes.py`: overview notes: two PRs that both change the code and the overview both merge with no new push, a PR without a note fails, a stale note fails until the author confirms again, a branch holding a fresh note passes the local quick-check and keeps its note, a note for a missing area fails, a legacy fresh fingerprint line still passes, `kit overview migrate` moves a conflicting legacy branch onto notes writes no note for an area the branch never confirmed and saves text edits it cannot fold, the Runner checks the layout of area text the PR changed; the bullet layout check (including this repo's own area files) and the fold step, in and outside git, against the real tree hash; round-trip property cases for fingerprint values, note names and a repeated fold.
 
