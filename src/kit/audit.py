@@ -7,11 +7,10 @@ users must hold none.
 """
 import json
 import os
-import pwd
 import time
 from typing import Dict, List
 
-from kit import github, host as hostmod
+from kit import github, host as hostmod, osusers
 from kit.settings import Settings
 
 CREDENTIAL_FILES = [".git-credentials", ".config/gh/hosts.yml"]
@@ -29,9 +28,8 @@ def host_credentials(host: hostmod.Host) -> List[Dict[str, str]]:
     found = []
     for role in ("runner", "reviewer"):
         name = host.users().get(role)
-        try:
-            home = pwd.getpwnam(name).pw_dir if name else ""
-        except KeyError:
+        home = osusers.home(name)
+        if home is None:
             continue
         for rel in CREDENTIAL_FILES:
             if home and os.path.exists(os.path.join(home, rel)):
