@@ -1,7 +1,7 @@
 # tests
 
 covers: tests/
-fingerprint: tests/=87ea84ef8fbb37922cd81d21ecd5f67b947a432d
+fingerprint: tests/=b590fdbfb13c89a6bfa9a413333c874d722af235
 last-confirmed: no overview change (Isolated KIT_QUEUE_DIR in tests/test_errors.py clean_env)
 
 Run them with `python3 -m unittest discover -s tests`. Most tests drive the real kit.pyz in a sandbox; small unit cases (such as `LayoutTest`, `FoldTest` and `NotesPropertyTest` in `test_overview_notes.py`) import `kit` directly.
@@ -24,7 +24,7 @@ Run them with `python3 -m unittest discover -s tests`. Most tests drive the real
 
 - `test_comment_upsert.py`: checks that an Agent comment quoting the sign-off tag gets no new box per poll, the box matching rules against a stubbed real GitHub, and the dedupe script's selection.
 
-- `test_dashboard.py`: renders the dashboard cards and the split layout, the Runner last-poll lines (fresh, stale at the boundary, none, malformed poll times, and the status a real Runner poll publishes), checks the 150-line log tails (reading only the last 32 KB of a big log) and that `--no-open` never starts a browser (a fake `BROWSER` script leaves a marker), and drives a live one.
+- `test_dashboard.py`: renders the dashboard cards and the split layout, the Runner last-poll lines (fresh, stale at the boundary, none, malformed and non-finite poll times, a poll time ahead of the clock, generated poll-time values, and the status a real Runner poll publishes), checks the 150-line log tails (reading only the last 32 KB of a big log) and that `--no-open` never starts a browser (a fake `BROWSER` script leaves a marker), and drives a live one.
 
 - `test_dashboard_remote.py`: covers the sudo fallback, `--print-url`, `--remote` and `--via-tailscale` with the fakes in `proofs/remote_fakes.py`.
 
