@@ -9,7 +9,6 @@ stderr when stderr is not a terminal, so launchd and systemd logs keep the real 
 import errno
 import getpass
 import os
-import pwd
 import shlex
 import subprocess
 import sys
@@ -18,7 +17,7 @@ import traceback
 import urllib.error
 from typing import Dict, List, Optional, TextIO
 
-from kit import errors, secretguard
+from kit import errors, osusers, secretguard
 
 INSTALLED_PYZ = "/usr/local/lib/kit/kit.pyz"
 SYSTEM_PREFIXES = ("/etc/", "/usr/", "/Library/", "/var/lib/", "/opt/", "/private/etc/")
@@ -56,10 +55,8 @@ def kit_users() -> Dict[str, str]:
 
 
 def homes_of(user: str) -> List[str]:
-    try:
-        return [pwd.getpwnam(user).pw_dir]
-    except KeyError:
-        return ["/Users/" + user, "/home/" + user]
+    found = osusers.home(user)
+    return [found] if found else ["/Users/" + user, "/home/" + user]
 
 
 def kit_user_owning(path: str) -> Optional[str]:
@@ -78,7 +75,7 @@ def permission_message(exc: PermissionError, argv: List[str]) -> str:
     if owner:
         return ("this command needs the %s user: it cannot open %s as %s.\nRun it as that user:\n  %s"
                 % (owner, path, getpass.getuser(), rerun_command(argv, owner)))
-    if path.startswith(SYSTEM_PREFIXES) and os.geteuid() != 0:
+    if path.startswith(SYSTEM_PREFIXES) and not osusers.is_admin():
         return "this needs an admin: it cannot write %s.\nRun it with sudo:\n  %s" % (path, rerun_command(argv))
     if path:
         return ("permission denied on %s.\nSee who owns it with `ls -ld %s`, then run the command as that user "

@@ -44,10 +44,13 @@ def make_fakes(work: str, served_url_file: str, serve_port: str = "", kit_on_pat
     host_config = os.path.join(work, "remote-host")
     with open(host_config, "w") as handle:
         handle.write("users runner=kit-fake-runner gatekeeper=kit-fake-gatekeeper reviewer=kit-fake-reviewer\n")
+    no_os_users = os.path.join(work, "fake-os-users.json")
+    with open(no_os_users, "w") as handle:
+        json.dump({"admin": False, "users": {}}, handle)
     log = os.path.join(work, "fake.log")
     remote_env = {"PATH": remote_bin + os.pathsep + "/usr/bin:/bin", "PYTHONPATH": SRC, "HOME": work,
                   "KIT_DASHBOARD_DIR": remote_home, "KIT_HOST_CONFIG": host_config, "FAKE_SUDO_FILE": served_url_file,
-                  "FAKE_LOG": log, "FAKE_TAILSCALE_SERVE": serve_port, "FAKE_SUDO_PROMPT": "1",
+                  "FAKE_LOG": log, "FAKE_TAILSCALE_SERVE": serve_port, "FAKE_SUDO_PROMPT": "1", "KIT_FAKE_OS_USERS": no_os_users,
                   "FAKE_SUDO_SEEN": prompt_seen_file}
     return {"PATH": local_bin + os.pathsep + os.environ.get("PATH", ""), "FAKE_REMOTE_ENV": json.dumps(remote_env),
             "FAKE_LOG": log, "FAKE_PIDS": os.path.join(work, "pids"), "FAKE_SUDO_FILE": served_url_file,
