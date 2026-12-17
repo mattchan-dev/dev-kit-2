@@ -10,15 +10,16 @@ from kit.settings import load_text
 
 DOOR_DETAILS = """\
 The door's row in kit-settings (on the target branch) locks the one command it runs, e.g.
-    door  testflight-upload  ask-first  run="./scripts/upload.sh --internal"
+    door  testflight-upload  two-way  run="./scripts/upload.sh --internal"
 `kit door <name>` runs exactly that, from the repo root, on a clean working tree whose commit is on the target branch
 or is the head of an open PR. Nothing on the command line can change the command.
 How a yes works:
   The first run posts a request in the repo's "kit: door requests" issue and exits 3 without running anything.
   The Owner answers there, in a comment from the Owner's own account:
-    kit door yes <id>                          one-way: this one run on this commit; ask-first: this request for a day
-    kit door yes ask-first [until YYYY-MM-DD]  every ask-first door, for a day or until the date
-    kit door yes <door-name> [until ...]       one ask-first door, the same way
+    kit door yes <id>                          one-way: this one run on this commit; two-way: this request for a day
+    kit door yes two-way [until YYYY-MM-DD]    every two-way door, for a day or until the date
+    kit door yes <door-name> [until ...]       one two-way door, the same way
+  (`ask-first` is the old word for two-way and still works.)
   Run `kit door <name>` again: it runs once the yes is there.
 One-way doors also need every preflight habit marked: --mark "Habit: applied" (or skipped/waived: reason)."""
 
@@ -66,15 +67,6 @@ def where_commit_is(root: str, gh, repo: str, commit: str, ref: str) -> str:
                           "Owner can see the code the door runs" % (commit[:12], ref))
 
 
-def mark_tampered(gh, repo: str, comments: List[dict]) -> List[dict]:
-    """Flag comments that someone other than their author edited (their text is not the author's own any more)."""
-    for comment in comments:
-        if comment.get("edited"):
-            editors = {r.get("editor") for r in gh.comment_revisions(repo, comment["id"])}
-            comment["tampered"] = bool(editors - {comment["author"]})
-    return comments
-
-
 @command("door", "Run a door's locked command, once the Owner has said yes (asks for it otherwise)",
          "kit door testflight-upload",
          [opt("name", help="the door's name in kit-settings"),
@@ -112,7 +104,7 @@ def cmd_door(args, gh=None) -> int:
     authors = [a for a in (owner, settings.role_login("agent"), gh.login) if a]
     issue = gh.find_issue(repo, doors.ISSUE_TITLE, authors) or gh.open_issue(
         repo, doors.ISSUE_TITLE, "Requests from `kit door`. Owner: answer each with `kit door yes <id>` in a comment of your own.")
-    comments = mark_tampered(gh, repo, gh.list_comments(repo, issue))
+    comments = doors.mark_tampered(gh, repo, gh.list_comments(repo, issue))
     ok, why = doors.approval(comments, owner, rid, args.name, kind, markers_from=[gh.login])
     if not ok:
         marker = "<!-- kit:door-request %s -->" % rid

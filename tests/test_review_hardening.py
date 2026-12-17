@@ -31,18 +31,18 @@ def row(text):
 
 
 class ApprovalTest(unittest.TestCase):
-    def approve(self, comments, kind="ask-first"):
+    def approve(self, comments, kind="two-way"):
         return doors.approval(comments, "owner", RID, "upload", kind, now=NOW, markers_from=["agent"])
 
     def test_a_bad_until_date_is_skipped_and_later_comments_still_count(self):
         self.assertEqual(doors.until_end("2026-13-45"), None)
-        ok, _ = self.approve([comment("owner", "kit door yes ask-first until 2026-13-45", at=NOW - 3 * 86400)])
+        ok, _ = self.approve([comment("owner", "kit door yes two-way until 2026-13-45", at=NOW - 3 * 86400)])
         self.assertFalse(ok)
-        ok, why = self.approve([comment("owner", "kit door yes ask-first until 2026-13-45"), comment("owner", "kit door yes upload")])
+        ok, why = self.approve([comment("owner", "kit door yes two-way until 2026-13-45"), comment("owner", "kit door yes upload")])
         self.assertTrue(ok, why)
 
     def test_a_comment_someone_else_edited_does_not_count(self):
-        self.assertFalse(self.approve([comment("owner", "kit door yes ask-first", tampered=True)])[0])
+        self.assertFalse(self.approve([comment("owner", "kit door yes two-way", tampered=True)])[0])
 
     def test_only_the_agent_or_owner_can_spend_a_one_way_yes(self):
         yes = comment("owner", "kit door yes " + RID)
@@ -51,19 +51,19 @@ class ApprovalTest(unittest.TestCase):
         self.assertTrue(self.approve([yes, comment("agent", "kit door used " + RID), comment("owner", "kit door yes " + RID)], "one-way")[0],
                         "a new yes after the used marker counts once more")
 
-    def test_an_ask_first_yes_by_id_lasts_one_day(self):
+    def test_an_two_way_yes_by_id_lasts_one_day(self):
         self.assertTrue(self.approve([comment("owner", "kit door yes " + RID, at=NOW - 3600)])[0])
         self.assertFalse(self.approve([comment("owner", "kit door yes " + RID, at=NOW - 2 * 86400)])[0])
 
     def test_door_rows_need_a_locked_command(self):
-        settings = load_text("door  upload  ask-first\n")
+        settings = load_text("door  upload  two-way\n")
         self.assertTrue(any("run=" in p for p in doors.settings_problems(settings)))
-        good = load_text("door  upload  ask-first  run=\"./up.sh --to 'beta testers'\"\n")
+        good = load_text("door  upload  two-way  run=\"./up.sh --to 'beta testers'\"\n")
         self.assertEqual(doors.command_of(doors.door_rows(good)["upload"]), ["./up.sh", "--to", "beta testers"])
 
     def test_issue_text_is_scrubbed(self):
         token = "ghp_" + "Z" * 30
-        text = doors.request_text(RID, "upload", "ask-first", ["./up.sh", "--token", token], "c" * 40, "key " + token, "")
+        text = doors.request_text(RID, "upload", "two-way", ["./up.sh", "--token", token], "c" * 40, "key " + token, "")
         self.assertNotIn(token, text)
         self.assertNotIn(token, doors.used_text(RID, ["./up.sh", token], "c" * 40))
 

@@ -1,5 +1,5 @@
-"""Release 3 "done when": `kit door` for an ask-first and a one-way door both stop without the Owner's yes, and a
-batch yes clears only the ask-first one; a review by the authoring session is rejected; a test run as the runner user
+"""Release 3 "done when": `kit door` for an two-way and a one-way door both stop without the Owner's yes, and a
+batch yes clears only the two-way one; a review by the authoring session is rejected; a test run as the runner user
 cannot read the reviewer user's logins. Plus: the door's command is locked in kit-settings, a door runs only clean,
 pushed code, only the Owner's unedited comments count, one-way yes is single-use, the doors list comes from the target
 branch, issue text is scrubbed, trusted-tool gating, skip agreement keeps the Owner's tick, one hung reviewer does not
@@ -13,7 +13,7 @@ import unittest
 
 from harness import SandboxTest, git
 
-DOORS = ("door  testflight-upload  ask-first  run=\"sh -c 'touch ../uploaded'\"\n"
+DOORS = ("door  testflight-upload  two-way  run=\"sh -c 'touch ../uploaded'\"\n"
          "door  app-store-release  one-way  run=\"sh -c 'touch ../released'\"  msg=\"customers get this build\"\n")
 ISSUE = "kit: door requests"
 FAKE_TOKEN = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6"
@@ -52,7 +52,7 @@ class DoorTest(SandboxTest):
             args += ["--mark", "%s: applied" % habit]
         return args
 
-    def test_both_doors_stop_without_a_yes_and_a_batch_yes_clears_only_ask_first(self):
+    def test_both_doors_stop_without_a_yes_and_a_batch_yes_clears_only_two_way(self):
         sb = self.sb
         sb.branch("work")
         proc, ran = self.door("testflight-upload", "uploaded")
@@ -64,9 +64,9 @@ class DoorTest(SandboxTest):
         self.assertFalse(ran)
         ids = door_ids(sb)
         self.assertEqual(set(ids), {"testflight-upload", "app-store-release"})
-        sb.fake("agent").add_comment("org/app", sb.fake("x").find_issue("org/app", ISSUE), "kit door yes ask-first\nkit door yes " + ids["app-store-release"])
+        sb.fake("agent").add_comment("org/app", sb.fake("x").find_issue("org/app", ISSUE), "kit door yes two-way\nkit door yes " + ids["app-store-release"])
         self.assertFalse(self.door("testflight-upload", "uploaded")[1], "the agent's own yes does not count")
-        owner_says(sb, "kit door yes ask-first")
+        owner_says(sb, "kit door yes two-way")
         proc, ran = self.door("testflight-upload", "uploaded")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertTrue(ran)
@@ -86,7 +86,7 @@ class DoorTest(SandboxTest):
         self.door("testflight-upload", "uploaded")
         body = [c["body"] for c in door_comments(sb) if "Door request" in c["body"]][0]
         self.assertIn("Command: `sh -c 'touch ../uploaded'`", body)
-        self.assertIn("for one day", body, "an ask-first yes says how long it lasts")
+        self.assertIn("for one day", body, "an two-way yes says how long it lasts")
         self.assertNotIn("this one run", body)
 
     def test_one_way_yes_covers_one_run_and_needs_the_checklist(self):
@@ -132,11 +132,11 @@ class DoorTest(SandboxTest):
         sb.branch("work")
         self.door("testflight-upload", "uploaded")
         comment = owner_says(sb, "looking at it")
-        sb.fake("stranger").edit_comment(comment, "kit door yes ask-first")
+        sb.fake("stranger").edit_comment(comment, "kit door yes two-way")
         proc, ran = self.door("testflight-upload", "uploaded")
         self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
         self.assertFalse(ran)
-        sb.fake("owner").edit_comment(owner_says(sb, "hmm"), "kit door yes ask-first")
+        sb.fake("owner").edit_comment(owner_says(sb, "hmm"), "kit door yes two-way")
         self.assertTrue(self.door("testflight-upload", "uploaded")[1], "the Owner editing their own comment still counts")
 
     def test_an_issue_opened_by_someone_else_is_ignored(self):
@@ -153,7 +153,7 @@ class DoorTest(SandboxTest):
         sb = self.sb
         sb.branch("work")
         self.door("testflight-upload", "uploaded")
-        owner_says(sb, "kit door yes ask-first until 2026-13-45")
+        owner_says(sb, "kit door yes two-way until 2026-13-45")
         proc, ran = self.door("testflight-upload", "uploaded")
         self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
         self.assertNotIn("Traceback", proc.stderr)
@@ -196,7 +196,7 @@ class DoorTest(SandboxTest):
         sb.branch("sneaky")
         with open(os.path.join(sb.agent, "kit-settings")) as handle:
             text = handle.read()
-        sb.commit({"kit-settings": text.replace("app-store-release  one-way", "app-store-release  ask-first")
+        sb.commit({"kit-settings": text.replace("app-store-release  one-way", "app-store-release  two-way")
                    .replace("target   main", "target   sneaky")}, "Relax a door")
         proc = self.door("app-store-release", "released")[0]
         self.assertNotEqual(proc.returncode, 0)
