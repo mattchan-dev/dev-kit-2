@@ -6,7 +6,8 @@
 
 Which kit runs them:
 
-- Each job starts from the installed launcher (`/usr/local/lib/kit/kit.pyz`) and, for each repo, hands over to the kit that repo's `kit.lock` pins on main. A new release, or a rollback, needs no install on the host.
+- The sweep always runs with the installed launcher (`/usr/local/lib/kit/kit.pyz`): it judges commits that skipped the gate, so such a commit must not choose its code. It exits 1 when any repo fails.
+- Every other job starts from the launcher and, for each repo, hands over to the kit that repo's `kit.lock` pins on main. A new release, or a rollback, needs no install on the host.
 - A `kit.pyz` on main that does not match the checksum in `kit.lock`, a `kit.lock` with no checksum, or a pinned kit found neither on main nor in the host's release cache makes the job refuse for that repo; the other repos still run.
 - `kit audit` checks every repo in one report, so it follows the first repo's pin.
 - The dashboard service also runs as the gatekeeper user. It follows the first repo whose pinned kit can be run and restarts itself into a new pin within a minute (it exits with code 75; launchd or systemd starts it again).

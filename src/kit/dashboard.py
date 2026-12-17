@@ -708,7 +708,11 @@ def watch_pin(server: http.server.HTTPServer, every: float, changed: threading.E
     pin at start, not the running kit, keeps a dashboard whose hand-over failed from restarting every minute."""
     if not runner.running_pyz():
         return
-    started = current_pin().get("checksum") or runner.running_checksum()
+    try:
+        started = current_pin().get("checksum") or runner.running_checksum()
+    except Exception as exc:
+        print("dashboard: pin check failed (%s); following the running kit" % exc, file=sys.stderr, flush=True)
+        started = runner.running_checksum()
 
     def loop() -> None:
         while True:

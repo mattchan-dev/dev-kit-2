@@ -18,8 +18,27 @@ from harness import Sandbox, SandboxTest, git, pyz
 
 from kit import errors, host as hostmod, hostsetup, lockfile, runner
 
-JOBS = [[a for a in args if a != "--all"] for name, args, schedule in hostsetup.JOBS if schedule != "always" and name != "poll"]
+JOBS = [[a for a in args if a != "--all"] for name, args, schedule in hostsetup.JOBS
+        if schedule != "always" and name not in ("poll", "sweep")]
 JOBS.append(["runner", "release-run"])
+BEFORE_THIS_CHANGE = "01a746a757"
+
+
+def kit_before_this_change() -> str:
+    """kit.pyz built from the commit this change started from (it has no hand-over), whatever the repo pins later."""
+    out = os.path.join(tempfile.gettempdir(), "kit-before-pinned-jobs", "kit.pyz")
+    if os.path.isfile(out):
+        return out
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    src = tempfile.mkdtemp()
+    archive = subprocess.run(["git", "-C", root, "archive", BEFORE_THIS_CHANGE, "src", "scripts"], capture_output=True)
+    if archive.returncode:
+        raise unittest.SkipTest("commit %s is not in this clone" % BEFORE_THIS_CHANGE)
+    subprocess.run(["tar", "-x", "-C", src], input=archive.stdout, check=True)
+    subprocess.run([sys.executable, os.path.join(src, "scripts", "build_pyz.py"), "--version", "release-5", "--out", out],
+                   check=True, capture_output=True)
+    shutil.rmtree(src)
+    return out
 
 
 def pin(sb: Sandbox, version: str, lock_version: str = "", kit_path: str = "") -> None:
@@ -49,6 +68,18 @@ class ArgvTest(unittest.TestCase):
             self.assertEqual(rebuilt[:len(name.split())], name.split())
             self.assertEqual(vars(cmd.parser().parse_args(rebuilt[len(name.split()):])), vars(args), (name, rebuilt))
 
+    def test_every_kind_of_option_survives(self):
+        from kit import cli
+        options = [cli.opt("-p", "--port", type=int, default=8000), cli.opt("--no-color", dest="color", action="store_false"),
+                   cli.opt("-v", "--verbose", action="count", default=0), cli.opt("--mode", action="store_const", const="fast"),
+                   cli.opt("--tag", action="append"), cli.opt("--summary"), cli.opt("files", nargs="*")]
+        with mock.patch.dict(cli.COMMANDS, {"probe": cli.Command("probe", "s", "kit probe", options, None, False)}):
+            parser = cli.COMMANDS["probe"].parser()
+            for argv in (["-p", "9", "--no-color", "-vvv", "--mode", "--tag=-a", "--tag", "b c", "--summary=-x", "--", "-f", "g"], []):
+                args = parser.parse_args(argv)
+                rebuilt = cli.argv_of("probe", args)
+                self.assertEqual(vars(parser.parse_args(rebuilt[1:])), vars(args), rebuilt)
+
     def test_options_with_values_flags_and_repeats_survive(self):
         from kit import cli, commands
         for name, argv in (("runner maintenance", ["--bot", "refresh data", "--now", "--all"]), ("audit", ["--json", "/tmp/r.json", "--repo", "a/b"]),
@@ -67,7 +98,7 @@ class ArgvTest(unittest.TestCase):
                 mock.patch.object(autocmd.runner, "Workspace", side_effect=lambda repo, gh, host: mock.Mock(repo=repo)), \
                 mock.patch.object(autocmd.runner, "run_pinned", side_effect=lambda ws, argv: seen.append(argv) or 0):
             autocmd.cmd_maintenance(mock.Mock(bot="refresh", now=True, repo="a/b", all=False))
-        self.assertEqual(seen, [["runner", "maintenance", "--bot", "refresh", "--now", "--repo", "a/b"]])
+        self.assertEqual(seen, [["runner", "maintenance", "--bot=refresh", "--now", "--repo", "a/b"]])
 
 
 class InstallCommandTest(unittest.TestCase):
@@ -159,6 +190,17 @@ class DashboardFallbackTest(unittest.TestCase):
                 dashboard.hand_over_to_pinned(["dashboard", "--serve"])
             self.assertIn("; serving with kit", "".join(c.args[0] for c in err.write.call_args_list))
 
+    def test_a_failed_first_look_at_the_pin_does_not_stop_the_service(self):
+        from kit import dashboard
+        server, changed = mock.Mock(), dashboard.threading.Event()
+        moved = dict(self.LOCK, checksum="sha256:" + "1" * 64)
+        with mock.patch.object(runner, "running_pyz", return_value="/k.pyz"), \
+                mock.patch.object(runner, "running_checksum", return_value=self.LOCK["checksum"]), \
+                mock.patch.object(dashboard, "current_pin", side_effect=[ValueError("bad kit.lock"), dict(self.LOCK), moved]), \
+                mock.patch("sys.stderr"):
+            dashboard.watch_pin(server, 0.01, changed)
+            self.assertTrue(changed.wait(2))
+
     def test_the_watcher_survives_an_unexpected_error(self):
         from kit import dashboard
         moved = dict(self.LOCK, checksum="sha256:" + "1" * 64)
@@ -185,6 +227,21 @@ class DashboardFallbackTest(unittest.TestCase):
             pins.append((dict(self.LOCK, version="release-10", checksum="sha256:" + "1" * 64), b"y"))
             self.assertTrue(changed.wait(2))
         server.shutdown.assert_called_once_with()
+
+
+class JudgeCacheTest(unittest.TestCase):
+    def test_a_cached_judge_that_was_changed_is_written_again(self):
+        data = b"the pinned kit"
+        lock = {"checksum": lockfile.checksum(data)}
+        state = tempfile.mkdtemp()
+        with mock.patch.object(runner, "running_checksum", return_value="sha256:other"):
+            path = runner.judge_path(lock, data, state)
+            with open(path, "wb") as handle:
+                handle.write(b"tampered")
+            self.assertEqual(runner.judge_path(lock, data, state), path)
+        with open(path, "rb") as handle:
+            self.assertEqual(handle.read(), data)
+        shutil.rmtree(state)
 
 
 class FirstRepoTest(unittest.TestCase):
@@ -231,17 +288,26 @@ class PinnedKitJobsTest(SandboxTest):
 
     def test_a_hand_over_to_a_kit_older_than_this_change_runs_the_job_there(self):
         sb = self.sb
-        older = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "kit.pyz")
-        pin(sb, "release-5", kit_path=older)
+        pin(sb, "release-5", kit_path=kit_before_this_change())
         proc = job(sb, ["runner", "maintenance"])
         self.assertIn("org/app: kit release-1 hands over to release-5, the kit main pins", proc.stdout)
         self.assertIn("org/app: no maintenance bot due", proc.stdout)
         self.assertNotIn("org/app: kit release-5", proc.stdout, "the older kit has no hand-over and no version line")
 
     def test_the_pinned_kit_runs_its_job_itself(self):
-        out = job(self.sb, ["runner", "sweep"]).stdout
+        out = job(self.sb, ["runner", "maintenance"]).stdout
         self.assertNotIn("hands over", out)
         self.assertIn("org/app: kit release-1\n", out)
+
+    def test_the_sweep_never_runs_a_kit_main_pins_and_a_broken_pin_cannot_turn_it_off(self):
+        sb = self.sb
+        for version, lock_version in (("release-2", ""), ("release-2", "release-1")):
+            pin(sb, version, lock_version=lock_version)
+            proc = job(sb, ["runner", "sweep"])
+            self.assertNotIn("hands over", proc.stdout)
+            self.assertNotIn("refusing", proc.stdout + proc.stderr)
+            self.assertIn("org/app: kit release-1\n", proc.stdout)
+            self.assertIn("org/app: ", proc.stdout.split("org/app: kit release-1\n", 1)[1])
 
     def test_a_kit_pyz_that_fails_its_checksum_makes_every_job_refuse(self):
         sb = self.sb

@@ -127,20 +127,6 @@ def cmd_runner_poll(args) -> int:
     return 0
 
 
-@command("runner sweep", "Auto-revert sweep: every commit on main needs a pass certificate; others get a revert PR",
-         "kit runner sweep --repo my-org/my-app", [opt("--repo"), opt("--all", action="store_true")], runnable_example=False)
-def cmd_runner_sweep(args) -> int:
-    def work(ws: runner.Workspace, settings, _runner_user) -> None:
-        registry, _ = hosts.load(ws.git_dir, env=ws.gh.git_env())
-        if registry.get("active") not in (None, ws.host.name()):
-            print("%s: standby host; the active host (%s) sweeps" % (ws.repo, registry.get("active")))
-            return
-        actions = ws.update_state(lambda state: runner.auto_revert(ws, settings, state))
-        print("%s: %s" % (ws.repo, "; ".join(actions) or "every commit has a pass certificate"))
-    from kit import autocmd
-    return autocmd.each_repo(args, work, "runner sweep")
-
-
 @command("install", "Put the kit in a new or existing repo on a branch (old kit removed, docs, rules to-do list, hot-file scan)",
          "kit install --dry-run",
          [opt("--dry-run", action="store_true", help="print what it would do; write nothing"),

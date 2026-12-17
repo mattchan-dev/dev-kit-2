@@ -193,7 +193,12 @@ def judge_path(lock: Dict[str, str], data: bytes, state_dir: str) -> Optional[st
     folder = os.path.join(state_dir, "judges")
     os.makedirs(folder, exist_ok=True)
     path = os.path.join(folder, lock["checksum"].split(":", 1)[1] + ".pyz")
-    if not os.path.isfile(path):
+    if os.path.isfile(path):
+        with open(path, "rb") as handle:
+            cached_ok = lockfile.checksum(handle.read()) == lock["checksum"]
+    else:
+        cached_ok = False
+    if not cached_ok:
         with open(path + ".tmp", "wb") as handle:
             handle.write(data)
         os.replace(path + ".tmp", path)

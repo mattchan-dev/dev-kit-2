@@ -1,20 +1,21 @@
-"""Release 4 commands: scheduled runs (`kit runner nightly`, `kit runner release-run`, `kit runner maintenance`) and
+"""Scheduled runs (`kit runner nightly`, `kit runner release-run`, `kit runner maintenance`, `kit runner sweep`) and
 `kit stats`."""
 import json
 import os
 import sys
 from typing import Callable, Optional
 
-from kit import VERSION, automation, errors, friendly, gitutil, github, host as hostmod, proofcmd, scheduled
+from kit import VERSION, automation, errors, friendly, gitutil, github, host as hostmod, hosts, proofcmd, scheduled
 from kit import cli
 from kit.cli import command, opt
 from kit import runner
 from kit.settings import Settings
 
 
-def each_repo(args, work: Callable[[runner.Workspace, Settings, Optional[str]], None], job_name: str) -> int:
-    """Run work(ws, settings, runner_user) for each repo with the kit its main pins (handed over when that is another
-    kit, which gets this job's own command line, rebuilt from its parsed args, for that one repo). One repo that fails is reported (friendly.report) and the rest still run; the exit code is 1 when any failed."""
+def each_repo(args, work: Callable[[runner.Workspace, Settings, Optional[str]], None], job_name: str, follow_pin: bool = True) -> int:
+    """Run work(ws, settings, runner_user) for each repo, with the kit its main pins when follow_pin (handed over when
+    that is another kit, which gets this job's own command line, rebuilt from its parsed args, for that one repo). One
+    repo that fails is reported (friendly.report) and the rest still run; the exit code is 1 when any failed."""
     from kit.commands import host_repos
     host = hostmod.load()
     failed = 0
@@ -23,7 +24,7 @@ def each_repo(args, work: Callable[[runner.Workspace, Settings, Optional[str]], 
             gh = github.for_role("gatekeeper", host.github())
             ws = runner.Workspace(repo, gh, host)
             ws.fetch()
-            code = runner.run_pinned(ws, cli.argv_of(job_name, args, drop=("repo", "all")) + ["--repo", repo])
+            code = runner.run_pinned(ws, cli.argv_of(job_name, args, drop=("repo", "all")) + ["--repo", repo]) if follow_pin else None
             if code is not None:
                 failed += code != 0
                 continue
@@ -67,6 +68,22 @@ def cmd_maintenance(args) -> int:
         for result in results:
             _print(result)
     return each_repo(args, work, "runner maintenance")
+
+
+@command("runner sweep", "Auto-revert sweep: every commit on main needs a pass certificate; others get a revert PR",
+         "kit runner sweep --repo my-org/my-app", [opt("--repo"), opt("--all", action="store_true")], runnable_example=False)
+def cmd_runner_sweep(args) -> int:
+    """The backstop for commits that reached main without the gate, so it runs with the installed launcher, never with
+    a kit main pins: an uncertified commit must not choose the code that judges it, or turn the sweep off by breaking
+    its pin. Exit code 1 when any repo fails."""
+    def work(ws: runner.Workspace, settings: Settings, _runner_user: Optional[str]) -> None:
+        registry, _ = hosts.load(ws.git_dir, env=ws.gh.git_env())
+        if registry.get("active") not in (None, ws.host.name()):
+            print("%s: standby host; the active host (%s) sweeps" % (ws.repo, registry.get("active")))
+            return
+        actions = ws.update_state(lambda state: runner.auto_revert(ws, settings, state))
+        print("%s: %s" % (ws.repo, "; ".join(actions) or "every commit has a pass certificate"))
+    return each_repo(args, work, "runner sweep", follow_pin=False)
 
 
 @command("stats", "Merges, reverts, time per PR, full-check speed and the auto-merge conditions (from refs/kit/status)",
