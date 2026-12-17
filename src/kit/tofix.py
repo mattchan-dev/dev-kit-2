@@ -10,6 +10,10 @@ Check and review items belong to one head, so a new push brings fresh ones. Owne
 them or approves the PR. The Agent answers in a PR comment line `kit answer <id>: <text>` ("fixed in <sha>" or
 "won't fix: <reason>"), which `kit answer` posts. A tick counts only when the Owner made it.
 
+Merge gate: an Owner item blocks the merge until the Owner ticks it or approves the PR. A blocker from a trusted
+reviewer row (its review counts) blocks until the Owner ticks it; approval alone does not clear it. Any item the Owner
+ticks is overridden.
+
 Rounds: each new head the Runner checks is a round. After `option review-rounds` rounds (default 3) the loop stops:
 nothing wakes the agent again, and the sign-off box asks the Owner.
 """
@@ -104,10 +108,27 @@ def render(items: List[Dict[str, Any]], ticks: Dict[str, bool], head: str, round
         lines.append("Nothing to fix.")
     for item in items:
         note = (" — _answer: %s_" % item["answer"]) if item["answer"] else ""
+        note += " — **blocks the merge**" if blocks_merge(item) and not ticks.get(item["id"]) else ""
         lines.append("- [%s] `%s` **%s** (%s): %s%s" % ("x" if ticks.get(item["id"]) else " ", item["id"], item["tag"], item["raised"],
                                                        item["text"], note))
     lines += ["", "Open for the agent: %d" % (0 if stopped else len(owed))]
     return secretguard.scrub("\n".join(lines)) + "\n"
+
+
+def blocks_merge(item: Dict[str, Any]) -> bool:
+    return item["tag"] == "owner" or (item["tag"] == "blocker" and bool(item.get("trusted")))
+
+
+def merge_blockers(items: List[Dict[str, Any]], ticks: Dict[str, bool], owner_approved: bool) -> List[str]:
+    """Why the To fix list still blocks the merge (empty when it does not)."""
+    waiting = []
+    for item in items:
+        if ticks.get(item["id"]) or not blocks_merge(item):
+            continue
+        if item["tag"] == "owner" and owner_approved:
+            continue
+        waiting.append("`%s` %s (%s)" % (item["id"], item["tag"], item["raised"]))
+    return waiting
 
 
 def open_count(comment_body: str) -> Optional[int]:

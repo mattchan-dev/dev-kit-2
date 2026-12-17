@@ -578,6 +578,9 @@ def merge(ws: Workspace, number: int, settings: Settings, record: Optional[Dict[
     if problem:
         raise errors.KitError("PR #%d: peer review: %s" % (number, problem))
     fix = to_fix_state(ws, pr, record, reviews, settings)
+    blocking = tofix.merge_blockers(fix["items"], fix["ticks"], approved)
+    if blocking:
+        raise errors.KitError("PR #%d: the To fix list still blocks the merge: %s" % (number, "; ".join(blocking)))
     waiting = sign_off_waiting(gh, ws.repo, pr, record, owner, approved, reviews, tofix.loop_sign_off(fix))
     if waiting:
         raise errors.KitError("PR #%d: the sign-off box still waits on the Owner for: %s" % (number, "; ".join(waiting)))
