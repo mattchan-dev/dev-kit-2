@@ -69,6 +69,19 @@ class RenderTest(unittest.TestCase):
         for card_id, body in dashboard.cards(DATA, "tok").items():
             self.assertIn(body, self.page, card_id)
 
+    def test_each_repo_says_when_the_runner_last_polled_and_goes_red_when_it_stopped(self):
+        repo = dict(DATA["repos"][0], updated=1000.0, last_poll=dict(DATA["repos"][0]["last_poll"], host="thinkpad"))
+        fresh = dashboard.repo_section(repo, now=1040.0)
+        self.assertIn("<div class=ok>Runner thinkpad last polled 40s ago</div>", fresh)
+        stale = dashboard.repo_section(repo, now=1000.0 + dashboard.STALE_POLL_SECONDS + 3600)
+        self.assertIn("<div class=bad><b>Runner thinkpad last polled 1h 10m ago</b>: its poll job may have stopped", stale)
+        self.assertIn("kit host check", stale)
+        self.assertIn("Runner: no poll recorded yet", dashboard.repo_section({"repo": "org/app"}, now=5.0))
+
+    def test_the_last_poll_age_is_counted_from_the_snapshot_time(self):
+        data = dict(DATA, time=1120.0, repos=[dict(DATA["repos"][0], updated=1000.0)])
+        self.assertIn("<div class=ok>Runner last polled 2m ago</div>", dashboard.cards(data, "tok")["repos"])
+
     def test_a_malformed_status_does_not_break_the_repo_view(self):
         for prs in ([{"pr": 1}], [{}], ["junk"], None, [{"pr": 2, "failing": None, "reviews": [3], "sign_off": "x"}]):
             page = dashboard.repo_view_html({"repo": "org/app", "last_poll": {"prs": prs}})
