@@ -7,7 +7,7 @@ import unittest
 
 from harness import Sandbox, git
 
-from kit import doors, marks, nocomments, preflight
+from kit import doors, generate, marks, nocomments, preflight
 
 OLD_HABITS = ["Design first", "Every correction becomes a check", "Feature proof with evidence", "Peer review (fresh session)",
               "Doors", "No comments", "Clean up old patterns", "Property tests where useful",
@@ -126,6 +126,56 @@ class MarkRulesTest(unittest.TestCase):
         text = marks.section(["Clean up old patterns"], {}, hint_lines)
         self.assertIn("this PR removes 12 lines in 2 files", text)
         self.assertEqual(preflight.parse_marks(text), {})
+
+
+class RowHintTest(unittest.TestCase):
+    def test_a_trigger_without_a_row_adds_a_hint_to_the_not_used_reason(self):
+        found = marks.compute(evidence(parsers_added=["parse_header"], state_machines_added=["ORDER_STATES"],
+                                       feature_rows_after=3, proofs=[]))
+        self.assertEqual(found[marks.PROPERTY], ("not used", "kit: no property row ran; consider a property row: this PR adds parse_header"))
+        self.assertIn("consider a formal model: this PR adds ORDER_STATES", found[marks.FORMAL][1])
+        self.assertIn("consider a verify row: kit-settings has 3 feature rows and no verify driver", found[marks.VERIFY][1])
+        self.assertEqual(found[marks.FORMAL][0], "not used", "a hint never changes the status")
+
+    def test_no_trigger_or_an_existing_row_means_no_hint(self):
+        quiet = marks.compute(evidence(feature_rows_after=2, proofs=[]))
+        for habit in (marks.PROPERTY, marks.FORMAL, marks.VERIFY):
+            self.assertNotIn("consider", quiet[habit][1])
+        covered = marks.row_hints(evidence(parsers_added=["decode"], property_rows=1, feature_rows_after=4, verify_rows_after=1))
+        self.assertEqual(covered, {})
+
+    def test_hints_name_the_habit_for_kit_marks_and_kit_pr(self):
+        lines = marks.hints(evidence(parsers_added=["serialize_row"]))
+        self.assertIn("Property tests where useful: consider a property row: this PR adds serialize_row", lines)
+
+    def test_triggers_come_from_added_code_lines_only(self):
+        root = tempfile.mkdtemp(prefix="kit-triggers-")
+        try:
+            git(["init", "-q", "-b", "main"], root)
+            with open(os.path.join(root, "a.py"), "w") as handle:
+                handle.write("def parse_old(x):\n    return x\n")
+            git(["add", "-A"], root)
+            git(["commit", "-q", "-m", "base"], root)
+            with open(os.path.join(root, "a.py"), "a") as handle:
+                handle.write("def parse_new(x):\n    return x\n\nclass DoorState:\n    pass\n\ndef parsed(x):\n    return x\n")
+            with open(os.path.join(root, "b.js"), "w") as handle:
+                handle.write("function encodeRow(r) { return r }\nconst JOB_STATES = ['a', 'b']\n")
+            with open(os.path.join(root, "notes.md"), "w") as handle:
+                handle.write("def parse_in_docs\n")
+            git(["add", "-A"], root)
+            git(["commit", "-q", "-m", "change"], root)
+            found = marks.from_git(root, "HEAD~1", "HEAD", marks.Settings([], []))
+            self.assertEqual(found.parsers_added, ["parse_new", "encodeRow"])
+            self.assertEqual(found.state_machines_added, ["DoorState", "JOB_STATES"])
+        finally:
+            subprocess.run(["rm", "-rf", root])
+
+    def test_the_habits_and_agents_block_say_when_to_add_a_row(self):
+        text = dict(preflight.HABITS)
+        self.assertIn("parser, serializer or encoder", text["Property tests where useful"])
+        self.assertIn("state machine with more than a few states", text["Formal model for hard state machines"])
+        self.assertIn("third feature proof", text["Reusable verify driver"])
+        self.assertIn("add the row in your PR; the Owner approves it", generate.agents_section())
 
 
 class CommentCheckTest(unittest.TestCase):

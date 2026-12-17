@@ -15,7 +15,12 @@
 `kit pr` runs it as a preview. The Runner runs it on the checked commit and writes those lines into the PR body, so the
 agent cannot type over them. A "not used" the agent wrote on a judgment habit becomes "skipped", so it still reaches
 the Owner's sign-off box. "pending:" marks are previews of what only the Runner can prove.
+
+When the diff shows a habit's trigger and kit-settings has no row for it (new parse/serialize functions, a new state list,
+a third feature row with no verify row), the "not used" reason and `kit marks` say "consider a ... row", so the author
+can add the row and a reviewer can raise it. It is a hint, never a mark.
 """
+import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from kit import doors, errors, generate, gitutil, nocomments, preflight, rules
@@ -36,6 +41,9 @@ VERIFY = preflight.norm("Reusable verify driver")
 BAN = preflight.norm("Ban what is easy to misuse")
 THIN = preflight.norm("Keep written rules thin")
 Mark = Tuple[str, str]
+PARSER = re.compile(r"\b(?:def|function|func|fn)\s+((?:parse|serialize|deserialize|encode|decode)(?:[_A-Z]\w*)?)\b")
+STATE_MACHINE = re.compile(r"^\s*(?:(?:class|enum)\s+(\w*State)\b|(?:(?:const|let|var|static|final)\s+)*(\w*STATES)\s*[:=])")
+VERIFY_AT = 3
 
 
 class Evidence:
@@ -57,6 +65,10 @@ class Evidence:
         self.reviews: Optional[List[Dict[str, Any]]] = None
         self.one_way_rows = 0
         self.doors: Optional[List[Tuple[str, bool]]] = None
+        self.parsers_added: List[str] = []
+        self.state_machines_added: List[str] = []
+        self.feature_rows_after = 0
+        self.verify_rows_after = 0
 
 
 def from_git(root: str, base: str, head: str, main_settings: Settings) -> Evidence:
@@ -76,7 +88,42 @@ def from_git(root: str, base: str, head: str, main_settings: Settings) -> Eviden
     evidence.property_rows = len(main_settings.of("property"))
     evidence.reviewer_rows = len(main_settings.of("reviewer"))
     evidence.one_way_rows = len([r for r in main_settings.of("door") if r.args[1:2] == ["one-way"]])
+    evidence.parsers_added, evidence.state_machines_added = row_triggers(root, head, added)
+    after = parse_rows(gitutil.show(head, "kit-settings", cwd=root) or "")
+    evidence.feature_rows_after = len([r for r in after if r.kind == "feature"])
+    evidence.verify_rows_after = len([r for r in after if r.kind == "verify"])
     return evidence
+
+
+def row_triggers(root: str, head: str, added: Dict[str, Any]) -> Tuple[List[str], List[str]]:
+    """Names on added code lines that suggest a habit row: parse/serialize/encode/decode functions (a property row) and
+    state lists or State classes (a formal model). A hint for the author and the reviewer, never a mark."""
+    parsers, machines = [], []
+    for path in sorted(added):
+        if path.endswith(".md") or path == "kit-settings" or path in generate.GENERATED_FILES:
+            continue
+        lines = (gitutil.show(head, path, cwd=root) or "").splitlines()
+        for number in sorted(added[path]):
+            line = lines[number - 1] if 0 < number <= len(lines) else ""
+            found = PARSER.search(line)
+            if found:
+                parsers.append(found.group(1))
+            found = STATE_MACHINE.search(line)
+            if found:
+                machines.append(found.group(1) or found.group(2))
+    return parsers, machines
+
+
+def row_hints(e: Evidence) -> Dict[str, str]:
+    """{habit: hint} when the diff shows a habit's trigger and no row covers it yet."""
+    found = {}
+    if e.parsers_added and not e.property_rows:
+        found[PROPERTY] = "consider a property row: this PR adds %s" % ", ".join(e.parsers_added)
+    if e.state_machines_added:
+        found[FORMAL] = "consider a formal model: this PR adds %s" % ", ".join(e.state_machines_added)
+    if e.feature_rows_after >= VERIFY_AT and not e.verify_rows_after:
+        found[VERIFY] = "consider a verify row: kit-settings has %d feature rows and no verify driver" % e.feature_rows_after
+    return found
 
 
 def prose_rules(root: str, head: str, added: Dict[str, Any]) -> List[str]:
@@ -205,7 +252,7 @@ def property_mark(e: Evidence) -> Mark:
         return "applied", KIT + "property row%s ran on this commit: %s" % ("" if len(done) == 1 else "s", ", ".join(p["feature"] for p in done))
     if e.proofs is None and e.property_rows:
         return "skipped", PENDING + "the Runner's full check runs the property rows"
-    return preflight.NOT_USED, KIT + "no property row ran"
+    return preflight.NOT_USED, with_hint(KIT + "no property row ran", e, PROPERTY)
 
 
 def verify_mark(e: Evidence) -> Mark:
@@ -214,7 +261,16 @@ def verify_mark(e: Evidence) -> Mark:
         return "applied", KIT + "the feature rows ran on this commit (%d)" % len(done)
     if e.proofs is None and e.feature_rows:
         return "skipped", PENDING + "the Runner's full check runs the feature rows"
-    return preflight.NOT_USED, KIT + "no feature rows ran"
+    return preflight.NOT_USED, with_hint(KIT + "no feature rows ran", e, VERIFY)
+
+
+def formal_mark(e: Evidence) -> Mark:
+    return preflight.NOT_USED, with_hint(KIT + "no model-check rows (the kit has no such row type yet)", e, FORMAL)
+
+
+def with_hint(reason: str, e: Evidence, habit: str) -> str:
+    hint = row_hints(e).get(habit)
+    return "%s; %s" % (reason, hint) if hint else reason
 
 
 def thin_mark(e: Evidence) -> Optional[Mark]:
@@ -227,7 +283,7 @@ def compute(e: Evidence) -> Dict[str, Mark]:
     """{normalised habit: (status, reason)} for every habit the kit can decide; the rest are the agent's."""
     found: Dict[str, Optional[Mark]] = {
         PLAN: plan_mark(e), PROOF: proof_mark(e), REVIEW: review_mark(e), DOORS: doors_mark(e), COMMENTS: comments_mark(e),
-        PROPERTY: property_mark(e), FORMAL: (preflight.NOT_USED, KIT + "no model-check rows (the kit has no such row type yet)"),
+        PROPERTY: property_mark(e), FORMAL: formal_mark(e),
         VERIFY: verify_mark(e), THIN: thin_mark(e)}
     return {habit: mark for habit, mark in found.items() if mark is not None}
 
@@ -244,6 +300,9 @@ def hints(e: Evidence) -> List[str]:
         found.append("Ban what is easy to misuse: new rule rows in kit-settings: " + "; ".join(e.rule_rows_added))
     else:
         found.append("Ban what is easy to misuse: no new forbid, restrict, no-skip or also-update rows")
+    names = {PROPERTY: "Property tests where useful", FORMAL: "Formal model for hard state machines", VERIFY: "Reusable verify driver"}
+    for habit, hint in row_hints(e).items():
+        found.append("%s: %s" % (names[habit], hint))
     return found
 
 

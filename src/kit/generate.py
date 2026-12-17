@@ -249,6 +249,7 @@ def agents_section() -> str:
         "- Open or update your PR with `kit pr --summary \"one line\"`; it writes the changelog entry, the `session:` line and the preflight list.",
         "- Never hand-edit generated files: `docs/CHANGELOG.md`, `docs/BACKLOG.md`, `docs/CODE_OVERVIEW.md`, or blocks between `<!-- kit:... -->` markers. Use `kit changelog add`, `kit backlog add` and `kit overview confirm`.",
         "- Owner-only files (`kit-settings`, `kit-todo`, `kit.lock`, `PREFLIGHT.md`, `AGENTS.md`, CI workflows) change only with the Owner's yes.",
+        "- When a preflight habit fits your change and `kit-settings` has no row for it (`property`, `verify`, `feature`, or a formal model), add the row in your PR; the Owner approves it.",
         "- `kit --help` lists every command.",
     ])
 

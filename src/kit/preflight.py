@@ -28,10 +28,11 @@ HABITS = [
                     "sets the mark."),
     ("Clean up old patterns", "agents copy what they see; delete dead code."),
     ("Property tests where useful", "generate inputs where examples miss cases. The kit marks it applied when a `property` row "
-                                    "ran on this commit."),
-    ("Formal model for hard state machines", "model-check what tests cannot cover."),
+                                    "ran on this commit. Add one when a change adds a parser, serializer or encoder."),
+    ("Formal model for hard state machines", "model-check what tests cannot cover. Propose one when a change adds a state "
+                                             "machine with more than a few states."),
     ("Reusable verify driver", "one script that drives the product like a user. The kit marks it applied when the `feature` "
-                               "rows ran on this commit."),
+                               "rows ran on this commit. Add a `verify` row when the project reaches its third feature proof."),
     ("Ban what is easy to misuse", "a lint with a clear message beats advice."),
     ("Keep written rules thin", "if a rule can be a check, make it one. The kit marks it applied when the PR adds no prose rules "
                                 "to AGENTS.md, CLAUDE.md or PREFLIGHT.md; otherwise say why each one cannot be a check."),
