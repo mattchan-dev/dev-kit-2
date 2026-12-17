@@ -53,7 +53,7 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 
 - `kit/marks.py`: `kit marks`: every mark the kit proves from evidence; `kit pr` previews it, the Runner writes it into the PR body; it also hints "consider a ... row" when the diff shows a habit's trigger and no row covers it.
 
-- `kit/nocomments.py`: the comment check.
+- `kit/nocomments.py`: the comment check (tool pragmas are not comments).
 
 - `kit/osusers.py`: the only place that looks up OS users, their homes and admin rights; `KIT_FAKE_OS_USERS` replaces the machine's answers in kit's own tests.
 
@@ -75,7 +75,7 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 
 - `kit/roller.py`: rolls the changelog when it grows too big.
 
-- `kit/rules.py`: forbid, restrict, also-update, no-skip over `git grep`.
+- `kit/rules.py`: forbid, restrict, also-update, no-skip over `git grep`; `TOOL_PRAGMA` names the type-checker, linter and build pragmas that the comment check does not count.
 
 - `kit/runas.py`: runs the full check as the runner user; `runas.shared_dir` makes folders under /tmp that the runner and reviewer users can read.
 

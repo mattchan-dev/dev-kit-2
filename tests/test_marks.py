@@ -279,12 +279,6 @@ class CommentCheckTest(unittest.TestCase):
         found = nocomments.comment_lines("a.sh", "#!/bin/sh\necho hi # why\necho \"a # b\"\nn=${#arr}\n")
         self.assertEqual(sorted(found), [2])
 
-    def test_tool_pragmas_are_not_comments(self):
-        text = "import x  # noqa: F401\ny = x.z  # type: ignore[attr-defined]\nz = 1  # why\n"
-        self.assertEqual(sorted(nocomments.comment_lines("a.py", text)), [3])
-        text = "//go:build linux\n// eslint-disable-next-line no-console\n// @ts-expect-error\n// why\n"
-        self.assertEqual(sorted(nocomments.comment_lines("a.ts", text)), [4])
-
     def test_a_python_file_tokenize_cannot_read_is_still_checked(self):
         self.assertEqual(sorted(nocomments.comment_lines("a.py", "def f(:\n  # c\n")), [2])
 

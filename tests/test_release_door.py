@@ -8,7 +8,7 @@ import sys
 import tempfile
 import unittest
 
-import harness  # puts src/ on the import path
+import harness
 
 from kit import checks, doors
 from kit.settings import load_text
