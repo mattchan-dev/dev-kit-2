@@ -234,6 +234,14 @@ def untested(e: Evidence) -> Mark:
 
 
 def proof_mark(e: Evidence) -> Optional[Mark]:
+    """proof_line with the features the author named kept in every line the kit writes, so the Runner keeps running them."""
+    mark = proof_line(e)
+    if mark is None or mark[0] == "applied" or not e.named:
+        return mark
+    return mark[0], "%s (named: %s)" % (mark[1], preflight.feature_reason(e.named))
+
+
+def proof_line(e: Evidence) -> Optional[Mark]:
     """Applied only on passing proofs with evidence. When main has feature rows the kit decides every case, so an
     agent cannot mark it applied over a failed or missing proof. Without feature rows it is the agent's line."""
     features = [p for p in e.proofs or [] if p.get("kind") == "feature"]

@@ -212,7 +212,8 @@ def run(root: str, settings: Settings, summary: str = "", title: str = "", sessi
     previous = existing["body"] if existing else ""
     check_habits = habits if kit_made else None
     found = preview(root, base, gh, repo)
-    found.named = list(features or [])
+    found.named = list(dict.fromkeys(list(features or []) + preflight.named_features("\n".join("- " + m for m in marks or []))
+                                     + preflight.named_features(previous)))
 
     def body_for(evidence_link: str = "", note: Optional[List[str]] = None) -> str:
         found.evidence_posted = bool(evidence_link)

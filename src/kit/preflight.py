@@ -99,9 +99,10 @@ NAMED_FEATURE = re.compile(r'feature "([^"]+)"')
 
 
 def named_features(body: str) -> List[str]:
-    """The features an applied Feature proof mark names as fixed or added: `applied: feature "sign in", feature "x"`."""
+    """The features an applied Feature proof mark names as fixed or added: `applied: feature "sign in", feature "x"`. The
+    kit's own line ("kit: " or "pending: ") keeps the names in any status, so a skip the kit wrote still names them."""
     mark = parse_marks(body).get(norm(FEATURE_PROOF))
-    if not mark or mark[0] != "applied":
+    if not mark or not (mark[0] == "applied" or mark[1].startswith(("kit: ", PENDING_PREFIX))):
         return []
     return list(dict.fromkeys(NAMED_FEATURE.findall(mark[1])))
 
