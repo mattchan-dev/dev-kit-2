@@ -14,7 +14,6 @@ import contextlib
 import fcntl
 import json
 import os
-import pwd
 import re
 import signal
 import stat
@@ -24,7 +23,7 @@ import threading
 import time
 from typing import Dict, Iterator, List, Optional
 
-from kit import secretguard
+from kit import osusers, secretguard
 
 QUEUES = ("express", "standard", "heavy")
 RANKS = {"express": 1, "standard": 1, "heavy": 2}
@@ -196,10 +195,7 @@ def all_meta(root: str) -> List[dict]:
         for file_name in files:
             record = read_meta(os.path.join(meta, file_name), uid)
             if record and pid_alive(record["pid"]):
-                try:
-                    record["user"] = pwd.getpwuid(uid).pw_name
-                except KeyError:
-                    record["user"] = str(uid)
+                record["user"] = osusers.name_of(uid)
                 records.append(record)
     return records
 
