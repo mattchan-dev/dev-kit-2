@@ -43,6 +43,8 @@ ALIASES = {"design first": "plan and design first", "plan first": "plan and desi
 STATUSES = ("applied", "not used", "skipped", "waived")
 NOT_USED = "not used"
 SECTION = "## Preflight"
+PENDING_PREFIX = "pending: "
+HINTS_INTRO = "Kit hints for the judgment lines:"
 SIGN_OFF_MARKER = "<!-- kit:sign-off -->"
 APPLIED_MARK, OPEN_MARK, NOT_USED_MARK = "\u2705", "\u2b1c", "\u2796"
 NOTE_SEP = " \u2014 "
@@ -127,13 +129,19 @@ def template(habits: List[str], decided: Dict[str, Tuple[str, str]]) -> str:
 
 
 def replace_section(body: str, section: str) -> str:
-    """The body with its preflight section (from `## Preflight` to the next `## ` heading) swapped for section."""
+    """The body with its preflight section swapped for section: the `## Preflight` heading, its list and the kit's hint
+    lines. Text after the list (another heading, or a paragraph the agent wrote) is kept."""
     lines = (body or "").splitlines()
     start = next((i for i, line in enumerate(lines) if line.strip() == SECTION), None)
     if start is None:
         return (body or "").rstrip("\n") + "\n\n" + section.rstrip("\n") + "\n"
-    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
-    return "\n".join(lines[:start] + section.rstrip("\n").splitlines() + ([""] + lines[end:] if end < len(lines) else [])) + "\n"
+    end = start + 1
+    while end < len(lines) and (not lines[end].strip() or lines[end].startswith("- ") or lines[end] == HINTS_INTRO):
+        end += 1
+    rest = lines[end:]
+    while rest and not rest[0].strip():
+        rest.pop(0)
+    return "\n".join(lines[:start] + section.rstrip("\n").splitlines() + ([""] + rest if rest else [])) + "\n"
 
 
 def sign_off_items(body: str, habits: List[str], owner_files: List[str], todo_items: List[str]) -> List[Tuple[str, str]]:
@@ -143,19 +151,26 @@ def sign_off_items(body: str, habits: List[str], owner_files: List[str], todo_it
     items = []
     for habit in unique_habits(habits):
         mark = marks.get(norm(habit))
-        if mark and mark[0] in ("skipped", "waived"):
+        if mark and mark[0] in ("skipped", "waived") and not mark[1].startswith(PENDING_PREFIX):
             items.append(("skip" if mark[0] == "skipped" else "waiver", "%s: %s: %s" % (habit, mark[0], " ".join(mark[1].split()))))
     items += [("owner-file", "owner-only file changed: %s" % path) for path in owner_files]
     items += [("todo", "to-do item: %s" % text) for text in todo_items]
     return items
 
 
-def render_sign_off(items: List[Tuple[str, ...]], ticked: Optional[Dict[str, bool]] = None) -> str:
-    """items are (kind, text) or (kind, text, note); a note shows after the line and is not part of what is ticked."""
+def render_sign_off(items: List[Tuple[str, ...]], ticked: Optional[Dict[str, bool]] = None, not_ready: str = "") -> str:
+    """items are (kind, text) or (kind, text, note); a note shows after the line and is not part of what is ticked.
+    not_ready says why the box is not complete (the full check stopped before it listed owner-only files and to-do
+    items), so an empty box never reads as "nothing to sign off" when nothing was checked."""
     ticked = ticked or {}
-    lines = [SIGN_OFF_MARKER, "### Sign-off box", "",
-             "Owner: tick each line, or approve the PR. To-do items need a tick each. Only the Owner's own edits count."
-             if items else "Nothing to sign off: no skipped or waived habits, no owner-only files, no to-do items.", ""]
+    if not_ready:
+        intro = ("Sign-off box not ready: %s. Owner-only files and to-do items are listed once the full check runs."
+                 % not_ready.rstrip("."))
+    elif items:
+        intro = "Owner: tick each line, or approve the PR. To-do items need a tick each. Only the Owner's own edits count."
+    else:
+        intro = "Nothing to sign off: no skipped or waived habits, no owner-only files, no to-do items."
+    lines = [SIGN_OFF_MARKER, "### Sign-off box", "", intro, ""]
     for item in items:
         text, note = item[1], (item[2] if len(item) > 2 else "")
         lines.append("- [%s] %s%s" % ("x" if ticked.get(text) else " ", text, (NOTE_SEP + "_" + note + "_") if note else ""))
