@@ -37,8 +37,27 @@ def job(sb: Sandbox, args, kit=None, check=True) -> subprocess.CompletedProcess:
 
 
 class ArgvTest(unittest.TestCase):
-    def test_the_job_passes_its_own_command_and_one_repo(self):
-        self.assertEqual(runner.argv_for(["runner", "maintenance", "--now"], "a/b"), ["runner", "maintenance", "--now", "--repo", "a/b"])
+    def test_every_command_line_parses_back_to_the_same_args(self):
+        from kit import cli, commands
+        for name, cmd in cli.COMMANDS.items():
+            argv = cmd.example.split()[1 + len(name.split()):]
+            try:
+                args = cmd.parser().parse_args(argv)
+            except SystemExit:
+                continue
+            rebuilt = cli.argv_of(name, args)
+            self.assertEqual(rebuilt[:len(name.split())], name.split())
+            self.assertEqual(vars(cmd.parser().parse_args(rebuilt[len(name.split()):])), vars(args), (name, rebuilt))
+
+    def test_options_with_values_flags_and_repeats_survive(self):
+        from kit import cli, commands
+        for name, argv in (("runner maintenance", ["--bot", "refresh data", "--now", "--all"]), ("audit", ["--json", "/tmp/r.json", "--repo", "a/b"]),
+                           ("dashboard", ["--serve", "--port", "9000", "--bind", "0.0.0.0"]), ("pr", ["--summary", "x", "--mark", "A: applied", "--mark", "B: skipped (y)"])):
+            parser = cli.COMMANDS[name].parser()
+            args = parser.parse_args(argv)
+            self.assertEqual(vars(parser.parse_args(cli.argv_of(name, args)[len(name.split()):])), vars(args), name)
+        args = cli.COMMANDS["runner nightly"].parser().parse_args(["--all"])
+        self.assertEqual(cli.argv_of("runner nightly", args, drop=("repo", "all")), ["runner", "nightly"])
 
     def test_the_command_comes_from_the_job_not_the_process(self):
         from kit import autocmd
@@ -121,7 +140,7 @@ class EachRepoTest(unittest.TestCase):
                 mock.patch.object(autocmd.runner, "Workspace", side_effect=lambda repo, gh, host: mock.Mock(repo=repo)), \
                 mock.patch.object(autocmd.runner, "run_pinned", side_effect=pinned), \
                 mock.patch.object(friendly, "report", return_value=1) as reported:
-            code = autocmd.each_repo(mock.Mock(), lambda ws, settings, user: done.append(ws.repo), ["runner", "nightly"])
+            code = autocmd.each_repo(mock.Mock(), lambda ws, settings, user: done.append(ws.repo), "runner nightly")
         self.assertEqual((code, done), (1, ["org/d"]))
         self.assertEqual(reported.call_count, 1)
 
@@ -166,6 +185,23 @@ class DashboardFallbackTest(unittest.TestCase):
             pins.append((dict(self.LOCK, version="release-10", checksum="sha256:" + "1" * 64), b"y"))
             self.assertTrue(changed.wait(2))
         server.shutdown.assert_called_once_with()
+
+
+class FirstRepoTest(unittest.TestCase):
+    def test_the_dashboard_follows_the_first_repo_it_can_run(self):
+        host = mock.Mock(repos=lambda: ["broken", "good", "later"])
+        good = ({"version": "release-9", "checksum": "sha256:9"}, b"x")
+        outcomes = {"broken": errors.KitError("broken: bad checksum"), "good": good, "later": None}
+
+        def pinned(_host, row):
+            if isinstance(outcomes[row], Exception):
+                raise outcomes[row]
+            return outcomes[row]
+        with mock.patch.object(runner, "pinned_for_repo", side_effect=pinned):
+            self.assertEqual(runner.pinned_for_host(host), good)
+            outcomes["good"] = None
+            with self.assertRaises(errors.KitError):
+                runner.pinned_for_host(host)
 
 
 class ServiceRestartTest(unittest.TestCase):
@@ -230,6 +266,12 @@ class LauncherCheckTest(SandboxTest):
             self.assertIn("sudo install -m 755 \"$d/kit.pyz\" %s" % pyz("release-2"), warning[0])
             self.assertEqual(runner.launcher_warnings(host, pyz("release-1")), [])
             self.assertEqual(runner.launcher_warnings(host, os.path.join(sb.dir, "missing.pyz")), [])
+            repo_dir = os.path.join(sb.dir, "hosts", "wsl-a", "state", "org_app", "repo")
+            os.chmod(repo_dir, 0)
+            try:
+                self.assertIn("cannot read org/app's state clone", runner.launcher_warnings(host, pyz("release-2"))[0])
+            finally:
+                os.chmod(repo_dir, 0o755)
             pin(sb, "release-2", lock_version="release-1")
             sb.poll(check=False)
             self.assertIn("refusing to run it", runner.launcher_warnings(host, pyz("release-1"))[0])

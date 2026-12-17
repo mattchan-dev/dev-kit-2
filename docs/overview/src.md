@@ -20,7 +20,7 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 
 - `kit/checks.py`: check levels instant / quick check / full check and the built-in checks; the overview check also runs `overview.layout_problems` on the area files a PR changes.
 
-- `kit/cli.py`: entry: command registry, help from each command's own definition; no command ever shows a traceback.
+- `kit/cli.py`: entry: command registry, help from each command's own definition (and `argv_of`, a command line rebuilt from parsed args for a hand-over); no command ever shows a traceback.
 
 - `kit/commands.py`: every `kit` command.
 

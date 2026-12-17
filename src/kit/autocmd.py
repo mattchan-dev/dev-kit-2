@@ -3,17 +3,18 @@
 import json
 import os
 import sys
-from typing import Callable, List, Optional
+from typing import Callable, Optional
 
 from kit import VERSION, automation, errors, friendly, gitutil, github, host as hostmod, proofcmd, scheduled
+from kit import cli
 from kit.cli import command, opt
 from kit import runner
 from kit.settings import Settings
 
 
-def each_repo(args, work: Callable[[runner.Workspace, Settings, Optional[str]], None], command: List[str]) -> int:
+def each_repo(args, work: Callable[[runner.Workspace, Settings, Optional[str]], None], job_name: str) -> int:
     """Run work(ws, settings, runner_user) for each repo with the kit its main pins (handed over when that is another
-    kit, which gets command plus --repo). One repo that fails is reported (friendly.report) and the rest still run; the exit code is 1 when any failed."""
+    kit, which gets this job's own command line, rebuilt from its parsed args, for that one repo). One repo that fails is reported (friendly.report) and the rest still run; the exit code is 1 when any failed."""
     from kit.commands import host_repos
     host = hostmod.load()
     failed = 0
@@ -22,7 +23,7 @@ def each_repo(args, work: Callable[[runner.Workspace, Settings, Optional[str]], 
             gh = github.for_role("gatekeeper", host.github())
             ws = runner.Workspace(repo, gh, host)
             ws.fetch()
-            code = runner.run_pinned(ws, runner.argv_for(command, repo))
+            code = runner.run_pinned(ws, cli.argv_of(job_name, args, drop=("repo", "all")) + ["--repo", repo])
             if code is not None:
                 failed += code != 0
                 continue
@@ -45,13 +46,13 @@ def _print(result) -> None:
 @command("runner nightly", "Scheduled: full check and test-drive on main, rules over every file; reports failures, PRs the flaky list",
          "kit runner nightly --repo my-org/my-app", [opt("--repo"), opt("--all", action="store_true")], runnable_example=False)
 def cmd_nightly(args) -> int:
-    return each_repo(args, lambda ws, settings, runner_user: _print(scheduled.nightly(ws, settings, runner_user)), ["runner", "nightly"])
+    return each_repo(args, lambda ws, settings, runner_user: _print(scheduled.nightly(ws, settings, runner_user)), "runner nightly")
 
 
 @command("runner release-run", "Scheduled or on request: drive every feature on main like a user; report what fails for fix PRs",
          "kit runner release-run --repo my-org/my-app", [opt("--repo"), opt("--all", action="store_true")], runnable_example=False)
 def cmd_release_run(args) -> int:
-    return each_repo(args, lambda ws, settings, runner_user: _print(scheduled.release_run(ws, settings, runner_user)), ["runner", "release-run"])
+    return each_repo(args, lambda ws, settings, runner_user: _print(scheduled.release_run(ws, settings, runner_user)), "runner release-run")
 
 
 @command("runner maintenance", "Scheduled: run each due maintenance bot as the runner user; a change becomes a PR",
@@ -65,7 +66,7 @@ def cmd_maintenance(args) -> int:
             print("%s: no maintenance bot due" % ws.repo)
         for result in results:
             _print(result)
-    return each_repo(args, work, ["runner", "maintenance"] + (["--bot", args.bot] if args.bot else []) + (["--now"] if args.now else []))
+    return each_repo(args, work, "runner maintenance")
 
 
 @command("stats", "Merges, reverts, time per PR, full-check speed and the auto-merge conditions (from refs/kit/status)",

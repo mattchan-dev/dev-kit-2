@@ -715,7 +715,7 @@ def watch_pin(server: http.server.HTTPServer, every: float, changed: threading.E
             time.sleep(every)
             try:
                 pin = current_pin()
-            except Exception as exc:  # the watcher must outlive any one failed look at the pin
+            except Exception as exc:
                 print("dashboard: pin check failed (%s); trying again in %ds" % (exc, every), file=sys.stderr, flush=True)
                 continue
             if pin and pin["checksum"] != started:

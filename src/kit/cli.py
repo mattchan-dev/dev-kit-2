@@ -45,6 +45,28 @@ def opt(*flags: str, **kwargs) -> tuple:
     return flags, kwargs
 
 
+def argv_of(name: str, args: argparse.Namespace, drop: tuple = ()) -> List[str]:
+    """The command line that parses back to args, built from the command's own option table, so a hand-over to another
+    kit carries every option the command has (minus the dests in drop)."""
+    out = name.split()
+    for flags, kwargs in COMMANDS[name].options:
+        dest = kwargs.get("dest") or flags[0].lstrip("-").replace("-", "_")
+        value = getattr(args, dest, None)
+        if dest in drop or value is None:
+            continue
+        values = [str(v) for v in value] if isinstance(value, list) else [str(value)]
+        if not flags[0].startswith("-"):
+            out += values
+        elif kwargs.get("action") == "store_true":
+            out += [flags[0]] if value else []
+        elif kwargs.get("action") == "append":
+            for item in values:
+                out += [flags[0], item]
+        elif value != kwargs.get("default"):
+            out += [flags[0]] + values
+    return out
+
+
 def top_help() -> str:
     width = max(len(n) for n in COMMANDS)
     lines = ["kit %s: one gate between coding agents and main." % VERSION, "", "Commands:"]

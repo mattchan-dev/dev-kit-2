@@ -216,11 +216,19 @@ def pinned_for_repo(host: hostmod.Host, row) -> Optional[Tuple[Dict[str, str], b
 
 
 def pinned_for_host(host: hostmod.Host) -> Optional[Tuple[Dict[str, str], bytes]]:
-    """The pin the host-wide dashboard service follows: the first host repo's (jobs follow each repo's own)."""
+    """The pin the host-wide dashboard service follows: the first host repo's that can be run (jobs follow each repo's
+    own); when none can, the first repo's error."""
+    first_error = None
     for row in host.repos():
-        pinned = pinned_for_repo(host, row)
+        try:
+            pinned = pinned_for_repo(host, row)
+        except errors.KitError as exc:
+            first_error = first_error or exc
+            continue
         if pinned:
             return pinned
+    if first_error:
+        raise first_error
     return None
 
 
@@ -258,6 +266,11 @@ def launcher_warnings(host: hostmod.Host, installed: str) -> List[str]:
         return []
     out = []
     for row in host.repos():
+        repo_dir = os.path.join(host.state_dir(), slug(row.name), "repo")
+        if os.path.isdir(repo_dir) and not os.access(repo_dir, os.R_OK | os.X_OK):
+            out.append("cannot read %s's state clone (%s) as this user; run `kit host check` as the gatekeeper user to compare "
+                       "the launcher with its pinned kit" % (row.name, repo_dir))
+            continue
         try:
             pinned = pinned_for_repo(host, row)
         except errors.KitError as exc:
@@ -270,11 +283,6 @@ def launcher_warnings(host: hostmod.Host, installed: str) -> List[str]:
                        "to update the launcher too, an admin runs:\n  %s"
                        % (installed, pinned[0].get("version", "?"), row.name, install_command(pinned[0], installed)))
     return out
-
-
-def argv_for(command: List[str], repo: str) -> List[str]:
-    """A job's command line for one repo: its own words and options, then --repo <repo>."""
-    return list(command) + ["--repo", repo]
 
 
 def run_pinned(ws: Workspace, argv: List[str]) -> Optional[int]:
