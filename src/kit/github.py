@@ -346,7 +346,10 @@ class RealGitHub(GitHub):
         return self._pr(self._call("GET", "/repos/%s/pulls/%d" % (repo, number)))
 
     def find_pr(self, repo: str, head_ref: str) -> Optional[Dict[str, Any]]:
-        found = self._call("GET", "/repos/%s/pulls?state=open&head=%s" % (repo, urllib.parse.quote(head_ref)))
+        owner, _, branch = head_ref.rpartition(":")
+        head = "%s:%s" % (owner or repo.split("/")[0], branch)
+        found = self._call("GET", "/repos/%s/pulls?state=open&head=%s" % (repo, urllib.parse.quote(head)))
+        found = [pr for pr in found or [] if (pr.get("head") or {}).get("ref") == branch]
         return self._pr(found[0]) if found else None
 
     def create_pr(self, repo: str, head: str, base: str, title: str, body: str) -> int:

@@ -145,6 +145,13 @@ def replace_section(body: str, section: str) -> str:
     return "\n".join(lines[:start] + section.rstrip("\n").splitlines() + ([""] + rest if rest else [])) + "\n"
 
 
+def kit_made(habits: List[str], reason: str) -> Dict[str, Tuple[str, str]]:
+    """Marks for a PR the kit itself opens: every habit skipped for `reason`, and `Script the chore` applied."""
+    decided = {norm(habit): ("skipped", reason) for habit in habits}
+    decided[norm("Script the chore")] = ("applied", "the kit opened this PR")
+    return decided
+
+
 def sign_off_items(body: str, habits: List[str], owner_files: List[str], todo_items: List[str]) -> List[Tuple[str, str]]:
     """(kind, text) for every line the Owner must clear: skipped (`skip`) and waived (`waiver`) habits, owner-only files,
     new to-do items. All of them stay with the Owner; a reviewer's agreement is only a note (runner.sign_off_items)."""
