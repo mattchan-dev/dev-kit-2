@@ -185,7 +185,7 @@ class FakeGitHub(GitHub):
     def add_review(self, repo: str, number: int, state_name: str, commit_id: str, body: str = "") -> None:
         with _locked_state(self.path) as state:
             state["reviews"].append({"repo": repo, "number": number, "user": self.login, "state": state_name, "commit_id": commit_id,
-                                     "body": body, "id": len(state["reviews"]) + 1})
+                                     "body": body, "id": len(state["reviews"]) + 1, "submitted_at": time.time()})
 
     def find_comment(self, repo: str, number: int, marker: str) -> Optional[Dict[str, Any]]:
         with _locked_state(self.path) as state:
@@ -357,7 +357,8 @@ class RealGitHub(GitHub):
         self._call("PATCH", "/repos/%s/pulls/%d" % (repo, number), data)
 
     def reviews(self, repo: str, number: int) -> List[Dict[str, Any]]:
-        return [{"id": r["id"], "user": r["user"]["login"], "state": r["state"], "commit_id": r["commit_id"], "body": r.get("body") or ""}
+        return [{"id": r["id"], "user": r["user"]["login"], "state": r["state"], "commit_id": r["commit_id"], "body": r.get("body") or "",
+                 "submitted_at": calendar.timegm(time.strptime(r["submitted_at"], "%Y-%m-%dT%H:%M:%SZ")) if r.get("submitted_at") else 0.0}
                 for r in self._pages("/repos/%s/pulls/%d/reviews" % (repo, number))]
 
     def find_comment(self, repo: str, number: int, marker: str) -> Optional[Dict[str, Any]]:

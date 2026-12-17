@@ -5,6 +5,7 @@ Newest first. Each PR adds a file in `changelog.d/` with `kit changelog add`; th
 ## 2026-12-16
 
 - Ask the machine about OS users in one place, so tests pass the same on every host
+- kit dashboard prints its address and can open the ThinkPad dashboard from the Mac
 
 ## 2026-12-11
 

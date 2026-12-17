@@ -1,8 +1,10 @@
 """The comment check (`option no-comments on`): new code comments in changed files fail it.
 
-Only lines this change adds count, so old comments never block a PR. Python is read with tokenize, so a `#` inside a
-string is not a comment; other languages are read line by line (`#` for shell-like files, `//` and `/*` for C-like
-ones). A shebang and a Python coding line are not comments.
+Only lines this change adds count, so old comments never block a PR; in the working tree, a new file that is not
+committed yet counts whole. Python is read with tokenize, so a `#` inside a string is not a comment. Other languages
+are read line by line: a comment starts at `#` (shell-like files) or `//` and `/*` (C-like ones) at the start of a line
+or after a space, outside quotes, and every line of a `/* ... */` block counts. A Python file tokenize cannot read is
+read the shell way. A shebang and a Python coding line are not comments.
 """
 import io
 import os
@@ -34,6 +36,11 @@ def added_lines(root: str, base: str, head: Optional[str]) -> Dict[str, Set[int]
     start_from = gitutil.out(["merge-base", base, head or "HEAD"], cwd=root) or base
     args = ["diff", "-U0", "--no-color", "--no-ext-diff", start_from] + ([head] if head else []) + ["--"]
     found: Dict[str, Set[int]] = {}
+    if head is None:
+        for new_file in gitutil.out(["ls-files", "--others", "--exclude-standard"], cwd=root).splitlines():
+            text = read_file(os.path.join(root, new_file))
+            if text is not None:
+                found[new_file] = set(range(1, len(text.splitlines()) + 1))
     path = ""
     for line in gitutil.out(args, cwd=root).splitlines():
         if line.startswith("+++ "):
@@ -55,15 +62,48 @@ def comment_lines(path: str, text: str) -> Dict[int, str]:
                 if token.type == tokenize.COMMENT:
                     found[token.start[0]] = token.string
         except (tokenize.TokenError, IndentationError, SyntaxError):
-            pass
+            found = scan_lines(text, ("#",))
         return {n: t for n, t in found.items() if not (n <= 2 and (t.startswith("#!") or CODING.match(t)))}
-    for number, line in enumerate(text.splitlines(), 1):
-        stripped = line.strip()
-        if path.endswith(HASH) and stripped.startswith("#") and not (number == 1 and stripped.startswith("#!")):
-            found[number] = stripped
-        elif path.endswith(SLASH) and stripped.startswith(("//", "/*")):
-            found[number] = stripped
+    if path.endswith(HASH):
+        return {n: t for n, t in scan_lines(text, ("#",)).items() if not (n == 1 and t.startswith("#!"))}
+    if path.endswith(SLASH):
+        return scan_lines(text, ("//", "/*"))
     return found
+
+
+def scan_lines(text: str, markers: tuple) -> Dict[int, str]:
+    """{line number: comment text} for languages without a tokenizer here: a marker at the start of a line or after
+    whitespace, outside '...', "..." and `...`; and every line inside a /* ... */ block."""
+    found: Dict[int, str] = {}
+    in_block = False
+    for number, line in enumerate(text.splitlines(), 1):
+        if in_block:
+            found[number] = line.strip()
+            in_block = "*/" not in line
+            continue
+        start = comment_start(line, markers)
+        if start is not None:
+            found[number] = line[start:].strip()
+            in_block = line.startswith("/*", start) and "*/" not in line[start + 2:]
+    return found
+
+
+def comment_start(line: str, markers: tuple) -> Optional[int]:
+    quote = ""
+    index = 0
+    while index < len(line):
+        char = line[index]
+        if quote:
+            if char == "\\":
+                index += 1
+            elif char == quote:
+                quote = ""
+        elif char in "'\"`":
+            quote = char
+        elif (index == 0 or line[index - 1].isspace()) and line.startswith(markers, index):
+            return index
+        index += 1
+    return None
 
 
 def read_file(path: str) -> Optional[str]:

@@ -1,6 +1,7 @@
 """Scripted marks: the kit sets every preflight mark it can prove, "not used" never reaches the Owner, old 14-habit
 lists still parse, the comment check, and the Runner keeps the PR body's kit lines and the sign-off box current."""
 import os
+import random
 import subprocess
 import tempfile
 import unittest
@@ -105,7 +106,7 @@ class MarkRulesTest(unittest.TestCase):
         self.assertEqual(marks.property_mark(evidence(proofs=[]))[0], "not used")
         self.assertEqual(marks.property_mark(evidence(property_rows=1))[0], "skipped", "preview: the Runner runs it")
         self.assertEqual(marks.compute(evidence())[marks.FORMAL][0], "not used")
-        self.assertEqual(marks.verify_mark(evidence(proofs=[{"kind": "feature", "feature": "x", "ok": False}]))[0], "applied")
+        self.assertEqual(marks.verify_mark(evidence(proofs=[{"kind": "feature", "feature": "x", "ok": False}]))[0], "skipped")
         self.assertEqual(marks.verify_mark(evidence(proofs=[]))[0], "not used")
         self.assertEqual(marks.thin_mark(evidence())[0], "applied")
         self.assertIsNone(marks.thin_mark(evidence(prose_added=["AGENTS.md:20"])))
@@ -178,6 +179,69 @@ class RowHintTest(unittest.TestCase):
         self.assertIn("add the row in your PR; the Owner approves it", generate.agents_section())
 
 
+class ReviewFixesTest(unittest.TestCase):
+    def test_a_kit_line_the_kit_did_not_decide_this_time_is_dropped(self):
+        previous = preflight.parse_marks("- Feature proof with evidence: applied: kit: 1 feature proof passed\n"
+                                         "- Plan and design first: applied: kit: plan docs/plans/x.md\n"
+                                         "- Peer review (fresh session): skipped: pending: the Runner reviews this commit\n"
+                                         "- Script the chore: applied: kit-made script")
+        decided = marks.decide(previous, {})
+        self.assertNotIn(marks.PROOF, decided)
+        self.assertNotIn(marks.PLAN, decided)
+        self.assertNotIn(marks.REVIEW, decided)
+        self.assertEqual(decided[preflight.norm("Script the chore")], ("applied", "kit-made script"))
+
+    def test_an_agent_cannot_mark_applied_what_the_kit_could_not_prove(self):
+        previous = preflight.parse_marks("- Feature proof with evidence: applied: trust me\n- Keep written rules thin: applied: fine\n"
+                                         "- Plan and design first: applied: one-line design, no plan needed")
+        with_rows = evidence(feature_rows=1, proofs=[{"kind": "feature", "feature": "sign in", "ok": False}], prose_added=["AGENTS.md:3"])
+        decided = marks.decide(previous, marks.compute(with_rows))
+        self.assertEqual(decided[marks.PROOF], ("skipped", "kit: feature proof sign in failed on this commit"))
+        self.assertEqual(decided[marks.THIN], ("skipped", "the kit could not prove it on this commit: fine"))
+        self.assertEqual(decided[marks.PLAN][0], "applied", "a design line is the agent's to write")
+        self.assertEqual(marks.proof_mark(evidence(feature_rows=1))[1], "pending: the Runner's full check runs the feature proofs")
+        self.assertEqual(marks.proof_mark(evidence(feature_rows=1, proofs=[{"kind": "feature", "feature": "a", "ok": True}]))[1],
+                         "kit: the proofs passed but their evidence is not on the PR")
+        self.assertIsNone(marks.proof_mark(evidence(proofs=[])), "without feature rows on main it is the agent's line")
+
+    def test_verify_is_not_applied_when_a_feature_proof_failed(self):
+        found = marks.verify_mark(evidence(proofs=[{"kind": "feature", "feature": "sign in", "ok": False}]))
+        self.assertEqual(found, ("skipped", "kit: feature row sign in failed on this commit"))
+
+    def test_a_pending_line_never_reaches_the_sign_off_box(self):
+        body = "- Peer review (fresh session): skipped: pending: the Runner reviews this commit\n- Script the chore: skipped: none"
+        items = preflight.sign_off_items(body, NEW_HABITS, [], [])
+        self.assertEqual([text for _, text in items], ["Script the chore: skipped: none"])
+
+    def test_a_box_whose_check_never_ran_says_so_instead_of_nothing_to_sign_off(self):
+        text = preflight.render_sign_off([], {}, "merge: PR #3 does not merge cleanly into main")
+        self.assertIn("Sign-off box not ready: merge: PR #3 does not merge cleanly into main.", text)
+        self.assertNotIn("Nothing to sign off", text)
+        self.assertIn("Nothing to sign off", preflight.render_sign_off([], {}))
+
+    def test_replace_section_keeps_text_after_the_list(self):
+        body = "Summary\n\n## Preflight\n\n- Script the chore: applied\n\nA note from the agent.\n\n## Notes\nmore\n"
+        out = preflight.replace_section(body, "## Preflight\n\n- Script the chore: skipped: x")
+        self.assertIn("- Script the chore: skipped: x\n\nA note from the agent.\n\n## Notes\nmore", out)
+        self.assertNotIn("Script the chore: applied", out)
+
+    def test_marks_round_trip_through_the_template_for_random_inputs(self):
+        rng = random.Random(1216)
+        words = ["kit:", "pending:", "no", "row", "ran", "a: b", "x", "✅", "—", "(applied / skipped)", "skipped:", "  "]
+        for _ in range(300):
+            decided = {}
+            for habit in rng.sample(NEW_HABITS, rng.randint(0, len(NEW_HABITS))):
+                status = rng.choice(["applied", "skipped", "waived", preflight.NOT_USED])
+                reason = " ".join(rng.choice(words) for _ in range(rng.randint(0 if status == "applied" else 1, 5))).strip()
+                decided[preflight.norm(habit)] = (status, reason or "r")
+            body = "Intro\n\n" + preflight.template(NEW_HABITS, decided) + "\n\nAfter the list.\n"
+            parsed = preflight.parse_marks(body)
+            for habit, (status, reason) in decided.items():
+                self.assertEqual(parsed[habit], (status, " ".join(reason.split())), body)
+            again = preflight.replace_section(body, preflight.template(NEW_HABITS, decided))
+            self.assertEqual(again, body)
+
+
 class CommentCheckTest(unittest.TestCase):
     def test_python_comments_are_found_with_tokenize(self):
         text = "#!/usr/bin/env python3\n# -*- coding: utf-8 -*-\nX = '# not a comment'\ny = 1  # a comment\n# another\n"
@@ -187,6 +251,29 @@ class CommentCheckTest(unittest.TestCase):
         self.assertEqual(sorted(nocomments.comment_lines("a.sh", "#!/bin/sh\n# why\necho hi\n")), [2])
         self.assertEqual(sorted(nocomments.comment_lines("a.ts", "// why\nconst a = 1\n/* block */\n")), [1, 3])
         self.assertEqual(nocomments.comment_lines("README.md", "# Title\n"), {})
+
+    def test_trailing_comments_block_comments_and_quotes_outside_python(self):
+        found = nocomments.comment_lines("a.ts", "x(); // why\nconst u = \"http://x // y\";\n/* a\n * b\n */\nz = 1\n")
+        self.assertEqual(sorted(found), [1, 3, 4, 5])
+        found = nocomments.comment_lines("a.sh", "#!/bin/sh\necho hi # why\necho \"a # b\"\nn=${#arr}\n")
+        self.assertEqual(sorted(found), [2])
+
+    def test_a_python_file_tokenize_cannot_read_is_still_checked(self):
+        self.assertEqual(sorted(nocomments.comment_lines("a.py", "def f(:\n  # c\n")), [2])
+
+    def test_a_new_file_not_committed_yet_counts_in_the_working_tree(self):
+        root = tempfile.mkdtemp(prefix="kit-comments-")
+        try:
+            git(["init", "-q", "-b", "main"], root)
+            with open(os.path.join(root, "a.py"), "w") as handle:
+                handle.write("X = 1\n")
+            git(["add", "-A"], root)
+            git(["commit", "-q", "-m", "base"], root)
+            with open(os.path.join(root, "new.py"), "w") as handle:
+                handle.write("Y = 2  # why\n")
+            self.assertEqual(len(nocomments.find(root, "HEAD")), 1)
+        finally:
+            subprocess.run(["rm", "-rf", root])
 
     def test_only_comments_this_change_adds_count(self):
         root = tempfile.mkdtemp(prefix="kit-comments-")
@@ -275,6 +362,21 @@ class RunnerMarksTest(unittest.TestCase):
         sb.commit({"kit-settings": settings + 'reviewer  claude  run="claude -p"  session=json:session_id\n'}, "Add a reviewer row")
         number = sb.open_pr("Add a reviewer row", marks=MARKS)
         self.assertIn("main's kit-settings has no reviewer rows", self.body(number))
+
+    def test_a_pr_that_does_not_merge_gets_a_box_that_says_it_is_not_ready(self):
+        sb = self.sb
+        sb.branch("clash")
+        sb.commit({"app/main.py": "print('agent')\n"}, "Change the greeting")
+        number = sb.open_pr("Change the greeting", marks=MARKS + ["Script the chore: skipped: nothing to script"])
+        git(["pull", "-q", "origin", "main"], sb.owner, env={"KIT_FAKE_PUSHER": "owner"})
+        sb.write(sb.owner, "app/main.py", "print('owner')\n")
+        git(["commit", "-qam", "owner-override: change the greeting on main"], sb.owner)
+        git(["push", "-q", "origin", "HEAD:main"], sb.owner, env={"KIT_FAKE_PUSHER": "owner"})
+        sb.poll(check=False)
+        box = self.box(number)
+        self.assertIn("Sign-off box not ready: merge:", box)
+        self.assertNotIn("Nothing to sign off", box)
+        self.assertIn("- [ ] Script the chore: skipped: nothing to script", box, "the body's skips are still listed")
 
     def test_a_new_comment_fails_the_instant_check_and_skips_the_mark(self):
         sb = self.sb

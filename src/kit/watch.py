@@ -101,8 +101,8 @@ def sweep(gh, repo: str, folder: str, command: str, cwd: str, start: Optional[Ca
 
 
 def start_detached(command: str, stdin_text: str, cwd: str) -> None:
-    handle = tempfile.TemporaryFile(mode="w+")
-    handle.write(stdin_text)
-    handle.seek(0)
-    subprocess.Popen(["/bin/sh", "-c", command], stdin=handle, cwd=cwd, start_new_session=True,
-                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    with tempfile.TemporaryFile(mode="w+") as handle:
+        handle.write(stdin_text)
+        handle.seek(0)
+        subprocess.Popen(["/bin/sh", "-c", command], stdin=handle, cwd=cwd, start_new_session=True,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
