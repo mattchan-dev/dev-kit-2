@@ -1,6 +1,6 @@
 # Scripted marks and the review loop
 
-Approved by the Owner on Dec 17, 2026.
+Approved by the Owner in the project thread ("looks good go"); the habit-row lines were approved there later.
 
 ## Goal
 

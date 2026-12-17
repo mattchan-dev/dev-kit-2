@@ -1,6 +1,8 @@
 """`kit marks`: every preflight mark the kit can prove from evidence. The agent writes only the judgment lines.
 
     Plan and design first     applied when the PR adds docs/plans/*.md; otherwise the agent's line
+    Every correction          with a `fix-proof` row on main: applied when a changed test fails on main and passes on
+                              the PR, else "not used"; without one, the agent's line
     Feature proof             applied when every feature proof passed on this commit and the evidence is on the PR;
                               otherwise the agent's line
     Peer review               from the fresh-session review that ran on this commit, using main's reviewer rows
@@ -23,13 +25,14 @@ can add the row and a reviewer can raise it. It is a hint, never a mark.
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
-from kit import doors, errors, generate, gitutil, nocomments, preflight, rules
+from kit import doors, errors, fixproof, generate, gitutil, nocomments, preflight, rules
 from kit.settings import Settings, parse_rows
 
 KIT = "kit: "
-PENDING = "pending: "
+PENDING = preflight.PENDING_PREFIX
 PROSE_FILES = ("AGENTS.md", "CLAUDE.md", "PREFLIGHT.md")
 PLAN = preflight.norm("Plan and design first")
+CORRECTION = preflight.norm("Every correction becomes a check")
 PROOF = preflight.norm("Feature proof with evidence")
 REVIEW = preflight.norm("Peer review (fresh session)")
 DOORS = preflight.norm("One-way doors")
@@ -65,6 +68,10 @@ class Evidence:
         self.reviews: Optional[List[Dict[str, Any]]] = None
         self.one_way_rows = 0
         self.doors: Optional[List[Tuple[str, bool]]] = None
+        self.fix_proof_row = False
+        self.test_files: List[str] = []
+        self.code_changed: List[str] = []
+        self.fix_proof: Optional[Dict[str, Any]] = None
         self.parsers_added: List[str] = []
         self.state_machines_added: List[str] = []
         self.feature_rows_after = 0
@@ -88,6 +95,13 @@ def from_git(root: str, base: str, head: str, main_settings: Settings) -> Eviden
     evidence.property_rows = len(main_settings.of("property"))
     evidence.reviewer_rows = len(main_settings.of("reviewer"))
     evidence.one_way_rows = len([r for r in main_settings.of("door") if r.args[1:2] == ["one-way"]])
+    row = fixproof.row_of(main_settings)
+    if row is not None:
+        evidence.fix_proof_row = True
+        evidence.test_files = fixproof.test_files(row, changed, lambda path: gitutil.show(head, path, cwd=root) is not None)
+        folders = tuple(fixproof.test_folders(row))
+        evidence.code_changed = sorted(p for p in changed if nocomments.is_code(p) and not (folders and p.startswith(folders))
+                                       and p not in evidence.test_files)
     evidence.parsers_added, evidence.state_machines_added = row_triggers(root, head, added)
     after = parse_rows(gitutil.show(head, "kit-settings", cwd=root) or "")
     evidence.feature_rows_after = len([r for r in after if r.kind == "feature"])
@@ -192,12 +206,47 @@ def plan_mark(e: Evidence) -> Optional[Mark]:
     return ("applied", KIT + "plan " + ", ".join(e.plans)) if e.plans else None
 
 
+def correction_mark(e: Evidence) -> Optional[Mark]:
+    if not e.fix_proof_row:
+        return None
+    if e.fix_proof is None:
+        if e.test_files:
+            return "skipped", PENDING + "the Runner runs the changed tests on main: " + ", ".join(e.test_files)
+        return untested(e)
+    proven = e.fix_proof.get("proven") or []
+    if proven:
+        return "applied", KIT + "%s fail%s on main and pass%s on this PR" % (
+            ", ".join(proven), "s" if len(proven) == 1 else "", "es" if len(proven) == 1 else "")
+    if not e.fix_proof.get("files"):
+        return untested(e)
+    status = "skipped" if e.code_changed else preflight.NOT_USED
+    return status, KIT + "no changed test fails on main (%d ran)" % len(e.fix_proof["files"])
+
+
+def untested(e: Evidence) -> Mark:
+    """No test file changed: "not used" when no code changed either, a skip for the Owner when code did."""
+    if e.code_changed:
+        return "skipped", KIT + "code changed (%s) but no test file changed" % ", ".join(e.code_changed[:3] + (["..."] if len(e.code_changed) > 3 else []))
+    return preflight.NOT_USED, KIT + "no test file changed"
+
+
 def proof_mark(e: Evidence) -> Optional[Mark]:
+    """Applied only on passing proofs with evidence. When main has feature rows the kit decides every case, so an
+    agent cannot mark it applied over a failed or missing proof. Without feature rows it is the agent's line."""
     features = [p for p in e.proofs or [] if p.get("kind") == "feature"]
     if features and all(p.get("ok") for p in features) and e.evidence_posted:
         return "applied", KIT + "%d feature proof%s passed on this commit; the evidence is on the PR" % (
             len(features), "" if len(features) == 1 else "s")
-    return None
+    if not e.feature_rows:
+        return None
+    if e.proofs is None:
+        return "skipped", PENDING + "the Runner's full check runs the feature proofs"
+    failed = [p["feature"] for p in features if not p.get("ok")]
+    if failed:
+        return "skipped", KIT + "feature proof %s failed on this commit" % ", ".join(failed)
+    if not features:
+        return "skipped", KIT + "no feature proof ran on this commit"
+    return "skipped", KIT + "the proofs passed but their evidence is not on the PR"
 
 
 def review_mark(e: Evidence) -> Mark:
@@ -258,6 +307,9 @@ def property_mark(e: Evidence) -> Mark:
 def verify_mark(e: Evidence) -> Mark:
     done = ran(e, "feature")
     if done:
+        failed = [p["feature"] for p in done if not p.get("ok")]
+        if failed:
+            return "skipped", KIT + "feature row%s %s failed on this commit" % ("" if len(failed) == 1 else "s", ", ".join(failed))
         return "applied", KIT + "the feature rows ran on this commit (%d)" % len(done)
     if e.proofs is None and e.feature_rows:
         return "skipped", PENDING + "the Runner's full check runs the feature rows"
@@ -282,7 +334,7 @@ def thin_mark(e: Evidence) -> Optional[Mark]:
 def compute(e: Evidence) -> Dict[str, Mark]:
     """{normalised habit: (status, reason)} for every habit the kit can decide; the rest are the agent's."""
     found: Dict[str, Optional[Mark]] = {
-        PLAN: plan_mark(e), PROOF: proof_mark(e), REVIEW: review_mark(e), DOORS: doors_mark(e), COMMENTS: comments_mark(e),
+        PLAN: plan_mark(e), CORRECTION: correction_mark(e), PROOF: proof_mark(e), REVIEW: review_mark(e), DOORS: doors_mark(e), COMMENTS: comments_mark(e),
         PROPERTY: property_mark(e), FORMAL: formal_mark(e),
         VERIFY: verify_mark(e), THIN: thin_mark(e)}
     return {habit: mark for habit, mark in found.items() if mark is not None}
@@ -306,13 +358,24 @@ def hints(e: Evidence) -> List[str]:
     return found
 
 
+CONTESTED = (THIN,)
+UNPROVEN = "the kit could not prove it on this commit"
+
+
 def decide(previous: Dict[str, Mark], kit_marks: Dict[str, Mark]) -> Dict[str, Mark]:
-    """The agent's marks with the kit's on top. An agent's "not used" on a habit the kit did not decide is a skip."""
+    """The agent's marks with the kit's on top. A line in the body that says it is the kit's ("kit: " or "pending: ")
+    but that the kit did not decide this time is stale or typed by the agent, so it is dropped. An agent's "not used"
+    on a habit the kit did not decide is a skip, and so is an agent's "applied" on Keep written rules thin when the
+    PR adds prose rules (the agent says why each one cannot be a check; the Owner decides)."""
     decided = {}
     for habit, (status, reason) in previous.items():
-        if habit in kit_marks:
+        if habit in kit_marks or reason.startswith((KIT, PENDING)):
             continue
-        decided[habit] = ("skipped", reason) if status == preflight.NOT_USED else (status, reason)
+        if status == preflight.NOT_USED:
+            status = "skipped"
+        elif status == "applied" and habit in CONTESTED:
+            status, reason = "skipped", UNPROVEN + (": " + reason if reason else "")
+        decided[habit] = (status, reason)
     decided.update(kit_marks)
     return decided
 
@@ -320,7 +383,7 @@ def decide(previous: Dict[str, Mark], kit_marks: Dict[str, Mark]) -> Dict[str, M
 def section(habits: List[str], decided: Dict[str, Mark], hint_lines: List[str]) -> str:
     text = preflight.template(habits, decided)
     if hint_lines:
-        text += "\n\nKit hints for the judgment lines:\n" + "\n".join("- _%s_ \u2014 %s" % tuple(h.split(": ", 1)) for h in hint_lines)
+        text += "\n\n" + preflight.HINTS_INTRO + "\n" + "\n".join("- _%s_ \u2014 %s" % tuple(h.split(": ", 1)) for h in hint_lines)
     return text
 
 
