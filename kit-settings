@@ -17,6 +17,9 @@ check    tests  run="cd tests && python3 -m unittest discover -s ."   queue=stan
 suite    scripts    folders=scripts/
 suite    src        folders=src/
 suite    tests      folders=tests/
+# features in the users' words (docs/GLOSSARY.md); `kit test-drive` runs their proofs
+feature  "scripted marks"  proof="python3 tests/proofs/scripted_marks.py"
+feature  "review loop"  proof="python3 tests/proofs/review_loop.py"
 # rules (every rule names its scope; errors say what to do instead)
 no-skip  in=scripts/,src/,tests/  except=src/kit/rules.py,tests/test_rules.py
 # forbid   "console.log"   in=server/  except=server/logger.js  msg="use the logger; logs are scrubbed"
