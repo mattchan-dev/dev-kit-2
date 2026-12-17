@@ -5,9 +5,11 @@
 The Runner takes the PR's changed or added test files (the ones files= matches), puts them on main's code, and runs
 each one there and on the PR, as the runner user in the heavy queue. `{file}` is the test file's path from the repo
 root. A test file that fails on main and passes on the PR proves the fix is covered; a small change to an existing
-test counts the same as a new one. Changed helper files under the test folders go on main with them. No test file
-changed and no other code changed: the mark says "not used"; other code changed without a test that fails on main
-first: the mark is a skip for the Owner.
+test counts the same as a new one; "fails on main" includes a test that cannot run there (a missing name it imports).
+Changed helper files under the test folders go on main with them; a glob with a wildcard in its folder part
+(src/**/*.test.ts) names tests that live beside the code, so only the matching files go. No test file changed and no
+other code changed: the mark says "not used"; other code changed without a test that fails on main first: the mark is
+a skip for the Owner.
 """
 import os
 import shlex
@@ -31,8 +33,15 @@ def test_files(row: Row, changed: List[str], exists: Callable[[str], bool]) -> L
 
 
 def test_folders(row: Row) -> List[str]:
-    """The top folder of each files= glob (tests/ for tests/test_*.py): helpers there go on main with the tests."""
-    return sorted({glob.split("/", 1)[0] + "/" for glob in row.list_opt("files") if "/" in glob})
+    """The folder of each files= glob whose folder part has no wildcard (tests/ for tests/test_*.py, src/kit/tests/ for
+    src/kit/tests/test_*.py): helpers there go on main with the tests. src/**/*.test.ts gives none, because its tests
+    live beside the product code."""
+    folders = set()
+    for glob in row.list_opt("files"):
+        folder = glob.rpartition("/")[0]
+        if folder and not any(c in folder for c in "*?["):
+            folders.add(folder + "/")
+    return sorted(folders)
 
 
 def overlay_files(row: Row, changed: List[str], exists: Callable[[str], bool]) -> List[str]:
@@ -72,6 +81,11 @@ def overlay_commit(git_dir: str, base: str, head: str, files: List[str]) -> Tupl
                          env={"GIT_AUTHOR_NAME": "kit-gatekeeper", "GIT_AUTHOR_EMAIL": "kit-gatekeeper@localhost",
                               "GIT_COMMITTER_NAME": "kit-gatekeeper", "GIT_COMMITTER_EMAIL": "kit-gatekeeper@localhost"})
     return commit, tree
+
+
+def failed(error: str) -> Dict[str, Any]:
+    """The proof could not run (git or queue trouble): the mark becomes a skip with this reason; the certificate stands."""
+    return {"files": [], "runs": [], "proven": [], "error": error[:300]}
 
 
 def result(files: List[str], on_main: Dict[str, int], on_pr: Dict[str, int]) -> Dict[str, Any]:

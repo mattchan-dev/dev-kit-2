@@ -27,8 +27,7 @@ class FixProofRulesTest(unittest.TestCase):
         self.assertEqual(fixproof.test_files(row, ["tests/check_a.sh", "app/x.py", "tests/check_gone.sh"],
                                              lambda p: p != "tests/check_gone.sh"), ["tests/check_a.sh"])
         self.assertEqual(fixproof.command(row, "tests/check a.sh"), "sh 'tests/check a.sh'")
-        self.assertEqual(fixproof.settings_problems(load_text("fix-proof x run=\"sh\"\n")) and len(
-            fixproof.settings_problems(load_text("fix-proof x run=\"sh\"\n"))), 2)
+        self.assertEqual(len(fixproof.settings_problems(load_text("fix-proof x run=\"sh\"\n"))), 2)
 
     def test_proven_only_when_it_fails_on_main_and_passes_on_the_pr(self):
         found = fixproof.result(["a", "b", "c"], {"a": 1, "b": 0, "c": 1}, {"a": 0, "b": 0, "c": 1})
@@ -39,7 +38,7 @@ class FixProofRulesTest(unittest.TestCase):
         self.assertEqual(marks.correction_mark(evidence(fix_proof_row=True))[0], "not used")
         self.assertTrue(marks.correction_mark(evidence(fix_proof_row=True, test_files=["t"]))[1].startswith("pending: "))
         self.assertEqual(marks.correction_mark(evidence(fix_proof_row=True, fix_proof=fixproof.result(["t"], {"t": 1}, {"t": 0}))),
-                         ("applied", "kit: t fails on main and passes on this PR"))
+                         ("applied", "kit: t fails (or cannot run) on main and passes on this PR"))
         self.assertEqual(marks.correction_mark(evidence(fix_proof_row=True, fix_proof=fixproof.result(["t"], {"t": 0}, {"t": 0}))),
                          ("not used", "kit: no changed test fails on main (1 ran)"))
 
@@ -48,6 +47,16 @@ class FixProofRulesTest(unittest.TestCase):
         self.assertEqual(marks.correction_mark(evidence(**code)), ("skipped", "kit: code changed (app/x.py) but no test file changed"))
         self.assertEqual(marks.correction_mark(evidence(fix_proof=fixproof.result(["t"], {"t": 0}, {"t": 0}), **code)),
                          ("skipped", "kit: no changed test fails on main (1 ran)"))
+
+    def test_a_proof_that_could_not_run_is_a_skip_with_its_reason(self):
+        self.assertEqual(marks.correction_mark(evidence(fix_proof_row=True, fix_proof=fixproof.failed("ls-tree said no"))),
+                         ("skipped", "kit: the fix proof could not run: ls-tree said no"))
+
+    def test_tests_beside_the_code_bring_no_product_code_onto_main(self):
+        row = fixproof.row_of(load_text('fix-proof js run="npx jest {file}" files=src/**/*.test.ts,src/kit/tests/test_*.py\n'))
+        self.assertEqual(fixproof.test_folders(row), ["src/kit/tests/"])
+        changed = ["src/app/cart.ts", "src/app/cart.test.ts", "src/kit/tests/helpers.py", "src/kit/core.py"]
+        self.assertEqual(fixproof.overlay_files(row, changed, lambda p: True), ["src/app/cart.test.ts", "src/kit/tests/helpers.py"])
 
     def test_changed_helpers_under_the_test_folder_go_on_main_too(self):
         row = fixproof.row_of(load_text(ROW))
@@ -75,7 +84,7 @@ class FixProofRunnerTest(unittest.TestCase):
         self.assertTrue(self.mark(number)[1].startswith("pending: "), "the agent cannot claim it")
         result = sb.poll()
         self.assertEqual(result["checked"], [{"pr": number, "ok": True}], result)
-        self.assertEqual(self.mark(number), ("applied", "kit: tests/check_hello.sh fails on main and passes on this PR"))
+        self.assertEqual(self.mark(number), ("applied", "kit: tests/check_hello.sh fails (or cannot run) on main and passes on this PR"))
 
     def test_a_test_that_already_passes_on_main_proves_nothing(self):
         sb = self.sb

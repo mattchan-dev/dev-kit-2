@@ -213,9 +213,11 @@ def correction_mark(e: Evidence) -> Optional[Mark]:
         if e.test_files:
             return "skipped", PENDING + "the Runner runs the changed tests on main: " + ", ".join(e.test_files)
         return untested(e)
+    if e.fix_proof.get("error"):
+        return "skipped", KIT + "the fix proof could not run: " + e.fix_proof["error"]
     proven = e.fix_proof.get("proven") or []
     if proven:
-        return "applied", KIT + "%s fail%s on main and pass%s on this PR" % (
+        return "applied", KIT + "%s fail%s (or cannot run) on main and pass%s on this PR" % (
             ", ".join(proven), "s" if len(proven) == 1 else "", "es" if len(proven) == 1 else "")
     if not e.fix_proof.get("files"):
         return untested(e)

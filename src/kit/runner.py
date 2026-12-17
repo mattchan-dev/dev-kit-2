@@ -11,6 +11,7 @@ import re
 import shlex
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 import threading
@@ -340,10 +341,13 @@ def run_fix_proof(ws: Workspace, candidate: Candidate, settings: Settings, runne
     files = fixproof.test_files(row, changed, lambda path: ws.show(candidate.pr_head, path) is not None)
     if not files:
         return fixproof.result([], {}, {})
-    overlay = fixproof.overlay_files(row, changed, lambda path: ws.show(candidate.pr_head, path) is not None)
-    commit, tree = fixproof.overlay_commit(ws.git_dir, candidate.base, candidate.pr_head, overlay)
-    on_main = run_test_files(ws, Candidate(candidate.base, candidate.pr_head, commit, tree, []), row, files, runner_user, label)
-    on_pr = run_test_files(ws, candidate, row, files, runner_user, label)
+    try:
+        overlay = fixproof.overlay_files(row, changed, lambda path: ws.show(candidate.pr_head, path) is not None)
+        commit, tree = fixproof.overlay_commit(ws.git_dir, candidate.base, candidate.pr_head, overlay)
+        on_main = run_test_files(ws, Candidate(candidate.base, candidate.pr_head, commit, tree, []), row, files, runner_user, label)
+        on_pr = run_test_files(ws, candidate, row, files, runner_user, label)
+    except (errors.KitError, OSError, ValueError, subprocess.SubprocessError) as exc:
+        return fixproof.failed(secretguard.scrub(str(exc)))
     return fixproof.result(files, on_main, on_pr)
 
 
