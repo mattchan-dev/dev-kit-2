@@ -12,7 +12,7 @@ from unittest import mock
 from harness import SandboxTest, git
 from test_doors_review import FAKE_REVIEWER
 
-from kit import automation, errors, preflight, runner
+from kit import automation, dashboard, errors, preflight, runner
 from kit.settings import load_text
 
 FEATURES = ('feature "greets the user"  proof="python3 app/main.py | grep -q hello"  required=yes\n'
@@ -167,6 +167,9 @@ class AutoMergeTest(SandboxTest):
         status = json.loads(git(["show", "refs/kit/status:status.json"], sb.base))
         self.assertEqual(status["stats"]["merges"], 5, "4 seeded + 1 real")
         self.assertTrue(status["auto_merge"]["on"])
+        section = dashboard.repo_section(status, now=status["updated"] + 30)
+        self.assertIn("<div class=ok>Runner %s last polled 30s ago</div>" % status["last_poll"]["host"], section)
+        self.assertIn("last poll: checked 1 &middot; merged 0", section)
         view = os.path.join(sb.dir, "view.html")
         git(["fetch", "-q", "upstream"], sb.agent)
         sb.kit_run(["dashboard", "--repo-view", view], sb.agent, "agent")

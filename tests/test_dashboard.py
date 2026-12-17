@@ -76,7 +76,11 @@ class RenderTest(unittest.TestCase):
         stale = dashboard.repo_section(repo, now=1000.0 + dashboard.STALE_POLL_SECONDS + 3600)
         self.assertIn("<div class=bad><b>Runner thinkpad last polled 1h 10m ago</b>: its poll job may have stopped", stale)
         self.assertIn("kit host check", stale)
-        self.assertIn("Runner: no poll recorded yet", dashboard.repo_section({"repo": "org/app"}, now=5.0))
+        self.assertIn("Runner: this status has no poll time", dashboard.repo_section({"repo": "org/app"}, now=5.0))
+        for bad in ("2026-12-17T10:00:00Z", None, [1], {"t": 1}):
+            self.assertIn("this status has no poll time", dashboard.repo_section(dict(repo, updated=bad), now=5.0), bad)
+        at_limit = dashboard.repo_section(repo, now=1000.0 + dashboard.STALE_POLL_SECONDS)
+        self.assertIn("<div class=ok>", at_limit)
 
     def test_a_standby_host_says_its_repo_data_is_old_and_names_the_active_host(self):
         data = dict(DATA, time=90000.0, me="wsl", repos=[dict(DATA["repos"][0], updated=86400.0)])

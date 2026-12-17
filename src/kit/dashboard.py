@@ -27,12 +27,12 @@ import urllib.request
 import webbrowser
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from kit import errors, friendly, host as hostmod, queues, secretguard
+from kit import errors, friendly, host as hostmod, hostsetup, queues, secretguard
 
 TAIL_LINES = 150
 TAIL_BYTES = 32768
 SPLIT_DEFAULT, SPLIT_MIN, SPLIT_MAX = 60, 30, 75
-STALE_POLL_SECONDS = 600
+STALE_POLL_SECONDS = 5 * hostsetup.POLL_EVERY_S
 
 
 def config_dir() -> str:
@@ -371,13 +371,14 @@ def ago(seconds: float) -> str:
 
 
 def last_poll_line(repo: Dict[str, Any], now: float) -> str:
-    """When the Runner last polled this repo, red once it is older than STALE_POLL_SECONDS (the poll job runs every two minutes)."""
+    """When the Runner last polled this repo (the status's `updated`, epoch seconds, and `last_poll.host`, both written by
+    runner.poll), red once it is older than five poll intervals. A status without a readable time says so in red."""
     host = str((repo.get("last_poll") or {}).get("host") or "")
     who = _esc("Runner " + host if host else "Runner")
-    updated = repo.get("updated")
-    if not updated:
-        return "<div class=bad>%s: no poll recorded yet</div>" % who
-    age = now - float(updated)
+    try:
+        age = now - float(repo["updated"])
+    except (KeyError, TypeError, ValueError):
+        return "<div class=bad>%s: this status has no poll time</div>" % who
     if age > STALE_POLL_SECONDS:
         return ("<div class=bad><b>%s last polled %s ago</b>: its poll job may have stopped. On %s run "
                 "<code>kit host check</code> and look at the kit jobs (<code>launchctl list | grep kit</code> on macOS, "
