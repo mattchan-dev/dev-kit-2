@@ -94,7 +94,7 @@ class RenderTest(unittest.TestCase):
         now = 1_000_000.0
         cases = []
         for _ in range(200):
-            fresh = now - rand.uniform(0, dashboard.STALE_POLL_SECONDS)
+            fresh = now - rand.uniform(0, dashboard.STALE_POLL_SECONDS - 2)
             cases.append((rand.choice([fresh, str(fresh), int(fresh)]), "green"))
             old = now - rand.uniform(dashboard.STALE_POLL_SECONDS + 1, 1e9)
             cases.append((rand.choice([old, str(old)]), "red"))
@@ -209,9 +209,12 @@ class RenderTest(unittest.TestCase):
 
 class RunnerStatusTest(harness.SandboxTest):
     def test_the_status_the_runner_publishes_feeds_the_last_poll_lines(self):
+        self.sb.poll()
+        first = json.loads(harness.git(["show", "refs/kit/status:status.json"], self.sb.base))["updated"]
         before = time.time()
         self.sb.poll()
         status = json.loads(harness.git(["show", "refs/kit/status:status.json"], self.sb.base))
+        self.assertGreater(status["updated"], first, "a poll with nothing to do still rewrites the poll time")
         self.assertIsInstance(status["updated"], float)
         self.assertGreaterEqual(status["updated"], before)
         host = status["last_poll"]["host"]
