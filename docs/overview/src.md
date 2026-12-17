@@ -1,13 +1,13 @@
 # src
 
 covers: src/
-fingerprint: src/=8d2968e0ac0a20b2e655107523286986afcc2187
+fingerprint: src/=5e243be6e8989b36187e511c19b5d5c150ee04a8
 
 The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9+, standard library only).
 
 - Entry: `cli.py` (command registry, help from each command's own definition; no command ever shows a traceback), `friendly.py` (plain-English messages with the exact `sudo ...` command to run), `commands.py` (every `kit` command).
 - Settings and rules: `settings.py` (parses `kit-settings`/`kit-todo`), `rules.py` (forbid, restrict, also-update, no-skip over `git grep`).
-- Checks: `checks.py` (levels instant / quick check / full check and the built-in checks), `preflight.py` (habit marks, sign-off box), `marks.py` (`kit marks`: every mark the kit proves from evidence; `kit pr` previews it, the Runner writes it into the PR body), `nocomments.py` (the comment check), `tofix.py` (the To fix list: failed checks, tagged reviewer findings and the Owner's comments, the agent's answers, the Owner's ticks, the round limit), `watch.py` (`kit pr --watch` and the scheduled `kit watch`), `overview.py` (code-overview freshness), `generate.py` + `roller.py` (generated changelog, backlog index, overview, status line, AGENTS.md block).
+- Checks: `checks.py` (levels instant / quick check / full check and the built-in checks), `preflight.py` (habit marks, sign-off box), `marks.py` (`kit marks`: every mark the kit proves from evidence; `kit pr` previews it, the Runner writes it into the PR body; it also hints "consider a ... row" when the diff shows a habit's trigger and no row covers it), `nocomments.py` (the comment check), `tofix.py` (the To fix list: failed checks, tagged reviewer findings and the Owner's comments, the agent's answers, the Owner's ticks, the round limit), `watch.py` (`kit pr --watch` and the scheduled `kit watch`), `overview.py` (code-overview freshness), `generate.py` + `roller.py` (generated changelog, backlog index, overview, status line, AGENTS.md block).
 - Guards: `secretguard.py` (block and scrub secrets), `guard.py` (agent worktrees only).
 - Gate: `runner.py` (poll, supervise the full check as the runner user via `runas.py`, sign with `signer.py`, store `certs.py`, merge, auto-revert), `hosts.py` (Runner host registry, one active host), `lockfile.py` (`kit.lock`: kit checksum and each host's public key), `github.py` (real GitHub and a fake one for tests).
 - Host: `host.py` (reads `/etc/kit/host`), `hostsetup.py` (`kit host setup` for macOS, Linux and WSL2), `queues.py` (machine-wide express / standard / heavy queues), `dashboard.py` (dark card page that polls `/status.json`; `kit dashboard` opens the one already running; the service runs `--serve`).
