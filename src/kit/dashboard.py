@@ -133,9 +133,11 @@ def log_tails(limit: int = 12) -> List[Dict[str, Any]]:
     tails = []
     for entry in entries[:limit]:
         with open(entry.path, "rb") as handle:
-            handle.seek(max(0, os.fstat(handle.fileno()).st_size - TAIL_BYTES))
-            text = handle.read(TAIL_BYTES).decode("utf-8", "replace")
-        tails.append({"name": entry.name, "tail": secretguard.scrub("\n".join(text.splitlines()[-TAIL_LINES:]))})
+            start = max(0, os.fstat(handle.fileno()).st_size - TAIL_BYTES)
+            handle.seek(start)
+            lines = handle.read(TAIL_BYTES).decode("utf-8", "replace").splitlines()
+        whole = lines[1:] if start else lines
+        tails.append({"name": entry.name, "tail": secretguard.scrub("\n".join(whole[-TAIL_LINES:]))})
     return tails
 
 
@@ -174,7 +176,7 @@ def snapshot() -> Dict[str, Any]:
 
 
 CSS = """
-:root{color-scheme:dark;--bg:#0d1117;--card:#161b22;--line:#30363d;--fg:#e6edf3;--dim:#8b949e;--ok:#3fb950;--warn:#d29922;--bad:#f85149;--acc:#58a6ff;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;--split:SPLIT_DEFAULT%}
+:root{color-scheme:dark;--bg:#0d1117;--card:#161b22;--line:#30363d;--fg:#e6edf3;--dim:#8b949e;--ok:#3fb950;--warn:#d29922;--bad:#f85149;--acc:#58a6ff;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;--split:@DEF@%}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;padding:16px}
 header{display:flex;justify-content:space-between;align-items:center;margin:0 0 12px;gap:12px;flex-wrap:wrap}
 h1{font-size:18px;margin:0}h2{font-size:12px;text-transform:uppercase;letter-spacing:.07em;color:var(--dim);margin:0 0 4px}
@@ -214,7 +216,7 @@ header{flex:none}
 #splitter:focus{outline:none}
 body.dragging{cursor:col-resize;user-select:none}
 }
-""".replace("SPLIT_DEFAULT", str(SPLIT_DEFAULT))
+""".replace("@DEF@", str(SPLIT_DEFAULT))
 
 QUEUE_BLURB = {"express": "Quick commands: many at once, each capped at a few seconds.",
                "standard": "Tests and checks: a few at once.",
