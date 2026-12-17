@@ -107,18 +107,35 @@ class EachRepoTest(unittest.TestCase):
 
 
 class DashboardFallbackTest(unittest.TestCase):
+    LOCK = {"version": "release-9", "checksum": "sha256:" + "0" * 64}
+
     def test_a_failure_to_cache_or_start_the_pinned_kit_serves_with_this_kit_instead_of_crash_looping(self):
         from kit import dashboard
-        lock = {"version": "release-9", "checksum": "sha256:" + "0" * 64}
-        for failure in (mock.patch.object(runner, "judge_path", side_effect=PermissionError("judges folder not writable")),
-                        mock.patch.object(dashboard.os, "execve", side_effect=OSError("exec format error"))):
-            with mock.patch.dict(os.environ, {}, clear=False), mock.patch.object(runner, "running_pyz", return_value="/k.pyz"), \
-                    mock.patch.object(runner, "pinned_for_host", return_value=(lock, b"x")), \
-                    mock.patch.object(runner, "judge_path", return_value="/judges/x.pyz"), failure, \
-                    mock.patch("sys.stderr") as err:
+        cases = ((mock.patch.object(runner, "judge_path", side_effect=PermissionError("judges folder not writable")), mock.patch.object(dashboard.os, "execve")),
+                 (mock.patch.object(runner, "judge_path", return_value="/judges/x.pyz"), mock.patch.object(dashboard.os, "execve", side_effect=OSError("exec format error"))))
+        for judge, execve in cases:
+            with mock.patch.object(runner, "running_pyz", return_value="/k.pyz"), \
+                    mock.patch.object(runner, "pinned_for_host", return_value=(self.LOCK, b"x")), judge, execve, \
+                    mock.patch.dict(os.environ), mock.patch("sys.stderr") as err:
                 os.environ.pop(runner.HANDED_OVER, None)
                 dashboard.hand_over_to_pinned()
             self.assertIn("; serving with kit", "".join(c.args[0] for c in err.write.call_args_list))
+
+    def test_the_watcher_restarts_only_when_the_pin_moves_from_the_one_at_start(self):
+        from kit import dashboard
+        pins = [(self.LOCK, b"x")]
+        server = mock.Mock()
+        changed = dashboard.threading.Event()
+        server.shutdown.side_effect = lambda: None
+        with mock.patch.object(runner, "running_pyz", return_value="/k.pyz"), \
+                mock.patch.object(runner, "running_checksum", return_value="sha256:launcher"), \
+                mock.patch.object(runner, "pinned_for_host", side_effect=lambda host: pins[-1]), mock.patch("sys.stderr"):
+            dashboard.watch_pin(server, 0.01, changed)
+            time.sleep(0.2)
+            self.assertFalse(changed.is_set(), "a failed hand-over leaves the launcher running; the same pin is no reason to restart")
+            pins.append((dict(self.LOCK, version="release-10", checksum="sha256:" + "1" * 64), b"y"))
+            self.assertTrue(changed.wait(2))
+        server.shutdown.assert_called_once_with()
 
 
 class ServiceRestartTest(unittest.TestCase):

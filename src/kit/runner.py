@@ -244,8 +244,9 @@ def install_command(lock: Dict[str, str], installed: str) -> str:
     else:
         fetch = "cp %s \"$d/kit.pyz\"" % shlex.quote(os.path.join(source or "<release folder>", lock.get("version", "?"), "kit.pyz"))
     target = shlex.quote(installed)
-    return " && ".join(["d=$(mktemp -d)", fetch, "%s \"$d/kit.pyz\" %s" % (SHA256_CHECK, sha),
-                        "sudo install -m 755 \"$d/kit.pyz\" %s" % target, "%s %s %s" % (SHA256_CHECK, target, sha), "rm -rf \"$d\"", "echo installed"])
+    steps = ["d=$(mktemp -d)", "trap 'rm -rf \"$d\"' EXIT", fetch, "%s \"$d/kit.pyz\" %s" % (SHA256_CHECK, sha),
+             "sudo install -m 755 \"$d/kit.pyz\" %s" % target, "%s %s %s" % (SHA256_CHECK, target, sha), "echo installed"]
+    return "(%s)" % " && ".join(steps)
 
 
 def launcher_warnings(host: hostmod.Host, installed: str) -> List[str]:

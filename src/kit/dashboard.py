@@ -693,22 +693,29 @@ def hand_over_to_pinned() -> None:
         print("dashboard: %s; serving with kit %s" % (exc, VERSION), file=sys.stderr, flush=True)
 
 
+def current_pin() -> Dict[str, str]:
+    """kit.lock's values for the pin the dashboard follows; empty when there is none it could run."""
+    try:
+        pinned = runner.pinned_for_host(hostmod.load())
+    except (errors.KitError, OSError):
+        return {}
+    return pinned[0] if pinned else {}
+
+
 def watch_pin(server: http.server.HTTPServer, every: float, changed: threading.Event) -> None:
-    """Stop serving when main pins another kit (and set changed): the service (launchd KeepAlive, systemd
-    Restart=always) starts the launcher again, which hands over to the new pin."""
-    started = runner.running_checksum()
-    if not started:
+    """Stop serving when main pins another kit than the one pinned at start (and set changed): the service (launchd
+    KeepAlive, systemd Restart=always) starts the launcher again, which hands over to the new pin. Comparing with the
+    pin at start, not the running kit, keeps a dashboard whose hand-over failed from restarting every minute."""
+    if not runner.running_pyz():
         return
+    started = current_pin().get("checksum") or runner.running_checksum()
 
     def loop() -> None:
         while True:
             time.sleep(every)
-            try:
-                pinned = runner.pinned_for_host(hostmod.load())
-            except (errors.KitError, OSError):
-                continue
-            if pinned and pinned[0]["checksum"] != started:
-                print("dashboard: main now pins %s; stopping so the service restarts in it" % pinned[0].get("version", "?"),
+            pin = current_pin()
+            if pin and pin["checksum"] != started:
+                print("dashboard: main now pins %s; stopping so the service restarts in it" % pin.get("version", "?"),
                       file=sys.stderr, flush=True)
                 changed.set()
                 server.shutdown()
