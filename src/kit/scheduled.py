@@ -83,7 +83,7 @@ def nightly(ws: Workspace, settings: Settings, runner_user: Optional[str]) -> Di
         results, proof_results, _ = run_level_as_runner(ws, wt, candidate, settings, runner_user, "nightly %s" % ws.repo, "", "nightly")
         missing = [p for p in checks.REQUIRED_DOCS if not os.path.exists(os.path.join(wt, p))]
         status_text = open(os.path.join(wt, "docs/STATUS.md"), encoding="utf-8").read() if "docs/STATUS.md" not in missing else ""
-    ws.record_proofs({"proofs": proof_results, "pr": None})
+    ws.record_proofs({"proofs": proof_results, "pr": None, "commit": candidate.commit})
     failed = [r for r in results if not r.ok and not r.advisory]
     out["ok"] = not failed and not missing
     if not out["ok"]:
@@ -111,7 +111,7 @@ def release_run(ws: Workspace, settings: Settings, runner_user: Optional[str]) -
         return {"run": "release-run", "line": "release run: no feature rows in kit-settings; nothing to drive", "report": None}
     with ws.worktree("release-run", candidate.commit) as wt:
         results, proof_results, _ = run_level_as_runner(ws, wt, candidate, settings, runner_user, "release run %s" % ws.repo, "", "release-run")
-    ws.record_proofs({"proofs": proof_results, "pr": None})
+    ws.record_proofs({"proofs": proof_results, "pr": None, "commit": candidate.commit})
     broken = [p for p in proof_results if not p.get("ok") and not p.get("skipped")]
     lines = ["Release run on `%s`: every feature driven like a user. %d of %d work." % (candidate.commit[:12], len(every) - len(broken), len(every)), ""]
     for p in proof_results:

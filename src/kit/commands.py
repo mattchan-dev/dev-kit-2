@@ -245,10 +245,13 @@ def cmd_host_switch(args) -> int:
          [opt("--summary", default="", help="one line for users; becomes the changelog entry"), opt("--title", default=""),
           opt("--session", default="", help="tool:id of the session that wrote this (detected for Claude and Codex)"),
           opt("--mark", action="append", default=[], help='a preflight mark, e.g. "Design first: applied" (repeatable)'),
+          opt("--feature", action="append", default=[], help="a feature this PR fixes or adds (repeatable): kit pr test-drives it, "
+              "names it in the Feature proof mark, and the Runner runs its proof"),
           opt("--no-push", action="store_true", help=argparse.SUPPRESS)], runnable_example=False)
 def cmd_pr(args) -> int:
     root = repo_root()
-    result = prcmd.run(root, settings_here(root), args.summary, args.title, args.session, push=not args.no_push, marks=args.mark)
+    result = prcmd.run(root, settings_here(root), args.summary, args.title, args.session, push=not args.no_push, marks=args.mark,
+                         features=args.feature)
     print("%s PR #%d in %s" % ("updated" if result["updated"] else "opened", result["number"], result["repo"]))
     for line in result["unmarked"]:
         print("  to do: " + line)

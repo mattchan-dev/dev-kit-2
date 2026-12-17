@@ -8,7 +8,7 @@ import os
 import re
 from typing import Dict, List, Optional, Tuple
 
-from kit import changelog_cmd, errors, generate, github, gitutil, overview, preflight, proofs, secretguard
+from kit import changelog_cmd, checks, errors, generate, github, gitutil, overview, preflight, proofs, secretguard
 from kit.settings import Settings
 
 SESSION_ENV = [("claude", "CLAUDE_CODE_SESSION_ID"), ("codex", "CODEX_THREAD_ID"), ("antigravity", "ANTIGRAVITY_CONVERSATION_ID")]
@@ -60,14 +60,15 @@ def changed_between(root: str, commit: str) -> Optional[List[str]]:
 
 def build_body(title: str, summary: str, session: str, plans: List[str], habits: List[str], previous: str,
                extra_marks: Optional[List[str]] = None, evidence: Optional[List[str]] = None,
-               proofs_ok: bool = False, has_reviewers: bool = False) -> str:
+               proofs_ok: Optional[List[str]] = None, has_reviewers: bool = False) -> str:
+    """proofs_ok: the features the author's fresh test-drive shows working; the Feature proof mark names them."""
     marks = preflight.parse_marks(previous)
     marks.update(preflight.parse_marks("\n".join("- " + m for m in extra_marks or [])))
     decided: Dict[str, Tuple[str, str]] = {PEER_REVIEW: PEER_REVIEW_BY_GATEKEEPER if has_reviewers else PEER_REVIEW_NO_ROWS}
     if plans:
         decided[preflight.norm("Plan first")] = ("applied", "plan: " + ", ".join(plans))
     if proofs_ok:
-        decided[preflight.norm("Feature proof with evidence")] = ("applied", "kit test-drive: every proof works on this commit")
+        decided[preflight.norm(preflight.FEATURE_PROOF)] = ("applied", preflight.feature_reason(proofs_ok))
     decided.update({k: v for k, v in marks.items()})
     parts = [summary or title, "", session]
     if plans:
@@ -79,7 +80,7 @@ def build_body(title: str, summary: str, session: str, plans: List[str], habits:
 
 
 def run(root: str, settings: Settings, summary: str = "", title: str = "", session: str = "", gh: Optional[github.GitHub] = None,
-        push: bool = True, marks: Optional[List[str]] = None) -> Dict[str, object]:
+        push: bool = True, marks: Optional[List[str]] = None, features: Optional[List[str]] = None) -> Dict[str, object]:
     branch = gitutil.current_branch(root)
     targets = settings.targets()
     if branch in targets or branch == "HEAD":
@@ -97,6 +98,14 @@ def run(root: str, settings: Settings, summary: str = "", title: str = "", sessi
         if area["file"] in edited:
             path = overview.confirm(root, area["name"])
             commit_paths(root, [path], "Confirm overview for %s" % area["name"])
+    known = [p.name for p in proofs.all_proofs(settings)]
+    unknown = [n for n in features or [] if n not in known]
+    if unknown:
+        raise errors.KitError("no feature or property named %s; kit-settings has: %s"
+                              % (", ".join('"%s"' % n for n in unknown), ", ".join('"%s"' % n for n in known) or "none"))
+    if features:
+        checks.run_builtin("proofs", checks.Context(root, settings, base=None, role="agent", only=list(features)))
+        marks = list(marks or []) + [preflight.feature_mark(list(features))]
     found = secretguard.scan_range(root, base, "HEAD", secretguard.local_values(root))
     if found:
         raise errors.KitError(secretguard.report(found))
@@ -111,7 +120,7 @@ def run(root: str, settings: Settings, summary: str = "", title: str = "", sessi
     drive = proofs.load_summary(root)
     fresh = proofs.is_fresh(drive, lambda commit: changed_between(root, commit))
     body = build_body(title, summary, session_line(session), plans, habits, existing["body"] if existing else "", marks,
-                      proofs.body_section(drive, fresh), proofs.all_work(drive, fresh), bool(settings.of("reviewer")))
+                      proofs.body_section(drive, fresh), proofs.working_features(drive, fresh), bool(settings.of("reviewer")))
     if existing:
         gh.update_pr(repo, existing["number"], body=body)
         number = existing["number"]

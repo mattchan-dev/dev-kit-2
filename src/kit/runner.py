@@ -99,15 +99,18 @@ class Workspace:
         return history
 
     def record_proofs(self, record: Dict[str, Any]) -> None:
-        """Count a merged PR's proofs, or a nightly or release run's (record has no pr then), toward graduation."""
+        """Count a merged PR's proofs, or a nightly or release run's (record has no pr then), toward graduation. A
+        scheduled run counts once per commit of the target, so a quiet repo does not graduate proofs night after night."""
         def change(state: Dict[str, Any]) -> None:
             history = state.get("proof_history")
             if history is None:
                 history = self.proof_history()
+            commit = record.get("commit")
             for item in record.get("proofs") or []:
-                if not item.get("skipped"):
+                seen = commit and any(h.get("commit") == commit and h.get("feature") == item["feature"] for h in history)
+                if not item.get("skipped") and not seen:
                     history.append({"feature": item["feature"], "ok": item["ok"], "retried": item.get("retried", False),
-                                    "pr": record.get("pr"), "at": time.time()})
+                                    "pr": record.get("pr"), "at": time.time(), **({"commit": commit} if commit else {})})
             state["proof_history"] = proofs.cap_history(history)
         self.update_state(change)
 
@@ -277,7 +280,8 @@ def supervise(ws: Workspace, pr: Dict[str, Any], base: str, settings: Settings, 
         results, proof_results, evidence = run_level_as_runner(
             ws, wt, candidate, settings, runner_user, "full check %s#%d" % (ws.repo, pr["number"]), pr.get("body") or "",
             "full-check", lambda drop, found: publish_evidence(ws, pr["number"], drop, found),
-            proofs.touched_features(ws.show(base, "kit-settings"), ws.show(candidate.pr_head, "kit-settings"),
+            proofs.touched_features(ws.show(gitutil.out(["merge-base", base, candidate.pr_head], cwd=ws.git_dir), "kit-settings"),
+                                    ws.show(candidate.pr_head, "kit-settings"),
                                     gitutil.changed_paths(base, candidate.pr_head, cwd=ws.git_dir)))
         record["proofs"] = proof_results
         record["evidence"] = evidence

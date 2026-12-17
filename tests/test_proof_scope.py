@@ -6,10 +6,10 @@ import random
 import tempfile
 import unittest
 
-from harness import SandboxTest, git
+from harness import DEFAULT_MARKS, SandboxTest, git
 from test_proofs import FEATURES, FILES, comment
 
-from kit import errors, proofcmd, proofs
+from kit import errors, preflight, proofcmd, proofs
 from kit.settings import Settings, parse_rows
 
 BASE = 'feature "greets the user"  proof="sh tests/proofs/greet.sh"  required=yes  suite=app\nfeature "shows the about page"  proof="sh ./tests/proofs/about.sh"\n'
@@ -45,6 +45,17 @@ class TouchedFeaturesTest(unittest.TestCase):
                           "shows the about page": "a helper next to its proof changed"})
         self.assertEqual(proofs.touched_features(BASE, BASE, ["tests/proofs/greet.sh"]), {"greets the user": "its proof changed"})
 
+    def test_helpers_in_subfolders_count_and_a_removed_rows_script_does_not(self):
+        self.assertEqual(proofs.touched_features(BASE, BASE, ["tests/proofs/lib/fakes.py"]),
+                         {"greets the user": "a helper next to its proof changed",
+                          "shows the about page": "a helper next to its proof changed"})
+        removed = BASE + 'feature "old"  proof="sh tests/proofs/old.sh"\n'
+        self.assertEqual(proofs.touched_features(removed, BASE, ["tests/proofs/old.sh"]), {})
+
+    def test_dash_m_on_a_package_names_its_main_file(self):
+        row = 'feature "pkg"  proof="python3 -m tests.proofs.pkg"\n'
+        self.assertEqual(proofs.touched_features(row, row, ["tests/proofs/pkg/__main__.py"]), {"pkg": "its proof changed"})
+
     def test_a_property_row_is_touched_by_its_run_command_and_named_as_a_property(self):
         row = 'property "sorts"  run="python3 tests/props/sorts.py"\n'
         self.assertEqual(proofs.touched_features(row, row, ["tests/props/sorts.py"]), {"sorts": "its proof changed"})
@@ -67,6 +78,54 @@ class TouchedFeaturesTest(unittest.TestCase):
                          ['feature "pays the bill": new in this PR, so not on the target yet; shown in the author\'s evidence'])
         self.assertIn("no feature this PR touches", proofs.scope_lines({}, [])[0])
         self.assertEqual(proofs.scope_lines({"greets the user": "its proof changed"}, ["greets the user"]), [])
+
+
+def marks_naming(*names):
+    return [preflight.feature_mark(list(names)) if h == preflight.FEATURE_PROOF else DEFAULT_MARKS.get(h, "%s: applied" % h)
+            for h, _ in preflight.HABITS if not h.startswith("Peer review")]
+
+
+class NamedFeatureTest(unittest.TestCase):
+    def test_the_feature_proof_mark_names_features_in_quotes(self):
+        body = '- Feature proof with evidence: applied: feature "sign in", feature "pays the bill", feature "sign in"\n'
+        self.assertEqual(preflight.named_features(body), ["sign in", "pays the bill"])
+        self.assertEqual(preflight.named_features("- " + preflight.feature_mark(["a b"])), ["a b"])
+        self.assertEqual(preflight.named_features('- Feature proof with evidence: skipped: feature "x" is not mine\n'), [])
+        self.assertEqual(preflight.named_features("- Feature proof with evidence: applied: screenshots\n"), [])
+
+    def test_an_applied_mark_that_names_nothing_fails_only_when_no_row_or_proof_is_touched(self):
+        body = "- Feature proof with evidence: applied: screenshots\n"
+        problem = preflight.unnamed_feature_proof(body, {})
+        self.assertIn('kit pr --feature "name"', problem[0])
+        self.assertEqual(preflight.unnamed_feature_proof(body, {"x": "its row changed"}), [])
+        self.assertEqual(preflight.unnamed_feature_proof("- " + preflight.feature_mark(["x"]), {}), [])
+        self.assertEqual(preflight.unnamed_feature_proof("- Feature proof with evidence: skipped: docs only\n", {}), [])
+
+    def test_named_features_split_into_known_and_unknown(self):
+        body = "- " + preflight.feature_mark(["greets the user", "flies"])
+        self.assertEqual(proofs.named_in_pr(body, ["greets the user"]),
+                         ({"greets the user": proofs.NAMED_WHY}, ["flies"]))
+
+
+class HistoryTest(unittest.TestCase):
+    def test_a_scheduled_run_counts_once_per_commit(self):
+        from kit import runner
+        state = {"proof_history": []}
+
+        class Workspace(runner.Workspace):
+            def __init__(self):
+                pass
+
+            def update_state(self, change):
+                change(state)
+
+        ws = Workspace()
+        record = {"proofs": [{"feature": "greets the user", "ok": True}], "pr": None, "commit": "abc"}
+        ws.record_proofs(record)
+        ws.record_proofs(record)
+        ws.record_proofs(dict(record, commit="def"))
+        ws.record_proofs({"proofs": [{"feature": "greets the user", "ok": True}], "pr": 7})
+        self.assertEqual([(h["pr"], h.get("commit")) for h in state["proof_history"]], [(None, "abc"), (None, "def"), (7, None)])
 
 
 class PathFormPropertyTest(unittest.TestCase):
@@ -130,6 +189,68 @@ class ProofScopeTest(SandboxTest):
         status = comment(sb, number, "<!-- kit:status -->")
         self.assertIn('feature "pays the bill": new in this PR, so not on the target yet; shown in the author\'s evidence', status)
         self.assertNotIn("greets the user", status)
+
+    def test_a_pr_that_names_the_feature_it_fixes_runs_its_proof(self):
+        sb = self.sb
+        sb.branch("fix-greeting")
+        sb.commit({"app/main.py": "print('helo')\n"}, "Fix the greeting")
+        number = sb.open_pr("Fix the greeting", marks=marks_naming("greets the user"))
+        self.assertEqual(sb.poll()["checked"], [{"pr": number, "ok": False}], "the named feature's proof runs and fails")
+        evidence = comment(sb, number, "<!-- kit:evidence -->")
+        self.assertIn("**greets the user** (required): **FAILS**", evidence)
+        self.assertNotIn("about page", evidence)
+
+    def test_an_unknown_feature_name_fails_and_lists_the_valid_ones(self):
+        sb = self.sb
+        sb.branch("typo")
+        sb.commit({"app/util.py": "X = 1\n"}, "Helper")
+        number = sb.open_pr("Helper", marks=marks_naming("greet the user"))
+        self.assertEqual(sb.poll()["checked"], [{"pr": number, "ok": False}])
+        status = comment(sb, number, "<!-- kit:status -->")
+        self.assertIn('the PR names feature "greet the user" in its Feature proof mark, but kit-settings has no feature', status)
+        self.assertIn('"greets the user"', status)
+
+    def test_an_applied_feature_proof_that_names_nothing_fails_preflight(self):
+        sb = self.sb
+        sb.branch("vague")
+        sb.commit({"app/util.py": "X = 2\n"}, "Helper")
+        marks = ["%s: applied: screenshots" % h if h == preflight.FEATURE_PROOF else "%s: applied" % h
+                 for h, _ in preflight.HABITS if not h.startswith("Peer review")]
+        number = sb.open_pr("Helper", marks=marks)
+        self.assertEqual(sb.poll()["checked"], [{"pr": number, "ok": False}])
+        status = comment(sb, number, "<!-- kit:status -->")
+        self.assertIn("FAIL **preflight**", status)
+        self.assertIn('applied but names no feature', status)
+
+    def test_kit_pr_feature_test_drives_and_names_the_feature(self):
+        sb = self.sb
+        sb.branch("about-fix")
+        sb.commit({"app/about.txt": "about\n"}, "About text")
+        out = sb.kit_run(["pr", "--summary", "About text", "--session", "test:s", "--feature", "shows the about page"], sb.agent, "agent").stdout
+        number = int(out.split("PR #")[1].split()[0])
+        body = sb.fake("x").get_pr("org/app", number)["body"]
+        self.assertIn('Feature proof with evidence: applied: feature "shows the about page"', body)
+        self.assertIn('feature "shows the about page": works', body)
+        bad = sb.kit_run(["pr", "--summary", "About text", "--feature", "about page"], sb.agent, "agent", check=False)
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertIn('no feature or property named "about page"', bad.stdout + bad.stderr)
+
+    def test_a_row_main_changed_after_the_branch_point_is_not_this_branchs_change(self):
+        sb = self.sb
+        sb.branch("early")
+        sb.commit({"app/util.py": "X = 3\n"}, "Early helper")
+        sb.branch("row")
+        with open(os.path.join(sb.agent, "kit-settings")) as handle:
+            settings = handle.read()
+        sb.commit({"kit-settings": settings.replace('proof="sh tests/proofs/about.sh"  suite=app', 'proof="sh tests/proofs/about.sh"  suite=app  runs=1')}, "Tune the about row")
+        number = sb.open_pr("Tune the about row")
+        sb.approve(number)
+        self.assertIn(number, sb.poll().get("merged", []))
+        git(["checkout", "-q", "early"], sb.agent)
+        git(["fetch", "-q", "upstream"], sb.agent)
+        out = sb.kit_run(["test-drive"], sb.agent, "agent").stdout
+        self.assertNotIn("about page", out)
+        self.assertIn("no feature this PR touches", out)
 
     def test_test_drive_runs_only_touched_features_unless_all(self):
         sb = self.sb

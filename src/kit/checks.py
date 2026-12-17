@@ -54,8 +54,12 @@ class Context:
         self.only = only
         self.seed = seed
         self.touched = touched
-        if touched is not None and only is None:
-            self.only = sorted(touched)
+        self.unknown_named: List[str] = []
+        if touched is not None:
+            named, self.unknown_named = proofs.named_in_pr(pr_body, [p.name for p in proofs.all_proofs(settings)])
+            self.touched = dict(named, **touched)
+            if only is None:
+                self.only = sorted(self.touched)
         self._changed: Optional[Set[str]] = None
 
     def changed(self) -> Set[str]:
@@ -151,9 +155,15 @@ def run_builtin(name: str, ctx: Context) -> Result:
             proofs.save_summary(ctx.evidence_root, results, gitutil.rev("HEAD", cwd=ctx.root) or "", dirty)
         failed = proofs.failed_required(results, runner_side=ctx.role == "runner")
         lines = proofs.verdict_lines(results)
-        if ctx.touched is not None:
-            lines += proofs.scope_lines(ctx.touched, [r["feature"] for r in results], {p.name: p.kind for p in proofs.all_proofs(ctx.settings)})
-        return Result(name, not failed, lines or ["no feature proofs yet (`feature` rows)"],
+        every = proofs.all_proofs(ctx.settings)
+        if ctx.unknown_named:
+            lines += ['the PR names feature "%s" in its Feature proof mark, but kit-settings has no feature or property by that name. '
+                      'Valid names: %s' % (n, ", ".join('"%s"' % p.name for p in every) or "none") for n in ctx.unknown_named]
+        if ctx.touched is not None and every:
+            lines += proofs.scope_lines(ctx.touched, [r["feature"] for r in results], {p.name: p.kind for p in every})
+            lines += ['%s "%s": its command names no file in the repo, so a PR runs it only when its row changes or the PR names it'
+                      % (p.kind, p.name) for p in every if not proofs.proof_files(p.command) and p.name not in ctx.touched]
+        return Result(name, not failed and not ctx.unknown_named, lines or ["no feature proofs yet (`feature` rows)"],
                       False, time.time() - started, "heavy", results)
     elif name == "secrets":
         values = secretguard.local_values(ctx.root) if ctx.role == "agent" else {}
@@ -233,6 +243,9 @@ def run_builtin(name: str, ctx: Context) -> Result:
             lines.append("no PR body yet; the preflight list is checked when `kit pr` opens the PR")
         else:
             problems = preflight.check_body(ctx.pr_body, preflight.habits_from(ctx.preflight_text))
+            if ctx.touched is not None:
+                problems += preflight.unnamed_feature_proof(ctx.pr_body, {n: w for n, w in ctx.touched.items()
+                                                                           if w != proofs.NAMED_WHY})
             ok = not problems
             lines += problems
     else:

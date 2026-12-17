@@ -53,13 +53,13 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 
 - `kit/overview.py`: code-overview freshness: `kit overview confirm` writes a per-branch note in docs/overview.d/; an area is fresh when a note or (older PRs) its own fingerprint line matches the PR head; the bullet layout check; `kit overview migrate` moves a branch made before notes onto them.
 
-- `kit/prcmd.py`: `kit pr`; writes this branch's overview note for each area whose text it edited.
+- `kit/prcmd.py`: `kit pr` (`--feature` test-drives a feature the PR fixes or adds and names it in the Feature proof mark); writes this branch's overview note for each area whose text it edited.
 
 - `kit/preflight.py`: habit marks, sign-off box.
 
 - `kit/proofcmd.py`: `kit test-drive` (touched features by default, `--all` for every one), `kit verify`, `kit flaky`, `kit report tests`, `kit ios ...` (release 2).
 
-- `kit/proofs.py`: feature and property rows, retry once, required or advisory, evidence collection and the PR comment (release 2); a PR runs and shows only the features it touches (a new or changed row, a changed proof script, or a changed helper beside it), while the nightly and release runs drive every feature and count toward graduation.
+- `kit/proofs.py`: feature and property rows, retry once, required or advisory, evidence collection and the PR comment (release 2); a PR runs and shows only the features it touches (a new or changed row, a changed proof script, or a changed helper beside it) or names in its Feature proof mark, while the nightly and release runs drive every feature and count toward graduation.
 
 - `kit/queues.py`: machine-wide express / standard / heavy queues.
 

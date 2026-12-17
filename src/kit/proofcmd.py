@@ -38,7 +38,8 @@ def touched_here(root: str, base: Optional[str]) -> Optional[Dict[str, str]]:
         raise errors.KitError("no kit-settings here, so there are no feature rows to test-drive. Run `kit install` first")
     changed = sorted(set(gitutil.changed_paths(base, "HEAD", cwd=root)) | set(gitutil.working_changes(root)))
     with open(path, encoding="utf-8") as handle:
-        return proofs.touched_features(gitutil.show(base, "kit-settings", cwd=root), handle.read(), changed)
+        start = gitutil.out(["merge-base", base, "HEAD"], cwd=root)
+        return proofs.touched_features(gitutil.show(start, "kit-settings", cwd=root), handle.read(), changed)
 
 
 @command("test-drive", "Run the feature proofs like a user would and save the evidence (screenshots, video, diagrams, logs)",
