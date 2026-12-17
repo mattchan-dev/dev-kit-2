@@ -110,9 +110,11 @@ def run(root: str, settings: Settings, summary: str = "", title: str = "", sessi
     if found:
         raise errors.KitError(secretguard.report(found))
     plans = sorted(p for p in gitutil.changed_paths(base, "HEAD", cwd=root) if p.startswith("docs/plans/") and p.endswith(".md"))
+    title = title or summary or gitutil.out(["log", "--reverse", "--format=%s", "%s..HEAD" % base], cwd=root).split("\n")[0]
+    if not title:
+        raise errors.KitError("no commits on %s ahead of %s; commit your change first" % (branch, targets[0]))
     if push:
         gitutil.run(["push", "-q", "-u", "origin", "HEAD:refs/heads/%s" % branch], cwd=root, env=gh.git_env())
-    title = title or summary or gitutil.out(["log", "--reverse", "--format=%s", "%s..HEAD" % base], cwd=root).split("\n")[0]
     habits = preflight.habits_from(gitutil.show(base, "PREFLIGHT.md", cwd=root))
     existing = gh.find_pr(repo, "%s:%s" % (gh.login, branch))
     drive = proofs.load_summary(root)

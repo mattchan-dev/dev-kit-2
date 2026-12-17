@@ -24,15 +24,47 @@ class GateTest(SandboxTest):
         self.assertIn("use the logger", comment["body"])
         self.assertEqual(git(["for-each-ref", "refs/kit/pass-certificates/"], sb.base), "")
 
-    def test_kit_pr_titles_a_new_pr_from_the_summary_and_commits_as_the_agent(self):
+    def test_kit_pr_titles_a_new_pr_from_the_summary_and_a_rerun_keeps_that_title(self):
         sb = self.sb
         sb.branch("greeting-title")
         sb.commit({"app/main.py": "print('hi')\n"}, "Shorter greeting")
         number = sb.open_pr("The greeting says hi")
         self.assertEqual(sb.fake("x").get_pr("org/app", number)["title"], "The greeting says hi")
+        self.assertEqual(sb.open_pr("A different summary", confirm_overview=False), number)
+        self.assertEqual(sb.fake("x").get_pr("org/app", number)["title"], "The greeting says hi")
+
+    def test_kit_pr_commits_name_the_agent_whatever_identity_the_clone_and_env_give(self):
+        sb = self.sb
+        sb.branch("greeting-identity")
+        git(["config", "user.name", "Someone Else"], sb.agent)
+        git(["config", "user.email", "someone@example.invalid"], sb.agent)
+        sb.commit({"app/main.py": "print('hi')\n"}, "Shorter greeting")
+        overview_file = os.path.join(sb.agent, "docs", "overview", "app.md")
+        with open(overview_file, "a") as handle:
+            handle.write("\nThe greeting is short.\n")
+        git(["commit", "-qam", "Describe the greeting"], sb.agent)
+        sb.open_pr("The greeting says hi", confirm_overview=False)
         made = git(["log", "--format=%an <%ae>|%cn <%ce>|%s", "upstream/main..HEAD"], sb.agent).splitlines()
-        changelog = [line for line in made if line.endswith("|Add changelog entry")]
-        self.assertEqual(changelog, ["agent <agent@users.noreply.github.com>|agent <agent@users.noreply.github.com>|Add changelog entry"])
+        agent = "agent <agent@users.noreply.github.com>"
+        own = sorted(line.rsplit("|", 1)[1] for line in made if line.startswith(agent + "|" + agent + "|"))
+        self.assertEqual(own, ["Add changelog entry", "Refresh overview fingerprint for app"], made)
+
+    def test_kit_pr_without_a_summary_titles_a_new_pr_from_the_first_commit(self):
+        sb = self.sb
+        sb.branch("greeting-no-summary")
+        sb.commit({"app/main.py": "print('hi')\n"}, "Shorter greeting")
+        sb.commit({"app/main.py": "print('hi!')\n"}, "Louder greeting")
+        out = sb.kit_run(["pr", "--session", "test:session-1"], sb.agent, "agent").stdout
+        number = int(out.split("PR #")[1].split()[0])
+        self.assertEqual(sb.fake("x").get_pr("org/app", number)["title"], "Shorter greeting")
+
+    def test_kit_pr_with_no_commits_ahead_of_main_is_a_plain_error(self):
+        sb = self.sb
+        sb.branch("nothing-yet")
+        proc = sb.kit_run(["pr", "--session", "test:session-1"], sb.agent, "agent", check=False)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("no commits", proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
 
     def test_certified_tree_is_exactly_the_merged_tree_including_generated_files(self):
         sb = self.sb
