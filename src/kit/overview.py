@@ -22,8 +22,9 @@ MIGRATE_DIR = "kit-overview-migrate"
 
 def current_prints(root: str, covers: List[str], treeish: Optional[str] = None) -> Dict[str, str]:
     """Hashes of covered paths. Without treeish, from the working tree (index plus files), via a temporary index."""
-    tree = gitutil.working_tree_hash(root) if treeish is None else treeish
-    return {path: gitutil.path_hash(tree, path, cwd=root) or "absent" for path in covers}
+    if treeish is None:
+        return gitutil.path_hashes_now(root, covers)
+    return {path: gitutil.path_hash(treeish, path, cwd=root) or "absent" for path in covers}
 
 
 def _folder_texts(root: str, folder: str, treeish: Optional[str]) -> Dict[str, str]:

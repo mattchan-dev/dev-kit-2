@@ -236,7 +236,7 @@ def overview_notes(root: str) -> List[Dict[str, object]]:
 
 def set_field(text: str, key: str, value: str, after: str) -> str:
     """Set the `key: value` line of an area file, adding it under the `after:` line when it is missing."""
-    line = "%s: %s" % (key, value.replace("\n", " "))
+    line = ("%s: %s" % (key, value.replace("\n", " "))).rstrip()
     if re.search(r"^%s:.*$" % re.escape(key), text, re.M):
         return re.sub(r"^%s:.*$" % re.escape(key), lambda _m: line, text, count=1, flags=re.M)
     return re.sub(r"^(%s:.*)$" % re.escape(after), lambda m: m.group(1) + "\n" + line, text, count=1, flags=re.M)
@@ -248,13 +248,12 @@ def fold_overview_notes(root: str, changed: List[str]) -> None:
     notes = overview_notes(root)
     if not notes:
         return
-    tree = gitutil.working_tree_hash(root)
     for note in notes:
         path = os.path.join(OVERVIEW_DIR, "%s.md" % note["area"])
         text = _read(root, path) if note["area"] else None
         if text is not None:
             covers = parse_area(os.path.basename(path), text)["covers"]
-            prints = {c: gitutil.path_hash(tree, c, cwd=root) or "absent" for c in covers}
+            prints = gitutil.path_hashes_now(root, covers)
             confirmed = note["branch"] + (" (no overview change: %s)" % note["no_change"] if note["no_change"] else "")
             text = set_field(text, "fingerprint", format_prints(prints), "covers")
             _write(root, path, set_field(text, "last-confirmed", confirmed, "fingerprint"), changed)

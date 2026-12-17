@@ -16,6 +16,7 @@ check    tests  run="cd tests && python3 -m unittest discover -s ."   queue=stan
 # feature proofs: `kit test-drive` runs them and the Runner posts their evidence on the PR
 feature  "dashboard open anywhere"  proof="python3 tests/proofs/dashboard_open_anywhere.py"  suite=src
 feature  "dashboard split layout"  proof="python3 tests/proofs/dashboard_split.py"  suite=src
+feature  "overview merges cleanly"  proof="python3 tests/proofs/overview_merges_cleanly.py"  suite=src
 # suites own folders, so only the right tests run
 suite    scripts    folders=scripts/
 suite    src        folders=src/
