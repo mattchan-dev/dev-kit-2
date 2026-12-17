@@ -320,7 +320,9 @@ def supervise(ws: Workspace, pr: Dict[str, Any], base: str, settings: Settings, 
         todo_new = new_todo_items(ws, base, candidate.commit)
         record.update(ok=ok, tree=candidate.tree, candidate_commit=candidate.commit, generated=candidate.generated,
                       results=[r.to_dict() for r in results], seconds=round(time.time() - started, 1), habits=habits,
-                      sign_off=preflight.sign_off_items("", habits, checks.owner_files_changed(changed), todo_new))
+                      sign_off=preflight.sign_off_items("", habits, checks.owner_files_changed(changed), todo_new),
+                      checked_skips=[text for kind, text in preflight.sign_off_items(pr.get("body") or "", habits, [], [])
+                                     if kind in ("skip", "waiver") and not text.split(": ", 2)[-1].startswith(marks.KIT)])
         if ok:
             record["fix_proof"] = run_fix_proof(ws, candidate, settings, runner_user, "fix proof %s#%d" % (ws.repo, pr["number"]))
             lock = lockfile.parse(ws.show(base, "kit.lock"))
@@ -459,7 +461,7 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
     try:
         diff = gitutil.run(["diff", "%s...%s" % (base, pr["head_sha"])], cwd=ws.git_dir).stdout
         evidence = render_evidence(ws, record) if record.get("proofs") else "No feature proofs ran.\n"
-        earlier = ws.gh.find_comment(ws.repo, pr["number"], tofix.MARKER)
+        earlier = ws.gh.find_comment(ws.repo, pr["number"], tofix.MARKER, ws.gh.login)
         history = earlier["body"] if earlier and earlier["author"] == ws.gh.login else ""
         review.write_packet(packet, diff, rules_text(ws, base), evidence, pr.get("body") or "", history)
         tested = review.load_tested(ws.host.state_dir())
@@ -508,6 +510,21 @@ def sign_off_items(record: Dict[str, Any], reviews: List[Dict[str, Any]], body: 
     for kind, text in preflight.sign_off_items(body, habits, [], []) + fixed + list(extra or []):
         tools = agreed.get(preflight.norm(text.split(": skipped:", 1)[0])) if kind == "skip" else None
         items.append((kind, text, "reviewer agrees (%s)" % ", ".join(sorted(set(tools))) if tools else ""))
+    return items + changed_after_check(record, body, habits)
+
+
+def changed_after_check(record: Dict[str, Any], body: str, habits: List[str]) -> List[Tuple[str, str, str]]:
+    """The box follows the body, so a judgment skip the full check saw stays on it when the line is later edited to
+    "applied" or deleted, and a habit with no line at all is listed too."""
+    now = preflight.parse_marks(body)
+    items = []
+    for text in record.get("checked_skips") or []:
+        mark = now.get(preflight.norm(text.split(": ", 1)[0]))
+        if not mark or mark[0] not in ("skipped", "waived"):
+            items.append(("skip", text, "changed after the full check"))
+    for habit in preflight.unique_habits(habits):
+        if preflight.norm(habit) not in now:
+            items.append(("skip", "%s: no line in the PR body" % habit, ""))
     return items
 
 
@@ -517,7 +534,7 @@ def to_fix_state(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], revi
     owner = settings.role_login("owner")
     comments = doors.mark_tampered(gh, ws.repo, gh.list_comments(ws.repo, number))
     items = tofix.collect(record, reviews, comments, gh.reviews(ws.repo, number), owner, settings.role_login("agent"))
-    existing = gh.find_comment(ws.repo, number, tofix.MARKER)
+    existing = gh.find_comment(ws.repo, number, tofix.MARKER, gh.login)
     ticks = tofix.owner_ticks(gh.comment_revisions(ws.repo, existing["id"]), owner) if existing and existing["author"] == gh.login else {}
     heads = ws.load_state().get("rounds", {}).get(str(number), [])
     round_number = heads.index(pr["head_sha"]) + 1 if pr["head_sha"] in heads else max(1, len(heads))

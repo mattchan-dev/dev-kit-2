@@ -23,6 +23,7 @@ def main() -> int:
     out_dir = os.environ.get("KIT_EVIDENCE_DIR") or os.getcwd()
     os.makedirs(out_dir, exist_ok=True)
     log = []
+    ok = False
     sb = Sandbox(extra_settings="option no-comments on\n")
     try:
         sb.branch("helper")

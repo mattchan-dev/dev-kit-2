@@ -317,7 +317,7 @@ OWNER_ONLY_TOOLS = 1
 def owner_only_tools(settings: Settings) -> Optional[int]:
     """How many different trusted tools must approve owner-only changes; None for a value that is not 1 or more."""
     raw = settings.option("owner-only-review-tools", str(OWNER_ONLY_TOOLS))
-    return int(raw) if raw.isdigit() and int(raw) >= 1 else None
+    return int(raw) if re.fullmatch(r"[0-9]+", raw) and int(raw) >= 1 else None
 
 
 def merge_problem(reviews: List[Dict[str, Any]], head: str, settings: Settings, owner_files: List[str],

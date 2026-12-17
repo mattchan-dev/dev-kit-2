@@ -9,7 +9,7 @@ sign-off box comment has boxes, one per skipped and waived item and per to-do it
 counts as ticked only if the last edit of that line is the Owner's own.
 """
 import re
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 HABITS = [
     ("Plan and design first", "make the mistake impossible in code or structure first. A new feature, data or API change, a "
@@ -131,14 +131,20 @@ def template(habits: List[str], decided: Dict[str, Tuple[str, str]]) -> str:
 
 def replace_section(body: str, section: str) -> str:
     """The body with its preflight section swapped for section: the `## Preflight` heading, its list and the kit's hint
-    lines. Text after the list (another heading, or a paragraph the agent wrote) is kept."""
+    lines. Text after the list (another heading, a paragraph or bullets the agent wrote) is kept."""
     lines = (body or "").splitlines()
     start = next((i for i, line in enumerate(lines) if line.strip() == SECTION), None)
     if start is None:
         return (body or "").rstrip("\n") + "\n\n" + section.rstrip("\n") + "\n"
-    end = start + 1
-    while end < len(lines) and (not lines[end].strip() or lines[end].startswith("- ") or lines[end] == HINTS_INTRO):
-        end += 1
+    def skip(i: int, keep: Callable[[str], bool]) -> int:
+        while i < len(lines) and keep(lines[i]):
+            i += 1
+        return i
+
+    end = skip(skip(start + 1, lambda l: not l.strip()), lambda l: l.startswith(("- ", "* ")))
+    after = skip(end, lambda l: not l.strip())
+    if after < len(lines) and lines[after] == HINTS_INTRO:
+        end = skip(after + 1, lambda l: l.startswith("- _"))
     rest = lines[end:]
     while rest and not rest[0].strip():
         rest.pop(0)

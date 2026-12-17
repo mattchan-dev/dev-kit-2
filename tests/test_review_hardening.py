@@ -156,7 +156,7 @@ class TrustTest(unittest.TestCase):
         self.assertEqual(review.merge_problem(two, "h", second, ["kit-settings"]), "")
         self.assertEqual(review.merge_problem(two + [dict(one[0])], "h", second, ["kit-settings"]), "", "one tool twice still counts once")
         self.assertIn("2 different", review.merge_problem(one + [dict(one[0])], "h", second, ["kit-settings"]))
-        for bad in ("0", "two", "-1"):
+        for bad in ("0", "two", "-1", "\u00b2"):
             settings = load_text(self.ROW + "option  owner-only-review-tools  %s\n" % bad)
             self.assertTrue(any("owner-only-review-tools" in p for p in review.settings_problems(settings)), bad)
             self.assertIn("whole number", review.merge_problem(two, "h", settings, ["kit-settings"]))

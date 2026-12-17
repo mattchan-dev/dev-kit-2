@@ -108,6 +108,11 @@ class MarkRulesTest(unittest.TestCase):
         self.assertEqual(marks.compute(evidence())[marks.FORMAL][0], "not used")
         self.assertEqual(marks.verify_mark(evidence(proofs=[{"kind": "feature", "feature": "x", "ok": False}]))[0], "skipped")
         self.assertEqual(marks.verify_mark(evidence(proofs=[]))[0], "not used")
+        ran = [{"kind": "feature", "feature": "x", "ok": True}]
+        self.assertEqual(marks.verify_mark(evidence(proofs=ran, feature_rows_after=2))[0], "applied")
+        self.assertEqual(marks.verify_mark(evidence(proofs=ran, feature_rows_after=3)),
+                         ("skipped", "kit: the feature rows ran on this commit (1), but kit-settings has 3 feature rows and no verify row"))
+        self.assertEqual(marks.verify_mark(evidence(proofs=ran, feature_rows_after=3, verify_rows_after=1))[0], "applied")
         self.assertEqual(marks.thin_mark(evidence())[0], "applied")
         self.assertIsNone(marks.thin_mark(evidence(prose_added=["AGENTS.md:20"])))
 
@@ -225,6 +230,13 @@ class ReviewFixesTest(unittest.TestCase):
         self.assertIn("- Script the chore: skipped: x\n\nA note from the agent.\n\n## Notes\nmore", out)
         self.assertNotIn("Script the chore: applied", out)
 
+    def test_replace_section_keeps_the_agents_own_bullets_after_the_list(self):
+        body = ("## Preflight\n\n- Script the chore: applied\n\nKit hints for the judgment lines:\n- _Clean up old patterns_ \u2014 x\n\n"
+                "- my own note about the rollout\n")
+        out = preflight.replace_section(body, "## Preflight\n\n- Script the chore: skipped: x")
+        self.assertIn("- my own note about the rollout", out)
+        self.assertNotIn("_Clean up old patterns_", out)
+
     def test_marks_round_trip_through_the_template_for_random_inputs(self):
         rng = random.Random(1216)
         words = ["kit:", "pending:", "no", "row", "ran", "a: b", "x", "✅", "—", "(applied / skipped)", "skipped:", "  "]
@@ -257,6 +269,12 @@ class CommentCheckTest(unittest.TestCase):
         self.assertEqual(sorted(found), [1, 3, 4, 5])
         found = nocomments.comment_lines("a.sh", "#!/bin/sh\necho hi # why\necho \"a # b\"\nn=${#arr}\n")
         self.assertEqual(sorted(found), [2])
+
+    def test_tool_pragmas_are_not_comments(self):
+        text = "import x  # noqa: F401\ny = x.z  # type: ignore[attr-defined]\nz = 1  # why\n"
+        self.assertEqual(sorted(nocomments.comment_lines("a.py", text)), [3])
+        text = "//go:build linux\n// eslint-disable-next-line no-console\n// @ts-expect-error\n// why\n"
+        self.assertEqual(sorted(nocomments.comment_lines("a.ts", text)), [4])
 
     def test_a_python_file_tokenize_cannot_read_is_still_checked(self):
         self.assertEqual(sorted(nocomments.comment_lines("a.py", "def f(:\n  # c\n")), [2])

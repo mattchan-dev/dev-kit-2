@@ -4,7 +4,9 @@ Only lines this change adds count, so old comments never block a PR; in the work
 committed yet counts whole. Python is read with tokenize, so a `#` inside a string is not a comment. Other languages
 are read line by line: a comment starts at `#` (shell-like files) or `//` and `/*` (C-like ones) at the start of a line
 or after a space, outside quotes, and every line of a `/* ... */` block counts. A Python file tokenize cannot read is
-read the shell way. A shebang and a Python coding line are not comments.
+read the shell way. A shebang, a Python coding line and a tool pragma (`# noqa`, `# type: ignore`, `# pragma: no cover`,
+`//go:build`, `// eslint-disable...`, `// @ts-expect-error`, `// swiftlint:disable...`) are not comments: they tell a
+tool what to do and cannot be said in a name.
 """
 import io
 import os
@@ -21,6 +23,13 @@ SLASH = (".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".swift", ".kt", ".kts", 
          ".hpp", ".m", ".mm", ".rs", ".cs", ".scala", ".dart")
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(?P<start>\d+)(?:,(?P<count>\d+))? @@")
 CODING = re.compile(r"^#.*coding[:=]")
+PRAGMA = re.compile(r"^(?:#\s*(?:noqa\b|type:\s*ignore\b|pragma:|pylint:\s*disable|mypy:|fmt:\s*(?:off|on|skip)\b|shellcheck\s+disable=|"
+                    r"rubocop:(?:disable|enable))|//(?:go:|line\s|nolint\b|\s*(?:eslint-|@ts-(?:expect-error|ignore|nocheck)|"
+                    r"swiftlint:|prettier-ignore|istanbul\s+ignore|NOLINT))|/\*\s*(?:eslint|istanbul|prettier-ignore|@ts-))")
+
+
+def is_pragma(comment: str) -> bool:
+    return bool(PRAGMA.match(comment.strip()))
 
 
 def is_on(settings: Settings) -> bool:
@@ -54,7 +63,11 @@ def added_lines(root: str, base: str, head: Optional[str]) -> Dict[str, Set[int]
 
 
 def comment_lines(path: str, text: str) -> Dict[int, str]:
-    """{line number: comment text} in one file."""
+    """{line number: comment text} in one file, tool pragmas left out."""
+    return {n: t for n, t in _comment_lines(path, text).items() if not is_pragma(t)}
+
+
+def _comment_lines(path: str, text: str) -> Dict[int, str]:
     found: Dict[int, str] = {}
     if path.endswith(".py"):
         try:

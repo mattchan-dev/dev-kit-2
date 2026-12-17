@@ -272,7 +272,7 @@ def doors_mark(e: Evidence) -> Mark:
     if not e.one_way_rows:
         return preflight.NOT_USED, KIT + "main has no one-way door rows"
     if e.doors is None:
-        return "skipped", PENDING + "the door requests issue could not be read"
+        return "skipped", KIT + "the door requests issue could not be read"
     if not e.doors:
         return preflight.NOT_USED, KIT + "no one-way door used"
     waiting = [rid for rid, yes in e.doors if not yes]
@@ -312,6 +312,9 @@ def verify_mark(e: Evidence) -> Mark:
         failed = [p["feature"] for p in done if not p.get("ok")]
         if failed:
             return "skipped", KIT + "feature row%s %s failed on this commit" % ("" if len(failed) == 1 else "s", ", ".join(failed))
+        if e.feature_rows_after >= VERIFY_AT and not e.verify_rows_after:
+            return "skipped", KIT + "the feature rows ran on this commit (%d), but kit-settings has %d feature rows and no verify row" % (
+                len(done), e.feature_rows_after)
         return "applied", KIT + "the feature rows ran on this commit (%d)" % len(done)
     if e.proofs is None and e.feature_rows:
         return "skipped", PENDING + "the Runner's full check runs the feature rows"

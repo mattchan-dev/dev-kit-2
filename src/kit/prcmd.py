@@ -72,7 +72,7 @@ def publish_author_evidence(root: str, gh: github.GitHub, repo: str, number: int
         return {}
     try:
         if not fresh:
-            if gh.find_comment(repo, number, marker):
+            if gh.find_comment(repo, number, marker, gh.login):
                 gh.upsert_comment(repo, number, marker, STALE_COMMENT)
             return {"stale": True}
         results = list(drive.get("results") or [])
