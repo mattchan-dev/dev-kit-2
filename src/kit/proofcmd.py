@@ -33,8 +33,11 @@ def touched_here(root: str, base: Optional[str]) -> Optional[Dict[str, str]]:
     """The features this branch touches (row new or changed, or proof changed) against base; None without a base."""
     if not base:
         return None
+    path = os.path.join(root, "kit-settings")
+    if not os.path.isfile(path):
+        raise errors.KitError("no kit-settings here, so there are no feature rows to test-drive. Run `kit install` first")
     changed = sorted(set(gitutil.changed_paths(base, "HEAD", cwd=root)) | set(gitutil.working_changes(root)))
-    with open(os.path.join(root, "kit-settings"), encoding="utf-8") as handle:
+    with open(path, encoding="utf-8") as handle:
         return proofs.touched_features(gitutil.show(base, "kit-settings", cwd=root), handle.read(), changed)
 
 

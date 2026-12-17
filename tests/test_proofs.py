@@ -43,7 +43,7 @@ class ProofGateTest(SandboxTest):
     extra_settings = FEATURES + "option   proof-min-runs  1\n"
     extra_files = FILES
 
-    def test_planted_bug_in_a_required_feature_turns_the_pr_red_and_shows_in_the_evidence(self):
+    def test_planted_bug_in_a_required_feature_the_pr_touches_turns_the_pr_red_and_shows_in_the_evidence(self):
         sb = self.sb
         sb.branch("bug")
         sb.commit(dict(touch("greet.sh"), **{"app/main.py": "print('helo')\n"}), "Tidy the greeting")

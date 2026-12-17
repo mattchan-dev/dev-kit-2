@@ -59,7 +59,7 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 
 - `kit/proofcmd.py`: `kit test-drive` (touched features by default, `--all` for every one), `kit verify`, `kit flaky`, `kit report tests`, `kit ios ...` (release 2).
 
-- `kit/proofs.py`: feature and property rows, retry once, required or advisory, evidence collection and the PR comment (release 2); a PR runs and shows only the features it touches (a new or changed row, or a changed proof script), while the nightly and release runs drive every feature and count toward graduation.
+- `kit/proofs.py`: feature and property rows, retry once, required or advisory, evidence collection and the PR comment (release 2); a PR runs and shows only the features it touches (a new or changed row, a changed proof script, or a changed helper beside it), while the nightly and release runs drive every feature and count toward graduation.
 
 - `kit/queues.py`: machine-wide express / standard / heavy queues.
 

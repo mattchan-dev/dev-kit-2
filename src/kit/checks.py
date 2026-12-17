@@ -152,7 +152,7 @@ def run_builtin(name: str, ctx: Context) -> Result:
         failed = proofs.failed_required(results, runner_side=ctx.role == "runner")
         lines = proofs.verdict_lines(results)
         if ctx.touched is not None:
-            lines += proofs.scope_lines(ctx.touched, [r["feature"] for r in results])
+            lines += proofs.scope_lines(ctx.touched, [r["feature"] for r in results], {p.name: p.kind for p in proofs.all_proofs(ctx.settings)})
         return Result(name, not failed, lines or ["no feature proofs yet (`feature` rows)"],
                       False, time.time() - started, "heavy", results)
     elif name == "secrets":
