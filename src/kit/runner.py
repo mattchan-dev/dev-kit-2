@@ -465,7 +465,7 @@ def refresh_marks(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], rev
         return body
     base, head = record["base"], record["pr_head"]
     found = marks.from_git(ws.git_dir, base, head, settings)
-    found.proofs = record.get("proofs") or []
+    found.proofs = record.get("proofs")
     found.fix_proof = record.get("fix_proof")
     found.evidence_posted = bool((record.get("evidence") or {}).get("commit"))
     found.reviews = review.current(reviews, head, base) if record.get("ok") else None
@@ -534,7 +534,16 @@ def post_sign_off(gh: github.GitHub, repo: str, pr: Dict[str, Any], record: Dict
     keep: Dict[str, bool] = {}
     if comment and comment["author"] == gh.login:
         keep = preflight.owner_ticks(gh.comment_revisions(repo, comment["id"]), owner)
-    gh.upsert_comment(repo, pr["number"], preflight.SIGN_OFF_MARKER, preflight.render_sign_off(items, keep))
+    not_ready = "" if "sign_off" in record else check_failed_early(record)
+    gh.upsert_comment(repo, pr["number"], preflight.SIGN_OFF_MARKER, preflight.render_sign_off(items, keep, not_ready))
+
+
+def check_failed_early(record: Dict[str, Any]) -> str:
+    """Why the full check stopped before it listed owner-only files and to-do items (a merge conflict, say)."""
+    for result in record.get("results") or []:
+        if not result.get("ok"):
+            return "%s: %s" % (result.get("name"), "; ".join(result.get("lines") or []) or "failed")
+    return "the full check has not run on this commit"
 
 
 def auto_merge_status(ws: Workspace, settings: Settings) -> Dict[str, Any]:
