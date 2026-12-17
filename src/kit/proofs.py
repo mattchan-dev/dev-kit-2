@@ -22,12 +22,14 @@ import json
 import os
 import random
 import shlex
+import shutil
 import stat
 import sys
+import tempfile
 import time
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, Iterable, List, Optional
 
-from kit import errors, secretguard
+from kit import errors, gitutil, secretguard
 from kit.settings import Row, Settings
 
 EVIDENCE_DIR = ".kit/evidence"
@@ -37,6 +39,7 @@ DIAGRAM = (".mmd", ".svg")
 TEXT = (".log", ".txt", ".md", ".json", ".mmd")
 MAX_FILE = 5 * 1024 * 1024
 MAX_TOTAL = 20 * 1024 * 1024
+EXCERPT_LINES = 20
 
 
 class Proof:
@@ -143,7 +146,8 @@ def run_all(settings: Settings, runner: Runner, evidence_root: str, history: Lis
             continue
         required = is_required(proof, history, settings)
         item: Dict[str, Any] = {"feature": proof.name, "kind": proof.kind, "required": required, "ok": False,
-                                "retried": False, "attempts": 0, "seconds": 0.0, "evidence_dir": proof.slug(), "tail": []}
+                                "retried": False, "attempts": 0, "seconds": 0.0, "evidence_dir": proof.slug(), "tail": [],
+                                "command": proof.command or ""}
         if not proof.command:
             item["tail"] = ["no command"]
             results.append(item)
@@ -217,15 +221,21 @@ def read_regular(path: str, limit: int) -> Optional[bytes]:
         os.close(fd)
 
 
-def collect(evidence_root: str, dest: str) -> List[Dict[str, Any]]:
+def collect(evidence_root: str, dest: str, folders: Optional[Iterable[str]] = None) -> List[Dict[str, Any]]:
     """Copy evidence the proofs wrote into dest: regular files of a known safe type only (pictures, video, diagrams, text),
-    no links, no dotfiles or dot folders (.env, .git), capped in size; text is scrubbed before it is copied."""
+    no links, no dotfiles or dot folders (.env, .git), capped in size; text is scrubbed before it is copied.
+    With folders, only those top-level folders are copied (the proofs a test-drive summary names) and no top-level file."""
     files = []
     total = 0
+    only = set(folders) if folders is not None else None
     if not os.path.isdir(evidence_root):
         return files
     for top, dirs, names in os.walk(evidence_root, followlinks=False):
-        dirs[:] = sorted(d for d in dirs if not d.startswith(".") and not os.path.islink(os.path.join(top, d)))
+        at_top = top == evidence_root
+        dirs[:] = sorted(d for d in dirs if not d.startswith(".") and not os.path.islink(os.path.join(top, d))
+                         and not (at_top and only is not None and d not in only))
+        if at_top and only is not None:
+            continue
         for name in sorted(names):
             src = os.path.join(top, name)
             rel = os.path.relpath(src, evidence_root)
@@ -263,9 +273,32 @@ def kind_of(path: str) -> str:
     return "log"
 
 
+def fenced(text: str, info: str = "") -> List[str]:
+    """A code block whose fence is longer than any run of backticks inside, so the text cannot close it early."""
+    longest = max((len(run) for run in _backtick_runs(text)), default=0)
+    fence = "`" * max(3, longest + 1)
+    return [fence + info, text, fence]
+
+
+def _backtick_runs(text: str) -> List[str]:
+    runs, current = [], ""
+    for char in text:
+        if char == "`":
+            current += char
+        elif current:
+            runs.append(current)
+            current = ""
+    return runs + ([current] if current else [])
+
+
+def excerpt(text: str, count: int = EXCERPT_LINES) -> str:
+    return "\n".join(text.rstrip("\n").splitlines()[-count:])
+
+
 def render_evidence(results: List[Dict[str, Any]], files: List[Dict[str, Any]], url_for: Callable[[str], str],
                     read_text: Callable[[str], Optional[str]], marker: str, who: str) -> str:
-    """The short PR comment: one block per proof with its verdict, pictures inline, video and logs linked."""
+    """The short PR comment: one block per proof with its verdict and command, then its evidence by kind: pictures and
+    Mermaid inline, video linked, text (logs, command output, JSON, Markdown) as its last lines inline plus a link."""
     lines = [marker, "### Evidence (%s)" % who, ""]
     if not results:
         lines.append("No feature proofs in kit-settings yet (`feature` rows).")
@@ -274,6 +307,8 @@ def render_evidence(results: List[Dict[str, Any]], files: List[Dict[str, Any]], 
         tag = "required" if item["required"] else "advisory"
         extra = ", retried once (flaky)" if item.get("retried") else ""
         lines.append("**%s** (%s): %s%s" % (item["feature"], tag, mark, extra))
+        if item.get("command"):
+            lines.append("`%s`" % item["command"].replace("`", "'"))
         if item.get("seed") is not None:
             lines.append("seed %d, reproduce: `%s`" % (item["seed"], item["reproduce"]))
         if item.get("flaky"):
@@ -286,6 +321,13 @@ def render_evidence(results: List[Dict[str, Any]], files: List[Dict[str, Any]], 
                 lines.append("![%s](%s)" % (os.path.basename(f["path"]), url))
             elif kind == "diagram" and f["path"].endswith(".mmd"):
                 lines += ["```mermaid", (read_text(f["path"]) or "").strip(), "```"]
+            elif kind == "log":
+                text = read_text(f["path"])
+                total = len(text.splitlines()) if text else 0
+                shown = "last %d of %d lines" % (EXCERPT_LINES, total) if total > EXCERPT_LINES else "full file"
+                lines.append("- [%s](%s) (%s):" % (os.path.basename(f["path"]), url, shown))
+                if text and text.strip():
+                    lines += fenced(excerpt(text))
             else:
                 lines.append("- [%s](%s)" % (os.path.basename(f["path"]), url))
         if not item["ok"] and item.get("tail"):
@@ -295,6 +337,48 @@ def render_evidence(results: List[Dict[str, Any]], files: List[Dict[str, Any]], 
     for f in dropped:
         lines.append("- dropped %s: %s" % (f["path"], f["dropped"]))
     return secretguard.scrub("\n".join(lines)) + "\n"
+
+
+AUTHOR_EVIDENCE_MARKER = "<!-- kit:author-evidence -->"
+SIGNERS = {"gatekeeper": "kit-gatekeeper", "agent": "kit-agent"}
+
+
+def evidence_ref(number: int) -> str:
+    return "refs/kit/evidence/pr-%d" % number
+
+
+def publish_evidence(git_dir: str, number: int, evidence_root: str, results: List[Dict[str, Any]], signer: str,
+                     push: Callable[[str], None], folders: Optional[Iterable[str]] = None) -> Dict[str, Any]:
+    """The one evidence step for the Runner and `kit pr`: copy the proofs' evidence (scrubbed, capped) into a commit
+    signed by `signer` (a SIGNERS key), point refs/kit/evidence/pr-<n> at it in git_dir and push that ref with `push`.
+    Returns {commit, ref, files}; nothing when there is no proof. A failed copy, commit or push returns {error} instead
+    of raising, so the caller still finishes and says the evidence was not published."""
+    if not results:
+        return {}
+    name = SIGNERS[signer]
+    dest = tempfile.mkdtemp(prefix="kit-evidence-")
+    index = dest + ".index"
+    try:
+        files = collect(evidence_root, dest, folders)
+        with open(os.path.join(dest, "summary.json"), "w", encoding="utf-8") as handle:
+            json.dump({"pr": number, "results": results}, handle, indent=1)
+        repo = gitutil.out(["rev-parse", "--absolute-git-dir"], cwd=git_dir)
+        env = {"GIT_INDEX_FILE": index}
+        gitutil.run(["--git-dir", repo, "--work-tree", dest, "add", "-A", "."], cwd=dest, env=env)
+        tree = gitutil.out(["--git-dir", repo, "write-tree"], cwd=dest, env=env)
+        who = {"GIT_AUTHOR_NAME": name, "GIT_AUTHOR_EMAIL": name + "@localhost",
+               "GIT_COMMITTER_NAME": name, "GIT_COMMITTER_EMAIL": name + "@localhost"}
+        commit = gitutil.out(["--git-dir", repo, "commit-tree", tree, "-m", "evidence for PR #%d" % number], cwd=dest, env=who)
+        ref = evidence_ref(number)
+        gitutil.run(["--git-dir", repo, "update-ref", ref, commit], cwd=dest)
+        push("+%s:%s" % (ref, ref))
+        return {"commit": commit, "ref": ref, "files": files}
+    except (errors.KitError, OSError) as exc:
+        return {"error": "evidence not published: %s" % secretguard.scrub(str(exc))[:300]}
+    finally:
+        shutil.rmtree(dest, ignore_errors=True)
+        if os.path.exists(index):
+            os.unlink(index)
 
 
 def save_summary(evidence_root: str, results: List[Dict[str, Any]], head: str = "", dirty: bool = False) -> str:
