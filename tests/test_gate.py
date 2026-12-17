@@ -24,6 +24,16 @@ class GateTest(SandboxTest):
         self.assertIn("use the logger", comment["body"])
         self.assertEqual(git(["for-each-ref", "refs/kit/pass-certificates/"], sb.base), "")
 
+    def test_kit_pr_titles_a_new_pr_from_the_summary_and_commits_as_the_agent(self):
+        sb = self.sb
+        sb.branch("greeting-title")
+        sb.commit({"app/main.py": "print('hi')\n"}, "Shorter greeting")
+        number = sb.open_pr("The greeting says hi")
+        self.assertEqual(sb.fake("x").get_pr("org/app", number)["title"], "The greeting says hi")
+        made = git(["log", "--format=%an <%ae>|%cn <%ce>|%s", "upstream/main..HEAD"], sb.agent).splitlines()
+        changelog = [line for line in made if line.endswith("|Add changelog entry")]
+        self.assertEqual(changelog, ["agent <agent@users.noreply.github.com>|agent <agent@users.noreply.github.com>|Add changelog entry"])
+
     def test_certified_tree_is_exactly_the_merged_tree_including_generated_files(self):
         sb = self.sb
         sb.branch("greeting")
