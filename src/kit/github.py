@@ -46,9 +46,20 @@ class GitHub:
         raise NotImplementedError
 
     def upsert_comment(self, repo: str, number: int, marker: str, body: str) -> int:
+        """Edit this login's own box (the newest comment of ours that starts with marker), or post one."""
+        existing = self.find_comment(repo, number, marker, self.login)
+        if not existing:
+            return self.add_comment(repo, number, body)
+        if existing["body"] != body:
+            self.edit_own_comment(repo, existing["id"], body)
+        return existing["id"]
+
+    def edit_own_comment(self, repo: str, comment_id: int, body: str) -> None:
         raise NotImplementedError
 
-    def find_comment(self, repo: str, number: int, marker: str) -> Optional[Dict[str, Any]]:
+    def find_comment(self, repo: str, number: int, marker: str, author: Optional[str] = None) -> Optional[Dict[str, Any]]:
+        """The newest comment whose body starts with marker, written by author when given. A comment that only quotes
+        the marker (a pasted log) never matches."""
         raise NotImplementedError
 
     def comment_revisions(self, repo: str, comment_id: int) -> List[Dict[str, str]]:
@@ -105,6 +116,15 @@ def _locked_state(path: str) -> Iterator[Dict[str, Any]]:
         with open(tmp, "w") as handle:
             json.dump(state, handle, indent=1, sort_keys=True)
         os.replace(tmp, path)
+
+
+def same_login(first: str, second: str) -> bool:
+    """GitHub shows an App's comments as "<slug>[bot]"; the App may know itself by either name."""
+    return first.lower().replace("[bot]", "") == second.lower().replace("[bot]", "")
+
+
+def starts_with_marker(body: Optional[str], marker: str) -> bool:
+    return (body or "").lstrip().startswith(marker)
 
 
 class FakeGitHub(GitHub):
@@ -195,26 +215,21 @@ class FakeGitHub(GitHub):
             state["reviews"].append({"repo": repo, "number": number, "user": self.login, "state": state_name, "commit_id": commit_id,
                                      "body": body, "id": len(state["reviews"]) + 1, "submitted_at": time.time()})
 
-    def find_comment(self, repo: str, number: int, marker: str) -> Optional[Dict[str, Any]]:
+    def find_comment(self, repo: str, number: int, marker: str, author: Optional[str] = None) -> Optional[Dict[str, Any]]:
         with _locked_state(self.path) as state:
-            for comment in state["comments"]:
-                if comment["repo"] == repo and comment["number"] == number and marker in comment["revisions"][-1]["body"]:
-                    return {"id": comment["id"], "author": comment["author"], "body": comment["revisions"][-1]["body"]}
-        return None
+            found = self._find(state, repo, number, marker, author)
+            return {"id": found["id"], "author": found["author"], "body": found["revisions"][-1]["body"]} if found else None
 
-    def upsert_comment(self, repo: str, number: int, marker: str, body: str) -> int:
-        with _locked_state(self.path) as state:
-            for comment in state["comments"]:
-                if comment["repo"] == repo and comment["number"] == number and marker in comment["revisions"][-1]["body"] \
-                        and comment["author"] == self.login:
-                    if comment["revisions"][-1]["body"] != body:
-                        comment["revisions"].append({"editor": self.login, "body": body})
-                    return comment["id"]
-            comment_id = state["next"]
-            state["next"] += 1
-            state["comments"].append({"id": comment_id, "repo": repo, "number": number, "author": self.login,
-                                      "revisions": [{"editor": self.login, "body": body}]})
-            return comment_id
+    def _find(self, state: Dict[str, Any], repo: str, number: int, marker: str, author: Optional[str]) -> Optional[Dict[str, Any]]:
+        found = None
+        for comment in state["comments"]:
+            if comment["repo"] == repo and comment["number"] == number and starts_with_marker(comment["revisions"][-1]["body"], marker) \
+                    and (author is None or same_login(comment["author"], author)):
+                found = comment
+        return found
+
+    def edit_own_comment(self, repo: str, comment_id: int, body: str) -> None:
+        self.edit_comment(comment_id, body)
 
     def edit_comment(self, comment_id: int, body: str) -> None:
         """Anyone with access editing a comment (the Owner ticking a box, or someone else trying to)."""
@@ -383,19 +398,15 @@ class RealGitHub(GitHub):
                  "submitted_at": calendar.timegm(time.strptime(r["submitted_at"], "%Y-%m-%dT%H:%M:%SZ")) if r.get("submitted_at") else 0.0}
                 for r in self._pages("/repos/%s/pulls/%d/reviews" % (repo, number))]
 
-    def find_comment(self, repo: str, number: int, marker: str) -> Optional[Dict[str, Any]]:
+    def find_comment(self, repo: str, number: int, marker: str, author: Optional[str] = None) -> Optional[Dict[str, Any]]:
+        found = None
         for comment in self._pages("/repos/%s/issues/%d/comments" % (repo, number)):
-            if marker in (comment.get("body") or ""):
-                return {"id": comment["id"], "node_id": comment["node_id"], "author": comment["user"]["login"], "body": comment["body"]}
-        return None
+            if starts_with_marker(comment.get("body"), marker) and (author is None or same_login(comment["user"]["login"], author)):
+                found = {"id": comment["id"], "node_id": comment["node_id"], "author": comment["user"]["login"], "body": comment["body"]}
+        return found
 
-    def upsert_comment(self, repo: str, number: int, marker: str, body: str) -> int:
-        existing = self.find_comment(repo, number, marker)
-        if existing and existing["author"] == self.login:
-            if existing["body"] != body:
-                self._call("PATCH", "/repos/%s/issues/comments/%d" % (repo, existing["id"]), {"body": body})
-            return existing["id"]
-        return self._call("POST", "/repos/%s/issues/%d/comments" % (repo, number), {"body": body})["id"]
+    def edit_own_comment(self, repo: str, comment_id: int, body: str) -> None:
+        self._call("PATCH", "/repos/%s/issues/comments/%d" % (repo, comment_id), {"body": body})
 
     def comment_revisions(self, repo: str, comment_id: int) -> List[Dict[str, str]]:
         comment = self._call("GET", "/repos/%s/issues/comments/%d" % (repo, comment_id))

@@ -1,6 +1,6 @@
 """`kit pr`: open or update the PR for this branch and do the per-PR chores.
 
-Writes the changelog entry from a one-line summary, refreshes the overview fingerprints of areas this branch edited,
+Writes the changelog entry from a one-line summary, writes this branch's overview note for each area whose text it edited,
 writes the `session:` line, links plans in docs/plans/, writes the preflight list (the kit's own marks from
 `kit marks`, judged with main's kit-settings, plus the agent's judgment lines already made), runs the secret guard,
 pushes the branch to the agent's fork and opens or updates the PR. Then, when the author's last `kit test-drive` is
@@ -182,8 +182,8 @@ def run(root: str, settings: Settings, summary: str = "", title: str = "", sessi
                                                                              ", ".join(extra)))
     for area in generate.overview_areas(root):
         if area["file"] in edited:
-            overview.confirm(root, area["name"])
-            commit_paths(root, [area["file"]], "Refresh overview fingerprint for %s" % area["name"])
+            path = overview.confirm(root, area["name"])
+            commit_paths(root, [path], "Confirm overview for %s" % area["name"])
     found = secretguard.scan_range(root, base, "HEAD", secretguard.local_values(root))
     if found:
         raise errors.KitError(secretguard.report(found))

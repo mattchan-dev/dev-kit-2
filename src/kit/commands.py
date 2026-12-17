@@ -374,7 +374,7 @@ def cmd_upgrade(args) -> int:
     return 0
 
 
-@command("overview confirm", "Refresh a code-overview area's fingerprint after you updated it (or with --no-change and a reason)",
+@command("overview confirm", "Confirm a code-overview area after you updated it (or with --no-change and a reason): writes this branch's note in docs/overview.d/",
          "kit overview confirm kit-core --no-change \"renamed a helper only\"", [opt("area"), opt("--no-change", default="")],
          runnable_example=False)
 def cmd_overview_confirm(args) -> int:
@@ -383,6 +383,22 @@ def cmd_overview_confirm(args) -> int:
     except FileNotFoundError as exc:
         raise errors.KitError(str(exc))
     return 0
+
+
+@command("overview migrate", "Move a branch made before overview notes onto them: merge the target, keep its fingerprint lines, "
+         "fold your text edits into its layout where git can, write the notes and commit",
+         "kit overview migrate", [], runnable_example=False)
+def cmd_overview_migrate(args) -> int:
+    root = repo_root()
+    settings = settings_here(root)
+    upstream = prcmd.upstream_remote(root)
+    target = settings.targets()[0]
+    if gitutil.current_branch(root) in (target, "HEAD"):
+        raise errors.KitError("check out the branch to migrate first; you are on %s" % gitutil.current_branch(root))
+    gitutil.run(["fetch", "-q", upstream, target], cwd=root)
+    report = overview.migrate(root, "%s/%s" % (upstream, target))
+    print("\n".join(report) or "nothing to migrate")
+    return 1 if any(line.startswith(("COULD NOT FOLD", "NOT CONFIRMED")) for line in report) else 0
 
 
 @command("secrets scan", "Secret guard: find secrets in the staged diff, a push, or every file (a push with one is a hard block)",
@@ -459,7 +475,7 @@ def cmd_dashboard(args) -> int:
     return 0
 
 
-@command("generate", "Write the generated files (changelog, backlog index, overview pointers, status line) the way the runner does",
+@command("generate", "Write the generated files (changelog, backlog index, overview pointers, status line) the way the runner does; overview notes stay",
          "kit generate --dry-run", [opt("--dry-run", action="store_true", help="list what would change, in a scratch copy")])
 def cmd_generate(args) -> int:
     root = repo_root()
