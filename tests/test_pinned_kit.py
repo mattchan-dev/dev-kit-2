@@ -51,11 +51,13 @@ def kit_before_this_change() -> str:
     return _BEFORE["pyz"]
 
 
-def pin(sb: Sandbox, version: str, lock_version: str = "", kit_path: str = "") -> None:
-    """The Owner points main at another kit: kit.pyz from `version` (or kit_path), kit.lock naming lock_version's checksum."""
+def pin(sb: Sandbox, version: str, lock_version: str = "", kit_path: str = "", source: str = "") -> None:
+    """The Owner points main at another kit: kit.pyz from `version` (or kit_path), kit.lock naming lock_version's checksum
+    (and source, the release folder or URL, when given)."""
     git(["pull", "-q", "origin", "main"], sb.owner, env={"KIT_FAKE_PUSHER": "owner"})
     shutil.copy(kit_path or pyz(version), os.path.join(sb.owner, "kit.pyz"))
-    sb.write(sb.owner, "kit.lock", sb.lock_text(lock_version or version, kit_path or pyz(lock_version or version)))
+    lock = sb.lock_text(lock_version or version, kit_path or pyz(lock_version or version))
+    sb.write(sb.owner, "kit.lock", lock + ("source=%s\n" % source if source else ""))
     git(["add", "kit.pyz", "kit.lock"], sb.owner)
     git(["commit", "-qm", "owner-override: pin %s" % version], sb.owner)
     git(["push", "-q", "origin", "HEAD:main"], sb.owner, env={"KIT_FAKE_PUSHER": "owner"})
@@ -278,6 +280,7 @@ class JudgeCacheTest(unittest.TestCase):
         data = b"the pinned kit"
         lock = {"checksum": lockfile.checksum(data)}
         state = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, state, True)
         with mock.patch.object(runner, "running_checksum", return_value="sha256:other"):
             path = runner.judge_path(lock, data, state)
             with open(path, "wb") as handle:
@@ -285,7 +288,6 @@ class JudgeCacheTest(unittest.TestCase):
             self.assertEqual(runner.judge_path(lock, data, state), path)
         with open(path, "rb") as handle:
             self.assertEqual(handle.read(), data)
-        shutil.rmtree(state)
 
 
 class JudgeCacheWritersTest(unittest.TestCase):
@@ -294,6 +296,7 @@ class JudgeCacheWritersTest(unittest.TestCase):
         data = os.urandom(4 << 20)
         lock = {"checksum": lockfile.checksum(data)}
         state = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, state, True)
         failures = []
 
         def write() -> None:
@@ -313,19 +316,21 @@ class JudgeCacheWritersTest(unittest.TestCase):
                 writer.join()
         self.assertEqual(failures, [])
         self.assertEqual(os.listdir(os.path.join(state, "judges")), [lock["checksum"].split(":", 1)[1] + ".pyz"])
-        shutil.rmtree(state)
 
 
 class LauncherPinsDisagreeTest(unittest.TestCase):
     def test_no_install_line_when_repos_pin_different_kits(self):
-        installed = os.path.join(tempfile.mkdtemp(), "kit.pyz")
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        installed = os.path.join(folder, "kit.pyz")
         with open(installed, "wb") as handle:
             handle.write(b"launcher")
         rows = [mock.Mock(), mock.Mock()]
         rows[0].name, rows[1].name = "org/a", "org/b"
         host = mock.Mock(repos=lambda: rows, state_dir=lambda: tempfile.gettempdir())
-        pins = {"org/a": ({"version": "release-6", "checksum": "sha256:" + "6" * 64}, b""),
-                "org/b": ({"version": "release-7", "checksum": "sha256:" + "7" * 64}, b"")}
+        source = "https://github.com/org/kit/releases/download"
+        pins = {"org/a": ({"version": "release-6", "checksum": "sha256:" + "6" * 64, "source": source}, b""),
+                "org/b": ({"version": "release-7", "checksum": "sha256:" + "7" * 64, "source": source}, b"")}
         with mock.patch.object(runner, "pinned_for_repo", side_effect=lambda h, row: pins[row.name]):
             out = launcher.warnings(host, installed)
             self.assertEqual(len(out), 1)
@@ -335,6 +340,11 @@ class LauncherPinsDisagreeTest(unittest.TestCase):
             out = launcher.warnings(host, installed)
             self.assertIn("(org/a pins release-6, org/b pins release-6)", out[0])
             self.assertIn("sudo install", out[0])
+            for row in pins:
+                pins[row] = (dict(pins[row][0], source=""), b"")
+            out = launcher.warnings(host, installed)
+            self.assertIn("kit.lock names no source, so no install line is printed", out[0])
+            self.assertNotIn("<release folder>", out[0])
 
 
 class FirstRepoTest(unittest.TestCase):
@@ -429,6 +439,9 @@ class LauncherCheckTest(SandboxTest):
         with mock.patch.dict(os.environ, {"KIT_HOST_CONFIG": sb.hosts["wsl-a"]}):
             host = hostmod.load()
             self.assertEqual(launcher.warnings(host, pyz("release-2")), [], "no state clone yet: nothing to compare")
+            sb.poll()
+            self.assertIn("kit.lock names no source, so no install line is printed", launcher.warnings(host, pyz("release-2"))[0])
+            pin(sb, "release-1", source="https://github.com/org/kit/releases/download")
             sb.poll()
             warning = launcher.warnings(host, pyz("release-2"))
             self.assertEqual(len(warning), 1)
