@@ -1,3 +1,5 @@
 # Glossary
 
 The users' own words for features, alphabetical. Feature proofs are named with these words.
+
+- **dashboard split layout**: the dashboard shows Open PRs and Logs side by side with a divider you can drag (30% to 75%, double-click for 60%), remembers where you left it, and stacks the two on narrow screens.
