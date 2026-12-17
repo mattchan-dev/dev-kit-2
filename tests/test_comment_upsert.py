@@ -11,7 +11,7 @@ from harness import ROOT, SandboxTest
 from kit import github, preflight
 
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
-import dedupe_kit_comments  # noqa: E402
+import dedupe_kit_comments
 
 QUOTING = "<!-- kit:author-evidence -->\n### Author evidence\n\n```\nsign-off box:\n%s\n### Sign-off box\n```\n" % preflight.SIGN_OFF_MARKER
 
