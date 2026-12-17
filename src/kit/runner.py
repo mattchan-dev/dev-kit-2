@@ -510,21 +510,18 @@ def sign_off_items(record: Dict[str, Any], reviews: List[Dict[str, Any]], body: 
     for kind, text in preflight.sign_off_items(body, habits, [], []) + fixed + list(extra or []):
         tools = agreed.get(preflight.norm(text.split(": skipped:", 1)[0])) if kind == "skip" else None
         items.append((kind, text, "reviewer agrees (%s)" % ", ".join(sorted(set(tools))) if tools else ""))
-    return items + changed_after_check(record, body, habits)
+    return items + changed_after_check(record, body)
 
 
-def changed_after_check(record: Dict[str, Any], body: str, habits: List[str]) -> List[Tuple[str, str, str]]:
+def changed_after_check(record: Dict[str, Any], body: str) -> List[Tuple[str, str, str]]:
     """The box follows the body, so a judgment skip the full check saw stays on it when the line is later edited to
-    "applied" or deleted, and a habit with no line at all is listed too."""
+    "applied" or deleted."""
     now = preflight.parse_marks(body)
     items = []
     for text in record.get("checked_skips") or []:
         mark = now.get(preflight.norm(text.split(": ", 1)[0]))
         if not mark or mark[0] not in ("skipped", "waived"):
             items.append(("skip", text, "changed after the full check"))
-    for habit in preflight.unique_habits(habits):
-        if preflight.norm(habit) not in now:
-            items.append(("skip", "%s: no line in the PR body" % habit, ""))
     return items
 
 

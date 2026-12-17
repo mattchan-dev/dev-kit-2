@@ -230,6 +230,15 @@ class ReviewFixesTest(unittest.TestCase):
         self.assertIn("- Script the chore: skipped: x\n\nA note from the agent.\n\n## Notes\nmore", out)
         self.assertNotIn("Script the chore: applied", out)
 
+    def test_a_judgment_skip_the_check_saw_stays_on_the_box_after_an_edit(self):
+        from kit import runner
+        record = {"checked_skips": ["Clean up old patterns: skipped: later", "Script the chore: skipped: none"]}
+        body = "## Preflight\n\n- Clean up old patterns: applied\n- Script the chore: skipped: none\n"
+        self.assertEqual(runner.changed_after_check(record, body),
+                         [("skip", "Clean up old patterns: skipped: later", "changed after the full check")])
+        self.assertEqual(runner.changed_after_check(record, "## Preflight\n\n- Script the chore: skipped: none\n")[0][1],
+                         "Clean up old patterns: skipped: later")
+
     def test_replace_section_keeps_the_agents_own_bullets_after_the_list(self):
         body = ("## Preflight\n\n- Script the chore: applied\n\nKit hints for the judgment lines:\n- _Clean up old patterns_ \u2014 x\n\n"
                 "- my own note about the rollout\n")
