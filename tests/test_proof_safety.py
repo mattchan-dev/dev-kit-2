@@ -110,7 +110,7 @@ class HistoryCapTest(unittest.TestCase):
         subprocess.run(["git", "init", "-q", "--bare", ws.git_dir], check=True)
         need = 50
         for _ in range(need):
-            ws.record_merged_proofs({"pr": 1, "proofs": [{"feature": "f%d" % i, "ok": True} for i in range(45)]})
+            ws.record_proofs({"pr": 1, "proofs": [{"feature": "f%d" % i, "ok": True} for i in range(45)]})
         history = ws.load_state()["proof_history"]
         for i in range(45):
             self.assertEqual(proofs.stats(history, "f%d" % i)["green"], need)

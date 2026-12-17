@@ -65,6 +65,36 @@ def parse_marks(body: str) -> Dict[str, Tuple[str, str]]:
     return marks
 
 
+FEATURE_PROOF = "Feature proof with evidence"
+NAMED_FEATURE = re.compile(r'feature "([^"]+)"')
+
+
+def named_features(body: str) -> List[str]:
+    """The features an applied Feature proof mark names as fixed or added: `applied: feature "sign in", feature "x"`."""
+    mark = parse_marks(body).get(norm(FEATURE_PROOF))
+    if not mark or mark[0] != "applied":
+        return []
+    return list(dict.fromkeys(NAMED_FEATURE.findall(mark[1])))
+
+
+def feature_reason(names: List[str]) -> str:
+    return ", ".join('feature "%s"' % n for n in names)
+
+
+def feature_mark(names: List[str]) -> str:
+    return "%s: applied: %s" % (FEATURE_PROOF, feature_reason(names))
+
+
+def unnamed_feature_proof(body: str, touched: Dict[str, str]) -> List[str]:
+    """An applied Feature proof mark must say which feature it proves, unless the PR adds or changes a feature row or proof."""
+    mark = parse_marks(body).get(norm(FEATURE_PROOF))
+    if mark and mark[0] == "applied" and not named_features(body) and not touched:
+        return ['preflight: `%s` is applied but names no feature, and this PR adds or changes no feature row or proof. '
+                'Name the feature it fixes or adds with `kit pr --feature "name"` (it becomes `applied: feature "name"`), '
+                'or mark it skipped with a reason' % FEATURE_PROOF]
+    return []
+
+
 def check_body(body: str, habits: List[str]) -> List[str]:
     """Problems with the preflight list: missing habits, and skips or waivers without a reason."""
     marks = parse_marks(body)
