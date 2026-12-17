@@ -1,8 +1,8 @@
 # scripts
 
 covers: scripts/
-fingerprint: scripts/=b3d1267169e345e486b992d5ccde232b2661cac9
-last-confirmed: no overview change (release_tag.py stops writing bytecode into the tree)
+fingerprint: scripts/=ccc7dfd8522434876d6466da66b91f12508763cb
+last-confirmed: no overview change (release_tag.py runs the tests without writing bytecode)
 
 `build_pyz.py` builds `kit.pyz` byte-for-byte reproducibly (fixed file order and times) and prints its sha256 checksum, the value `kit.lock` pins.
 
