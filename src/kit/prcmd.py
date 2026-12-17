@@ -95,6 +95,8 @@ def run(root: str, settings: Settings, summary: str = "", title: str = "", sessi
     base = gitutil.rev("%s/%s" % (upstream, targets[0]), cwd=root) or gitutil.rev(targets[0], cwd=root)
     if not base:
         raise errors.KitError("cannot find %s to compare with; fetch it first" % targets[0])
+    if gitutil.out(["rev-list", "--count", "%s..HEAD" % base], cwd=root).strip() == "0":
+        raise errors.KitError("no commits on %s ahead of %s; commit your change first" % (branch, targets[0]))
     repo = detect_repo(root, settings)
     gh = gh or github.for_role("agent")
     identity = agent_identity(gh)
@@ -110,9 +112,7 @@ def run(root: str, settings: Settings, summary: str = "", title: str = "", sessi
     if found:
         raise errors.KitError(secretguard.report(found))
     plans = sorted(p for p in gitutil.changed_paths(base, "HEAD", cwd=root) if p.startswith("docs/plans/") and p.endswith(".md"))
-    title = title or summary or gitutil.out(["log", "--reverse", "--format=%s", "%s..HEAD" % base], cwd=root).split("\n")[0]
-    if not title:
-        raise errors.KitError("no commits on %s ahead of %s; commit your change first" % (branch, targets[0]))
+    title = title or summary.strip().split("\n")[0] or gitutil.out(["log", "--reverse", "--format=%s", "%s..HEAD" % base], cwd=root).split("\n")[0]
     if push:
         gitutil.run(["push", "-q", "-u", "origin", "HEAD:refs/heads/%s" % branch], cwd=root, env=gh.git_env())
     habits = preflight.habits_from(gitutil.show(base, "PREFLIGHT.md", cwd=root))

@@ -43,11 +43,14 @@ class GateTest(SandboxTest):
         with open(overview_file, "a") as handle:
             handle.write("\nThe greeting is short.\n")
         git(["commit", "-qam", "Describe the greeting"], sb.agent)
-        sb.open_pr("The greeting says hi", confirm_overview=False)
+        other = {"GIT_AUTHOR_NAME": "Env Person", "GIT_AUTHOR_EMAIL": "env@example.invalid",
+                 "GIT_COMMITTER_NAME": "Env Person", "GIT_COMMITTER_EMAIL": "env@example.invalid"}
+        sb.kit_run(["pr", "--summary", "The greeting says hi", "--session", "test:session-1"], sb.agent, "agent", **other)
         made = git(["log", "--format=%an <%ae>|%cn <%ce>|%s", "upstream/main..HEAD"], sb.agent).splitlines()
         agent = "agent <agent@users.noreply.github.com>"
         own = sorted(line.rsplit("|", 1)[1] for line in made if line.startswith(agent + "|" + agent + "|"))
         self.assertEqual(own, ["Add changelog entry", "Refresh overview fingerprint for app"], made)
+        self.assertNotIn("Env Person", "\n".join(made))
 
     def test_kit_pr_without_a_summary_titles_a_new_pr_from_the_first_commit(self):
         sb = self.sb
@@ -58,13 +61,24 @@ class GateTest(SandboxTest):
         number = int(out.split("PR #")[1].split()[0])
         self.assertEqual(sb.fake("x").get_pr("org/app", number)["title"], "Shorter greeting")
 
-    def test_kit_pr_with_no_commits_ahead_of_main_is_a_plain_error(self):
+    def test_kit_pr_with_no_commits_ahead_of_main_is_a_plain_error_and_leaves_nothing(self):
         sb = self.sb
         sb.branch("nothing-yet")
-        proc = sb.kit_run(["pr", "--session", "test:session-1"], sb.agent, "agent", check=False)
-        self.assertNotEqual(proc.returncode, 0)
-        self.assertIn("no commits", proc.stderr)
-        self.assertNotIn("Traceback", proc.stderr)
+        before = git(["rev-parse", "HEAD"], sb.agent).strip()
+        for extra in ([], ["--summary", "Nothing yet"], ["--title", "Nothing yet"]):
+            proc = sb.kit_run(["pr", "--session", "test:session-1"] + extra, sb.agent, "agent", check=False)
+            self.assertNotEqual(proc.returncode, 0, extra)
+            self.assertIn("no commits", proc.stderr, extra)
+            self.assertNotIn("Traceback", proc.stderr, extra)
+            self.assertEqual(git(["rev-parse", "HEAD"], sb.agent).strip(), before, extra)
+            self.assertEqual(git(["status", "--porcelain"], sb.agent).strip(), "", extra)
+
+    def test_kit_pr_titles_a_new_pr_from_the_first_line_of_a_long_summary(self):
+        sb = self.sb
+        sb.branch("greeting-long-summary")
+        sb.commit({"app/main.py": "print('hi')\n"}, "Shorter greeting")
+        number = sb.open_pr("The greeting says hi\n\nIt used to say hello, world.")
+        self.assertEqual(sb.fake("x").get_pr("org/app", number)["title"], "The greeting says hi")
 
     def test_certified_tree_is_exactly_the_merged_tree_including_generated_files(self):
         sb = self.sb
