@@ -455,9 +455,9 @@ def owner_approved(gh: github.GitHub, repo: str, pr: Dict[str, Any], owner: str)
 def sign_off_waiting(gh: github.GitHub, repo: str, pr: Dict[str, Any], record: Dict[str, Any], owner: str, approved: bool,
                      reviews: Optional[List[Dict[str, Any]]] = None) -> List[str]:
     items = sign_off_items(record, reviews or [])
-    comment = gh.find_comment(repo, pr["number"], preflight.SIGN_OFF_MARKER)
+    comment = gh.find_comment(repo, pr["number"], preflight.SIGN_OFF_MARKER, gh.login)
     ticks: Dict[str, bool] = {}
-    if comment and comment["author"] == gh.login:
+    if comment:
         ticks = preflight.owner_ticks(gh.comment_revisions(repo, comment["id"]), owner)
     return preflight.cleared(items, ticks, approved)
 
@@ -474,9 +474,9 @@ def post_sign_off(gh: github.GitHub, repo: str, pr: Dict[str, Any], record: Dict
                   reviews: Optional[List[Dict[str, Any]]] = None) -> None:
     """Post or refresh the sign-off box. Only the Owner's own ticks are kept; any other tick is cleared again."""
     items = sign_off_items(record, reviews or [])
-    comment = gh.find_comment(repo, pr["number"], preflight.SIGN_OFF_MARKER)
+    comment = gh.find_comment(repo, pr["number"], preflight.SIGN_OFF_MARKER, gh.login)
     keep: Dict[str, bool] = {}
-    if comment and comment["author"] == gh.login:
+    if comment:
         keep = preflight.owner_ticks(gh.comment_revisions(repo, comment["id"]), owner)
     gh.upsert_comment(repo, pr["number"], preflight.SIGN_OFF_MARKER, preflight.render_sign_off(items, keep))
 
