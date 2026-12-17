@@ -25,3 +25,9 @@ no-skip  in=scripts/,src/,tests/  except=src/kit/rules.py,tests/test_rules.py
 
 # options
 option   backlog-prefix  B
+
+# doors: actions that need the Owner's yes (`kit door <name>`; docs/setup/doors-and-review.md)
+door     release-tag  one-way  run="python3 scripts/release_tag.py"  msg="tags main as the next release-N; kit.pyz is published from it"
+
+# feature proofs (`kit test-drive`)
+feature  release-door  proof="python3 tests/proofs/release_door.py"
