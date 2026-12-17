@@ -199,7 +199,7 @@ def repo_status(host: hostmod.Host) -> List[Dict[str, Any]]:
 
 def snapshot() -> Dict[str, Any]:
     host = hostmod.load()
-    return {"time": time.time(), "queues": queue_view(queues.queue_dir()), "logs": log_tails(),
+    return {"time": time.time(), "me": host.name(), "queues": queue_view(queues.queue_dir()), "logs": log_tails(),
             "health": latest_health(15), "repos": cached("repos", 5, lambda: repo_status(host)),
             "hosts": cached("hosts", 5, lambda: registered_hosts(host))}
 
@@ -385,15 +385,34 @@ def last_poll_line(repo: Dict[str, Any], now: float) -> str:
     return "<div class=ok>%s last polled %s ago</div>" % (who, ago(age))
 
 
-def repo_section(repo: Dict[str, Any], now: Optional[float] = None) -> str:
+def standby_line(repo: Dict[str, Any], me: str, active: str) -> str:
+    """On a host that is not the active Runner, the repo status is whatever this host last wrote, so say how old it is."""
+    updated = repo.get("updated")
+    when = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(float(updated))) if updated is not None else "no date"
+    return ("<div class=warn><b>Standby host %s: old data from %s.</b> The active Runner is %s; open its dashboard "
+            "(<code>kit dashboard --remote &lt;user&gt;@%s</code>) for current status.</div>"
+            % (_esc(me), _esc(when), _esc(active), _esc(active)))
+
+
+def poll_counts(poll: Dict[str, Any]) -> str:
+    """The last poll's checked and merged PRs as counts; the Runner records them as lists, older status files as numbers."""
+    def count(value: Any) -> int:
+        return value if isinstance(value, int) else len(value or [])
+
+    checked = poll.get("checked")
+    failed = len([c for c in checked if isinstance(c, dict) and not c.get("ok")]) if isinstance(checked, list) else 0
+    return "checked %d%s &middot; merged %d" % (count(checked), " (%d failed)" % failed if failed else "", count(poll.get("merged")))
+
+
+def repo_section(repo: Dict[str, Any], now: Optional[float] = None, me: str = "", active: str = "") -> str:
     esc = _esc
     poll = repo.get("last_poll") or {}
     name = str(repo.get("repo"))
+    standby = bool(me and active and me != active)
     out = ["<div class=row><h3><a href='https://github.com/%s' target=_blank rel=noreferrer>%s</a></h3>" % (esc(name), esc(name)),
-           last_poll_line(repo, time.time() if now is None else now),
-           "<div class=dim>kit %s &middot; main %s &middot; checked %s &middot; merged %s &middot; waiting %s</div>"
-           % (esc(repo.get("kit_version")), esc(str(repo.get("tip"))[:10]), esc(poll.get("checked")), esc(poll.get("merged")),
-              esc(len(poll.get("waiting", []))))]
+           standby_line(repo, me, active) if standby else last_poll_line(repo, time.time() if now is None else now),
+           "<div class=dim>kit %s &middot; main %s &middot; last poll: %s &middot; waiting %s</div>"
+           % (esc(repo.get("kit_version")), esc(str(repo.get("tip"))[:10]), poll_counts(poll), esc(len(poll.get("waiting", []))))]
     flagged = [f["feature"] for f in repo.get("flaky", []) if f.get("flagged")]
     if flagged:
         out.append("<p class=warn><b>Flaky (retries over the limit):</b> %s</p>" % esc(", ".join(flagged)))
@@ -414,7 +433,8 @@ def cards(data: Dict[str, Any], token: str = "") -> Dict[str, str]:
     """The inner HTML of each live card by element id: one source of truth for the first paint and for /status.json."""
     found = {"queue-" + name: queue_body(name, queue) for name, queue in data["queues"].items()}
     found["host"] = host_body(data, token)
-    found["repos"] = "<h2>Repos and open PRs</h2>" + ("".join(repo_section(r, data.get("time")) for r in data["repos"])
+    me, active = str(data.get("me") or ""), str((data.get("hosts") or {}).get("active") or "")
+    found["repos"] = "<h2>Repos and open PRs</h2>" + ("".join(repo_section(r, data.get("time"), me, active) for r in data["repos"])
                                                       or "<div class=dim>No repo has published a status yet (the Runner writes one on every poll).</div>")
     return found
 

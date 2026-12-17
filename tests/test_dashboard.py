@@ -78,6 +78,21 @@ class RenderTest(unittest.TestCase):
         self.assertIn("kit host check", stale)
         self.assertIn("Runner: no poll recorded yet", dashboard.repo_section({"repo": "org/app"}, now=5.0))
 
+    def test_a_standby_host_says_its_repo_data_is_old_and_names_the_active_host(self):
+        data = dict(DATA, time=90000.0, me="wsl", repos=[dict(DATA["repos"][0], updated=86400.0)])
+        section = dashboard.cards(data, "tok")["repos"]
+        self.assertIn("Standby host wsl: old data from 1970-01-02 00:00 UTC.", section)
+        self.assertIn("The active Runner is mac", section)
+        self.assertNotIn("may have stopped", section)
+        self.assertNotIn("Standby", dashboard.cards(dict(data, me="mac"), "tok")["repos"])
+
+    def test_checked_and_merged_show_as_counts(self):
+        poll = {"checked": [{"pr": 3, "ok": True}, {"pr": 4, "ok": False}], "merged": [3], "waiting": []}
+        section = dashboard.repo_section(dict(DATA["repos"][0], last_poll=poll, updated=1.0), now=2.0)
+        self.assertIn("last poll: checked 2 (1 failed) &middot; merged 1", section)
+        self.assertNotIn("&#x27;pr&#x27;", section)
+        self.assertIn("checked 1 &middot; merged 0", dashboard.repo_section(DATA["repos"][0], now=2.0))
+
     def test_the_last_poll_age_is_counted_from_the_snapshot_time(self):
         data = dict(DATA, time=1120.0, repos=[dict(DATA["repos"][0], updated=1000.0)])
         self.assertIn("<div class=ok>Runner last polled 2m ago</div>", dashboard.cards(data, "tok")["repos"])
