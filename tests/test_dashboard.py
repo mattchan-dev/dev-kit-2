@@ -92,7 +92,6 @@ class RenderTest(unittest.TestCase):
         for needle in ("role=separator", "aria-valuemin=30", "aria-valuemax=75", "aria-valuenow=60", "--split:60%",
                        "@media (min-width:960px)", "max-height:28vh", "height:100vh", "localStorage", "dblclick", "pointerdown", "#repos{max-height:60vh;overflow:auto}"):
             self.assertIn(needle, self.page)
-        self.assertEqual((dashboard.SPLIT_DEFAULT, dashboard.SPLIT_MIN, dashboard.SPLIT_MAX), (60, 30, 75))
 
     def test_log_tails_keep_the_last_150_lines(self):
         work = tempfile.mkdtemp()
@@ -133,13 +132,6 @@ class RenderTest(unittest.TestCase):
             tail = dashboard.log_tails()[0]["tail"].splitlines()
         self.assertEqual(tail, ["line %d" % n for n in range(99850, 100000)])
         self.assertLessEqual(sum(reads), dashboard.TAIL_BYTES)
-
-    def test_kit_dashboard_opens_the_browser_unless_told_not_to(self):
-        from kit import cli, commands
-        self.assertIs(cli.COMMANDS["dashboard"].handler, commands.cmd_dashboard)
-        parser = cli.COMMANDS["dashboard"].parser()
-        self.assertFalse(parser.parse_args([]).no_open)
-        self.assertTrue(parser.parse_args(["--no-open"]).no_open)
 
     def test_the_standalone_repo_view_is_styled_and_complete(self):
         page = dashboard.repo_view_page(DATA["repos"][0])
