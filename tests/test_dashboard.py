@@ -6,6 +6,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import urllib.error
@@ -133,6 +134,36 @@ class RenderTest(unittest.TestCase):
         self.assertEqual(tail, ["line %d" % n for n in range(99850, 100000)])
         self.assertLessEqual(sum(reads), dashboard.TAIL_BYTES)
 
+    def test_the_host_card_says_checking_until_the_first_health_lookup_finishes(self):
+        card = dashboard.host_body(dict(DATA, health=None), "tok")
+        self.assertIn("checking&hellip;", card)
+        self.assertIn("Runner hosts", card)
+        self.assertNotIn("Simulators", card)
+        self.assertNotIn("checking", dashboard.host_body(DATA, "tok"))
+
+    def test_health_is_looked_up_in_the_background_and_answers_at_once(self):
+        release, calls = threading.Event(), []
+
+        def slow_health():
+            calls.append(1)
+            release.wait(10)
+            return {"cpus": 1, "load": None, "simulators": ["iPhone 17"]}
+
+        with mock.patch.dict(dashboard._HEALTH, {"at": 0.0, "value": None, "running": False}), \
+                mock.patch.object(dashboard, "health", slow_health):
+            started = time.time()
+            self.assertIsNone(dashboard.latest_health(15))
+            self.assertIsNone(dashboard.latest_health(15))
+            self.assertLess(time.time() - started, 0.5)
+            release.set()
+            for _ in range(100):
+                found = dashboard.latest_health(15)
+                if found:
+                    break
+                time.sleep(0.02)
+            self.assertEqual(found["simulators"], ["iPhone 17"])
+            self.assertEqual(len(calls), 1, "one lookup at a time, and none again within 15 s")
+
     def test_the_standalone_repo_view_is_styled_and_complete(self):
         page = dashboard.repo_view_page(DATA["repos"][0])
         self.assertIn("<style>", page)
@@ -209,6 +240,36 @@ class LiveTest(unittest.TestCase):
         self.assertEqual(proc.stdout.readline().strip(), "Open it in a browser on this machine:")
         self.assertRegex(proc.stdout.readline().strip(), r"^http://127\.0\.0\.1:%d/\?token=[A-Za-z0-9_-]{24,}$" % port)
         self.assertFalse(os.path.exists(marker), "--no-open never starts a browser")
+
+    def test_status_json_answers_at_once_while_simctl_is_slow(self):
+        work = tempfile.mkdtemp()
+        self.addCleanup(lambda: subprocess.run(["rm", "-rf", work]))
+        stubs = os.path.join(work, "bin")
+        os.makedirs(stubs)
+        with open(os.path.join(stubs, "xcrun"), "w") as handle:
+            handle.write("#!/bin/sh\nexec sleep 20\n")
+        os.chmod(os.path.join(stubs, "xcrun"), 0o755)
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        env = {k: v for k, v in os.environ.items() if not k.startswith("KIT_")}
+        env.update(HOME=work, PYTHONPATH=SRC, KIT_DASHBOARD_DIR=os.path.join(work, "d"), KIT_QUEUE_DIR=os.path.join(work, "q"),
+                   KIT_QUEUE_LOG_DIR=os.path.join(work, "l"), KIT_HOST_CONFIG=os.path.join(work, "none"),
+                   PATH=stubs + os.pathsep + env.get("PATH", os.defpath))
+        proc = subprocess.Popen([sys.executable, "-m", "kit", "dashboard", "--serve", "--port", str(port)], cwd=SRC, env=env,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(lambda: (proc.terminate(), proc.communicate()))
+        url_file = os.path.join(work, "d", "url.txt")
+        for _ in range(100):
+            if os.path.exists(url_file):
+                break
+            time.sleep(0.1)
+        with open(url_file) as handle:
+            token = handle.read().strip().split("token=")[1]
+        started = time.time()
+        status = json.loads(urllib.request.urlopen("http://127.0.0.1:%d/status.json?token=%s" % (port, token), timeout=30).read())
+        self.assertLess(time.time() - started, 1.0, "a slow xcrun simctl never holds up /status.json")
+        self.assertIn("checking&hellip;", status["cards"]["host"])
 
 
 if __name__ == "__main__":
