@@ -132,7 +132,8 @@ def log_tails(limit: int = 12) -> List[Dict[str, Any]]:
     tails = []
     for entry in entries[:limit]:
         with open(entry.path, "rb") as handle:
-            text = handle.read()[-TAIL_BYTES:].decode("utf-8", "replace")
+            handle.seek(max(0, os.fstat(handle.fileno()).st_size - TAIL_BYTES))
+            text = handle.read(TAIL_BYTES).decode("utf-8", "replace")
         tails.append({"name": entry.name, "tail": secretguard.scrub("\n".join(text.splitlines()[-TAIL_LINES:]))})
     return tails
 

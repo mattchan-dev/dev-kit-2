@@ -1,4 +1,5 @@
 """The dashboard page: dark cards for each queue, the host, the repos and the logs; live polling of /status.json."""
+import io
 import json
 import os
 import socket
@@ -102,6 +103,25 @@ class RenderTest(unittest.TestCase):
             tail = dashboard.log_tails()[0]["tail"].splitlines()
         self.assertEqual(dashboard.TAIL_LINES, 150)
         self.assertEqual(tail, ["line %d" % n for n in range(250, 400)])
+
+    def test_log_tails_read_only_the_end_of_a_big_log(self):
+        work = tempfile.mkdtemp()
+        self.addCleanup(lambda: subprocess.run(["rm", "-rf", work]))
+        with open(os.path.join(work, "queue-big.log"), "w") as handle:
+            handle.write("".join("line %d\n" % n for n in range(100000)))
+        reads = []
+
+        class CountingReader(io.BufferedReader):
+            def read(self, size=-1):
+                data = super().read(size)
+                reads.append(len(data))
+                return data
+
+        with mock.patch.object(dashboard.queues, "log_dir", return_value=work), \
+                mock.patch.object(dashboard, "open", create=True, side_effect=lambda path, mode: CountingReader(io.FileIO(path, "r"))):
+            tail = dashboard.log_tails()[0]["tail"].splitlines()
+        self.assertEqual(tail, ["line %d" % n for n in range(99850, 100000)])
+        self.assertLessEqual(sum(reads), dashboard.TAIL_BYTES)
 
     def test_kit_dashboard_opens_the_browser_unless_told_not_to(self):
         from kit import cli, commands
