@@ -144,6 +144,24 @@ class TrustTest(unittest.TestCase):
         self.assertEqual(review.merge_problem(good, "h", settings, [], "base-1"), "")
         self.assertIn("no approving review", review.merge_problem(good, "h", settings, [], "base-2"))
 
+    def test_owner_only_files_need_as_many_trusted_tools_as_the_option_says(self):
+        one = [{"tool": "claude", "head": "h", "counts": True, "verdict": "approve"}]
+        two = one + [{"tool": "codex", "head": "h", "counts": True, "verdict": "approve"}]
+        default = load_text(self.ROW)
+        self.assertEqual(review.owner_only_tools(default), 1)
+        self.assertEqual(review.merge_problem(one, "h", default, ["kit-settings"]), "")
+        second = load_text(self.ROW + "option  owner-only-review-tools  2\n")
+        self.assertIn("2 different trusted tools", review.merge_problem(one, "h", second, ["kit-settings"]))
+        self.assertEqual(review.merge_problem(one, "h", second, []), "", "only owner-only changes need more tools")
+        self.assertEqual(review.merge_problem(two, "h", second, ["kit-settings"]), "")
+        self.assertEqual(review.merge_problem(two + [dict(one[0])], "h", second, ["kit-settings"]), "", "one tool twice still counts once")
+        self.assertIn("2 different", review.merge_problem(one + [dict(one[0])], "h", second, ["kit-settings"]))
+        for bad in ("0", "two", "-1"):
+            settings = load_text(self.ROW + "option  owner-only-review-tools  %s\n" % bad)
+            self.assertTrue(any("owner-only-review-tools" in p for p in review.settings_problems(settings)), bad)
+            self.assertIn("whole number", review.merge_problem(two, "h", settings, ["kit-settings"]))
+        self.assertEqual(review.settings_problems(second), [])
+
     def test_skip_agreement_comes_only_from_an_approving_counting_review(self):
         reviews = [{"tool": "a", "head": "h", "counts": True, "verdict": "approve", "accepted_skips": ["plan first"]},
                    {"tool": "b", "head": "h", "counts": True, "verdict": "changes", "accepted_skips": ["script the chore"]},
