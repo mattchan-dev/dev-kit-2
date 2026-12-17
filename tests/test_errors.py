@@ -73,15 +73,25 @@ class DashboardTest(Dir):
         proc = kit(["dashboard", "--port", str(port)], clean_env(self.dir, KIT_DASHBOARD_DIR=config))
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("already running", proc.stdout)
-        self.assertNotIn("token=", proc.stdout + proc.stderr)
+        with open(os.path.join(config, "url.txt")) as handle:
+            self.assertEqual(proc.stdout.splitlines()[-1], "  " + handle.read().strip(), "the address is printed on its own line")
         self.assertNotIn(TRACE, proc.stdout + proc.stderr)
 
     def test_a_dashboard_this_user_cannot_read_gets_the_exact_command_to_open_it(self):
         port = free_port()
         self.serve(port, os.path.join(self.dir, "service"))
-        proc = kit(["dashboard", "--port", str(port)], clean_env(self.dir, KIT_DASHBOARD_DIR=os.path.join(self.dir, "mine")))
+        bin_dir = os.path.join(self.dir, "bin")
+        os.makedirs(bin_dir)
+        with open(os.path.join(bin_dir, "sudo"), "w") as handle:
+            handle.write("#!/bin/sh\necho \"$@\" > \"%s\"\necho 'sudo: a password is required' >&2\nexit 1\n" % os.path.join(self.dir, "sudo-args"))
+        os.chmod(os.path.join(bin_dir, "sudo"), 0o755)
+        env = clean_env(self.dir, KIT_DASHBOARD_DIR=os.path.join(self.dir, "mine"))
+        env["PATH"] = bin_dir + os.pathsep + env.get("PATH", os.defpath)
+        proc = kit(["dashboard", "--port", str(port)], env)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertNotIn(TRACE, proc.stdout + proc.stderr)
+        with open(os.path.join(self.dir, "sudo-args")) as handle:
+            self.assertRegex(handle.read(), r"^-u kit-gatekeeper cat .*/\.config/kit-dashboard/url\.txt$", "sudo was tried first")
         self.assertIn("Dashboard is already running under kit-gatekeeper. Open it with:", proc.stdout)
         self.assertIn('"$(sudo cat ', proc.stdout)
         self.assertIn("/.config/kit-dashboard/url.txt)\"", proc.stdout)
