@@ -34,7 +34,7 @@ def find_chrome() -> str:
         found = shutil.which(name)
         if found:
             return found
-    raise ProofFailed("no Chrome found: install Google Chrome or set KIT_CHROME to its binary")
+    raise ProofFailed("no Chrome found: this proof drives the dashboard in Chrome, so the machine that runs it needs Google Chrome or Chromium (or KIT_CHROME set to its binary)")
 
 
 def free_port() -> int:
@@ -59,8 +59,11 @@ class Chrome:
             os.dup2(high_in, 3)
             os.dup2(high_out, 4)
 
-        self.proc = subprocess.Popen([binary, "--headless=new", "--remote-debugging-pipe", "--user-data-dir=" + profile,
-                                      "--no-first-run", "--no-default-browser-check", "--disable-gpu", "about:blank"],
+        flags = [binary, "--headless=new", "--remote-debugging-pipe", "--user-data-dir=" + profile,
+                 "--no-first-run", "--no-default-browser-check", "--disable-gpu"]
+        if os.geteuid() == 0:
+            flags.append("--no-sandbox")
+        self.proc = subprocess.Popen(flags + ["about:blank"],
                                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                      preexec_fn=wire_pipes, pass_fds=(3, 4))
         os.close(to_chrome_read)
