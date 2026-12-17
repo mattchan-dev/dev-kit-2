@@ -60,7 +60,7 @@ A review counts only when:
 3. its session is not the author's: the `session: <tool>:<id>` line `kit pr` writes in the PR body. A PR with no session line gets advice only, and the review says to add the line, and
 4. the tool ran as the separate reviewer user. With `runner mode=same-user` (development only) reviews are always advice.
 
-Any other review is advice. Reviews are kept per PR head and target tip, so a moved target means a new review. While at least one row has `trusted=yes`, a merge needs an approving counting review on the PR's current head, and a PR that changes owner-only files needs two, from different tools (a second model).
+Any other review is advice. Reviews are kept per PR head and target tip, so a moved target means a new review. While at least one row has `trusted=yes`, a merge needs an approving counting review on the PR's current head, and a PR that changes owner-only files needs approving counting reviews from `option owner-only-review-tools N` different tools: 1 by default, `2` for a second model. A value that is not a whole number of 1 or more fails the settings check and blocks merging owner-only changes.
 
 Set up on the Runner host, as the Owner:
 

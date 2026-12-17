@@ -1,7 +1,8 @@
 # src
 
 covers: src/
-fingerprint: src/=45ed6c637e5b4485f24b4a5dca32d5c47434d38b
+fingerprint: src/=8ab12a3fddbebb0a02e93f85e4f6d86582d53151
+last-confirmed: no overview change (review.py reads option owner-only-review-tools; the merge rule line still holds)
 
 The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9+, standard library only).
 
