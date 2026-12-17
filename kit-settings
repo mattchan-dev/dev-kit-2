@@ -26,3 +26,4 @@ no-skip  in=scripts/,src/,tests/  except=src/kit/rules.py,tests/test_rules.py
 # options
 option   backlog-prefix  B
 option   no-comments  on
+option   review-rounds  3
