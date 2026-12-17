@@ -104,6 +104,17 @@ class RenderTest(unittest.TestCase):
         self.assertEqual(dashboard.TAIL_LINES, 150)
         self.assertEqual(tail, ["line %d" % n for n in range(250, 400)])
 
+    def test_a_tail_cut_inside_a_long_line_never_shows_that_partial_line(self):
+        work = tempfile.mkdtemp()
+        self.addCleanup(lambda: subprocess.run(["rm", "-rf", work]))
+        lines = ["%04d %s" % (n, "x" * 295) for n in range(400)]
+        with open(os.path.join(work, "queue-wide.log"), "w") as handle:
+            handle.write("".join(line + "\n" for line in lines))
+        with mock.patch.object(dashboard.queues, "log_dir", return_value=work):
+            tail = dashboard.log_tails()[0]["tail"].splitlines()
+        self.assertLess(len(tail), dashboard.TAIL_LINES, "32 KB of 300-byte lines holds fewer than 150")
+        self.assertEqual(tail, lines[-len(tail):])
+
     def test_log_tails_read_only_the_end_of_a_big_log(self):
         work = tempfile.mkdtemp()
         self.addCleanup(lambda: subprocess.run(["rm", "-rf", work]))
