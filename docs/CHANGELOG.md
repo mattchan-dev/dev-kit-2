@@ -15,6 +15,7 @@ Newest first. Each PR adds a file in `changelog.d/` with `kit changelog add`; th
 - Upgrade the kit from release-1 to release-4 and record its download source in kit.lock
 - Add the ThinkPad Runner host's signing key
 - Add read-only Claude peer reviewer row to kit-settings (trusted=no, advisory until tested)
+- Dashboard: Open PRs and Logs side by side with a draggable divider, full-height panes, 150-line logs, and kit dashboard opens your browser (--no-open to skip)
 
 ## 2026-12-10
 
