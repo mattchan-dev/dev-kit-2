@@ -31,6 +31,7 @@ from kit import errors, friendly, host as hostmod, queues, secretguard
 TAIL_LINES = 150
 TAIL_BYTES = 32768
 SPLIT_DEFAULT, SPLIT_MIN, SPLIT_MAX = 60, 30, 75
+STALE_POLL_SECONDS = 600
 
 
 def config_dir() -> str:
@@ -323,11 +324,36 @@ def host_body(data: Dict[str, Any], token: str) -> str:
     return "".join(out)
 
 
-def repo_section(repo: Dict[str, Any]) -> str:
+def ago(seconds: float) -> str:
+    seconds = max(0, int(seconds))
+    if seconds < 60:
+        return "%ds" % seconds
+    if seconds < 3600:
+        return "%dm" % (seconds // 60)
+    return "%dh %dm" % (seconds // 3600, seconds % 3600 // 60)
+
+
+def last_poll_line(repo: Dict[str, Any], now: float) -> str:
+    """When the Runner last polled this repo, red once it is older than STALE_POLL_SECONDS (the poll job runs every two minutes)."""
+    host = str((repo.get("last_poll") or {}).get("host") or "")
+    who = _esc("Runner " + host if host else "Runner")
+    updated = repo.get("updated")
+    if not updated:
+        return "<div class=bad>%s: no poll recorded yet</div>" % who
+    age = now - float(updated)
+    if age > STALE_POLL_SECONDS:
+        return ("<div class=bad><b>%s last polled %s ago</b>: its poll job may have stopped. On %s run "
+                "<code>kit host check</code> and look at the kit jobs (<code>launchctl list | grep kit</code> on macOS, "
+                "<code>systemctl list-timers | grep kit</code> on Linux)</div>" % (who, ago(age), _esc(host or "the Runner host")))
+    return "<div class=ok>%s last polled %s ago</div>" % (who, ago(age))
+
+
+def repo_section(repo: Dict[str, Any], now: Optional[float] = None) -> str:
     esc = _esc
     poll = repo.get("last_poll") or {}
     name = str(repo.get("repo"))
     out = ["<div class=row><h3><a href='https://github.com/%s' target=_blank rel=noreferrer>%s</a></h3>" % (esc(name), esc(name)),
+           last_poll_line(repo, time.time() if now is None else now),
            "<div class=dim>kit %s &middot; main %s &middot; checked %s &middot; merged %s &middot; waiting %s</div>"
            % (esc(repo.get("kit_version")), esc(str(repo.get("tip"))[:10]), esc(poll.get("checked")), esc(poll.get("merged")),
               esc(len(poll.get("waiting", []))))]
@@ -351,7 +377,7 @@ def cards(data: Dict[str, Any], token: str = "") -> Dict[str, str]:
     """The inner HTML of each live card by element id: one source of truth for the first paint and for /status.json."""
     found = {"queue-" + name: queue_body(name, queue) for name, queue in data["queues"].items()}
     found["host"] = host_body(data, token)
-    found["repos"] = "<h2>Repos and open PRs</h2>" + ("".join(repo_section(r) for r in data["repos"])
+    found["repos"] = "<h2>Repos and open PRs</h2>" + ("".join(repo_section(r, data.get("time")) for r in data["repos"])
                                                       or "<div class=dim>No repo has published a status yet (the Runner writes one on every poll).</div>")
     return found
 
