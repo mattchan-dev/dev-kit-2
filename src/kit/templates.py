@@ -9,7 +9,7 @@ role     gatekeeper  app=kit-gatekeeper  can-write=main
 target   main        check=full-check  approver=owner  signing-role=gatekeeper
 
 # check levels: checks, queue, who may trigger (instant, quick check and full check are built in; add rows to change them)
-# level  instant      checks=settings,secrets,rules              queue=express   trigger=any
+# level  instant      checks=settings,secrets,rules,comments     queue=express   trigger=any
 # level  quick-check  checks=instant,overview,docs,commits,preflight,@standard  queue=standard  trigger=any
 # level  full-check   checks=quick-check,@all,proofs             queue=heavy     trigger=runner
 
@@ -56,6 +56,7 @@ no-skip  in={code_scope}
 
 # options
 option   backlog-prefix  B
+# option   no-comments  on     (the comment check: a new code comment fails it, and it sets the "No comments" mark)
 """
 
 AGENTS_MD = """# Agent rules

@@ -100,7 +100,7 @@ class DoorTest(SandboxTest):
         rid = door_ids(sb)["app-store-release"]
         body = [c["body"] for c in door_comments(sb) if rid in c["body"]][0]
         self.assertIn("customers get this build", body)
-        self.assertIn("- \u2705 Plan first: applied", body)
+        self.assertIn("- \u2705 Plan and design first: applied", body)
         self.assertIn("exactly one run", body)
         owner_says(sb, "kit door yes " + rid)
         proc, ran = self.door("app-store-release", "released", *self.marks())
@@ -288,7 +288,7 @@ class ReviewTest(ReviewBase):
         number = self.pr({"app/util.py": "X = 1\n"}, "Add a helper", marks=marks)
         sb.poll()
         box = sb.fake("x").find_comment("org/app", number, preflight.SIGN_OFF_MARKER)["body"]
-        self.assertIn("- [ ] Plan first: skipped: one-line helper \u2014 _reviewer agrees (other, test)_", box,
+        self.assertIn("- [ ] Plan and design first: skipped: one-line helper \u2014 _reviewer agrees (other, test)_", box,
                       "the skip stays on the Owner's box, with the reviewer's agreement beside it")
         self.assertIn("counts: trusted tool, fresh session", self.review_comment(number))
         self.assertIn("the Owner still ticks them", self.review_comment(number))

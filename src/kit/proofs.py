@@ -317,11 +317,6 @@ def body_section(summary: Optional[Dict[str, Any]], fresh: bool) -> List[str]:
     return lines + [""]
 
 
-def all_work(summary: Optional[Dict[str, Any]], fresh: bool) -> bool:
-    results = (summary or {}).get("results") or []
-    return bool(results) and fresh and all(r["ok"] for r in results)
-
-
 DOC_ONLY = ("docs/", "changelog.d/")
 
 

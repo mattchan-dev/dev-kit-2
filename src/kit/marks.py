@@ -1,0 +1,279 @@
+"""`kit marks`: every preflight mark the kit can prove from evidence. The agent writes only the judgment lines.
+
+    Plan and design first     applied when the PR adds docs/plans/*.md; otherwise the agent's line
+    Feature proof             applied when every feature proof passed on this commit and the evidence is on the PR;
+                              otherwise the agent's line
+    Peer review               from the fresh-session review that ran on this commit, using main's reviewer rows
+    One-way doors             the Owner's yes ids for one-way door requests on this PR's commits, or "not used"
+    No comments               the comment check's result (with `option no-comments on` on main); otherwise the agent's
+    Property tests            applied when a property row ran on this commit, else "not used"
+    Formal model              "not used" (no model-check rows yet)
+    Reusable verify driver    applied when the feature rows ran on this commit, else "not used"
+    Keep written rules thin   applied when the PR adds no prose rules to AGENTS.md, CLAUDE.md or PREFLIGHT.md;
+                              otherwise the agent's line
+
+`kit pr` runs it as a preview. The Runner runs it on the checked commit and writes those lines into the PR body, so the
+agent cannot type over them. A "not used" the agent wrote on a judgment habit becomes "skipped", so it still reaches
+the Owner's sign-off box. "pending:" marks are previews of what only the Runner can prove.
+"""
+from typing import Any, Dict, List, Optional, Tuple
+
+from kit import doors, errors, generate, gitutil, nocomments, preflight, rules
+from kit.settings import Settings, parse_rows
+
+KIT = "kit: "
+PENDING = "pending: "
+PROSE_FILES = ("AGENTS.md", "CLAUDE.md", "PREFLIGHT.md")
+PLAN = preflight.norm("Plan and design first")
+PROOF = preflight.norm("Feature proof with evidence")
+REVIEW = preflight.norm("Peer review (fresh session)")
+DOORS = preflight.norm("One-way doors")
+COMMENTS = preflight.norm("No comments")
+CLEANUP = preflight.norm("Clean up old patterns")
+PROPERTY = preflight.norm("Property tests where useful")
+FORMAL = preflight.norm("Formal model for hard state machines")
+VERIFY = preflight.norm("Reusable verify driver")
+BAN = preflight.norm("Ban what is easy to misuse")
+THIN = preflight.norm("Keep written rules thin")
+Mark = Tuple[str, str]
+
+
+class Evidence:
+    """What the marks are computed from. None means "not known on this side yet" (a preview)."""
+
+    def __init__(self) -> None:
+        self.plans: List[str] = []
+        self.prose_added: List[str] = []
+        self.lines_removed = 0
+        self.files_with_removals = 0
+        self.rule_rows_added: List[str] = []
+        self.comments_on = False
+        self.comment_problems: List[str] = []
+        self.feature_rows = 0
+        self.property_rows = 0
+        self.proofs: Optional[List[Dict[str, Any]]] = None
+        self.evidence_posted = False
+        self.reviewer_rows = 0
+        self.reviews: Optional[List[Dict[str, Any]]] = None
+        self.one_way_rows = 0
+        self.doors: Optional[List[Tuple[str, bool]]] = None
+
+
+def from_git(root: str, base: str, head: str, main_settings: Settings) -> Evidence:
+    """Everything git alone shows: plans, prose rules, removals, new rule rows, new comments; and main's rows."""
+    evidence = Evidence()
+    changed = gitutil.changed_paths(base, head, cwd=root)
+    evidence.plans = sorted(p for p in changed if p.startswith("docs/plans/") and p.endswith(".md")
+                            and gitutil.show(head, p, cwd=root) is not None)
+    added = nocomments.added_lines(root, base, head)
+    evidence.prose_added = prose_rules(root, head, added)
+    evidence.lines_removed, evidence.files_with_removals = removals(root, base, head)
+    evidence.rule_rows_added = new_rule_rows(gitutil.show(base, "kit-settings", cwd=root), gitutil.show(head, "kit-settings", cwd=root))
+    evidence.comments_on = nocomments.is_on(main_settings)
+    if evidence.comments_on:
+        evidence.comment_problems = nocomments.find(root, base, head)
+    evidence.feature_rows = len(main_settings.of("feature"))
+    evidence.property_rows = len(main_settings.of("property"))
+    evidence.reviewer_rows = len(main_settings.of("reviewer"))
+    evidence.one_way_rows = len([r for r in main_settings.of("door") if r.args[1:2] == ["one-way"]])
+    return evidence
+
+
+def prose_rules(root: str, head: str, added: Dict[str, Any]) -> List[str]:
+    """Lines this change adds to the written rules, outside kit-managed blocks. A PREFLIGHT.md that is exactly the
+    kit's own text is kit-managed, not new prose."""
+    found = []
+    for path in PROSE_FILES:
+        if path not in added:
+            continue
+        text = gitutil.show(head, path, cwd=root) or ""
+        if path == "PREFLIGHT.md" and text == preflight.preflight_md():
+            continue
+        managed = managed_lines(text)
+        for number, line in enumerate(text.splitlines(), 1):
+            if number in added[path] and number not in managed and line.strip():
+                found.append("%s:%d" % (path, number))
+    return found
+
+
+def managed_lines(text: str) -> set:
+    inside, numbers = False, set()
+    for number, line in enumerate(text.splitlines(), 1):
+        if line.strip().startswith("<!-- kit:"):
+            inside = True
+        if inside:
+            numbers.add(number)
+        if line.strip().startswith("<!-- /kit:"):
+            inside = False
+    return numbers
+
+
+def removals(root: str, base: str, head: str) -> Tuple[int, int]:
+    total, files = 0, 0
+    for line in gitutil.out(["diff", "--numstat", "%s...%s" % (base, head)], cwd=root).splitlines():
+        parts = line.split("\t")
+        if len(parts) == 3 and parts[1].isdigit() and int(parts[1]) and parts[2] not in generate.GENERATED_FILES:
+            total += int(parts[1])
+            files += 1
+    return total, files
+
+
+def new_rule_rows(before: Optional[str], after: Optional[str]) -> List[str]:
+    def rows(text: Optional[str]) -> List[str]:
+        return ["%s %s" % (r.kind, " ".join(r.args + ["%s=%s" % kv for kv in sorted(r.opts.items())]))
+                for r in parse_rows(text or "") if r.kind in rules.RULE_KINDS]
+    old = set(rows(before))
+    return [row for row in rows(after) if row not in old]
+
+
+def door_requests(gh: Any, repo: str, main_settings: Settings, root: str, base: str, head: str) -> Optional[List[Tuple[str, bool]]]:
+    """One-way door requests on this PR's commits, from the doors issue (None when it cannot be read)."""
+    owner = main_settings.role_login("owner")
+    authors = [a for a in (owner, main_settings.role_login("agent")) if a]
+    try:
+        issue = gh.find_issue(repo, doors.ISSUE_TITLE, authors)
+        if not issue:
+            return []
+        comments = doors.mark_tampered(gh, repo, gh.list_comments(repo, issue))
+    except (errors.KitError, OSError):
+        return None
+    commits = gitutil.out(["rev-list", "%s..%s" % (base, head)], cwd=root).split()
+    return doors.one_way_requests(comments, owner, authors, commits)
+
+
+def plan_mark(e: Evidence) -> Optional[Mark]:
+    return ("applied", KIT + "plan " + ", ".join(e.plans)) if e.plans else None
+
+
+def proof_mark(e: Evidence) -> Optional[Mark]:
+    features = [p for p in e.proofs or [] if p.get("kind") == "feature"]
+    if features and all(p.get("ok") for p in features) and e.evidence_posted:
+        return "applied", KIT + "%d feature proof%s passed on this commit; the evidence is on the PR" % (
+            len(features), "" if len(features) == 1 else "s")
+    return None
+
+
+def review_mark(e: Evidence) -> Mark:
+    if not e.reviewer_rows:
+        return "skipped", KIT + "main's kit-settings has no reviewer rows"
+    if e.reviews is None:
+        return "skipped", PENDING + "the Runner reviews this commit in a fresh session after its full check passes"
+    given = [r for r in e.reviews if r.get("verdict") in ("approve", "changes")]
+    if given:
+        return "applied", KIT + "reviewed on this commit by " + ", ".join(
+            "%s (%s, %s)" % (r.get("tool"), r.get("verdict"), "counts" if r.get("counts") else "advice only") for r in given)
+    if any(r.get("verdict") == "rejected" for r in e.reviews):
+        return "skipped", KIT + "the only review came from the author's own session"
+    if e.reviews:
+        return "skipped", KIT + "no reviewer gave a verdict on this commit (%s)" % "; ".join(
+            "%s: %s" % (r.get("tool"), r.get("problem") or "no verdict") for r in e.reviews)
+    return "skipped", PENDING + "no review of this commit yet; it runs after the full check passes"
+
+
+def doors_mark(e: Evidence) -> Mark:
+    if not e.one_way_rows:
+        return preflight.NOT_USED, KIT + "main has no one-way door rows"
+    if e.doors is None:
+        return "skipped", PENDING + "the door requests issue could not be read"
+    if not e.doors:
+        return preflight.NOT_USED, KIT + "no one-way door used"
+    waiting = [rid for rid, yes in e.doors if not yes]
+    if waiting:
+        return "skipped", KIT + "no Owner yes yet for one-way door request %s" % ", ".join(waiting)
+    return "applied", KIT + "the Owner's yes for one-way door request %s" % ", ".join(rid for rid, _ in e.doors)
+
+
+def comments_mark(e: Evidence) -> Optional[Mark]:
+    if not e.comments_on:
+        return None
+    if e.comment_problems:
+        return "skipped", KIT + "the comment check found %d new comment%s (%s)" % (
+            len(e.comment_problems), "" if len(e.comment_problems) == 1 else "s", e.comment_problems[0].split(": ", 1)[0])
+    return "applied", KIT + "the comment check found no new comments"
+
+
+def ran(e: Evidence, kind: str) -> List[Dict[str, Any]]:
+    return [p for p in e.proofs or [] if p.get("kind") == kind and not p.get("skipped")]
+
+
+def property_mark(e: Evidence) -> Mark:
+    done = ran(e, "property")
+    if done:
+        failed = [p["feature"] for p in done if not p.get("ok")]
+        if failed:
+            return "skipped", KIT + "property row %s failed on this commit" % ", ".join(failed)
+        return "applied", KIT + "property row%s ran on this commit: %s" % ("" if len(done) == 1 else "s", ", ".join(p["feature"] for p in done))
+    if e.proofs is None and e.property_rows:
+        return "skipped", PENDING + "the Runner's full check runs the property rows"
+    return preflight.NOT_USED, KIT + "no property row ran"
+
+
+def verify_mark(e: Evidence) -> Mark:
+    done = ran(e, "feature")
+    if done:
+        return "applied", KIT + "the feature rows ran on this commit (%d)" % len(done)
+    if e.proofs is None and e.feature_rows:
+        return "skipped", PENDING + "the Runner's full check runs the feature rows"
+    return preflight.NOT_USED, KIT + "no feature rows ran"
+
+
+def thin_mark(e: Evidence) -> Optional[Mark]:
+    if e.prose_added:
+        return None
+    return "applied", KIT + "no prose rules added to AGENTS.md, CLAUDE.md or PREFLIGHT.md"
+
+
+def compute(e: Evidence) -> Dict[str, Mark]:
+    """{normalised habit: (status, reason)} for every habit the kit can decide; the rest are the agent's."""
+    found: Dict[str, Optional[Mark]] = {
+        PLAN: plan_mark(e), PROOF: proof_mark(e), REVIEW: review_mark(e), DOORS: doors_mark(e), COMMENTS: comments_mark(e),
+        PROPERTY: property_mark(e), FORMAL: (preflight.NOT_USED, KIT + "no model-check rows (the kit has no such row type yet)"),
+        VERIFY: verify_mark(e), THIN: thin_mark(e)}
+    return {habit: mark for habit, mark in found.items() if mark is not None}
+
+
+def hints(e: Evidence) -> List[str]:
+    """Facts that help with two judgment habits; the agent still writes those lines."""
+    found = []
+    if e.lines_removed:
+        found.append("Clean up old patterns: this PR removes %d line%s in %d file%s" % (
+            e.lines_removed, "" if e.lines_removed == 1 else "s", e.files_with_removals, "" if e.files_with_removals == 1 else "s"))
+    else:
+        found.append("Clean up old patterns: this PR removes no lines")
+    if e.rule_rows_added:
+        found.append("Ban what is easy to misuse: new rule rows in kit-settings: " + "; ".join(e.rule_rows_added))
+    else:
+        found.append("Ban what is easy to misuse: no new forbid, restrict, no-skip or also-update rows")
+    return found
+
+
+def decide(previous: Dict[str, Mark], kit_marks: Dict[str, Mark]) -> Dict[str, Mark]:
+    """The agent's marks with the kit's on top. An agent's "not used" on a habit the kit did not decide is a skip."""
+    decided = {}
+    for habit, (status, reason) in previous.items():
+        if habit in kit_marks:
+            continue
+        decided[habit] = ("skipped", reason) if status == preflight.NOT_USED else (status, reason)
+    decided.update(kit_marks)
+    return decided
+
+
+def section(habits: List[str], decided: Dict[str, Mark], hint_lines: List[str]) -> str:
+    text = preflight.template(habits, decided)
+    if hint_lines:
+        text += "\n\nKit hints for the judgment lines:\n" + "\n".join("- _%s_ \u2014 %s" % tuple(h.split(": ", 1)) for h in hint_lines)
+    return text
+
+
+def rewrite_body(body: str, habits: List[str], kit_marks: Dict[str, Mark], hint_lines: List[str]) -> str:
+    """The PR body with the kit's marks written over the preflight section; the agent's judgment lines are kept."""
+    decided = decide(preflight.parse_marks(body), kit_marks)
+    return preflight.replace_section(body, section(habits, decided, hint_lines))
+
+
+def render(habits: List[str], kit_marks: Dict[str, Mark], hint_lines: List[str]) -> str:
+    lines = []
+    for habit in preflight.unique_habits(habits):
+        mark = kit_marks.get(preflight.norm(habit))
+        lines.append("%-38s %s" % (habit, ("%s: %s" % mark) if mark else "(yours: judgment)"))
+    return "\n".join(lines + [""] + ["hint: " + h for h in hint_lines])

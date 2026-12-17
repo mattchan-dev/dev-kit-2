@@ -1,8 +1,10 @@
 """PREFLIGHT.md habits, the preflight list in each PR body, and the sign-off box.
 
-Every PR marks each habit **applied**, **skipped** with a reason, or **waived** (the Owner approves). A skip needs the
-Owner's tick, like a waiver; a trusted peer reviewer that agrees (`ACCEPT-SKIP:`) only adds a note beside the line.
-The PR body's list shows ✅ (applied) and ⬜ (not applied) as plain marks, never checkboxes: only the Gatekeeper's
+Every PR marks each habit **applied**, **not used** (a fact the kit states, see kit.marks), **skipped** with a reason,
+or **waived** (the Owner approves). A skip needs the Owner's tick, like a waiver; "not used" never reaches the Owner; a
+trusted peer reviewer that agrees (`ACCEPT-SKIP:`) only adds a note beside the line. Old lists (14 habits, with
+"Design first", "Plan first" and "Doors") still parse: those names map onto the merged and renamed habits.
+The PR body's list shows ✅ (applied), ➖ (not used) and ⬜ (open) as plain marks, never checkboxes: only the Gatekeeper's
 sign-off box comment has boxes, one per skipped and waived item and per to-do item a migration leaves, and a line
 counts as ticked only if the last edit of that line is the Owner's own.
 """
@@ -10,36 +12,51 @@ import re
 from typing import Dict, List, Optional, Tuple
 
 HABITS = [
-    ("Design first", "make the mistake impossible in code or structure first."),
-    ("Every correction becomes a check", "a fix that could recur gets a test, lint or rule."),
-    ("Feature proof with evidence", "\"done\" means shown working like a user would use it (screenshots, logs, video)."),
-    ("Peer review (fresh session)", "a session that did not write the change reviews it."),
-    ("Doors", "every item on the doors list needs the Owner's yes. Prefer archive to delete."),
-    ("No comments", "clear code; the lint message carries the \"why\"."),
+    ("Plan and design first", "make the mistake impossible in code or structure first. A new feature, data or API change, a "
+                              "one-way door, or anything the Owner asks to plan starts with a short plan in "
+                              "`docs/plans/<name>.md`. The kit marks it applied when the PR adds a plan; otherwise write one "
+                              "line on the design and why no plan was needed."),
+    ("Every correction becomes a check", "a fix that could recur is covered by a test, lint or rule. A small change to an "
+                                         "existing test counts the same as a new one."),
+    ("Feature proof with evidence", "\"done\" means shown working like a user would use it (screenshots, logs, video). The kit "
+                                    "marks it applied when the proofs passed on this commit and the evidence is on the PR."),
+    ("Peer review (fresh session)", "a session that did not write the change reviews it. The Runner marks it from the review "
+                                    "that ran on this commit."),
+    ("One-way doors", "an irreversible decision (a one-way `door` row) needs the Owner's yes. The kit lists the yes ids, or "
+                      "says no one-way door was used. Prefer archive to delete."),
+    ("No comments", "clear code; the lint message carries the \"why\". With `option no-comments on` the kit's comment check "
+                    "sets the mark."),
     ("Clean up old patterns", "agents copy what they see; delete dead code."),
-    ("Property tests where useful", "generate inputs where examples miss cases."),
+    ("Property tests where useful", "generate inputs where examples miss cases. The kit marks it applied when a `property` row "
+                                    "ran on this commit."),
     ("Formal model for hard state machines", "model-check what tests cannot cover."),
-    ("Reusable verify driver", "one script that drives the product like a user."),
+    ("Reusable verify driver", "one script that drives the product like a user. The kit marks it applied when the `feature` "
+                               "rows ran on this commit."),
     ("Ban what is easy to misuse", "a lint with a clear message beats advice."),
-    ("Keep written rules thin", "if a rule can be a check, make it one."),
-    ("Plan first", "a new feature, data or API change, anything on the doors list, or anything the Owner asks to plan starts "
-                   "with a short plan in `docs/plans/<name>.md`; the PR links it. Smaller work may mark it skipped with a reason."),
+    ("Keep written rules thin", "if a rule can be a check, make it one. The kit marks it applied when the PR adds no prose rules "
+                                "to AGENTS.md, CLAUDE.md or PREFLIGHT.md; otherwise say why each one cannot be a check."),
     ("Script the chore", "if a step is too tedious for a human to do by hand every time, it is too tedious for an agent too: "
                          "make it a command, a generated file or a check."),
 ]
-STATUSES = ("applied", "skipped", "waived")
+ALIASES = {"design first": "plan and design first", "plan first": "plan and design first", "doors": "one way doors"}
+STATUSES = ("applied", "not used", "skipped", "waived")
+NOT_USED = "not used"
+SECTION = "## Preflight"
 SIGN_OFF_MARKER = "<!-- kit:sign-off -->"
-APPLIED_MARK, OPEN_MARK = "\u2705", "\u2b1c"
+APPLIED_MARK, OPEN_MARK, NOT_USED_MARK = "\u2705", "\u2b1c", "\u2796"
 NOTE_SEP = " \u2014 "
 NOTE = re.compile(re.escape(NOTE_SEP) + r"_reviewer agrees \([^)]*\)_$")
-LINE = re.compile(r"^\s*[-*]\s*(?:\[[ xX]\]\s*|[\u2705\u2b1c]\ufe0f?\s*)?(?P<name>[^:\n]+?)\s*:\s*(?P<status>applied|skipped|waived)\b\s*[:\-\u2014]*\s*(?P<reason>.*)$", re.I)
+LINE = re.compile(r"^\s*[-*]\s*(?:\[[ xX]\]\s*|[\u2705\u2b1c\u2796]\ufe0f?\s*)?(?P<name>[^:\n]+?)\s*:\s*(?P<status>applied|not used|skipped|waived)\b\s*[:\-\u2014]*\s*(?P<reason>.*)$", re.I)
 CHECKBOX = re.compile(r"^\s*[-*]\s*\[(?P<mark>[ xX])\]\s*(?P<text>.+?)\s*$")
 
 
 def preflight_md() -> str:
     lines = ["# Preflight: good habits", "",
-             "Kit-managed and owner-only. Every plan and PR marks each habit **applied**, **skipped** with a reason, or "
-             "**waived** (the Owner approves). `kit pr` writes the list; the preflight check fails if one is missing.", ""]
+             "Kit-managed and owner-only. Every PR marks each habit. The kit sets every mark it can prove from evidence "
+             "(`kit marks`); the agent writes only the judgment lines. A mark is **applied**, **not used** (a fact the kit "
+             "states; it is not a skip), **skipped** with a reason, or **waived** (the Owner approves). Only skipped and "
+             "waived marks go to the Owner's sign-off box. `kit pr` writes the list; the preflight check fails if one is "
+             "missing.", ""]
     for number, (name, text) in enumerate(HABITS, 1):
         lines.append("%d. **%s:** %s" % (number, name, text))
     return "\n".join(lines) + "\n"
@@ -53,7 +70,12 @@ def habits_from(preflight_text: Optional[str]) -> List[str]:
 
 
 def norm(name: str) -> str:
-    return re.sub(r"[^a-z0-9]+", " ", name.lower()).strip()
+    key = re.sub(r"[^a-z0-9]+", " ", name.lower()).strip()
+    return ALIASES.get(key, key)
+
+
+def is_open(status: str) -> bool:
+    return status in ("skipped", "waived")
 
 
 def parse_marks(body: str) -> Dict[str, Tuple[str, str]]:
@@ -61,7 +83,10 @@ def parse_marks(body: str) -> Dict[str, Tuple[str, str]]:
     for line in (body or "").splitlines():
         match = LINE.match(line)
         if match:
-            marks[norm(match.group("name"))] = (match.group("status").lower(), match.group("reason").strip())
+            key = norm(match.group("name"))
+            mark = (" ".join(match.group("status").lower().split()), match.group("reason").strip())
+            if key not in marks or (marks[key][0] == "applied" and mark[0] != "applied"):
+                marks[key] = mark
     return marks
 
 
@@ -69,7 +94,7 @@ def check_body(body: str, habits: List[str]) -> List[str]:
     """Problems with the preflight list: missing habits, and skips or waivers without a reason."""
     marks = parse_marks(body)
     problems = []
-    for habit in habits:
+    for habit in unique_habits(habits):
         mark = marks.get(norm(habit))
         if mark is None:
             problems.append("preflight: `%s` is not marked; add `- %s: applied` (or skipped/waived with a reason)" % (habit, habit))
@@ -78,17 +103,36 @@ def check_body(body: str, habits: List[str]) -> List[str]:
     return problems
 
 
-def template(habits: List[str], decided: Dict[str, Tuple[str, str]]) -> str:
-    lines = ["## Preflight", ""]
+def unique_habits(habits: List[str]) -> List[str]:
+    seen, kept = set(), []
     for habit in habits:
+        if norm(habit) not in seen:
+            seen.add(norm(habit))
+            kept.append(habit)
+    return kept
+
+
+def template(habits: List[str], decided: Dict[str, Tuple[str, str]]) -> str:
+    lines = [SECTION, ""]
+    for habit in unique_habits(habits):
         status, reason = decided.get(norm(habit), ("", ""))
         reason = " ".join(reason.split())
         if status:
-            mark = APPLIED_MARK if status == "applied" else OPEN_MARK
+            mark = {"applied": APPLIED_MARK, NOT_USED: NOT_USED_MARK}.get(status, OPEN_MARK)
             lines.append("- %s %s: %s%s" % (mark, habit, status, (": " + reason) if reason else ""))
         else:
             lines.append("- %s %s: (applied / skipped: reason / waived: reason)" % (OPEN_MARK, habit))
     return "\n".join(lines)
+
+
+def replace_section(body: str, section: str) -> str:
+    """The body with its preflight section (from `## Preflight` to the next `## ` heading) swapped for section."""
+    lines = (body or "").splitlines()
+    start = next((i for i, line in enumerate(lines) if line.strip() == SECTION), None)
+    if start is None:
+        return (body or "").rstrip("\n") + "\n\n" + section.rstrip("\n") + "\n"
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+    return "\n".join(lines[:start] + section.rstrip("\n").splitlines() + ([""] + lines[end:] if end < len(lines) else [])) + "\n"
 
 
 def sign_off_items(body: str, habits: List[str], owner_files: List[str], todo_items: List[str]) -> List[Tuple[str, str]]:
@@ -96,7 +140,7 @@ def sign_off_items(body: str, habits: List[str], owner_files: List[str], todo_it
     new to-do items. All of them stay with the Owner; a reviewer's agreement is only a note (runner.sign_off_items)."""
     marks = parse_marks(body)
     items = []
-    for habit in habits:
+    for habit in unique_habits(habits):
         mark = marks.get(norm(habit))
         if mark and mark[0] in ("skipped", "waived"):
             items.append(("skip" if mark[0] == "skipped" else "waiver", "%s: %s: %s" % (habit, mark[0], " ".join(mark[1].split()))))

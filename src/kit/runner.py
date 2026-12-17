@@ -17,7 +17,7 @@ import threading
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from kit import VERSION, automation, certs, hosts, checks, errors, generate, github, gitutil, host as hostmod, lockfile, preflight, proofs, queues, review, runas, secretguard, doors
+from kit import VERSION, automation, certs, hosts, checks, errors, generate, github, gitutil, host as hostmod, lockfile, marks, preflight, proofs, queues, review, runas, secretguard, doors
 from kit.settings import Settings, load_text
 
 STATUS_MARKER = "<!-- kit:status -->"
@@ -282,8 +282,8 @@ def supervise(ws: Workspace, pr: Dict[str, Any], base: str, settings: Settings, 
         habits = preflight.habits_from(ws.show(base, "PREFLIGHT.md"))
         todo_new = new_todo_items(ws, base, candidate.commit)
         record.update(ok=ok, tree=candidate.tree, candidate_commit=candidate.commit, generated=candidate.generated,
-                      results=[r.to_dict() for r in results], seconds=round(time.time() - started, 1),
-                      sign_off=preflight.sign_off_items(pr.get("body") or "", habits, checks.owner_files_changed(changed), todo_new))
+                      results=[r.to_dict() for r in results], seconds=round(time.time() - started, 1), habits=habits,
+                      sign_off=preflight.sign_off_items("", habits, checks.owner_files_changed(changed), todo_new))
         if ok:
             lock = lockfile.parse(ws.show(base, "kit.lock"))
             data = certs.new(ws.repo, ws.target, base, pr["number"], candidate.pr_head, candidate.commit, candidate.tree,
@@ -424,12 +424,37 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
     return results
 
 
-def sign_off_items(record: Dict[str, Any], reviews: List[Dict[str, Any]]) -> List[Tuple[str, str, str]]:
-    """(kind, text, note) for every sign-off line. Every line stays the Owner's to clear; a skip that an approving
-    trusted reviewer agreed with only carries a note saying so."""
+def refresh_marks(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], reviews: List[Dict[str, Any]], settings: Settings) -> str:
+    """Run `kit marks` on the checked commit and write the kit's lines into the PR body (the agent's judgment lines
+    stay). Runs on every poll, so a body the agent edited, a new review or a new yes on the doors issue shows at once.
+    Returns the body as it now is."""
+    body = pr.get("body") or ""
+    if not record.get("tree"):
+        return body
+    base, head = record["base"], record["pr_head"]
+    found = marks.from_git(ws.git_dir, base, head, settings)
+    found.proofs = record.get("proofs") or []
+    found.evidence_posted = bool((record.get("evidence") or {}).get("commit"))
+    found.reviews = review.current(reviews, head, base) if record.get("ok") else None
+    if found.one_way_rows:
+        found.doors = marks.door_requests(ws.gh, ws.repo, settings, ws.git_dir, base, head)
+    habits = preflight.habits_from(ws.show(base, "PREFLIGHT.md"))
+    new_body = marks.rewrite_body(body, habits, marks.compute(found), marks.hints(found))
+    if new_body != body:
+        ws.gh.update_pr(ws.repo, pr["number"], body=new_body)
+        pr["body"] = new_body
+    return new_body
+
+
+def sign_off_items(record: Dict[str, Any], reviews: List[Dict[str, Any]], body: str) -> List[Tuple[str, str, str]]:
+    """(kind, text, note) for every sign-off line: skipped and waived marks read from the PR body as it is now (so
+    the box follows every edit), and the owner-only files and to-do items of the checked commit. Every line stays the
+    Owner's to clear; a skip that an approving trusted reviewer agreed with only carries a note saying so."""
     agreed = review.skip_agreement(reviews, record.get("pr_head", ""), record.get("base"))
+    habits = record.get("habits") or [name for name, _ in preflight.HABITS]
+    fixed = [tuple(i) for i in record.get("sign_off", []) if i[0] not in ("skip", "waiver")]
     items = []
-    for kind, text in (tuple(i) for i in record.get("sign_off", [])):
+    for kind, text in preflight.sign_off_items(body, habits, [], []) + fixed:
         tools = agreed.get(preflight.norm(text.split(": skipped:", 1)[0])) if kind == "skip" else None
         items.append((kind, text, "reviewer agrees (%s)" % ", ".join(sorted(set(tools))) if tools else ""))
     return items
@@ -454,7 +479,7 @@ def owner_approved(gh: github.GitHub, repo: str, pr: Dict[str, Any], owner: str)
 
 def sign_off_waiting(gh: github.GitHub, repo: str, pr: Dict[str, Any], record: Dict[str, Any], owner: str, approved: bool,
                      reviews: Optional[List[Dict[str, Any]]] = None) -> List[str]:
-    items = sign_off_items(record, reviews or [])
+    items = sign_off_items(record, reviews or [], pr.get("body") or "")
     comment = gh.find_comment(repo, pr["number"], preflight.SIGN_OFF_MARKER)
     ticks: Dict[str, bool] = {}
     if comment and comment["author"] == gh.login:
@@ -462,18 +487,16 @@ def sign_off_waiting(gh: github.GitHub, repo: str, pr: Dict[str, Any], record: D
     return preflight.cleared(items, ticks, approved)
 
 
-def post_comments(gh: github.GitHub, repo: str, pr: Dict[str, Any], record: Dict[str, Any], owner: str,
-                  ws: Optional["Workspace"] = None) -> None:
+def post_comments(gh: github.GitHub, repo: str, pr: Dict[str, Any], record: Dict[str, Any], ws: Optional["Workspace"] = None) -> None:
     gh.upsert_comment(repo, pr["number"], STATUS_MARKER, render_status(record))
     if ws is not None and record.get("proofs"):
         gh.upsert_comment(repo, pr["number"], EVIDENCE_MARKER, render_evidence(ws, record))
-    post_sign_off(gh, repo, pr, record, owner)
 
 
 def post_sign_off(gh: github.GitHub, repo: str, pr: Dict[str, Any], record: Dict[str, Any], owner: str,
                   reviews: Optional[List[Dict[str, Any]]] = None) -> None:
     """Post or refresh the sign-off box. Only the Owner's own ticks are kept; any other tick is cleared again."""
-    items = sign_off_items(record, reviews or [])
+    items = sign_off_items(record, reviews or [], pr.get("body") or "")
     comment = gh.find_comment(repo, pr["number"], preflight.SIGN_OFF_MARKER)
     keep: Dict[str, bool] = {}
     if comment and comment["author"] == gh.login:
@@ -673,12 +696,13 @@ def poll(repo: str, host: hostmod.Host, gh: Optional[github.GitHub] = None, judg
                 record = supervise(ws, pr, base, settings, None if same_user else host.users().get("runner"))
                 fresh = record  # supervise() takes minutes: patch only this verdict into the state as it is now
                 ws.update_state(lambda state: state.setdefault("verdicts", {}).__setitem__(key, fresh))
-                post_comments(gh, repo, pr, record, owner, ws)
+                post_comments(gh, repo, pr, record, ws)
                 summary["checked"].append({"pr": pr["number"], "ok": record["ok"]})
             reviews: List[Dict[str, Any]] = []
             if record.get("ok") and review.reviewers(settings):
                 runner_fn, isolated = reviewer_setup(host, gh)
                 reviews = peer_review(ws, pr, record, settings, tool_runner or runner_fn, isolated)
+            refresh_marks(ws, pr, record, reviews, settings)
             post_sign_off(gh, repo, pr, record, owner, reviews)
             summary.setdefault("prs", []).append(pr_view(pr, record, reviews))
             if record.get("ok") and merge_ready:
@@ -704,5 +728,5 @@ def pr_view(pr: Dict[str, Any], record: Dict[str, Any], reviews: List[Dict[str, 
     return {"pr": pr["number"], "title": pr.get("title", ""), "ok": bool(record.get("ok")), "certificate": record.get("certificate", ""),
             "failing": [r["name"] for r in record.get("results", []) if not r.get("ok") and not r.get("advisory")],
             "flaky": [p["feature"] for p in record.get("proofs") or [] if p.get("retried") and p.get("ok")],
-            "sign_off": [text + (" (%s)" % note if note else "") for _, text, note in sign_off_items(record, reviews)],
+            "sign_off": [text + (" (%s)" % note if note else "") for _, text, note in sign_off_items(record, reviews, pr.get("body") or "")],
             "reviews": ["%s: %s" % (r["tool"], r.get("verdict") or "none") for r in review.current(reviews, pr["head_sha"], record.get("base"))]}

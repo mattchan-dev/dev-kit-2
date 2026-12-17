@@ -112,6 +112,40 @@ def approval(comments: List[Dict], owner: str, rid: str, name: str, kind: str, n
     return False, "no yes from the Owner yet"
 
 
+def mark_tampered(gh, repo: str, comments: List[Dict]) -> List[Dict]:
+    """Flag comments that someone other than their author edited (their text is not the author's own any more)."""
+    for comment in comments:
+        if comment.get("edited"):
+            editors = {r.get("editor") for r in gh.comment_revisions(repo, comment["id"])}
+            comment["tampered"] = bool(editors - {comment["author"]})
+    return comments
+
+
+REQUEST = re.compile(r"<!-- kit:door-request (?P<id>[0-9a-f]{12}) -->\s*\n### Door request `[0-9a-f]{12}`: (?P<name>\S+) "
+                     r"\((?P<kind>one-way|ask-first)\)[\s\S]*?^Commit: `(?P<commit>[0-9a-f]+)`", re.M)
+
+
+def one_way_requests(comments: List[Dict], owner: str, authors: Iterable[str], commits: Iterable[str]) -> List[Tuple[str, bool]]:
+    """(request id, the Owner said yes) for each one-way door request on one of these commits. Only requests the Agent
+    or the Owner posted, and yes comments the Owner wrote, count; nobody else edited either. A yes that was spent by
+    the run it allowed still counts here: the question is whether the Owner agreed."""
+    posters = {a for a in authors if a} | {owner}
+    wanted = [c for c in commits if c]
+    found: Dict[str, bool] = {}
+    for comment in comments:
+        if comment.get("author") not in posters or comment.get("tampered"):
+            continue
+        match = REQUEST.search(comment.get("body") or "")
+        if match and match.group("kind") == "one-way" and any(c.startswith(match.group("commit")) for c in wanted):
+            found.setdefault(match.group("id"), False)
+    for comment in comments:
+        if comment.get("author") == owner and not comment.get("tampered"):
+            for yes in YES.finditer(comment.get("body") or ""):
+                if yes.group("what") in found:
+                    found[yes.group("what")] = True
+    return sorted(found.items())
+
+
 def request_text(rid: str, name: str, kind: str, command: List[str], commit: str, msg: str, checklist: str,
                  where: str = "") -> str:
     lines = ["<!-- kit:door-request %s -->" % rid, "### Door request `%s`: %s (%s)" % (rid, name, kind), "",

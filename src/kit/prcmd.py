@@ -1,20 +1,18 @@
 """`kit pr`: open or update the PR for this branch and do the per-PR chores.
 
 Writes the changelog entry from a one-line summary, refreshes the overview fingerprints of areas this branch edited,
-writes the `session:` line, links plans in docs/plans/, writes the preflight list (keeping marks already made),
-runs the secret guard, pushes the branch to the agent's fork and opens or updates the PR.
+writes the `session:` line, links plans in docs/plans/, writes the preflight list (the kit's own marks from
+`kit marks`, judged with main's kit-settings, plus the agent's judgment lines already made), runs the secret guard,
+pushes the branch to the agent's fork and opens or updates the PR.
 """
 import os
 import re
 from typing import Dict, List, Optional, Tuple
 
-from kit import changelog_cmd, errors, generate, github, gitutil, overview, preflight, proofs, secretguard
-from kit.settings import Settings
+from kit import changelog_cmd, errors, generate, github, gitutil, marks as marksmod, overview, preflight, proofs, secretguard
+from kit.settings import Settings, load_text
 
 SESSION_ENV = [("claude", "CLAUDE_CODE_SESSION_ID"), ("codex", "CODEX_THREAD_ID"), ("antigravity", "ANTIGRAVITY_CONVERSATION_ID")]
-PEER_REVIEW = preflight.norm("Peer review (fresh session)")
-PEER_REVIEW_BY_GATEKEEPER = ("applied", "the Gatekeeper runs a fresh-session review after the full check (kit peer-review)")
-PEER_REVIEW_NO_ROWS = ("skipped", "kit-settings has no reviewer rows yet")
 
 
 def repo_from_url(url: str) -> str:
@@ -58,23 +56,36 @@ def changed_between(root: str, commit: str) -> Optional[List[str]]:
     return proc.stdout.split() if proc.returncode == 0 else None
 
 
+def main_settings(root: str, base: str) -> Settings:
+    """kit-settings as main has it: the marks are judged by main's rows, never the branch's own."""
+    return load_text(gitutil.show(base, "kit-settings", cwd=root) or "", "kit-settings on main")
+
+
+def preview(root: str, base: str, gh: Optional[github.GitHub] = None, repo: str = "") -> marksmod.Evidence:
+    """The evidence for `kit marks` on this branch: git, main's rows, the author's own test-drive, the doors issue."""
+    settings = main_settings(root, base)
+    evidence = marksmod.from_git(root, base, "HEAD", settings)
+    drive = proofs.load_summary(root)
+    if proofs.is_fresh(drive, lambda commit: changed_between(root, commit)):
+        evidence.proofs = (drive or {}).get("results") or []
+        evidence.evidence_posted = bool(evidence.proofs)
+    if gh is not None and repo and evidence.one_way_rows:
+        evidence.doors = marksmod.door_requests(gh, repo, settings, root, base, "HEAD")
+    return evidence
+
+
 def build_body(title: str, summary: str, session: str, plans: List[str], habits: List[str], previous: str,
                extra_marks: Optional[List[str]] = None, evidence: Optional[List[str]] = None,
-               proofs_ok: bool = False, has_reviewers: bool = False) -> str:
-    marks = preflight.parse_marks(previous)
-    marks.update(preflight.parse_marks("\n".join("- " + m for m in extra_marks or [])))
-    decided: Dict[str, Tuple[str, str]] = {PEER_REVIEW: PEER_REVIEW_BY_GATEKEEPER if has_reviewers else PEER_REVIEW_NO_ROWS}
-    if plans:
-        decided[preflight.norm("Plan first")] = ("applied", "plan: " + ", ".join(plans))
-    if proofs_ok:
-        decided[preflight.norm("Feature proof with evidence")] = ("applied", "kit test-drive: every proof works on this commit")
-    decided.update({k: v for k, v in marks.items()})
+               kit_marks: Optional[Dict[str, Tuple[str, str]]] = None, hint_lines: Optional[List[str]] = None) -> str:
+    agent_marks = preflight.parse_marks(previous)
+    agent_marks.update(preflight.parse_marks("\n".join("- " + m for m in extra_marks or [])))
+    decided = marksmod.decide(agent_marks, kit_marks or {})
     parts = [summary or title, "", session]
     if plans:
         parts += ["", "Plan: " + ", ".join("[%s](%s)" % (p, p) for p in plans)]
     if evidence:
         parts += [""] + evidence
-    parts += ["", preflight.template(habits, decided)]
+    parts += ["", marksmod.section(habits, decided, hint_lines or [])]
     return "\n".join(parts) + "\n"
 
 
@@ -110,8 +121,9 @@ def run(root: str, settings: Settings, summary: str = "", title: str = "", sessi
     existing = gh.find_pr(repo, "%s:%s" % (gh.login, branch))
     drive = proofs.load_summary(root)
     fresh = proofs.is_fresh(drive, lambda commit: changed_between(root, commit))
+    found = preview(root, base, gh, repo)
     body = build_body(title, summary, session_line(session), plans, habits, existing["body"] if existing else "", marks,
-                      proofs.body_section(drive, fresh), proofs.all_work(drive, fresh), bool(settings.of("reviewer")))
+                      proofs.body_section(drive, fresh), marksmod.compute(found), marksmod.hints(found))
     if existing:
         gh.update_pr(repo, existing["number"], body=body)
         number = existing["number"]

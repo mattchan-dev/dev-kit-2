@@ -66,15 +66,6 @@ def where_commit_is(root: str, gh, repo: str, commit: str, ref: str) -> str:
                           "Owner can see the code the door runs" % (commit[:12], ref))
 
 
-def mark_tampered(gh, repo: str, comments: List[dict]) -> List[dict]:
-    """Flag comments that someone other than their author edited (their text is not the author's own any more)."""
-    for comment in comments:
-        if comment.get("edited"):
-            editors = {r.get("editor") for r in gh.comment_revisions(repo, comment["id"])}
-            comment["tampered"] = bool(editors - {comment["author"]})
-    return comments
-
-
 @command("door", "Run a door's locked command, once the Owner has said yes (asks for it otherwise)",
          "kit door testflight-upload",
          [opt("name", help="the door's name in kit-settings"),
@@ -112,7 +103,7 @@ def cmd_door(args, gh=None) -> int:
     authors = [a for a in (owner, settings.role_login("agent"), gh.login) if a]
     issue = gh.find_issue(repo, doors.ISSUE_TITLE, authors) or gh.open_issue(
         repo, doors.ISSUE_TITLE, "Requests from `kit door`. Owner: answer each with `kit door yes <id>` in a comment of your own.")
-    comments = mark_tampered(gh, repo, gh.list_comments(repo, issue))
+    comments = doors.mark_tampered(gh, repo, gh.list_comments(repo, issue))
     ok, why = doors.approval(comments, owner, rid, args.name, kind, markers_from=[gh.login])
     if not ok:
         marker = "<!-- kit:door-request %s -->" % rid

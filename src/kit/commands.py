@@ -7,8 +7,8 @@ import sys
 from typing import List, Optional
 
 from kit import (VERSION, audit as auditmod, changelog_cmd, checks, errors, generate, github, gitutil, guard, host as hostmod,
-                 hosts, hostsetup, install as installmod, lockfile, overview, prcmd, queues, runner, secretguard, signer,
-                 upgrade as upgrademod)
+                 hosts, hostsetup, install as installmod, lockfile, marks, overview, prcmd, preflight, queues, runner, secretguard,
+                 signer, upgrade as upgrademod)
 from kit.cli import command, opt
 from kit.settings import load
 
@@ -252,6 +252,23 @@ def cmd_pr(args) -> int:
     print("%s PR #%d in %s" % ("updated" if result["updated"] else "opened", result["number"], result["repo"]))
     for line in result["unmarked"]:
         print("  to do: " + line)
+    return 0
+
+
+@command("marks", "Show the preflight marks the kit proves from evidence for this branch (kit pr writes them; the Runner rewrites them)",
+         "kit marks", [opt("--base", help="compare with this ref (default: upstream/main, then origin/main)")])
+def cmd_marks(args) -> int:
+    root = repo_root()
+    settings = settings_here(root)
+    target = settings.targets()[0]
+    base = args.base or default_base(root, target) or gitutil.rev("HEAD", cwd=root)
+    try:
+        gh, repo = github.for_role("agent"), prcmd.detect_repo(root, settings)
+    except errors.KitError:
+        gh, repo = None, ""
+    found = prcmd.preview(root, base, gh, repo)
+    habits = preflight.habits_from(gitutil.show(base, "PREFLIGHT.md", cwd=root))
+    print(marks.render(habits, marks.compute(found), marks.hints(found)))
     return 0
 
 

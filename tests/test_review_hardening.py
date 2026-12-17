@@ -148,15 +148,17 @@ class TrustTest(unittest.TestCase):
         reviews = [{"tool": "a", "head": "h", "counts": True, "verdict": "approve", "accepted_skips": ["plan first"]},
                    {"tool": "b", "head": "h", "counts": True, "verdict": "changes", "accepted_skips": ["script the chore"]},
                    {"tool": "c", "head": "h", "counts": False, "verdict": "approve", "accepted_skips": ["formal model"]}]
-        self.assertEqual(review.skip_agreement(reviews, "h"), {"plan first": ["a"]})
-        record = {"pr_head": "h", "sign_off": [["skip", "Plan first: skipped: tiny"], ["skip", "Formal model: skipped: none"]]}
-        items = runner.sign_off_items(record, reviews)
-        self.assertEqual([i[1] for i in items], ["Plan first: skipped: tiny", "Formal model: skipped: none"], "nothing leaves the box")
+        self.assertEqual(review.skip_agreement(reviews, "h"), {"plan and design first": ["a"]})
+        record = {"pr_head": "h", "sign_off": [["owner-file", "owner-only file changed: kit-settings"]]}
+        body = "- Plan first: skipped: tiny\n- Formal model for hard state machines: skipped: none"
+        items = runner.sign_off_items(record, reviews, body)
+        plan, formal = "Plan and design first: skipped: tiny", "Formal model for hard state machines: skipped: none"
+        self.assertEqual([i[1] for i in items], [plan, formal, "owner-only file changed: kit-settings"], "nothing leaves the box")
         self.assertEqual(items[0][2], "reviewer agrees (a)")
         box = preflight.render_sign_off(items)
-        self.assertEqual(preflight.checkbox_lines(box), {"Plan first: skipped: tiny": False, "Formal model: skipped: none": False},
+        self.assertEqual(preflight.checkbox_lines(box), {plan: False, formal: False, "owner-only file changed: kit-settings": False},
                          "the note is not part of the ticked line")
-        self.assertEqual(preflight.cleared(items, {}, False), ["Plan first: skipped: tiny", "Formal model: skipped: none"])
+        self.assertEqual(preflight.cleared(items, {}, False), [plan, formal, "owner-only file changed: kit-settings"])
 
 
 class ResilienceTest(unittest.TestCase):

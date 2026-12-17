@@ -1,0 +1,242 @@
+"""Scripted marks: the kit sets every preflight mark it can prove, "not used" never reaches the Owner, old 14-habit
+lists still parse, the comment check, and the Runner keeps the PR body's kit lines and the sign-off box current."""
+import os
+import subprocess
+import tempfile
+import unittest
+
+from harness import Sandbox, git
+
+from kit import doors, marks, nocomments, preflight
+
+OLD_HABITS = ["Design first", "Every correction becomes a check", "Feature proof with evidence", "Peer review (fresh session)",
+              "Doors", "No comments", "Clean up old patterns", "Property tests where useful",
+              "Formal model for hard state machines", "Reusable verify driver", "Ban what is easy to misuse",
+              "Keep written rules thin", "Plan first", "Script the chore"]
+NEW_HABITS = [name for name, _ in preflight.HABITS]
+
+
+def evidence(**values):
+    found = marks.Evidence()
+    for key, value in values.items():
+        setattr(found, key, value)
+    return found
+
+
+class HabitListTest(unittest.TestCase):
+    def test_thirteen_habits_with_the_merged_and_renamed_names(self):
+        self.assertEqual(len(NEW_HABITS), 13)
+        self.assertEqual(NEW_HABITS[0], "Plan and design first")
+        self.assertEqual(NEW_HABITS[4], "One-way doors")
+        self.assertNotIn("Plan first", NEW_HABITS)
+
+    def test_an_old_fourteen_line_list_satisfies_the_new_habits(self):
+        old_body = "\n".join("- %s: applied" % h for h in OLD_HABITS)
+        self.assertEqual(preflight.check_body(old_body, NEW_HABITS), [])
+
+    def test_a_new_list_satisfies_an_old_preflight_md(self):
+        new_body = preflight.template(NEW_HABITS, {preflight.norm(h): ("applied", "") for h in NEW_HABITS})
+        self.assertEqual(preflight.check_body(new_body, OLD_HABITS), [])
+        self.assertEqual(new_body.count("Plan and design first"), 1, "old Design first and Plan first make one line")
+
+    def test_an_old_skip_on_either_merged_habit_is_kept(self):
+        old_body = "- Design first: applied\n- Plan first: skipped: tiny fix\n- Doors: waived: Owner said so"
+        found = preflight.parse_marks(old_body)
+        self.assertEqual(found[preflight.norm("Plan and design first")], ("skipped", "tiny fix"))
+        self.assertEqual(found[preflight.norm("One-way doors")], ("waived", "Owner said so"))
+
+    def test_not_used_shows_its_own_mark_stays_out_of_the_sign_off_box_and_needs_a_reason(self):
+        body = preflight.template(["Formal model for hard state machines", "Script the chore"],
+                                  {preflight.norm("Formal model for hard state machines"): ("not used", "kit: no rows"),
+                                   preflight.norm("Script the chore"): ("skipped", "nothing to script")})
+        self.assertIn("- ➖ Formal model for hard state machines: not used: kit: no rows", body)
+        self.assertEqual([kind for kind, _ in preflight.sign_off_items(body, NEW_HABITS, [], [])], ["skip"])
+        problems = preflight.check_body("- Formal model for hard state machines: not used", ["Formal model for hard state machines"])
+        self.assertTrue(problems and "without a reason" in problems[0])
+
+    def test_preflight_md_lists_the_new_habits_and_the_not_used_status(self):
+        text = preflight.preflight_md()
+        self.assertEqual(preflight.habits_from(text), NEW_HABITS)
+        self.assertIn("**not used**", text)
+
+    def test_replace_section_keeps_what_follows(self):
+        body = "summary\n\n## Preflight\n\n- old line\n\n## Notes\n\nkeep me\n"
+        new = preflight.replace_section(body, "## Preflight\n\n- new line")
+        self.assertEqual(new, "summary\n\n## Preflight\n\n- new line\n\n## Notes\n\nkeep me\n")
+        self.assertIn("## Preflight", preflight.replace_section("no section yet", "## Preflight\n\n- x"))
+
+
+class MarkRulesTest(unittest.TestCase):
+    def test_plan_applied_only_with_a_plan_file(self):
+        self.assertEqual(marks.plan_mark(evidence(plans=["docs/plans/a.md"])), ("applied", "kit: plan docs/plans/a.md"))
+        self.assertIsNone(marks.plan_mark(evidence()), "no plan: the agent writes the design line")
+
+    def test_feature_proof_needs_passing_proofs_and_evidence_on_the_pr(self):
+        passing = [{"kind": "feature", "feature": "sign in", "ok": True}]
+        self.assertEqual(marks.proof_mark(evidence(proofs=passing, evidence_posted=True))[0], "applied")
+        self.assertIsNone(marks.proof_mark(evidence(proofs=passing, evidence_posted=False)))
+        self.assertIsNone(marks.proof_mark(evidence(proofs=[dict(passing[0], ok=False)], evidence_posted=True)))
+
+    def test_peer_review_mark_follows_the_review_that_ran(self):
+        self.assertEqual(marks.review_mark(evidence()), ("skipped", "kit: main's kit-settings has no reviewer rows"))
+        self.assertTrue(marks.review_mark(evidence(reviewer_rows=1))[1].startswith("pending: "))
+        done = [{"tool": "claude", "verdict": "approve", "counts": True}]
+        self.assertEqual(marks.review_mark(evidence(reviewer_rows=1, reviews=done)),
+                         ("applied", "kit: reviewed on this commit by claude (approve, counts)"))
+        own = [{"tool": "claude", "verdict": "rejected"}]
+        self.assertEqual(marks.review_mark(evidence(reviewer_rows=1, reviews=own))[0], "skipped")
+        broken = [{"tool": "codex", "verdict": "", "problem": "the tool exited with 1"}]
+        self.assertIn("the tool exited with 1", marks.review_mark(evidence(reviewer_rows=1, reviews=broken))[1])
+
+    def test_one_way_doors(self):
+        self.assertEqual(marks.doors_mark(evidence())[0], "not used")
+        self.assertEqual(marks.doors_mark(evidence(one_way_rows=1, doors=[])), ("not used", "kit: no one-way door used"))
+        self.assertEqual(marks.doors_mark(evidence(one_way_rows=1, doors=[("abc", True)])),
+                         ("applied", "kit: the Owner's yes for one-way door request abc"))
+        self.assertEqual(marks.doors_mark(evidence(one_way_rows=1, doors=[("abc", True), ("def", False)]))[0], "skipped")
+        self.assertEqual(marks.doors_mark(evidence(one_way_rows=1, doors=None))[0], "skipped")
+
+    def test_comments_property_formal_verify_and_thin_rules(self):
+        self.assertIsNone(marks.comments_mark(evidence()))
+        self.assertEqual(marks.comments_mark(evidence(comments_on=True))[0], "applied")
+        self.assertEqual(marks.comments_mark(evidence(comments_on=True, comment_problems=["a.py:3: new comment"]))[0], "skipped")
+        prop = [{"kind": "property", "feature": "round trip", "ok": True}]
+        self.assertEqual(marks.property_mark(evidence(proofs=prop))[0], "applied")
+        self.assertEqual(marks.property_mark(evidence(proofs=[]))[0], "not used")
+        self.assertEqual(marks.property_mark(evidence(property_rows=1))[0], "skipped", "preview: the Runner runs it")
+        self.assertEqual(marks.compute(evidence())[marks.FORMAL][0], "not used")
+        self.assertEqual(marks.verify_mark(evidence(proofs=[{"kind": "feature", "feature": "x", "ok": False}]))[0], "applied")
+        self.assertEqual(marks.verify_mark(evidence(proofs=[]))[0], "not used")
+        self.assertEqual(marks.thin_mark(evidence())[0], "applied")
+        self.assertIsNone(marks.thin_mark(evidence(prose_added=["AGENTS.md:20"])))
+
+    def test_judgment_habits_are_left_to_the_agent(self):
+        decided = marks.compute(evidence())
+        for habit in ("Clean up old patterns", "Ban what is easy to misuse", "Script the chore", "Every correction becomes a check"):
+            self.assertNotIn(preflight.norm(habit), decided)
+
+    def test_the_kit_writes_over_the_agent_and_an_agent_not_used_becomes_a_skip(self):
+        agent = {marks.REVIEW: ("applied", "I reviewed it myself"), marks.CLEANUP: ("not used", "nothing old")}
+        decided = marks.decide(agent, marks.compute(evidence()))
+        self.assertEqual(decided[marks.REVIEW][0], "skipped")
+        self.assertEqual(decided[marks.CLEANUP], ("skipped", "nothing old"))
+
+    def test_hints_do_not_read_as_marks(self):
+        hint_lines = marks.hints(evidence(lines_removed=12, files_with_removals=2, rule_rows_added=["forbid x in=a/"]))
+        text = marks.section(["Clean up old patterns"], {}, hint_lines)
+        self.assertIn("this PR removes 12 lines in 2 files", text)
+        self.assertEqual(preflight.parse_marks(text), {})
+
+
+class CommentCheckTest(unittest.TestCase):
+    def test_python_comments_are_found_with_tokenize(self):
+        text = "#!/usr/bin/env python3\n# -*- coding: utf-8 -*-\nX = '# not a comment'\ny = 1  # a comment\n# another\n"
+        self.assertEqual(sorted(nocomments.comment_lines("a.py", text)), [4, 5])
+
+    def test_shell_and_c_like_comments(self):
+        self.assertEqual(sorted(nocomments.comment_lines("a.sh", "#!/bin/sh\n# why\necho hi\n")), [2])
+        self.assertEqual(sorted(nocomments.comment_lines("a.ts", "// why\nconst a = 1\n/* block */\n")), [1, 3])
+        self.assertEqual(nocomments.comment_lines("README.md", "# Title\n"), {})
+
+    def test_only_comments_this_change_adds_count(self):
+        root = tempfile.mkdtemp(prefix="kit-comments-")
+        try:
+            git(["init", "-q", "-b", "main"], root)
+            with open(os.path.join(root, "a.py"), "w") as handle:
+                handle.write("# old comment\nX = 1\n")
+            git(["add", "-A"], root)
+            git(["commit", "-q", "-m", "base"], root)
+            with open(os.path.join(root, "a.py"), "w") as handle:
+                handle.write("# old comment\nX = 1\n# new comment\nY = '#text'\n")
+            git(["commit", "-qam", "change"], root)
+            found = nocomments.find(root, "HEAD~1", "HEAD")
+            self.assertEqual(len(found), 1)
+            self.assertTrue(found[0].startswith("a.py:3: new comment"))
+            with open(os.path.join(root, "a.py"), "a") as handle:
+                handle.write("Z = 2  # working tree\n")
+            self.assertEqual(len(nocomments.find(root, "HEAD~1")), 2, "the working tree counts for the agent")
+        finally:
+            subprocess.run(["rm", "-rf", root])
+
+
+class DoorRequestTest(unittest.TestCase):
+    def request(self, rid, kind, commit, author="agent"):
+        return {"author": author, "body": doors.request_text(rid, "release", kind, ["./release.sh"], commit, "", "")}
+
+    def test_one_way_requests_on_the_prs_commits_and_the_owners_yes(self):
+        comments = [self.request("a" * 12, "one-way", "1" * 40), self.request("b" * 12, "one-way", "2" * 40),
+                    self.request("c" * 12, "ask-first", "1" * 40), self.request("d" * 12, "one-way", "1" * 40, author="stranger"),
+                    {"author": "owner", "body": "kit door yes " + "a" * 12},
+                    {"author": "stranger", "body": "kit door yes " + "b" * 12}]
+        self.assertEqual(doors.one_way_requests(comments, "owner", ["agent"], ["1" * 40]), [("a" * 12, True)])
+        self.assertEqual(doors.one_way_requests(comments, "owner", ["agent"], ["2" * 40]), [("b" * 12, False)])
+
+
+MARKS = ["Every correction becomes a check: applied: tested", "Clean up old patterns: applied: none",
+         "Ban what is easy to misuse: applied: n/a", "Script the chore: applied: n/a", "Feature proof with evidence: skipped: no feature",
+         "No comments: applied: none added", "Plan and design first: applied: small change, design in the code"]
+
+
+class RunnerMarksTest(unittest.TestCase):
+    def setUp(self):
+        self.sb = Sandbox(extra_settings="option no-comments on\n")
+
+    def tearDown(self):
+        if not os.environ.get("KIT_KEEP_SANDBOX"):
+            self.sb.cleanup()
+
+    def body(self, number):
+        return self.sb.fake("x").get_pr("org/app", number)["body"]
+
+    def box(self, number):
+        return self.sb.fake("x").find_comment("org/app", number, preflight.SIGN_OFF_MARKER)["body"]
+
+    def test_kit_pr_sets_the_proven_marks_and_the_runner_keeps_them_and_the_box_current(self):
+        sb = self.sb
+        sb.branch("helper")
+        sb.commit({"app/util.py": "X = 1\n", "docs/plans/helper.md": "# Helper\n\nAdd a helper.\n"}, "Add a helper")
+        number = sb.open_pr("Add a helper", marks=MARKS + ["Peer review (fresh session): applied: I checked it myself"])
+        body = self.body(number)
+        self.assertIn("- ✅ Plan and design first: applied: kit: plan docs/plans/helper.md", body)
+        self.assertIn("Peer review (fresh session): skipped: kit: main's kit-settings has no reviewer rows", body,
+                      "the agent cannot mark peer review itself")
+        self.assertIn("- ➖ Formal model for hard state machines: not used", body)
+        self.assertIn("- ✅ No comments: applied: kit: the comment check found no new comments", body)
+        result = sb.poll()
+        self.assertEqual(result["checked"], [{"pr": number, "ok": True}], result)
+        self.assertNotIn("Formal model", self.box(number), "not used stays out of the sign-off box")
+
+        gh = sb.fake("agent")
+        typed_over = self.body(number).replace("Formal model for hard state machines: not used", "Formal model for hard state machines: applied")
+        typed_over = typed_over.replace("Script the chore: applied: n/a", "Script the chore: skipped: no chore here")
+        gh.update_pr("org/app", number, body=typed_over)
+        sb.poll()
+        body = self.body(number)
+        self.assertIn("Formal model for hard state machines: not used", body, "the Runner writes its own lines back")
+        self.assertIn("Script the chore: skipped: no chore here", body, "the agent's judgment line stays")
+        self.assertIn("- [ ] Script the chore: skipped: no chore here", self.box(number),
+                      "the sign-off box follows a body edit without a new commit")
+
+    def test_peer_review_mark_reads_mains_settings_not_the_branchs(self):
+        sb = self.sb
+        sb.branch("reviewer-row")
+        with open(os.path.join(sb.agent, "kit-settings")) as handle:
+            settings = handle.read()
+        sb.commit({"kit-settings": settings + 'reviewer  claude  run="claude -p"  session=json:session_id\n'}, "Add a reviewer row")
+        number = sb.open_pr("Add a reviewer row", marks=MARKS)
+        self.assertIn("main's kit-settings has no reviewer rows", self.body(number))
+
+    def test_a_new_comment_fails_the_instant_check_and_skips_the_mark(self):
+        sb = self.sb
+        sb.branch("commented")
+        sb.commit({"app/util.py": "X = 1  # explain\n"}, "Add a helper with a comment")
+        proc = sb.kit_run(["check", "--level", "instant"], sb.agent, "agent", check=False)
+        self.assertNotEqual(proc.returncode, 0, proc.stdout)
+        self.assertIn("app/util.py:1: new comment", proc.stdout)
+        out = sb.kit_run(["marks"], sb.agent, "agent").stdout
+        self.assertIn("No comments", out)
+        self.assertIn("skipped: kit: the comment check found 1 new comment", out)
+
+
+if __name__ == "__main__":
+    unittest.main()

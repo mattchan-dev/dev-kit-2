@@ -313,7 +313,7 @@ def skip_agreement(reviews: List[Dict[str, Any]], head: str, base: Optional[str]
     found: Dict[str, List[str]] = {}
     for review in counting(reviews, head, base):
         for habit in review.get("accepted_skips", []):
-            found.setdefault(habit, []).append(review["tool"])
+            found.setdefault(preflight.norm(habit), []).append(review["tool"])
     return found
 
 
