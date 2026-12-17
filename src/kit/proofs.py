@@ -17,20 +17,30 @@ Exit 0 means the feature works. A failing proof is retried once and the retry is
 Required or advisory: a proof is required when the Owner marks it `required=yes`, or once it has `proof-min-runs` green
 runs on the target with under `proof-max-retries` retries (history from merged full checks, kept in refs/kit/status).
 Otherwise its failure is a note, not a red PR. Existing tests wrapped as `check` rows are required from day one.
+
+Which proofs run: a PR's full check runs the features the PR touches and the ones it names. Touched: its row is new
+or changed in kit-settings, a file its command names changed (any spelling of the path, or the file of `-m module`), or
+a helper changed (a file in that file's folder or below that no proof names; only for a folder at least two deep, such
+as tests/proofs, so a proof kept straight in tests/ does not fire on every test change). Named: the PR fixes or adds the feature
+and says so in its Feature proof mark, `applied: feature "name"` (`kit pr --feature "name"` writes it); an unknown name
+fails the check. An applied mark that names nothing, on a PR that touches no row or proof, fails the preflight check.
+`kit test-drive` runs the touched features. "Still works" is the tests' job on a PR. A proof's `suite=` only groups it
+in `kit report tests`. The nightly and release runs drive every feature and count toward graduation, once per commit.
 """
 import json
 import os
 import random
+import re
 import shlex
 import shutil
 import stat
 import sys
 import tempfile
 import time
-from typing import Any, Callable, Dict, Iterable, List, Optional
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
-from kit import errors, gitutil, secretguard
-from kit.settings import Row, Settings
+from kit import errors, gitutil, preflight, secretguard
+from kit.settings import Row, Settings, parse_rows
 
 EVIDENCE_DIR = ".kit/evidence"
 IMAGE = (".png", ".jpg", ".jpeg", ".gif")
@@ -59,6 +69,81 @@ class Proof:
 
 def all_proofs(settings: Settings) -> List[Proof]:
     return [Proof(r) for r in settings.of("feature") + settings.of("property")]
+
+
+def _proof_rows(settings_text: Optional[str]) -> Dict[str, Row]:
+    rows = parse_rows(settings_text or "") if settings_text else []
+    return {r.name: r for r in rows if r.kind in ("feature", "property")}
+
+
+def proof_files(command: str) -> List[str]:
+    """The repo paths a proof command names: each word that is a relative path inside the repo, normalised, plus the
+    module file (or package `__main__.py`) of a `-m` word."""
+    try:
+        words = shlex.split(command or "")
+    except ValueError:
+        words = (command or "").split()
+    found = []
+    for before, word in zip([""] + words, words):
+        if before == "-m" and re.match(r"^[A-Za-z_][\w.]*$", word):
+            module = word.replace(".", "/")
+            found += [module + ".py", module + "/__main__.py"]
+            continue
+        if "/" not in word and "." not in word or word.startswith("-") or os.path.isabs(word):
+            continue
+        path = os.path.normpath(word)
+        if path != "." and not path.startswith(".."):
+            found.append(path)
+    return found
+
+
+def _command(row: Row) -> str:
+    return row.opts.get("proof") if row.kind == "feature" else row.opts.get("run")
+
+
+def touched_features(base_settings: Optional[str], head_settings: Optional[str], changed: List[str]) -> Dict[str, str]:
+    """name -> why, for every feature or property a PR touches: its row is new or changed between the two kit-settings
+    texts, a file its command names changed, or a helper changed: a file in the folder (or a subfolder) of one of those
+    files that no proof names, before or after the PR."""
+    before, after = _proof_rows(base_settings), _proof_rows(head_settings)
+    files = {name: proof_files(_command(row)) for name, row in after.items()}
+    named = {path for paths in files.values() for path in paths}
+    named |= {path for row in before.values() for path in proof_files(_command(row))}
+    touched = {}
+    for name, row in after.items():
+        old = before.get(name)
+        own = set(files[name])
+        folders = {os.path.dirname(path) for path in own if os.path.dirname(path).count("/") >= 1}
+        if old is None:
+            touched[name] = "new in this PR"
+        elif (old.kind, old.args, old.opts) != (row.kind, row.args, row.opts):
+            touched[name] = "its row changed"
+        elif own & set(changed):
+            touched[name] = "its proof changed"
+        elif any(path not in named and any(path.startswith(folder + "/") for folder in folders) for path in changed):
+            touched[name] = "a helper next to its proof changed"
+    return touched
+
+
+NAMED_WHY = "named in the PR as fixed or added"
+
+
+def named_in_pr(body: Optional[str], known: List[str]) -> Tuple[Dict[str, str], List[str]]:
+    """The features the PR names as fixed or added in its Feature proof mark (`feature "name"`), as touched entries,
+    and the names kit-settings does not know."""
+    names = preflight.named_features(body or "")
+    return ({n: NAMED_WHY for n in names if n in known}, [n for n in names if n not in known])
+
+
+def scope_lines(touched: Dict[str, str], ran: List[str], kinds: Optional[Dict[str, str]] = None) -> List[str]:
+    """What the proofs check says about the features it did not run on this PR. kinds: name -> feature or property."""
+    new = sorted(n for n, why in touched.items() if why == "new in this PR" and n not in ran)
+    lines = ["%s \"%s\": new in this PR, so not on the target yet; shown in the author's evidence" % ((kinds or {}).get(n, "feature"), n)
+             for n in new]
+    if not touched:
+        lines.append("no feature this PR touches (no new or changed feature row or proof, and none named in its Feature proof mark); "
+                     "the nightly and release runs drive every feature")
+    return lines
 
 
 def problems(settings: Settings, root: str) -> List[str]:
@@ -139,6 +224,8 @@ Runner = Callable[[str, str], Any]
 
 def run_all(settings: Settings, runner: Runner, evidence_root: str, history: List[Dict[str, Any]],
             only: Optional[List[str]] = None, seed: Optional[int] = None, platform: str = sys.platform) -> List[Dict[str, Any]]:
+    """Run the proofs. only=None runs every one; a list runs just those it names, so an empty list (a PR that touches no
+    feature) runs none."""
     driver = (settings.of("verify")[0].opts.get("driver", "") if settings.of("verify") else "")
     results = []
     for proof in all_proofs(settings):

@@ -10,7 +10,7 @@ import os
 import re
 from typing import Dict, List, Optional, Tuple
 
-from kit import changelog_cmd, errors, generate, github, gitutil, marks as marksmod, overview, preflight, proofs, secretguard
+from kit import changelog_cmd, checks, errors, generate, github, gitutil, marks as marksmod, overview, preflight, proofs, secretguard
 from kit.settings import Settings, load_text
 
 SESSION_ENV = [("claude", "CLAUDE_CODE_SESSION_ID"), ("codex", "CODEX_THREAD_ID"), ("antigravity", "ANTIGRAVITY_CONVERSATION_ID")]
@@ -160,7 +160,7 @@ def build_body(title: str, summary: str, session: str, plans: List[str], habits:
 
 def run(root: str, settings: Settings, summary: str = "", title: str = "", session: str = "", gh: Optional[github.GitHub] = None,
         push: bool = True, marks: Optional[List[str]] = None, kit_made: str = "",
-        kit_made_paths: Optional[List[str]] = None) -> Dict[str, object]:
+        kit_made_paths: Optional[List[str]] = None, features: Optional[List[str]] = None) -> Dict[str, object]:
     branch = gitutil.current_branch(root)
     targets = settings.targets()
     if branch in targets or branch == "HEAD":
@@ -184,6 +184,17 @@ def run(root: str, settings: Settings, summary: str = "", title: str = "", sessi
         if area["file"] in edited:
             path = overview.confirm(root, area["name"])
             commit_paths(root, [path], "Confirm overview for %s" % area["name"])
+    known = [p.name for p in proofs.all_proofs(settings)]
+    unknown = [n for n in features or [] if n not in known]
+    if unknown:
+        raise errors.KitError("no feature or property named %s; kit-settings has: %s"
+                              % (", ".join('"%s"' % n for n in unknown), ", ".join('"%s"' % n for n in known) or "none"))
+    if features:
+        drove = checks.run_builtin("proofs", checks.Context(root, settings, base=None, role="agent", only=list(features)))
+        if not drove.ok:
+            raise errors.KitError("the proof of a feature this PR names does not work yet, so the PR was not updated:\n"
+                                  + "\n".join(drove.lines))
+        marks = list(marks or []) + [preflight.feature_mark(list(features))]
     found = secretguard.scan_range(root, base, "HEAD", secretguard.local_values(root))
     if found:
         raise errors.KitError(secretguard.report(found))
@@ -201,6 +212,7 @@ def run(root: str, settings: Settings, summary: str = "", title: str = "", sessi
     previous = existing["body"] if existing else ""
     check_habits = habits if kit_made else None
     found = preview(root, base, gh, repo)
+    found.named = list(features or [])
 
     def body_for(evidence_link: str = "", note: Optional[List[str]] = None) -> str:
         found.evidence_posted = bool(evidence_link)

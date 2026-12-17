@@ -99,15 +99,19 @@ class Workspace:
                 history = []
         return history
 
-    def record_merged_proofs(self, record: Dict[str, Any]) -> None:
+    def record_proofs(self, record: Dict[str, Any]) -> None:
+        """Count a merged PR's proofs, or a nightly or release run's (record has no pr then), toward graduation. A
+        scheduled run counts once per commit of the target, so a quiet repo does not graduate proofs night after night."""
         def change(state: Dict[str, Any]) -> None:
             history = state.get("proof_history")
             if history is None:
                 history = self.proof_history()
+            commit = record.get("commit")
             for item in record.get("proofs") or []:
-                if not item.get("skipped"):
+                seen = commit and any(h.get("commit") == commit and h.get("feature") == item["feature"] for h in history)
+                if not item.get("skipped") and not seen:
                     history.append({"feature": item["feature"], "ok": item["ok"], "retried": item.get("retried", False),
-                                    "pr": record.get("pr"), "at": time.time()})
+                                    "pr": record.get("pr"), "at": time.time(), **({"commit": commit} if commit else {})})
             state["proof_history"] = proofs.cap_history(history)
         self.update_state(change)
 
@@ -262,9 +266,11 @@ def make_bundle(ws: Workspace, candidate: Candidate) -> Tuple[str, str]:
 
 
 def run_level_as_runner(ws: Workspace, wt: str, candidate: Candidate, settings: Settings, runner_user: Optional[str], label: str,
-                        body: str, level: str, publish=None) -> Tuple[List[Any], List[Dict[str, Any]], Dict[str, Any]]:
+                        body: str, level: str, publish=None, touched: Optional[Dict[str, str]] = None
+                        ) -> Tuple[List[Any], List[Dict[str, Any]], Dict[str, Any]]:
     """Run a check level on a candidate as the runner user, in the heavy queue. Returns (results, proof results, evidence);
-    publish(evidence folder, proof results) keeps the evidence before the folder goes."""
+    publish(evidence folder, proof results) keeps the evidence before the folder goes. touched (a PR's touched features)
+    limits the proofs to those; None runs every one (nightly, release run)."""
     runner = runas.for_host(runner_user)
     drop, bundle = make_bundle(ws, candidate)
     evidence_drop = os.path.join(drop, "evidence")
@@ -285,7 +291,7 @@ def run_level_as_runner(ws: Workspace, wt: str, candidate: Candidate, settings: 
         ctx = checks.Context(wt, settings, base=candidate.base, head=candidate.commit, pr_body=body, role="runner",
                              working=False, all_files=True, preflight_text=ws.show(candidate.base, "PREFLIGHT.md"),
                              fingerprint_treeish=candidate.pr_head, edit_head=candidate.pr_head,
-                             proof_runner=run_proof, evidence_root=evidence_drop, history=ws.proof_history())
+                             proof_runner=run_proof, evidence_root=evidence_drop, history=ws.proof_history(), touched=touched)
         os.environ["KIT_ROLE"] = "supervisor"
         with queues.slot("heavy", label, level):
             results = checks.run_level(level, ctx, run_project)
@@ -310,7 +316,10 @@ def supervise(ws: Workspace, pr: Dict[str, Any], base: str, settings: Settings, 
             return record
         results, proof_results, evidence = run_level_as_runner(
             ws, wt, candidate, settings, runner_user, "full check %s#%d" % (ws.repo, pr["number"]), pr.get("body") or "",
-            "full-check", lambda drop, found: publish_evidence(ws, pr["number"], drop, found))
+            "full-check", lambda drop, found: publish_evidence(ws, pr["number"], drop, found),
+            proofs.touched_features(ws.show(gitutil.out(["merge-base", base, candidate.pr_head], cwd=ws.git_dir), "kit-settings"),
+                                    ws.show(candidate.pr_head, "kit-settings"),
+                                    gitutil.changed_paths(base, candidate.pr_head, cwd=ws.git_dir)))
         record["proofs"] = proof_results
         record["evidence"] = evidence
         tree_now = gitutil.out(["rev-parse", candidate.commit + "^{tree}"], cwd=ws.git_dir)
@@ -410,7 +419,7 @@ def render_status(record: Dict[str, Any]) -> str:
     for result in record.get("results", []):
         mark = "pass" if result["ok"] else ("note" if result.get("advisory") else "FAIL")
         lines.append("- %s **%s**" % (mark, result["name"]))
-        if not result["ok"] or result.get("advisory"):
+        if not result["ok"] or result.get("advisory") or result["name"] == "proofs":
             for line in result.get("lines", [])[:20]:
                 lines.append("  - %s" % line.replace("\n", " "))
     return secretguard.scrub("\n".join(lines)) + "\n"
@@ -486,6 +495,7 @@ def refresh_marks(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], rev
     base, head = record["base"], record["pr_head"]
     found = marks.from_git(ws.git_dir, base, head, settings)
     found.proofs = record.get("proofs")
+    found.named = preflight.named_features(body)
     found.fix_proof = record.get("fix_proof")
     found.evidence_posted = bool((record.get("evidence") or {}).get("commit"))
     found.reviews = review.current(reviews, head, base) if record.get("ok") else None
@@ -820,7 +830,7 @@ def poll(repo: str, host: hostmod.Host, gh: Optional[github.GitHub] = None, judg
             if record.get("ok") and merge_ready:
                 try:
                     merge(ws, pr["number"], settings, record, auto)
-                    ws.record_merged_proofs(record)
+                    ws.record_proofs(record)
                     summary["merged"].append(pr["number"])
                 except errors.KitError as exc:
                     summary.setdefault("waiting", []).append({"pr": pr["number"], "why": str(exc)})

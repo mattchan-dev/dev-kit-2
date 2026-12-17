@@ -64,6 +64,7 @@ class Evidence:
         self.property_rows = 0
         self.proofs: Optional[List[Dict[str, Any]]] = None
         self.evidence_posted = False
+        self.named: List[str] = []
         self.reviewer_rows = 0
         self.reviews: Optional[List[Dict[str, Any]]] = None
         self.one_way_rows = 0
@@ -237,8 +238,8 @@ def proof_mark(e: Evidence) -> Optional[Mark]:
     agent cannot mark it applied over a failed or missing proof. Without feature rows it is the agent's line."""
     features = [p for p in e.proofs or [] if p.get("kind") == "feature"]
     if features and all(p.get("ok") for p in features) and e.evidence_posted:
-        return "applied", KIT + "%d feature proof%s passed on this commit; the evidence is on the PR" % (
-            len(features), "" if len(features) == 1 else "s")
+        names = list(dict.fromkeys(list(e.named) + [str(p.get("feature")) for p in features]))
+        return "applied", KIT + "%s passed on this commit; the evidence is on the PR" % preflight.feature_reason(names)
     if not e.feature_rows:
         return None
     if e.proofs is None:

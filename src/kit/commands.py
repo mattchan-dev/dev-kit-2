@@ -248,10 +248,13 @@ def cmd_host_switch(args) -> int:
           opt("--watch", action="store_true", help="then wait for the Runner's results on this commit and print the To fix list"),
           opt("--watch-timeout", type=float, default=3600.0, help="seconds to wait with --watch (exit 2 when it runs out)"),
           opt("--watch-interval", type=float, default=30.0, help=argparse.SUPPRESS),
+          opt("--feature", action="append", default=[], help="a feature this PR fixes or adds (repeatable): kit pr test-drives it, "
+              "names it in the Feature proof mark, and the Runner runs its proof"),
           opt("--no-push", action="store_true", help=argparse.SUPPRESS)], runnable_example=False)
 def cmd_pr(args) -> int:
     root = repo_root()
-    result = prcmd.run(root, settings_here(root), args.summary, args.title, args.session, push=not args.no_push, marks=args.mark)
+    result = prcmd.run(root, settings_here(root), args.summary, args.title, args.session, push=not args.no_push, marks=args.mark,
+                         features=args.feature)
     print("%s PR #%d in %s" % ("updated" if result["updated"] else "opened", result["number"], result["repo"]))
     if result["evidence"]:
         print(result["evidence"])

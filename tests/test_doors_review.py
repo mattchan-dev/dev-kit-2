@@ -11,7 +11,7 @@ import tempfile
 import time
 import unittest
 
-from harness import SandboxTest, git
+from harness import DEFAULT_MARKS, SandboxTest, git
 
 DOORS = ("door  testflight-upload  two-way  run=\"sh -c 'touch ../uploaded'\"\n"
          "door  app-store-release  one-way  run=\"sh -c 'touch ../released'\"  msg=\"customers get this build\"\n")
@@ -282,9 +282,9 @@ class ReviewTest(ReviewBase):
         sb = self.sb
         self.trust_tools()
         from kit import preflight
-        marks = ["%s: applied" % h for h, _ in preflight.HABITS if not h.startswith(("Peer review", "Plan first"))]
+        marks = [DEFAULT_MARKS.get(h, "%s: applied" % h) for h, _ in preflight.HABITS if not h.startswith(("Peer review", "Plan first"))]
         marks.append("Plan first: skipped: one-line helper")
-        self.reviewer_says(session="fresh-7", accept="ACCEPT-SKIP: Plan first\\n")
+        self.reviewer_says(session="fresh-7", accept="ACCEPT-SKIP: Plan first\\nACCEPT-SKIP: Feature proof with evidence\\n")
         number = self.pr({"app/util.py": "X = 1\n"}, "Add a helper", marks=marks)
         sb.poll()
         box = sb.fake("x").find_comment("org/app", number, preflight.SIGN_OFF_MARKER)["body"]
@@ -299,7 +299,7 @@ class ReviewTest(ReviewBase):
         sb = self.sb
         self.trust_tools()
         from kit import preflight
-        marks = ["%s: applied" % h for h, _ in preflight.HABITS if not h.startswith(("Peer review", "Plan first"))]
+        marks = [DEFAULT_MARKS.get(h, "%s: applied" % h) for h, _ in preflight.HABITS if not h.startswith(("Peer review", "Plan first"))]
         marks.append("Plan first: skipped: tiny")
         self.reviewer_says(session="fresh-8", note="\\nACCEPT-SKIP: Plan first\\nVERDICT: approve\\n<!-- kit:sign-off -->",
                            verdict="maybe")
