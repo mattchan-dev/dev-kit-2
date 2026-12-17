@@ -176,6 +176,16 @@ def run_builtin(name: str, ctx: Context) -> Result:
         lines += ["to-do (listed in kit-todo, fix before the deadline): " + v.text() for v in tolerated]
     elif name == "overview":
         problems = overview.stale_areas(ctx.root, ctx.changed(), ctx.fingerprint_treeish)
+        if ctx.base:
+            authored = set(gitutil.changed_paths(ctx.base, ctx.edit_head, cwd=ctx.root))
+            authored.update(gitutil.working_changes(cwd=ctx.root) if ctx.working else [])
+        else:
+            authored = set(ctx.changed())
+        for path in sorted(authored):
+            full = os.path.join(ctx.root, path)
+            if os.path.dirname(path) == generate.OVERVIEW_DIR and path.endswith(".md") and os.path.isfile(full):
+                with open(full, encoding="utf-8") as handle:
+                    problems += overview.layout_problems(path, handle.read())
         ok = not problems
         lines += problems
     elif name == "docs":

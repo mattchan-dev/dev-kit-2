@@ -230,7 +230,8 @@ class Sandbox:
             for area in ("app", "tests"):
                 if any(p.startswith(area + "/") for p in changed):
                     self.kit_run(["overview", "confirm", area, "--no-change", "test change"], self.agent, "agent")
-                    git(["commit", "-qam", "confirm overview"], self.agent)
+                    git(["add", "-A"], self.agent)
+                    git(["commit", "-qm", "confirm overview"], self.agent)
         marks = marks if marks is not None else ["%s: applied" % h for h, _ in preflight.HABITS if not h.startswith("Peer review")]
         args = ["pr", "--summary", summary, "--session", "test:session-1"]
         for mark in marks:
