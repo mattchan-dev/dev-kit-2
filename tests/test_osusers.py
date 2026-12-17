@@ -46,25 +46,35 @@ class FakeUsersTest(unittest.TestCase):
                 osusers.is_admin()
         self.assertIn("missing.json", str(caught.exception))
 
-    def test_a_fake_file_someone_else_owns_is_ignored(self):
+    def test_a_fake_file_someone_else_owns_is_refused(self):
         env = harness.fake_os_users(self.dir, {"kit-gatekeeper": "/srv/gk"}, admin=True)
         with mock.patch.dict(os.environ, env), mock.patch("os.getuid", return_value=os.getuid() + 1):
-            self.assertEqual(osusers.is_admin(), os.geteuid() == 0)
-            self.assertNotEqual(osusers.home("kit-gatekeeper"), "/srv/gk")
+            for lookup in (osusers.is_admin, lambda: osusers.home("kit-gatekeeper")):
+                with self.assertRaises(errors.KitError) as caught:
+                    lookup()
+                self.assertIn("mode 600", str(caught.exception))
 
-    def test_a_fake_file_others_can_write_is_ignored(self):
+    def test_a_fake_file_others_can_write_is_refused(self):
         env = harness.fake_os_users(self.dir, {"kit-gatekeeper": "/srv/gk"})
-        os.chmod(env[osusers.FAKE_ENV], 0o666)
+        os.chmod(env[osusers.FAKE_ENV], 0o664)
+        with mock.patch.dict(os.environ, env), self.assertRaises(errors.KitError):
+            osusers.home("kit-gatekeeper")
+
+    def test_the_harness_fake_is_accepted_under_a_group_writable_umask(self):
+        old = os.umask(0o002)
+        try:
+            env = harness.fake_os_users(self.dir, {"kit-gatekeeper": "/srv/gk"})
+        finally:
+            os.umask(old)
         with mock.patch.dict(os.environ, env):
-            self.assertNotEqual(osusers.home("kit-gatekeeper"), "/srv/gk")
+            self.assertEqual(osusers.home("kit-gatekeeper"), "/srv/gk")
 
     def test_a_fake_user_without_uid_gid_or_home_is_a_plain_error(self):
         for missing in ("uid", "gid", "home"):
             user = {"uid": 601, "gid": 601, "home": "/srv/gk"}
             del user[missing]
             path = os.path.join(self.dir, "fake-%s.json" % missing)
-            with open(path, "w") as handle:
-                json.dump({"users": {"kit-gatekeeper": user}}, handle)
+            harness.write_owner_only(path, json.dumps({"users": {"kit-gatekeeper": user}}))
             with mock.patch.dict(os.environ, {osusers.FAKE_ENV: path}):
                 for lookup in (lambda: osusers.entry("kit-gatekeeper"), lambda: osusers.name_of(601)):
                     with self.assertRaises(errors.KitError) as caught:

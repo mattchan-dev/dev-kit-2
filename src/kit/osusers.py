@@ -4,7 +4,7 @@ which users happen to exist on the machine running kit's tests.
 
 KIT_FAKE_OS_USERS names a JSON file that replaces the machine's answers, for kit's own tests only, like
 KIT_GITHUB_FAKE: {"admin": false, "users": {"kit-gatekeeper": {"uid": 601, "gid": 601, "home": "/tmp/x/gk"}}}.
-A user not in that file does not exist, wherever the tests run. The file counts only when the user running kit owns it
+A user not in that file does not exist, wherever the tests run. kit refuses the file unless the user running kit owns it
 and nobody else can write it, so a stray variable cannot change who kit thinks owns a key or whether it is admin.
 """
 import json
@@ -32,7 +32,8 @@ def _fake() -> Optional[Dict[str, Any]]:
         with open(path, encoding="utf-8") as handle:
             info = os.fstat(handle.fileno())
             if info.st_uid != os.getuid() or info.st_mode & 0o022:
-                return None
+                raise errors.KitError("%s=%s must belong to the user running kit and be writable by no one else (mode 600)"
+                                      % (FAKE_ENV, path))
             return json.load(handle)
     except (OSError, ValueError) as exc:
         raise errors.KitError("%s=%s is not a readable JSON file (%s)" % (FAKE_ENV, path, exc))
