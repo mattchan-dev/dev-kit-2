@@ -1,0 +1,54 @@
+{
+ "pr": 10,
+ "results": [
+  {
+   "feature": "dashboard open anywhere",
+   "kind": "feature",
+   "required": false,
+   "ok": false,
+   "retried": false,
+   "attempts": 2,
+   "seconds": 4.4,
+   "evidence_dir": "dashboard-open-anywhere",
+   "tail": [
+    "ok    --print-url reads the service's address with sudo and prints only it (saw http://127.0.0.1:53877/?token=REDACTED)",
+    "ok    kit dashboard opens the browser and prints the address on its own line (saw ['The dashboard is already running. Opened it in your browser. Its address:', '  http://127.0.0.1:53877/?token=REDACTED'])",
+    "FAIL  --remote opens the ThinkPad dashboard through a tunnel on the Mac (saw ['Started a tunnel to tester@thinkpad on port 50331. Stop it with: pkill -f \"ssh -f -N .*-L 50331:\"'])",
+    "ok    the tunnel serves the real dashboard (saw 8939 bytes)",
+    "ok    a second --remote reuses the tunnel (saw ['Reusing the tunnel already on port 50331.'])",
+    "ok    --via-tailscale says how to set up tailscale serve (saw ['Open it in a browser on this machine:', '  https://thinkpad.tail1234.ts.net/?token=REDACTED', 'tailscale serve does not forward port 53877 on tester@thinkpad yet. On that machine run: tailscale serve --bg 53877'])",
+    "ok    --via-tailscale opens the tailnet address (saw ['  https://thinkpad.tail1234.ts.net/?token=REDACTED'])",
+    "ok    screenshot of the dashboard opened through the tunnel (saw 01-mac-dashboard-through-tunnel.png)",
+    "1 checks failed: --remote opens the ThinkPad dashboard through a tunnel on the Mac"
+   ],
+   "flaky": false
+  },
+  {
+   "feature": "dashboard split layout",
+   "kind": "feature",
+   "required": false,
+   "ok": true,
+   "retried": false,
+   "attempts": 1,
+   "seconds": 5.6,
+   "evidence_dir": "dashboard-split-layout",
+   "tail": [
+    "ok    --no-open prints the address when it starts the server (saw http://127.0.0.1:35085/?token=REDACTED)",
+    "ok    --no-open prints the address when one is already running (saw The dashboard is already running. Open it in a browser on this machine:",
+    "  http://127.0.0.1:35085/?token=REDACTED)",
+    "ok    wide: Open PRs pane starts at 60% (saw 60%)",
+    "ok    wide: divider shown (saw True)",
+    "ok    wide: both panes reach the bottom edge (saw bottom 884 of 900)",
+    "ok    logs show the last 150 lines (saw 150 lines from 'proof log line 251')",
+    "ok    drag far right stops at 75% (saw 75%)",
+    "ok    drag far left stops at 30% (saw 30%)",
+    "ok    reload keeps the chosen 45% (saw 45%)",
+    "ok    double-click resets to 60% and forgets the choice (saw 60%, saved=None)",
+    "ok    narrow: divider hidden (saw False)",
+    "ok    narrow: Logs stacked under Open PRs (saw logs top 468, PRs bottom 456)",
+    "dashboard split layout works; screenshots in /tmp/kit-drop-s00b4dqf/evidence/dashboard-split-layout"
+   ],
+   "flaky": false
+  }
+ ]
+}
