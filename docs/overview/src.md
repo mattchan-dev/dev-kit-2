@@ -1,7 +1,8 @@
 # src
 
 covers: src/
-fingerprint: src/=f54f7bcc95454da48d87fb412faaf24934298d00
+fingerprint: src/=98b0073fecfa730618746985986775b77463d83a
+last-confirmed: no overview change (merged main (PR #20))
 
 The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9+, standard library only).
 
