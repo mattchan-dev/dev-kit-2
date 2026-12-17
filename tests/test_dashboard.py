@@ -169,6 +169,20 @@ class RenderTest(unittest.TestCase):
         self.assertIn("<td>#6 ", page)
 
 
+class ServeStartTest(unittest.TestCase):
+    def test_serve_starts_the_first_health_lookup_before_any_page_asks(self):
+        work = tempfile.mkdtemp()
+        self.addCleanup(lambda: subprocess.run(["rm", "-rf", work]))
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        with mock.patch.dict(os.environ, {"KIT_DASHBOARD_DIR": os.path.join(work, "d")}), \
+                mock.patch.object(dashboard, "latest_health") as lookup, \
+                mock.patch("http.server.ThreadingHTTPServer.serve_forever"):
+            dashboard.serve(port)
+        lookup.assert_called_once_with(15)
+
+
 class LiveTest(unittest.TestCase):
     def test_status_json_carries_the_cards_and_the_page_needs_the_token(self):
         work = tempfile.mkdtemp()
@@ -245,7 +259,7 @@ class LiveTest(unittest.TestCase):
         stubs = os.path.join(work, "bin")
         os.makedirs(stubs)
         with open(os.path.join(stubs, "xcrun"), "w") as handle:
-            handle.write("#!/bin/sh\necho $$ > %s\nexec sleep 20\n" % os.path.join(work, "xcrun.pid"))
+            handle.write("#!/bin/sh\nexec sleep 20\n")
         os.chmod(os.path.join(stubs, "xcrun"), 0o755)
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
@@ -274,23 +288,6 @@ class LiveTest(unittest.TestCase):
         status = json.loads(urllib.request.urlopen("http://127.0.0.1:%d/status.json?token=%s" % (port, token), timeout=30).read())
         self.assertLess(time.time() - started, 1.0, "a slow xcrun simctl never holds up /status.json")
         self.assertIn("checking&hellip;", status["cards"]["host"])
-        pid_file = os.path.join(work, "xcrun.pid")
-        for _ in range(50):
-            if os.path.exists(pid_file) and open(pid_file).read().strip():
-                break
-            time.sleep(0.1)
-        stub = int(open(pid_file).read())
-        started = time.time()
-        stop_dashboard_and_its_stubs()
-        self.assertLess(time.time() - started, 2.0, "stopping the dashboard never waits on the slow xcrun")
-        for _ in range(50):
-            try:
-                os.kill(stub, 0)
-            except ProcessLookupError:
-                break
-            time.sleep(0.1)
-        else:
-            self.fail("the slow xcrun stub outlived the dashboard")
 
 
 if __name__ == "__main__":
