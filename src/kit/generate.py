@@ -313,7 +313,6 @@ def generate(root: str, settings: Optional[Settings] = None) -> List[str]:
     changed: List[str] = []
     fold_changelog(root, changed)
     build_backlog(root, settings, changed)
-    fold_overview_notes(root, changed)
     build_overview(root, changed)
     status = _read(root, STATUS)
     if status is not None:
@@ -327,4 +326,5 @@ def generate(root: str, settings: Optional[Settings] = None) -> List[str]:
     agents = _read(root, "AGENTS.md")
     if agents is not None:
         _write(root, "AGENTS.md", set_block(agents, "kit", agents_section()), changed)
+    fold_overview_notes(root, changed)
     return sorted(set(changed))

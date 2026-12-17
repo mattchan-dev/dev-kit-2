@@ -334,7 +334,7 @@ def cmd_overview_migrate(args) -> int:
     gitutil.run(["fetch", "-q", upstream, target], cwd=root)
     report = overview.migrate(root, "%s/%s" % (upstream, target))
     print("\n".join(report) or "nothing to migrate")
-    return 1 if any(line.startswith("COULD NOT FOLD") for line in report) else 0
+    return 1 if any(line.startswith(("COULD NOT FOLD", "NOT CONFIRMED")) for line in report) else 0
 
 
 @command("secrets scan", "Secret guard: find secrets in the staged diff, a push, or every file (a push with one is a hard block)",

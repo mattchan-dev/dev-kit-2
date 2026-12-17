@@ -94,7 +94,7 @@ class OverviewNotesTest(SandboxTest):
         self.assertIn("FAIL **overview**", comment["body"])
         self.assertIn("kit overview confirm app", comment["body"])
 
-    def test_a_stale_note_fails_and_kit_pr_refreshes_it(self):
+    def test_a_stale_note_fails_until_the_author_confirms_again(self):
         sb = self.sb
         sb.branch("late-edit")
         sb.commit({"app/a.py": "print('first')\n"}, "First")
@@ -105,8 +105,11 @@ class OverviewNotesTest(SandboxTest):
         stale = sb.kit_run(["check", "--level", "quick-check"], sb.agent, "agent", check=False).stdout
         self.assertIn("is not confirmed", stale)
         number = sb.open_pr("Second", confirm_overview=False)
-        note = git(["show", "HEAD:docs/overview.d/app--late-edit.md"], sb.agent)
-        self.assertIn("no-change: wording only", note, "kit pr keeps the reason when the area text was not edited")
+        self.assertEqual(sb.poll()["checked"], [{"pr": number, "ok": False}], "kit pr never confirms code it was not told about")
+        sb.kit_run(["overview", "confirm", "app", "--no-change", "still wording only"], sb.agent, "agent")
+        git(["add", "-A"], sb.agent)
+        git(["commit", "-qm", "note again"], sb.agent)
+        sb.open_pr("Second", confirm_overview=False)
         self.assertEqual(sb.poll()["checked"], [{"pr": number, "ok": True}])
 
     def test_a_legacy_pr_with_a_fresh_fingerprint_line_still_passes(self):
@@ -145,6 +148,40 @@ class OverviewNotesTest(SandboxTest):
         self.assertIn("- `b.py`: says old.", text)
         self.assertEqual(fingerprint_line(text), "fingerprint: app/=" + git(["rev-parse", "main:app"], sb.base))
 
+    def test_migrate_writes_no_note_for_an_area_the_branch_never_confirmed(self):
+        sb = self.sb
+        sb.branch("unconfirmed")
+        sb.commit({"app/b.py": "print('never described')\n"}, "Change b")
+        proc = sb.kit_run(["overview", "migrate"], sb.agent, "agent", check=False)
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("NOT CONFIRMED docs/overview/app.md", proc.stdout)
+        self.assertFalse(os.path.exists(os.path.join(sb.agent, "docs/overview.d/app--unconfirmed.md")))
+
+    def test_the_runner_checks_the_layout_only_of_area_text_the_pr_changed(self):
+        sb = self.sb
+        sb.branch("old-layout")
+        old = AREA.replace("- `a.py`: says a.\n\n- `b.py`: says b.", "- `a.py` and `b.py`: say a and b.")
+        sb.commit({"docs/overview/app.md": old}, "Old layout")
+        sb.kit_run(["overview", "confirm", "app", "--no-change", "layout"], sb.agent, "agent")
+        git(["add", "-A"], sb.agent)
+        git(["commit", "-qm", "note"], sb.agent)
+        number = sb.open_pr("Old layout", confirm_overview=False)
+        self.assertEqual(sb.poll()["checked"], [{"pr": number, "ok": False}])
+        self.assertIn("one file name in backticks", sb.fake("x").find_comment("org/app", number, "<!-- kit:status -->")["body"])
+
+
+class OldLayoutOnMainTest(SandboxTest):
+    extra_files = dict(FILES, **{"docs/overview/app.md": AREA.replace("- `a.py`: says a.\n\n- `b.py`: says b.", "- `a.py` and `b.py`: say a and b.")})
+
+    def test_a_code_only_pr_passes_though_the_fold_rewrites_an_old_layout_area(self):
+        sb = self.sb
+        sb.branch("code-only")
+        sb.commit({"app/a.py": "print('code only')\n"}, "Code only")
+        sb.kit_run(["overview", "confirm", "app", "--no-change", "code only"], sb.agent, "agent")
+        git(["add", "-A"], sb.agent)
+        git(["commit", "-qm", "note"], sb.agent)
+        number = sb.open_pr("Code only", confirm_overview=False)
+        self.assertEqual(sb.poll()["checked"], [{"pr": number, "ok": True}])
 
 class LayoutTest(unittest.TestCase):
     def test_sorted_one_file_bullets_with_blank_lines_pass(self):

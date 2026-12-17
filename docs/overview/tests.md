@@ -44,7 +44,7 @@ Run them with `python3 -m unittest discover -s tests`. Each test drives the real
 
 - `test_osusers.py`: fails if any module asks the machine for OS users directly.
 
-- `test_overview_notes.py`: overview notes: two PRs that both change the code and the overview both merge with no new push, a PR without a note fails, a stale note fails and `kit pr` refreshes it, a legacy fresh fingerprint line still passes, `kit overview migrate` moves a conflicting legacy branch onto notes; the bullet layout check (including this repo's own area files) and the fold step, in and outside git.
+- `test_overview_notes.py`: overview notes: two PRs that both change the code and the overview both merge with no new push, a PR without a note fails, a stale note fails until the author confirms again, a legacy fresh fingerprint line still passes, `kit overview migrate` moves a conflicting legacy branch onto notes and writes no note for an area the branch never confirmed, the Runner checks the layout of area text the PR changed; the bullet layout check (including this repo's own area files) and the fold step, in and outside git.
 
 - `test_pr_body_login.py`: the PR body shows plain marks the preflight check still reads, and the Agent's login comes from its own token.
 

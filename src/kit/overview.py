@@ -113,15 +113,6 @@ def note_path(root: str, area: str) -> str:
     return os.path.join(generate.OVERVIEW_NOTES_DIR, generate.overview_note_name(area, branch))
 
 
-def branch_note(root: str, area: str) -> Optional[Dict[str, object]]:
-    path = note_path(root, area)
-    full = os.path.join(root, path)
-    if not os.path.isfile(full):
-        return None
-    with open(full, encoding="utf-8") as handle:
-        return generate.parse_overview_note(os.path.basename(path), handle.read())
-
-
 def confirm(root: str, name: str, no_change_reason: str = "") -> str:
     """Write this branch's note for the area: the covered paths' hashes at the working tree, and the no-change reason."""
     area_file = os.path.join(root, generate.OVERVIEW_DIR, name + ".md")
@@ -188,11 +179,16 @@ def migrate(root: str, base_ref: str) -> List[str]:
         gitutil.run(["merge", "--abort"], cwd=root, check=False)
         raise errors.KitError("merging %s into this branch conflicts in %s; merge it by hand first (keep either side of "
                               "docs/overview/), then run `kit overview migrate` again" % (base_ref, ", ".join(elsewhere)))
-    report, staged = [], []
+    report, staged, unfolded = [], [], set()
+    head_areas, head_notes = areas_and_notes(root, "HEAD")
     git_dir = gitutil.out(["rev-parse", "--absolute-git-dir"], cwd=root)
     for area_path in sorted(p for p in branch_changes | conflicts if p.startswith(generate.OVERVIEW_DIR + "/") and p.endswith(".md")):
         ours, old, theirs = (gitutil.show(ref, area_path, cwd=root) for ref in ("HEAD", old_commit, base_ref))
         if ours is None or old is None or theirs is None:
+            if area_path in conflicts:
+                gitutil.run(["merge", "--abort"], cwd=root, check=False)
+                raise errors.KitError("%s was deleted on one side and edited on the other; merge %s by hand first, then run "
+                                      "`kit overview migrate` again" % (area_path, base_ref))
             report.append("%s: added or deleted on one side; left as the merge made it, check it by hand" % area_path)
             continue
         ours_clean = _strip_confirmations(ours, old)
@@ -201,6 +197,7 @@ def migrate(root: str, base_ref: str) -> List[str]:
             report.append("%s: took %s's fingerprint lines and kept your text edits" % (area_path, base_ref))
         else:
             text = theirs
+            unfolded.add(area_path)
             saved = os.path.join(git_dir, MIGRATE_DIR, os.path.basename(area_path) + ".diff")
             os.makedirs(os.path.dirname(saved), exist_ok=True)
             with open(saved, "w", encoding="utf-8") as handle:
@@ -214,13 +211,18 @@ def migrate(root: str, base_ref: str) -> List[str]:
         report += layout_problems(area_path, text)
     if staged:
         gitutil.run(["add", "--"] + staged, cwd=root)
-    areas, _ = areas_and_notes(root)
-    for area in areas:
-        if any(rules.in_any(p, area["covers"]) for p in branch_changes):
-            ours = gitutil.show("HEAD", area["file"], cwd=root) or ""
-            path = confirm(root, area["name"], _no_change_reason(ours, gitutil.show(old_commit, area["file"], cwd=root)))
-            gitutil.run(["add", "--", path], cwd=root)
-            report.append("wrote %s" % path)
+    for area in head_areas:
+        if not any(rules.in_any(p, area["covers"]) for p in branch_changes) or area["file"] in unfolded:
+            continue
+        at_head = current_prints(root, area["covers"], "HEAD")
+        if at_head != area["fingerprint"] and not any(n["area"] == area["name"] and n["fingerprint"] == at_head for n in head_notes):
+            report.append("NOT CONFIRMED %s: this branch changed its files without confirming it, so no note was written; "
+                          "update the text, then run `kit overview confirm %s`" % (area["file"], area["name"]))
+            continue
+        ours = gitutil.show("HEAD", area["file"], cwd=root) or ""
+        path = confirm(root, area["name"], _no_change_reason(ours, gitutil.show(old_commit, area["file"], cwd=root)))
+        gitutil.run(["add", "--", path], cwd=root)
+        report.append("wrote %s" % path)
     in_merge = gitutil.run(["rev-parse", "-q", "--verify", "MERGE_HEAD"], cwd=root, check=False).returncode == 0
     if in_merge or gitutil.run(["diff", "--cached", "--quiet"], cwd=root, check=False).returncode != 0:
         gitutil.run(["commit", "-q", "-m", "Merge %s and move overview confirmations to note files" % base_ref], cwd=root)
