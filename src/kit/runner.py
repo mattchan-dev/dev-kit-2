@@ -159,9 +159,6 @@ def pr_lock(ws: Workspace, number: int):
         yield True
 
 
-HANDED_OVER = "KIT_HANDED_OVER"
-
-
 def pinned_kit(git_dir: str, tip: str, state_dir: str, where: str) -> Tuple[Dict[str, str], bytes]:
     """kit.lock on tip and the kit.pyz it pins (from tip, else the host's release cache), checksum-checked; where names
     the repo and branch in errors."""
@@ -275,30 +272,21 @@ def launcher_warnings(host: hostmod.Host, installed: str) -> List[str]:
     return out
 
 
-def argv_for(repo: str) -> List[str]:
-    """This command's arguments for one repo: --all and any --repo dropped, --repo <repo> added."""
-    out, skip = [], False
-    for arg in sys.argv[1:]:
-        if skip:
-            skip = False
-        elif arg == "--repo":
-            skip = True
-        elif arg != "--all" and not arg.startswith("--repo="):
-            out.append(arg)
-    return out + ["--repo", repo]
+def argv_for(command: List[str], repo: str) -> List[str]:
+    """A job's command line for one repo: its own words and options, then --repo <repo>."""
+    return list(command) + ["--repo", repo]
 
 
 def run_pinned(ws: Workspace, argv: List[str]) -> Optional[int]:
-    """Scheduled jobs run with the kit main pins, as the poll does: None when that is this kit (or this run was handed
-    over already); else the exit code of argv run by the pinned kit. A pinned kit.pyz that fails its checksum refuses."""
-    if os.environ.pop(HANDED_OVER, None):
-        return None
+    """Scheduled jobs run with the kit main pins, as the poll does: None when that is this kit (the pinned kit, run by a
+    hand-over, finds its own checksum pinned, so it never hands over again); else the exit code of argv run by the pinned
+    kit. A pinned kit.pyz that fails its checksum refuses."""
     lock, data = pinned_kit(ws.git_dir, ws.tip(), ws.host.state_dir(), "%s %s" % (ws.repo, ws.target))
     judge = judge_path(lock, data, ws.host.state_dir())
     if not judge:
         return None
     print("%s: kit %s hands over to %s, the kit %s pins" % (ws.repo, VERSION, lock.get("version", "?"), ws.target), flush=True)
-    return subprocess.run([sys.executable, judge] + argv, env=dict(os.environ, **{HANDED_OVER: "1"})).returncode
+    return subprocess.run([sys.executable, judge] + argv).returncode
 
 
 class Candidate:

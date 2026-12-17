@@ -677,10 +677,10 @@ PIN_CHECK_SECONDS = 60
 PIN_CHANGED_EXIT = 75
 
 
-def hand_over_to_pinned() -> None:
+def hand_over_to_pinned(argv: List[str]) -> None:
     """The background service starts in the kit main pins, so a new pin in kit.lock needs no install on the host. A
     pinned kit that fails its checksum is not run; the dashboard is read-only, so it serves with this kit and says so."""
-    if os.environ.pop(runner.HANDED_OVER, None) or not runner.running_pyz():
+    if not runner.running_pyz():
         return
     host = hostmod.load()
     try:
@@ -688,7 +688,7 @@ def hand_over_to_pinned() -> None:
         judge = runner.judge_path(pinned[0], pinned[1], host.state_dir()) if pinned else None
         if judge:
             print("dashboard: kit %s hands over to %s, the kit main pins" % (VERSION, pinned[0].get("version", "?")), file=sys.stderr, flush=True)
-            os.execve(sys.executable, [sys.executable, judge] + sys.argv[1:], dict(os.environ, **{runner.HANDED_OVER: "1"}))
+            os.execv(sys.executable, [sys.executable, judge] + argv)
     except (errors.KitError, OSError) as exc:
         print("dashboard: %s; serving with kit %s" % (exc, VERSION), file=sys.stderr, flush=True)
 
@@ -713,7 +713,11 @@ def watch_pin(server: http.server.HTTPServer, every: float, changed: threading.E
     def loop() -> None:
         while True:
             time.sleep(every)
-            pin = current_pin()
+            try:
+                pin = current_pin()
+            except Exception as exc:  # the watcher must outlive any one failed look at the pin
+                print("dashboard: pin check failed (%s); trying again in %ds" % (exc, every), file=sys.stderr, flush=True)
+                continue
             if pin and pin["checksum"] != started:
                 print("dashboard: main now pins %s; stopping so the service restarts in it" % pin.get("version", "?"),
                       file=sys.stderr, flush=True)

@@ -3,6 +3,7 @@ main pins in kit.lock (checksum-checked, as the poll does), so a host needs no i
 The root-owned launcher is never replaced by a job; `kit host check` warns when it is not the pinned kit."""
 import json
 import os
+import random
 import shutil
 import socket
 import subprocess
@@ -21,11 +22,11 @@ JOBS = [[a for a in args if a != "--all"] for name, args, schedule in hostsetup.
 JOBS.append(["runner", "release-run"])
 
 
-def pin(sb: Sandbox, version: str, lock_version: str = "") -> None:
-    """The Owner points main at another kit: kit.pyz from `version`, kit.lock naming lock_version's checksum."""
+def pin(sb: Sandbox, version: str, lock_version: str = "", kit_path: str = "") -> None:
+    """The Owner points main at another kit: kit.pyz from `version` (or kit_path), kit.lock naming lock_version's checksum."""
     git(["pull", "-q", "origin", "main"], sb.owner, env={"KIT_FAKE_PUSHER": "owner"})
-    shutil.copy(pyz(version), os.path.join(sb.owner, "kit.pyz"))
-    sb.write(sb.owner, "kit.lock", sb.lock_text(lock_version or version, pyz(lock_version or version)))
+    shutil.copy(kit_path or pyz(version), os.path.join(sb.owner, "kit.pyz"))
+    sb.write(sb.owner, "kit.lock", sb.lock_text(lock_version or version, kit_path or pyz(lock_version or version)))
     git(["add", "kit.pyz", "kit.lock"], sb.owner)
     git(["commit", "-qm", "owner-override: pin %s" % version], sb.owner)
     git(["push", "-q", "origin", "HEAD:main"], sb.owner, env={"KIT_FAKE_PUSHER": "owner"})
@@ -36,12 +37,18 @@ def job(sb: Sandbox, args, kit=None, check=True) -> subprocess.CompletedProcess:
 
 
 class ArgvTest(unittest.TestCase):
-    def test_one_repo_replaces_all_and_any_repo(self):
-        for argv, want in ((["kit", "runner", "nightly", "--all"], ["runner", "nightly", "--repo", "a/b"]),
-                           (["kit", "runner", "maintenance", "--repo", "x/y", "--now"], ["runner", "maintenance", "--now", "--repo", "a/b"]),
-                           (["kit", "runner", "sweep", "--repo=x/y"], ["runner", "sweep", "--repo", "a/b"])):
-            with mock.patch.object(sys, "argv", argv):
-                self.assertEqual(runner.argv_for("a/b"), want)
+    def test_the_job_passes_its_own_command_and_one_repo(self):
+        self.assertEqual(runner.argv_for(["runner", "maintenance", "--now"], "a/b"), ["runner", "maintenance", "--now", "--repo", "a/b"])
+
+    def test_the_command_comes_from_the_job_not_the_process(self):
+        from kit import autocmd
+        seen = []
+        with mock.patch.object(sys, "argv", ["something", "else", "--all"]), mock.patch.object(autocmd.hostmod, "load"), \
+                mock.patch.object(autocmd.github, "for_role"), mock.patch("kit.commands.host_repos", return_value=["a/b"]), \
+                mock.patch.object(autocmd.runner, "Workspace", side_effect=lambda repo, gh, host: mock.Mock(repo=repo)), \
+                mock.patch.object(autocmd.runner, "run_pinned", side_effect=lambda ws, argv: seen.append(argv) or 0):
+            autocmd.cmd_maintenance(mock.Mock(bot="refresh", now=True, repo="a/b", all=False))
+        self.assertEqual(seen, [["runner", "maintenance", "--bot", "refresh", "--now", "--repo", "a/b"]])
 
 
 class InstallCommandTest(unittest.TestCase):
@@ -78,6 +85,19 @@ class InstallCommandTest(unittest.TestCase):
         self.run_line(dict(self.lock, version="release-5; touch %s" % marker))
         self.assertFalse(os.path.exists(marker))
 
+    def test_generated_kit_lock_values_never_run_as_shell(self):
+        rand = random.Random(38)
+        marker = os.path.join(self.work, "pwned")
+        pieces = ["$(touch %s)" % marker, "`touch %s`" % marker, "; touch %s" % marker, "' ; touch %s ; '" % marker,
+                  '" ; touch %s ; "' % marker, "&& touch %s" % marker, "| touch %s" % marker, "\n touch %s\n" % marker, "$d", "*", "~"]
+        for _ in range(60):
+            lock = dict(self.lock)
+            for key in rand.sample(["version", "source"], rand.randint(1, 2)):
+                lock[key] = "".join(rand.choice(pieces + ["release-5", "x", "/", " "]) for _ in range(rand.randint(1, 4)))
+            for source in (lock.get("source", ""), "https://x.example/" + lock.get("source", ""), "https://github.com/a/b/releases/download"):
+                self.run_line(dict(lock, source=source))
+                self.assertFalse(os.path.exists(marker), lock)
+
     def test_a_github_release_or_url_source(self):
         self.assertIn("gh release download release-5 -R org/kit -p kit.pyz -D \"$d\"",
                       runner.install_command(dict(self.lock, source="https://github.com/org/kit/releases/download"), "/k.pyz"))
@@ -101,7 +121,7 @@ class EachRepoTest(unittest.TestCase):
                 mock.patch.object(autocmd.runner, "Workspace", side_effect=lambda repo, gh, host: mock.Mock(repo=repo)), \
                 mock.patch.object(autocmd.runner, "run_pinned", side_effect=pinned), \
                 mock.patch.object(friendly, "report", return_value=1) as reported:
-            code = autocmd.each_repo(mock.Mock(), lambda ws, settings, user: done.append(ws.repo))
+            code = autocmd.each_repo(mock.Mock(), lambda ws, settings, user: done.append(ws.repo), ["runner", "nightly"])
         self.assertEqual((code, done), (1, ["org/d"]))
         self.assertEqual(reported.call_count, 1)
 
@@ -111,15 +131,25 @@ class DashboardFallbackTest(unittest.TestCase):
 
     def test_a_failure_to_cache_or_start_the_pinned_kit_serves_with_this_kit_instead_of_crash_looping(self):
         from kit import dashboard
-        cases = ((mock.patch.object(runner, "judge_path", side_effect=PermissionError("judges folder not writable")), mock.patch.object(dashboard.os, "execve")),
-                 (mock.patch.object(runner, "judge_path", return_value="/judges/x.pyz"), mock.patch.object(dashboard.os, "execve", side_effect=OSError("exec format error"))))
-        for judge, execve in cases:
+        cases = ((mock.patch.object(runner, "judge_path", side_effect=PermissionError("judges folder not writable")), mock.patch.object(dashboard.os, "execv")),
+                 (mock.patch.object(runner, "judge_path", return_value="/judges/x.pyz"), mock.patch.object(dashboard.os, "execv", side_effect=OSError("exec format error"))))
+        for judge, execv in cases:
             with mock.patch.object(runner, "running_pyz", return_value="/k.pyz"), \
-                    mock.patch.object(runner, "pinned_for_host", return_value=(self.LOCK, b"x")), judge, execve, \
-                    mock.patch.dict(os.environ), mock.patch("sys.stderr") as err:
-                os.environ.pop(runner.HANDED_OVER, None)
-                dashboard.hand_over_to_pinned()
+                    mock.patch.object(runner, "pinned_for_host", return_value=(self.LOCK, b"x")), judge, execv, \
+                    mock.patch("sys.stderr") as err:
+                dashboard.hand_over_to_pinned(["dashboard", "--serve"])
             self.assertIn("; serving with kit", "".join(c.args[0] for c in err.write.call_args_list))
+
+    def test_the_watcher_survives_an_unexpected_error(self):
+        from kit import dashboard
+        moved = dict(self.LOCK, checksum="sha256:" + "1" * 64)
+        server, changed = mock.Mock(), dashboard.threading.Event()
+        with mock.patch.object(runner, "running_pyz", return_value="/k.pyz"), \
+                mock.patch.object(dashboard, "current_pin", side_effect=[dict(self.LOCK), RuntimeError("git crashed"), moved]), \
+                mock.patch("sys.stderr") as err:
+            dashboard.watch_pin(server, 0.01, changed)
+            self.assertTrue(changed.wait(2))
+        self.assertIn("pin check failed (git crashed)", "".join(c.args[0] for c in err.write.call_args_list))
 
     def test_the_watcher_restarts_only_when_the_pin_moves_from_the_one_at_start(self):
         from kit import dashboard
@@ -162,6 +192,15 @@ class PinnedKitJobsTest(SandboxTest):
         out = job(sb, ["runner", "maintenance"], kit=pyz("release-2")).stdout
         self.assertIn("org/app: kit release-2 hands over to release-1, the kit main pins", out)
         self.assertIn("org/app: kit release-1\n", out)
+
+    def test_a_hand_over_to_a_kit_older_than_this_change_runs_the_job_there(self):
+        sb = self.sb
+        older = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "kit.pyz")
+        pin(sb, "release-5", kit_path=older)
+        proc = job(sb, ["runner", "maintenance"])
+        self.assertIn("org/app: kit release-1 hands over to release-5, the kit main pins", proc.stdout)
+        self.assertIn("org/app: no maintenance bot due", proc.stdout)
+        self.assertNotIn("org/app: kit release-5", proc.stdout, "the older kit has no hand-over and no version line")
 
     def test_the_pinned_kit_runs_its_job_itself(self):
         out = job(self.sb, ["runner", "sweep"]).stdout

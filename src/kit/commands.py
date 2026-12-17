@@ -136,7 +136,7 @@ def cmd_runner_sweep(args) -> int:
             return
         actions = ws.update_state(lambda state: runner.auto_revert(ws, settings, state))
         print("%s: %s" % (ws.repo, "; ".join(actions) or "every commit has a pass certificate"))
-    return autocmd.each_repo(args, work)
+    return autocmd.each_repo(args, work, ["runner", "sweep"])
 
 
 @command("install", "Put the kit in a new or existing repo on a branch (old kit removed, docs, rules to-do list, hot-file scan)",
@@ -286,7 +286,8 @@ def cmd_audit(args) -> int:
     repos = host_repos(args)
     ws = runner.Workspace(repos[0], gh, host)
     ws.fetch()
-    code = runner.run_pinned(ws, sys.argv[1:])
+    code = runner.run_pinned(ws, ["audit"] + (["--repo", args.repo] if args.repo else []) + (["--all"] if args.all else [])
+                             + (["--json", args.json] if args.json else []))
     if code is not None:
         return code
     print("permission audit by kit %s (the kit %s pins)" % (VERSION, repos[0]))
@@ -412,7 +413,7 @@ def cmd_dashboard(args) -> int:
     if not args.serve and dashboard.port_in_use(args.port):
         return dashboard.open_running(args.port, opener, print_url=args.print_url)
     if args.serve:
-        dashboard.hand_over_to_pinned()
+        dashboard.hand_over_to_pinned(["dashboard", "--serve", "--port", str(args.port), "--bind", args.bind])
     if dashboard.serve(args.port, args.bind, None if args.serve else lambda url: dashboard.show_url(url, opener(url)), watch=args.serve):
         return dashboard.PIN_CHANGED_EXIT
     return 0
