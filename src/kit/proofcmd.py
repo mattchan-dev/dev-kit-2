@@ -29,24 +29,21 @@ def published_status(root: str) -> Dict:
     return {}
 
 
-def changed_features(settings: Settings, root: str, base: Optional[str]) -> List[str]:
+def touched_here(root: str, base: Optional[str]) -> Optional[Dict[str, str]]:
+    """The features this branch touches (row new or changed, or proof changed) against base; None without a base."""
     if not base:
-        return [p.name for p in proofs.all_proofs(settings)]
-    changed = set(gitutil.changed_paths(base, "HEAD", cwd=root)) | set(gitutil.working_changes(root))
-    names = []
-    for proof in proofs.all_proofs(settings):
-        folders = checks.suite_folders(settings, proof.suite) if proof.suite else []
-        if not folders or any(rules.in_any(p, folders) for p in changed):
-            names.append(proof.name)
-    return names
+        return None
+    changed = sorted(set(gitutil.changed_paths(base, "HEAD", cwd=root)) | set(gitutil.working_changes(root)))
+    with open(os.path.join(root, "kit-settings"), encoding="utf-8") as handle:
+        return proofs.touched_features(gitutil.show(base, "kit-settings", cwd=root), handle.read(), changed)
 
 
 @command("test-drive", "Run the feature proofs like a user would and save the evidence (screenshots, video, diagrams, logs)",
          "kit test-drive --feature \"sign in\"",
-         [opt("--feature", action="append", help="only this feature or property (repeatable; default: all)"),
-          opt("--changed", action="store_true", help="only proofs whose suite folders this branch changed"),
+         [opt("--feature", action="append", help="only this feature or property (repeatable; default: the ones this branch touches)"),
+          opt("--all", action="store_true", help="every feature and property, like the release run"),
           opt("--seed", type=int, help="seed for property tests (a failure prints the one to reproduce it)"),
-          opt("--base", help="compare with this ref for --changed (default: upstream/main, then origin/main)")],
+          opt("--base", help="compare with this ref to find the touched features (default: upstream/main, then origin/main)")],
          runnable_example=False)
 def cmd_test_drive(args) -> int:
     from kit import commands
@@ -56,11 +53,12 @@ def cmd_test_drive(args) -> int:
     for name in args.feature or []:
         if name not in known:
             raise errors.KitError("no feature or property named %r; kit-settings has: %s" % (name, ", ".join(known) or "none"))
-    only = args.feature
-    if args.changed:
-        only = changed_features(settings, root, args.base or commands.default_base(root, settings.targets()[0]))
+    touched = None
+    if not args.feature and not args.all:
+        touched = touched_here(root, args.base or commands.default_base(root, settings.targets()[0]))
     history = published_status(root).get("proof_history", [])
-    ctx = checks.Context(root, settings, base=None, role="agent", history=history, only=only, seed=args.seed)
+    ctx = checks.Context(root, settings, base=None, role="agent", history=history, only=args.feature, seed=args.seed,
+                         touched=touched)
     result = checks.run_builtin("proofs", ctx)
     print(checks.render("test-drive", [result]))
     print("\nEvidence: %s (summary.json; `kit pr` puts the summary in the PR body)" % os.path.relpath(ctx.evidence_root, root))

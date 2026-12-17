@@ -36,7 +36,7 @@ class Context:
                  fingerprint_treeish: Optional[str] = None, edit_head: Optional[str] = None,
                  proof_runner: Optional[proofs.Runner] = None, evidence_root: Optional[str] = None,
                  history: Optional[List[Dict[str, object]]] = None, only: Optional[List[str]] = None,
-                 seed: Optional[int] = None):
+                 seed: Optional[int] = None, touched: Optional[Dict[str, str]] = None):
         self.root = root
         self.settings = settings
         self.base = base
@@ -53,6 +53,9 @@ class Context:
         self.history = history or []
         self.only = only
         self.seed = seed
+        self.touched = touched
+        if touched is not None and only is None:
+            self.only = sorted(touched)
         self._changed: Optional[Set[str]] = None
 
     def changed(self) -> Set[str]:
@@ -147,7 +150,10 @@ def run_builtin(name: str, ctx: Context) -> Result:
             dirty = bool([p for p in gitutil.working_changes(ctx.root) if not p.startswith(".kit/")])
             proofs.save_summary(ctx.evidence_root, results, gitutil.rev("HEAD", cwd=ctx.root) or "", dirty)
         failed = proofs.failed_required(results, runner_side=ctx.role == "runner")
-        return Result(name, not failed, proofs.verdict_lines(results) or ["no feature proofs yet (`feature` rows)"],
+        lines = proofs.verdict_lines(results)
+        if ctx.touched is not None:
+            lines += proofs.scope_lines(ctx.touched, [r["feature"] for r in results])
+        return Result(name, not failed, lines or ["no feature proofs yet (`feature` rows)"],
                       False, time.time() - started, "heavy", results)
     elif name == "secrets":
         values = secretguard.local_values(ctx.root) if ctx.role == "agent" else {}

@@ -17,6 +17,10 @@ Exit 0 means the feature works. A failing proof is retried once and the retry is
 Required or advisory: a proof is required when the Owner marks it `required=yes`, or once it has `proof-min-runs` green
 runs on the target with under `proof-max-retries` retries (history from merged full checks, kept in refs/kit/status).
 Otherwise its failure is a note, not a red PR. Existing tests wrapped as `check` rows are required from day one.
+
+Which proofs run: a PR's full check and `kit test-drive` run only the features the PR touches (its row is new or changed
+in kit-settings, or its proof script changed); "still works" is the tests' job on a PR. The nightly and release runs
+drive every feature, and their results count toward graduation like merged PRs' do.
 """
 import json
 import os
@@ -28,7 +32,7 @@ import time
 from typing import Any, Callable, Dict, List, Optional
 
 from kit import errors, secretguard
-from kit.settings import Row, Settings
+from kit.settings import Row, Settings, parse_rows
 
 EVIDENCE_DIR = ".kit/evidence"
 IMAGE = (".png", ".jpg", ".jpeg", ".gif")
@@ -56,6 +60,43 @@ class Proof:
 
 def all_proofs(settings: Settings) -> List[Proof]:
     return [Proof(r) for r in settings.of("feature") + settings.of("property")]
+
+
+def _proof_rows(settings_text: Optional[str]) -> Dict[str, Row]:
+    rows = parse_rows(settings_text or "") if settings_text else []
+    return {r.name: r for r in rows if r.kind in ("feature", "property")}
+
+
+def touched_features(base_settings: Optional[str], head_settings: Optional[str], changed: List[str]) -> Dict[str, str]:
+    """name -> why, for every feature or property a PR touches: its row is new or changed between the two kit-settings
+    texts, or a file its command names changed."""
+    before, after = _proof_rows(base_settings), _proof_rows(head_settings)
+    changed_set = set(changed)
+    touched = {}
+    for name, row in after.items():
+        old = before.get(name)
+        if old is None:
+            touched[name] = "new in this PR"
+        elif (old.kind, old.args, old.opts) != (row.kind, row.args, row.opts):
+            touched[name] = "its row changed"
+        else:
+            command = row.opts.get("proof") if row.kind == "feature" else row.opts.get("run")
+            try:
+                words = shlex.split(command or "")
+            except ValueError:
+                words = (command or "").split()
+            if any(w.lstrip("./") in changed_set for w in words):
+                touched[name] = "its proof changed"
+    return touched
+
+
+def scope_lines(touched: Dict[str, str], ran: List[str]) -> List[str]:
+    """What the proofs check says about the features it did not run on this PR."""
+    new = sorted(n for n, why in touched.items() if why == "new in this PR" and n not in ran)
+    lines = ["feature \"%s\": new in this PR, so not on the target yet; shown in the author's evidence" % n for n in new]
+    if not touched:
+        lines.append("no feature this PR touches (no new or changed feature row or proof); the release run drives every feature")
+    return lines
 
 
 def problems(settings: Settings, root: str) -> List[str]:
