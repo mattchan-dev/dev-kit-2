@@ -135,7 +135,12 @@ def cmd_runner_sweep(args) -> int:
         gh = github.for_role("gatekeeper", host.github())
         ws = runner.Workspace(repo, gh, host)
         ws.fetch()
-        code = runner.run_pinned(ws, runner.argv_for(repo))
+        try:
+            code = runner.run_pinned(ws, runner.argv_for(repo))
+        except errors.KitError as exc:
+            failed += 1
+            friendly.report(exc, "kit runner sweep (%s)" % repo, sys.argv[1:])
+            continue
         if code is not None:
             failed += code != 0
             continue
@@ -423,7 +428,8 @@ def cmd_dashboard(args) -> int:
         return dashboard.open_running(args.port, opener, print_url=args.print_url)
     if args.serve:
         dashboard.hand_over_to_pinned()
-    dashboard.serve(args.port, args.bind, None if args.serve else lambda url: dashboard.show_url(url, opener(url)), watch=args.serve)
+    if dashboard.serve(args.port, args.bind, None if args.serve else lambda url: dashboard.show_url(url, opener(url)), watch=args.serve):
+        return dashboard.PIN_CHANGED_EXIT
     return 0
 
 

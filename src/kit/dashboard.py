@@ -27,7 +27,7 @@ import urllib.request
 import webbrowser
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from kit import VERSION, errors, friendly, gitutil, host as hostmod, queues, runner, secretguard
+from kit import VERSION, errors, friendly, host as hostmod, queues, runner, secretguard
 
 TAIL_LINES = 150
 TAIL_BYTES = 32768
@@ -674,12 +674,13 @@ def open_remote(target: str, port: int, local_port: int, remote_kit: Optional[st
 
 
 PIN_CHECK_SECONDS = 60
+PIN_CHANGED_EXIT = 75
 
 
 def hand_over_to_pinned() -> None:
     """The background service starts in the kit main pins, so a new pin in kit.lock needs no install on the host. A
     pinned kit that fails its checksum is not run; the dashboard is read-only, so it serves with this kit and says so."""
-    if os.environ.get(runner.HANDED_OVER) or not runner.running_pyz():
+    if os.environ.pop(runner.HANDED_OVER, None) or not runner.running_pyz():
         return
     host = hostmod.load()
     try:
@@ -693,9 +694,9 @@ def hand_over_to_pinned() -> None:
         os.execve(sys.executable, [sys.executable, judge] + sys.argv[1:], dict(os.environ, **{runner.HANDED_OVER: "1"}))
 
 
-def watch_pin(server: http.server.HTTPServer, every: float) -> None:
-    """Stop serving when main pins another kit; the service (launchd KeepAlive, systemd Restart=always) starts the
-    launcher again, which hands over to the new pin."""
+def watch_pin(server: http.server.HTTPServer, every: float, changed: threading.Event) -> None:
+    """Stop serving when main pins another kit (and set changed): the service (launchd KeepAlive, systemd
+    Restart=always) starts the launcher again, which hands over to the new pin."""
     started = runner.running_checksum()
     if not started:
         return
@@ -710,12 +711,14 @@ def watch_pin(server: http.server.HTTPServer, every: float) -> None:
             if pinned and pinned[0]["checksum"] != started:
                 print("dashboard: main now pins %s; stopping so the service restarts in it" % pinned[0].get("version", "?"),
                       file=sys.stderr, flush=True)
+                changed.set()
                 server.shutdown()
                 return
     threading.Thread(target=loop, daemon=True).start()
 
 
-def serve(port: int, bind: str = "127.0.0.1", on_ready: Optional[Callable[[str], None]] = None, watch: bool = False) -> None:
+def serve(port: int, bind: str = "127.0.0.1", on_ready: Optional[Callable[[str], None]] = None, watch: bool = False) -> bool:
+    """Serve until stopped; True when it stopped because main pins another kit (with watch)."""
     try:  # bind first: a taken port must not rewrite the token or the bookmark of the dashboard already running
         server = http.server.ThreadingHTTPServer((bind, port), http.server.BaseHTTPRequestHandler)
     except OSError as exc:
@@ -730,6 +733,8 @@ def serve(port: int, bind: str = "127.0.0.1", on_ready: Optional[Callable[[str],
     print("dashboard on port %d; the bookmark with its token is in %s/url.txt" % (port, config_dir()), file=sys.stderr, flush=True)
     if on_ready:
         on_ready(url)
+    changed = threading.Event()
     if watch:
-        watch_pin(server, float(os.environ.get("KIT_PIN_CHECK_SECONDS") or PIN_CHECK_SECONDS))
+        watch_pin(server, float(os.environ.get("KIT_PIN_CHECK_SECONDS") or PIN_CHECK_SECONDS), changed)
     server.serve_forever()
+    return changed.is_set()

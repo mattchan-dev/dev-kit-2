@@ -7,6 +7,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 import urllib.request
@@ -14,9 +15,10 @@ from unittest import mock
 
 from harness import Sandbox, SandboxTest, git, pyz
 
-from kit import host as hostmod, runner
+from kit import errors, host as hostmod, hostsetup, lockfile, runner
 
-JOBS = (["runner", "nightly"], ["runner", "release-run"], ["runner", "maintenance"], ["runner", "sweep"], ["audit"])
+JOBS = [[a for a in args if a != "--all"] for name, args, schedule in hostsetup.JOBS if schedule != "always" and name != "poll"]
+JOBS.append(["runner", "release-run"])
 
 
 def pin(sb: Sandbox, version: str, lock_version: str = "") -> None:
@@ -43,18 +45,74 @@ class ArgvTest(unittest.TestCase):
 
 
 class InstallCommandTest(unittest.TestCase):
-    LOCK = {"version": "release-5", "checksum": "sha256:" + "ab" * 32}
+    def setUp(self):
+        self.work = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.work, True)
+        self.release = os.path.join(self.work, "releases", "release-5")
+        os.makedirs(self.release)
+        with open(os.path.join(self.release, "kit.pyz"), "wb") as handle:
+            handle.write(b"pinned kit")
+        self.lock = {"version": "release-5", "source": os.path.join(self.work, "releases"), "checksum": lockfile.checksum(b"pinned kit")}
+        self.target = os.path.join(self.work, "launcher dir", "kit.pyz")
+        os.makedirs(os.path.dirname(self.target))
 
-    def test_a_github_release_source_downloads_checks_and_installs(self):
-        line = runner.install_command(dict(self.LOCK, source="https://github.com/org/kit/releases/download"), "/usr/local/lib/kit/kit.pyz")
-        self.assertEqual(line, "gh release download release-5 -R org/kit -p kit.pyz -D /tmp/kit-release-5 --clobber && "
-                               "echo '%s  /tmp/kit-release-5/kit.pyz' | shasum -a 256 -c && "
-                               "sudo install -m 755 /tmp/kit-release-5/kit.pyz /usr/local/lib/kit/kit.pyz" % ("ab" * 32))
+    def run_line(self, lock):
+        line = runner.install_command(lock, self.target)
+        self.assertIn("sudo install -m 755 \"$d/kit.pyz\" ", line)
+        return subprocess.run(["bash", "-c", line.replace("sudo ", "")], capture_output=True, text=True)
 
-    def test_other_sources_curl_or_copy(self):
-        self.assertIn("curl -fsSL https://x.example/rel/release-5/kit.pyz -o /tmp/kit-release-5/kit.pyz",
-                      runner.install_command(dict(self.LOCK, source="https://x.example/rel/"), "/k.pyz"))
-        self.assertIn("cp /srv/rel/release-5/kit.pyz /tmp/kit-release-5/", runner.install_command(dict(self.LOCK, source="/srv/rel"), "/k.pyz"))
+    def test_it_downloads_into_a_fresh_private_folder_checks_installs_and_checks_again(self):
+        proc = self.run_line(self.lock)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        with open(self.target, "rb") as handle:
+            self.assertEqual(handle.read(), b"pinned kit")
+        self.assertIn("d=$(mktemp -d)", runner.install_command(self.lock, self.target))
+
+    def test_a_wrong_checksum_installs_nothing(self):
+        proc = self.run_line(dict(self.lock, checksum=lockfile.checksum(b"another kit")))
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertFalse(os.path.exists(self.target))
+
+    def test_values_from_kit_lock_stay_words(self):
+        marker = os.path.join(self.work, "pwned")
+        self.run_line(dict(self.lock, version="release-5; touch %s" % marker))
+        self.assertFalse(os.path.exists(marker))
+
+    def test_a_github_release_or_url_source(self):
+        self.assertIn("gh release download release-5 -R org/kit -p kit.pyz -D \"$d\"",
+                      runner.install_command(dict(self.lock, source="https://github.com/org/kit/releases/download"), "/k.pyz"))
+        self.assertIn("curl -fsSL https://x.example/rel/release-5/kit.pyz -o \"$d/kit.pyz\"",
+                      runner.install_command(dict(self.lock, source="https://x.example/rel/"), "/k.pyz"))
+
+
+class EachRepoTest(unittest.TestCase):
+    def test_some_repos_hand_over_some_fail_and_the_rest_still_run(self):
+        from kit import autocmd, commands, friendly
+        outcomes = {"org/a": 0, "org/b": 1, "org/c": errors.KitError("kit.pyz on org/c main does not match"), "org/d": None}
+        done = []
+
+        def pinned(ws, argv):
+            if isinstance(outcomes[ws.repo], Exception):
+                raise outcomes[ws.repo]
+            return outcomes[ws.repo]
+
+        with mock.patch.object(autocmd.hostmod, "load"), mock.patch.object(autocmd.github, "for_role"), \
+                mock.patch.object(commands, "host_repos", return_value=list(outcomes)), \
+                mock.patch.object(autocmd.runner, "Workspace", side_effect=lambda repo, gh, host: mock.Mock(repo=repo)), \
+                mock.patch.object(autocmd.runner, "run_pinned", side_effect=pinned), \
+                mock.patch.object(friendly, "report", return_value=1) as reported:
+            code = autocmd._each_repo(mock.Mock(), lambda ws, settings, user: done.append(ws.repo))
+        self.assertEqual((code, done), (1, ["org/d"]))
+        self.assertEqual(reported.call_count, 1)
+
+
+class ServiceRestartTest(unittest.TestCase):
+    def test_the_dashboard_service_is_restarted_after_any_exit_and_runs_as_the_gatekeeper(self):
+        for name in ("macos", "linux"):
+            files, _ = hostsetup.host_os(name, {"runner": "r", "gatekeeper": "g", "reviewer": "v"}).job_files("python3")
+            unit = [text for path, text in files.items() if "dashboard" in path][0]
+            self.assertTrue("<key>KeepAlive</key><true/>" in unit or "Restart=always" in unit, unit)
+            self.assertTrue("<key>UserName</key><string>g</string>" in unit or "User=g" in unit, unit)
 
 
 class PinnedKitJobsTest(SandboxTest):
@@ -97,8 +155,8 @@ class LauncherCheckTest(SandboxTest):
             sb.poll()
             warning = runner.launcher_warnings(host, pyz("release-2"))
             self.assertEqual(len(warning), 1)
-            self.assertIn("is not release-1, the kit main pins. Jobs and the dashboard hand over", warning[0])
-            self.assertIn("sudo install -m 755 /tmp/kit-release-1/kit.pyz %s" % pyz("release-2"), warning[0])
+            self.assertIn("is not release-1, the kit org/app pins. Jobs and the dashboard hand over", warning[0])
+            self.assertIn("sudo install -m 755 \"$d/kit.pyz\" %s" % pyz("release-2"), warning[0])
             self.assertEqual(runner.launcher_warnings(host, pyz("release-1")), [])
             self.assertEqual(runner.launcher_warnings(host, os.path.join(sb.dir, "missing.pyz")), [])
             pin(sb, "release-2", lock_version="release-1")
@@ -138,12 +196,26 @@ class PinnedDashboardTest(SandboxTest):
         sb.poll()
         _, err = first.communicate(timeout=30)
         self.assertIn("main now pins release-2; stopping so the service restarts in it", err)
+        self.assertEqual(first.returncode, 75, "a non-zero exit, so even an on-failure restart rule restarts it")
         os.remove(os.path.join(sb.dir, "dash", "url.txt"))
         second = self.serve(port)
         self.assertEqual(self.version(port), "release-2", "the launcher (release-1) handed the restarted service to release-2")
         second.terminate()
         _, err = second.communicate(timeout=30)
         self.assertIn("dashboard: kit release-1 hands over to release-2, the kit main pins", err)
+
+    def test_a_pinned_kit_that_fails_its_checksum_is_not_run_and_the_dashboard_keeps_serving(self):
+        sb = self.sb
+        pin(sb, "release-2", lock_version="release-1")
+        sb.poll(check=False)
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        proc = self.serve(port)
+        self.assertEqual(self.version(port), "release-1")
+        proc.terminate()
+        _, err = proc.communicate(timeout=30)
+        self.assertIn("does not match the checksum in kit.lock; refusing to run it; serving with kit release-1", err)
 
 
 if __name__ == "__main__":

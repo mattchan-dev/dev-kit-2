@@ -2,7 +2,7 @@
 
 ## Scheduled runs
 
-`kit host setup` installs these jobs on the Runner host (launchd on macOS, systemd timers on Linux), run as the gatekeeper user. Each job starts from the installed launcher (`/usr/local/lib/kit/kit.pyz`) and hands over to the kit `kit.lock` pins on main, checksum-checked, so a new release (or a rollback) needs no install on the host; a `kit.pyz` that does not match its checksum makes the job refuse. The dashboard service restarts itself into a new pin within a minute. No job replaces the launcher (it is root-owned); `kit host check` warns when it is old and prints the line an admin runs to update it. Each opens a PR or posts a report (a GitHub issue). None merges anything: their PRs go through the same gate and the Owner's yes.
+`kit host setup` installs these jobs on the Runner host (launchd on macOS, systemd timers on Linux), run as the gatekeeper user. Each job starts from the installed launcher (`/usr/local/lib/kit/kit.pyz`) and hands over to the kit `kit.lock` pins on main, checksum-checked, so a new release (or a rollback) needs no install on the host; a `kit.pyz` that does not match its checksum makes the job refuse. The dashboard service (also the gatekeeper user) restarts itself into a new pin within a minute, following the first host repo's pin. No job replaces the launcher (it is root-owned); `kit host check` warns when it is old and prints the line an admin runs to update it (it downloads into a fresh `mktemp -d` folder and checks the checksum before and after `sudo install`). Each opens a PR or posts a report (a GitHub issue). None merges anything: their PRs go through the same gate and the Owner's yes.
 
 | Run | Command | When | Output |
 |---|---|---|---|

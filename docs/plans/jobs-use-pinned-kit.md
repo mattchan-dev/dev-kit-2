@@ -7,14 +7,18 @@ After release-5 was pinned (#36), the Owner had to install it on the ThinkPad by
 ## What changes
 
 1. One helper, `runner.run_pinned`, gives every scheduled job the poll's hand-over: `kit runner nightly`, `release-run`, `maintenance`, `sweep` and `kit audit` read `kit.lock` on main, check `kit.pyz` against its checksum, and when it is not the running kit, run the same command for that repo with the pinned kit (from the host's judges cache). A checksum mismatch refuses, as the poll does. Each job prints which kit ran it (`org/app: kit release-5`).
-2. The dashboard service (`kit dashboard --serve`) starts in the pinned kit and checks the pin every minute; when main pins another kit it stops, and the service manager (launchd KeepAlive, systemd Restart=always) starts the launcher again, which hands over to the new pin. The page header and `/status.json` show the kit version.
+2. The dashboard service (`kit dashboard --serve`, run as the gatekeeper user like every job, so no new user runs code from main) starts in the pinned kit and checks the pin every minute. When main pins another kit it exits with code 75, and the service manager (launchd KeepAlive, systemd Restart=always; a non-zero exit also satisfies an on-failure rule) starts the launcher again, which hands over to the new pin. It follows the first host repo's pin; jobs follow each repo's own. A pinned kit that fails its checksum is not run: the read-only dashboard keeps serving with its own kit and logs why. The page header and `/status.json` show the kit version.
 3. No job ever writes `/usr/local/lib/kit/kit.pyz`: it is root-owned and an admin runs it with sudo, so a job that could replace it could get root. It stays a launcher.
-4. `kit host check` warns (does not fail) when the launcher is not the pinned kit, and prints the download, checksum and `sudo install` line.
+4. `kit host check` warns (does not fail) for each repo whose pinned kit is not the launcher, and prints the line an admin runs: download into a fresh `mktemp -d` folder (no other user can swap the file between the check and the install), check the checksum, `sudo install`, check the installed file again. Values from `kit.lock` are quoted.
 5. A lower release in `kit.lock` is followed the same way.
 
 ## Limits
 
 A pinned kit older than this change has no pin check of its own: the dashboard it serves moves on at its next restart, not at the next pin change. Jobs are unaffected, since each starts from the launcher.
+
+## Not done: one hand-over in the CLI dispatch
+
+The review suggested handing over once at entry for commands marked as scheduled. A job loops over repos that can pin different kits, and needs each repo fetched first, so the hand-over stays per repo. Forgetting it is caught instead: the test runs every job in `hostsetup.JOBS` (plus the release run) and fails if one does not hand over.
 
 ## Done when
 

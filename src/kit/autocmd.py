@@ -8,11 +8,10 @@ from typing import Callable, Optional
 from kit import VERSION, automation, errors, friendly, gitutil, github, host as hostmod, proofcmd, scheduled
 from kit.cli import command, opt
 from kit import runner
-from kit.runner import Workspace
 from kit.settings import Settings
 
 
-def _each_repo(args, work: Callable[[Workspace, Settings, Optional[str]], None]) -> int:
+def _each_repo(args, work: Callable[[runner.Workspace, Settings, Optional[str]], None]) -> int:
     """Run work(ws, settings, runner_user) for each repo with the kit its main pins (handed over when that is another
     kit). One repo that fails is reported (friendly.report) and the rest still run; the exit code is 1 when any failed."""
     from kit.commands import host_repos
@@ -21,7 +20,7 @@ def _each_repo(args, work: Callable[[Workspace, Settings, Optional[str]], None])
     for repo in host_repos(args):
         try:
             gh = github.for_role("gatekeeper", host.github())
-            ws = Workspace(repo, gh, host)
+            ws = runner.Workspace(repo, gh, host)
             ws.fetch()
             code = runner.run_pinned(ws, runner.argv_for(repo))
             if code is not None:
@@ -60,7 +59,7 @@ def cmd_release_run(args) -> int:
          [opt("--repo"), opt("--all", action="store_true"), opt("--bot", help="only this bot"),
           opt("--now", action="store_true", help="run even if it is not due")], runnable_example=False)
 def cmd_maintenance(args) -> int:
-    def work(ws: Workspace, settings: Settings, runner_user: Optional[str]) -> None:
+    def work(ws: runner.Workspace, settings: Settings, runner_user: Optional[str]) -> None:
         results = scheduled.maintenance(ws, settings, runner_user, args.bot, args.now)
         if not results:
             print("%s: no maintenance bot due" % ws.repo)
