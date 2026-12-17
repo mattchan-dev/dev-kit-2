@@ -2,7 +2,9 @@
 answers, the Owner's ticks, `kit pr --watch`, the scheduled watcher and the round limit."""
 import json
 import os
+import shutil
 import tempfile
+import time
 import unittest
 
 from test_doors_review import ReviewBase
@@ -48,6 +50,28 @@ class CollectTest(unittest.TestCase):
                          [("check", "Runner full check"), ("blocker", "reviewer claude"), ("note", "reviewer claude"),
                           ("owner", "Owner comment"), ("owner", "Owner request-changes review")])
         self.assertTrue(found[1]["trusted"])
+
+    def test_an_owner_approval_settles_the_owners_earlier_comments_and_reviews(self):
+        comments = [{"id": 1, "author": OWNER, "body": "old ask", "created_at": 10.0},
+                    {"id": 2, "author": OWNER, "body": "new ask", "created_at": 30.0}]
+        pr_reviews = [{"id": 8, "user": OWNER, "state": "CHANGES_REQUESTED", "body": "old review", "submitted_at": 5.0},
+                      {"id": 9, "user": OWNER, "state": "APPROVED", "body": "", "submitted_at": 20.0}]
+        self.assertEqual([i["text"] for i in self.items(comments, pr_reviews)], ["new ask"])
+        self.assertEqual([i["text"] for i in self.items(comments, pr_reviews[:1])], ["old ask", "new ask", "old review"],
+                         "without an approval every Owner item stays")
+
+    def test_the_detached_session_gets_its_input_and_the_file_is_closed(self):
+        folder = tempfile.mkdtemp(prefix="kit-detached-")
+        try:
+            out = os.path.join(folder, "got")
+            watch.start_detached("cat > %s" % out, "the list", folder)
+            for _ in range(50):
+                if os.path.exists(out) and open(out).read() == "the list":
+                    break
+                time.sleep(0.1)
+            self.assertEqual(open(out).read(), "the list")
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
 
     def test_answers_come_from_the_agent_only(self):
         first = self.items([{"id": 1, "author": OWNER, "body": "why?"}])

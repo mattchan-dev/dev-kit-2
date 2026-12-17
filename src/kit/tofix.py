@@ -7,7 +7,8 @@ Items, each with who raised it:
     owner                       an Owner comment on the PR, or the text of an Owner request-changes review
 Only the Owner's own comments and the Gatekeeper's own results count: on a public repo anyone else's comment is ignored.
 Check and review items belong to one head, so a new push brings fresh ones. Owner items stay until the Owner ticks
-them or approves the PR. The Agent answers in a PR comment line `kit answer <id>: <text>` ("fixed in <sha>" or
+them or approves the PR; an Owner approval also settles every Owner comment and request-changes review made before it,
+so only what the Owner says after their latest approval is still owed. The Agent answers in a PR comment line `kit answer <id>: <text>` ("fixed in <sha>" or
 "won't fix: <reason>"), which `kit answer` posts. A tick counts only when the Owner made it.
 
 Rounds: each new head the Runner checks is a round. After `option review-rounds` rounds (default 3) the loop stops:
@@ -63,10 +64,16 @@ def collect(record: Dict[str, Any], reviews: List[Dict[str, Any]], comments: Lis
         for finding in done.get("findings") or []:
             if finding.get("tag") in review.FINDING_TAGS:
                 add(finding["tag"], "reviewer %s%s" % (done.get("tool"), "" if trusted else ", advice only"), finding["text"], "%s:%s" % (head, done.get("tool")), trusted)
+    approvals = [r.get("submitted_at") or 0.0 for r in pr_reviews if owner and r.get("user") == owner and r.get("state") == "APPROVED"]
+    approved_at = max(approvals) if approvals else None
     for comment in comments:
+        if approved_at is not None and (comment.get("created_at") or 0.0) <= approved_at:
+            continue
         if owner and comment.get("author") == owner and not comment.get("tampered") and "<!-- kit:" not in (comment.get("body") or ""):
             add("owner", "Owner comment", comment.get("body") or "", "comment:%s" % comment.get("id"))
     for done in pr_reviews:
+        if approved_at is not None and (done.get("submitted_at") or 0.0) <= approved_at:
+            continue
         if owner and done.get("user") == owner and done.get("state") == "CHANGES_REQUESTED":
             add("owner", "Owner request-changes review", done.get("body") or "changes requested (no text)", "review:%s" % done.get("id"))
     answers: Dict[str, str] = {}
