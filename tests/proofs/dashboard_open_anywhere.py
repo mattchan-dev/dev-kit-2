@@ -109,7 +109,7 @@ def main() -> int:
                         split=True)
         proof.expect("a second --remote reuses the tunnel",
                      got.returncode == 0 and got.stdout == tunnel_url + "\n" and "Reusing the tunnel" in got.stderr
-                     and len([c for c in remote_fakes.calls(work) if c[0] == "ssh" and "-L" in c]) == 1, got.stderr.strip()[-60:])
+                     and len([c for c in remote_fakes.calls(work) if c[0] == "ssh" and "-L" in c]) == 1, got.stderr.strip().splitlines()[-1:])
 
         got = proof.kit("mac ", mac, ["dashboard", "--remote", TARGET, "--port", str(port), "--via-tailscale"])
         proof.expect("--via-tailscale says how to set up tailscale serve",
@@ -141,7 +141,7 @@ def main() -> int:
     if proof.failures:
         print("%d checks failed: %s" % (len(proof.failures), "; ".join(proof.failures)))
         return 1
-    print("dashboard open anywhere works; transcript in " + os.path.join(evidence, "terminal.log"))
+    print("dashboard open anywhere works; transcript in terminal.log")
     return 0
 
 
