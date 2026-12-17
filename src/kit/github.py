@@ -510,3 +510,7 @@ def for_role(role: str, host: Optional[Dict[str, str]] = None) -> GitHub:
 def blob_url(repo: str, commit: str, path: str) -> str:
     """A link GitHub renders for people who can read the repo (pictures show inline in a PR comment)."""
     return "https://github.com/%s/blob/%s/%s?raw=true" % (repo, commit, "/".join(p for p in path.split("/") if p))
+
+
+def tree_url(repo: str, commit: str) -> str:
+    return "https://github.com/%s/tree/%s" % (repo, commit)

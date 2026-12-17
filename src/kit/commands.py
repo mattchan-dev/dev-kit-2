@@ -250,6 +250,8 @@ def cmd_pr(args) -> int:
     root = repo_root()
     result = prcmd.run(root, settings_here(root), args.summary, args.title, args.session, push=not args.no_push, marks=args.mark)
     print("%s PR #%d in %s" % ("updated" if result["updated"] else "opened", result["number"], result["repo"]))
+    if result["evidence"]:
+        print(result["evidence"])
     for line in result["unmarked"]:
         print("  to do: " + line)
     return 0

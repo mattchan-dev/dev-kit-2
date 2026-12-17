@@ -2,7 +2,8 @@
 
 Writes the changelog entry from a one-line summary, refreshes the overview fingerprints of areas this branch edited,
 writes the `session:` line, links plans in docs/plans/, writes the preflight list (keeping marks already made),
-runs the secret guard, pushes the branch to the agent's fork and opens or updates the PR.
+runs the secret guard, pushes the branch to the agent's fork and opens or updates the PR. Then, when the author's last
+`kit test-drive` is fresh, publishes its evidence: refs/kit/evidence/pr-<n> on the fork and one advisory comment.
 """
 import os
 import re
@@ -15,6 +16,13 @@ SESSION_ENV = [("claude", "CLAUDE_CODE_SESSION_ID"), ("codex", "CODEX_THREAD_ID"
 PEER_REVIEW = preflight.norm("Peer review (fresh session)")
 PEER_REVIEW_BY_GATEKEEPER = ("applied", "the Gatekeeper runs a fresh-session review after the full check (kit peer-review)")
 PEER_REVIEW_NO_ROWS = ("skipped", "kit-settings has no reviewer rows yet")
+FEATURE_PROOF = preflight.norm("Feature proof with evidence")
+PROOF_REASON = "kit test-drive: every proof works on this commit"
+EVIDENCE_LINK = re.compile(r"(?:;\s*)?evidence \[[0-9a-f]+\]\([^)]*\)")
+AUTHOR_TITLE = "Agent's `kit test-drive` on %s; advisory, the Runner's evidence comment is the one that counts"
+STALE_COMMENT = (proofs.AUTHOR_EVIDENCE_MARKER + "\n### Evidence (Agent's `kit test-drive`; advisory)\n\n"
+                 "Stale: the code changed since the last `kit test-drive`, so its evidence no longer describes this PR. "
+                 "Run `kit test-drive` again, then `kit pr`.\n")
 
 
 def repo_from_url(url: str) -> str:
@@ -53,6 +61,54 @@ def commit_paths(root: str, paths: List[str], message: str) -> None:
         gitutil.run(["commit", "-q", "-m", message], cwd=root)
 
 
+def fork_repo(root: str, gh: github.GitHub, repo: str) -> str:
+    """The Agent's fork on GitHub (origin), where `kit pr` pushes the branch and its evidence ref."""
+    url = gitutil.run(["remote", "get-url", "origin"], cwd=root, check=False).stdout.strip()
+    return repo_from_url(url) or "%s/%s" % (gh.login, repo.split("/", 1)[-1])
+
+
+def publish_author_evidence(root: str, gh: github.GitHub, repo: str, number: int, drive: Optional[Dict[str, object]],
+                            fresh: bool) -> Dict[str, object]:
+    """The author's evidence on the PR. Fresh: one commit on refs/kit/evidence/pr-<n> pushed to the fork and the
+    kit:author-evidence comment. Stale: nothing pushed; an existing comment is rewritten to say so. No summary: nothing.
+    Never raises for GitHub or git trouble: returns {error} so the PR still finishes."""
+    marker = proofs.AUTHOR_EVIDENCE_MARKER
+    if not drive:
+        return {}
+    try:
+        if not fresh:
+            if gh.find_comment(repo, number, marker):
+                gh.upsert_comment(repo, number, marker, STALE_COMMENT)
+            return {"stale": True}
+        results = list(drive.get("results") or [])
+
+        def push_ref(refspec: str) -> None:
+            gitutil.run(["push", "-q", "origin", refspec], cwd=root, env=gh.git_env())
+
+        got = proofs.publish_evidence(root, number, os.path.join(root, proofs.EVIDENCE_DIR), results, "agent", push_ref,
+                                      [r["evidence_dir"] for r in results if r.get("evidence_dir")])
+        if not got or got.get("error"):
+            return got
+        fork, commit = fork_repo(root, gh, repo), str(got["commit"])
+        text = proofs.render_evidence(results, list(got["files"]), lambda path: github.blob_url(fork, commit, path),
+                                      lambda path: gitutil.show(commit, path, cwd=root), marker,
+                                      AUTHOR_TITLE % str(drive.get("head", ""))[:7])
+        gh.upsert_comment(repo, number, marker, text)
+        return dict(got, link="[%s](%s)" % (commit[:7], github.tree_url(fork, commit)))
+    except (errors.KitError, OSError) as exc:
+        return {"error": "evidence not published: %s" % secretguard.scrub(str(exc))[:300]}
+
+
+def evidence_note(evidence: Dict[str, object]) -> str:
+    if evidence.get("error"):
+        return "%s; the PR is open, fix that and run `kit pr` again" % evidence["error"]
+    if evidence.get("stale"):
+        return "evidence: the last kit test-drive is stale, nothing published; run `kit test-drive` again"
+    if evidence.get("commit"):
+        return "evidence: pushed %s (%s) to origin and posted the author-evidence comment" % (evidence["ref"], str(evidence["commit"])[:7])
+    return ""
+
+
 def changed_between(root: str, commit: str) -> Optional[List[str]]:
     proc = gitutil.run(["diff", "--name-only", commit, "HEAD"], cwd=root, check=False)
     return proc.stdout.split() if proc.returncode == 0 else None
@@ -74,16 +130,25 @@ def open_or_update(gh: github.GitHub, repo: str, head: str, base: str, title: st
 
 def build_body(title: str, summary: str, session: str, plans: List[str], habits: List[str], previous: str,
                extra_marks: Optional[List[str]] = None, evidence: Optional[List[str]] = None,
-               proofs_ok: bool = False, has_reviewers: bool = False, kit_made: str = "") -> str:
+               proofs_ok: bool = False, has_reviewers: bool = False, kit_made: str = "", evidence_link: str = "") -> str:
     marks = preflight.parse_marks(previous)
+    if FEATURE_PROOF in marks:
+        status, reason = marks[FEATURE_PROOF]
+        reason = EVIDENCE_LINK.sub("", reason).strip()
+        marks[FEATURE_PROOF] = (status, reason)
+        if reason.startswith(PROOF_REASON):
+            del marks[FEATURE_PROOF]
     marks.update(preflight.parse_marks("\n".join("- " + m for m in extra_marks or [])))
     decided: Dict[str, Tuple[str, str]] = preflight.kit_made(habits, kit_made) if kit_made else {}
     decided[PEER_REVIEW] = PEER_REVIEW_BY_GATEKEEPER if has_reviewers else PEER_REVIEW_NO_ROWS
     if plans:
         decided[preflight.norm("Plan first")] = ("applied", "plan: " + ", ".join(plans))
     if proofs_ok:
-        decided[preflight.norm("Feature proof with evidence")] = ("applied", "kit test-drive: every proof works on this commit")
+        decided[FEATURE_PROOF] = ("applied", PROOF_REASON)
     decided.update({k: v for k, v in marks.items()})
+    status, reason = decided.get(FEATURE_PROOF, ("", ""))
+    if status == "applied" and evidence_link and evidence_link not in reason:
+        decided[FEATURE_PROOF] = (status, "; ".join(r for r in (reason, "evidence " + evidence_link) if r))
     parts = [summary or title, "", session]
     if plans:
         parts += ["", "Plan: " + ", ".join("[%s](%s)" % (p, p) for p in plans)]
@@ -126,8 +191,23 @@ def run(root: str, settings: Settings, summary: str = "", title: str = "", sessi
     existing = gh.find_pr(repo, head)
     drive = proofs.load_summary(root)
     fresh = proofs.is_fresh(drive, lambda commit: changed_between(root, commit))
-    body = build_body(title, summary, session_line(session), plans, habits, existing["body"] if existing else "", marks,
-                      proofs.body_section(drive, fresh), proofs.all_work(drive, fresh), bool(settings.of("reviewer")), kit_made)
-    number, updated = open_or_update(gh, repo, head, targets[0], title, body, habits if kit_made else None)
+    previous = existing["body"] if existing else ""
+    check_habits = habits if kit_made else None
+
+    def body_for(evidence_link: str = "", note: Optional[List[str]] = None) -> str:
+        return build_body(title, summary, session_line(session), plans, habits, previous, marks,
+                          proofs.body_section(drive, fresh) + (note or []), proofs.all_work(drive, fresh),
+                          bool(settings.of("reviewer")), kit_made, evidence_link)
+
+    body = body_for()
+    number, updated = open_or_update(gh, repo, head, targets[0], title, body, check_habits)
+    evidence = publish_author_evidence(root, gh, repo, number, drive, fresh) if push else {}
+    if evidence.get("link"):
+        body = body_for(evidence_link=str(evidence["link"]))
+        open_or_update(gh, repo, head, targets[0], title, body, check_habits)
+    elif evidence.get("error"):
+        error = str(evidence["error"])
+        body = body_for(note=[error[:1].upper() + error[1:] + ". `kit pr` still opened the PR.", ""])
+        open_or_update(gh, repo, head, targets[0], title, body, check_habits)
     unmarked = preflight.check_body(body, habits)
-    return {"number": number, "repo": repo, "unmarked": unmarked, "updated": updated}
+    return {"number": number, "repo": repo, "unmarked": unmarked, "updated": updated, "evidence": evidence_note(evidence)}

@@ -298,33 +298,8 @@ EVIDENCE_MARKER = "<!-- kit:evidence -->"
 
 
 def publish_evidence(ws: Workspace, number: int, drop: str, results: List[Dict[str, Any]]) -> Dict[str, Any]:
-    """Copy the proofs' evidence (scrubbed, capped) into a commit on refs/kit/evidence/pr-<n> and push it, so the PR
-    comment can show pictures by URL. Returns {commit, files}; nothing when there is no proof. A failed copy or push
-    returns {error} instead of raising: the verdict still stands, the comment says the evidence was not published."""
-    if not results:
-        return {}
-    dest = tempfile.mkdtemp(prefix="kit-evidence-")
-    try:
-        files = proofs.collect(drop, dest)
-        with open(os.path.join(dest, "summary.json"), "w", encoding="utf-8") as handle:
-            json.dump({"pr": number, "results": results}, handle, indent=1)
-        index = os.path.join(dest + ".index")
-        env = {"GIT_INDEX_FILE": index}
-        gitutil.run(["--work-tree", dest, "add", "-A", "."], cwd=ws.git_dir, env=env)
-        tree = gitutil.out(["write-tree"], cwd=ws.git_dir, env=env)
-        commit = gitutil.out(["commit-tree", tree, "-m", "evidence for PR #%d" % number], cwd=ws.git_dir,
-                             env={"GIT_AUTHOR_NAME": "kit-gatekeeper", "GIT_AUTHOR_EMAIL": "kit-gatekeeper@localhost",
-                                  "GIT_COMMITTER_NAME": "kit-gatekeeper", "GIT_COMMITTER_EMAIL": "kit-gatekeeper@localhost"})
-        ref = "refs/kit/evidence/pr-%d" % number
-        gitutil.run(["update-ref", ref, commit], cwd=ws.git_dir)
-        ws.push("+%s:%s" % (ref, ref))
-        return {"commit": commit, "ref": ref, "files": files}
-    except (errors.KitError, OSError) as exc:
-        return {"error": "evidence not published: %s" % secretguard.scrub(str(exc))[:300]}
-    finally:
-        shutil.rmtree(dest, ignore_errors=True)
-        if os.path.exists(dest + ".index"):
-            os.unlink(dest + ".index")
+    """The Runner's evidence on refs/kit/evidence/pr-<n> in the project's repo, signed by the Gatekeeper (proofs.publish_evidence)."""
+    return proofs.publish_evidence(ws.git_dir, number, drop, results, "gatekeeper", ws.push)
 
 
 def render_evidence(ws: Workspace, record: Dict[str, Any]) -> str:
