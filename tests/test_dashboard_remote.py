@@ -192,6 +192,18 @@ class RemoteTest(Base):
         self.assertIn("Reusing the tunnel", err)
         self.assertEqual(len([c for c in self.ssh_calls() if "-L" in c]), 1, "the second run starts no new tunnel")
 
+    def test_no_open_with_remote_prints_the_address_and_opens_no_browser(self):
+        self.fakes()
+        local = free_port()
+        env = dict(os.environ, PYTHONPATH=SRC, HOME=self.work, KIT_HOST_CONFIG=os.path.join(self.work, "none"),
+                   **harness.fake_os_users(self.work, {}))
+        proc = subprocess.run([sys.executable, "-m", "kit", "dashboard", "--remote", "tester@thinkpad", "--port", str(self.dash.port),
+                               "--local-port", str(local), "--no-open"], cwd=SRC, env=env, stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True, timeout=60)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue(proc.stdout.endswith("Open it in a browser on this machine:\n  http://127.0.0.1:%d/?token=%s\n" % (local, TOKEN)))
+        self.assertFalse(os.path.exists(os.path.join(self.work, "opened.txt")), "--no-open never starts a browser")
+
     def test_remote_tries_the_kit_pyz_when_kit_is_not_on_path(self):
         self.fakes(kit_on_path=False)
         code, _, err = self.open_remote(free_port())

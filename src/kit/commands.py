@@ -358,9 +358,10 @@ def cmd_queue(args) -> int:
     return result.code
 
 
-@command("dashboard", "Open the read-only live dashboard (token-protected); serves it first when nothing is serving yet", "kit dashboard --port 8765",
+@command("dashboard", "Open the read-only live dashboard in your browser (token-protected); serves it first when nothing is serving yet", "kit dashboard --port 8765",
          [opt("--port", type=int, default=8765), opt("--bind", default="127.0.0.1", help="address to listen on (default: this machine only; 0.0.0.0 serves the LAN)"),
           opt("--serve", action="store_true", help="only serve, never open a browser (what the background service runs)"),
+          opt("--no-open", action="store_true", help="never open a browser; print the address instead (for scripts and tests)"),
           opt("--repo-view", metavar="FILE", help="write this repo's view (from refs/kit/status) to FILE as HTML and exit"),
           opt("--print-url", action="store_true", help="print only the address with its token (no browser); uses sudo if the service owns it"),
           opt("--remote", metavar="SSH_TARGET", help="open another machine's dashboard (e.g. you@thinkpad) through an ssh tunnel"),
@@ -380,16 +381,17 @@ def cmd_dashboard(args) -> int:
             handle.write(dashboard.repo_view_page(status))
         print(args.repo_view)
         return 0
+    opener = (lambda url: False) if args.no_open else webbrowser.open
     if args.remote:
         return dashboard.open_remote(args.remote, args.port, args.local_port, args.remote_kit, args.via_tailscale,
-                                     args.tailscale_host, args.print_url)
+                                     args.tailscale_host, args.print_url, opener)
     if args.via_tailscale or args.tailscale_host:
         raise errors.KitError("--via-tailscale and --tailscale-host go with --remote <ssh target>")
     if args.print_url and not dashboard.port_in_use(args.port):
         raise errors.KitError("no dashboard is running on port %d. Start it with `kit dashboard`" % args.port)
     if not args.serve and dashboard.port_in_use(args.port):
-        return dashboard.open_running(args.port, print_url=args.print_url)
-    dashboard.serve(args.port, args.bind, None if args.serve else lambda url: dashboard.show_url(url, webbrowser.open(url)))
+        return dashboard.open_running(args.port, opener, print_url=args.print_url)
+    dashboard.serve(args.port, args.bind, None if args.serve else lambda url: dashboard.show_url(url, opener(url)))
     return 0
 
 
