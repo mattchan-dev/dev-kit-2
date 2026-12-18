@@ -1,0 +1,1 @@
+kit check reuses a project check's pass when nothing it depends on changed (same files, settings, kit, Python and tools), so a re-run after a small edit skips unchanged checks; --no-cache, KIT_NO_CACHE=1 or cache=no on a check row run fresh; the Runner, CI and failures never use or fill the cache

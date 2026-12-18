@@ -11,7 +11,7 @@ import subprocess
 import time
 from typing import Callable, Dict, List, Optional, Set
 
-from kit import doors, errors, fixproof, generate, gitutil, nocomments, overview, preflight, proofs, queues, review, rules, secretguard
+from kit import checkcache, doors, errors, fixproof, generate, gitutil, nocomments, overview, preflight, proofs, queues, review, rules, secretguard
 from kit.settings import Row, Settings, parse_rows
 
 BUILTIN = ("settings", "secrets", "rules", "comments", "overview", "docs", "commits", "preflight", "proofs")
@@ -301,7 +301,7 @@ def local_proof_runner(root: str) -> proofs.Runner:
 
 
 def run_level(level: str, ctx: Context, project_runner: Optional[ProjectRunner] = None,
-              builtin_runner: Optional[Callable[[str, Context], Result]] = None) -> List[Result]:
+              builtin_runner: Optional[Callable[[str, Context], Result]] = None, use_cache: bool = False) -> List[Result]:
     table = levels(ctx.settings)
     names = expand(level, ctx.settings)
     project = {row.name: row for row in ctx.settings.of("check")}
@@ -309,6 +309,7 @@ def run_level(level: str, ctx: Context, project_runner: Optional[ProjectRunner] 
     builtin_runner = builtin_runner or run_builtin
     results = []
     quick = level not in ("full-check", "nightly") and "@all" not in table[level].list_opt("checks")
+    tree: List[str] = []
     for name in names:
         if name in BUILTIN:
             results.append(builtin_runner(name, ctx))
@@ -322,10 +323,30 @@ def run_level(level: str, ctx: Context, project_runner: Optional[ProjectRunner] 
             results.append(Result(name, True, ["skipped: no changes in suite %s (%s)" % (row.opts["suite"], ", ".join(folders))]))
             continue
         queue = row.opts.get("queue", "standard")
+        entry = ""
+        if use_cache and checkcache.cacheable(row):
+            if not tree:
+                tree.append(checkcache.tree_hash(ctx.root))
+            entry = checkcache.key(tree[0], row)
+            hit = checkcache.load(entry)
+            if hit is not None:
+                results.append(Result(name, True, ["cached: passed on this exact tree at %s in %ss; `kit check --no-cache` runs it fresh"
+                                                   % (hit.get("saved"), hit.get("seconds"))] + list(hit.get("lines") or []),
+                                      False, 0.0, "cache", {"cached": True}))
+                continue
         started = time.time()
         outcome = project_runner(row, queue, None)
+        seconds = time.time() - started
         tail = [l for l in secretguard.scrub(outcome.output).splitlines() if l.strip()][-40:]
-        results.append(Result(name, outcome.code == 0, tail if outcome.code else tail[-3:], False, time.time() - started, outcome.queue))
+        lines = tail if outcome.code else tail[-3:]
+        if entry and outcome.code == 0:
+            after = checkcache.tree_hash(ctx.root)
+            if after == tree[0]:
+                checkcache.save(entry, name, lines, seconds)
+            else:
+                tree[0] = after
+                lines = lines + ["not cached: this check changed files in the working tree"]
+        results.append(Result(name, outcome.code == 0, lines, False, seconds, outcome.queue))
     return results
 
 

@@ -6,7 +6,7 @@ import os
 import sys
 from typing import List, Optional
 
-from kit import (VERSION, audit as auditmod, changelog_cmd, checks, errors, generate, github, gitutil, guard, host as hostmod,
+from kit import (VERSION, audit as auditmod, changelog_cmd, checkcache, checks, errors, generate, github, gitutil, guard, host as hostmod,
                  friendly, hosts, hostsetup, install as installmod, lockfile, marks, osusers, overview, prcmd, preflight, queues,
                  runner, secretguard, signer, tofix, upgrade as upgrademod, watch)
 from kit import cli, launcher
@@ -58,6 +58,7 @@ def role_now() -> str:
           opt("--pr-body", help="file with the PR description, for the preflight check"),
           opt("--all", action="store_true", help="rules and secrets over every file, not only changed ones"),
           opt("--json", help="also write the results as JSON to this file"),
+          opt("--no-cache", action="store_true", help="run every check fresh, even one that passed on this exact tree"),
           opt("--in-queue", action="store_true", help=argparse.SUPPRESS)])
 def cmd_check(args) -> int:
     root = repo_root()
@@ -82,8 +83,9 @@ def cmd_check(args) -> int:
     body = open(args.pr_body, encoding="utf-8").read() if args.pr_body else None
     ctx = checks.Context(root, settings, base=base, pr_body=body, role=role, working=True, all_files=args.all,
                          preflight_text=open(os.path.join(root, "PREFLIGHT.md")).read() if os.path.isfile(os.path.join(root, "PREFLIGHT.md")) else None)
+    use_cache = not checkcache.disabled_reason(role, args.no_cache) and args.level not in ("full-check", "nightly")
     with queues.slot(queue, "kit check --level %s" % args.level, args.level):
-        results = checks.run_level(args.level, ctx)
+        results = checks.run_level(args.level, ctx, use_cache=use_cache)
     print(checks.render(args.level, results))
     if args.json:
         with open(args.json, "w") as handle:
