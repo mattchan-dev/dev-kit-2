@@ -28,7 +28,7 @@ A job's command line is rebuilt from the launcher's parser. An option a rolled-b
 
 `kit host check` run by an admin may not be able to read the gatekeeper's state clones (permissions, or git's refusal of a clone another user owns); it then says so and asks for the check to be run as the gatekeeper user.
 
-The sweep reads `kit-settings` at main's tip before it runs, as it did before this change, so a commit past the gate that breaks `kit-settings` can still stop the sweep for that repo (filed in the backlog).
+The sweep reads `kit-settings` at main's tip before it runs, as it did before this change, so a commit past the gate that breaks `kit-settings` can still stop the sweep for that repo (filed in the backlog as "sweep stops for a repo when a commit past the gate breaks kit-settings").
 
 ## Not done: one hand-over in the CLI dispatch
 
