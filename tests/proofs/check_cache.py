@@ -8,7 +8,7 @@ import time
 TESTS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, TESTS)
 
-from harness import Sandbox
+from harness import Sandbox, fake_os_users
 
 SLOW_SECONDS = 4
 SETTINGS = ('check slow-suite run="sh slow-suite.sh" queue=standard\n'
@@ -21,6 +21,7 @@ def main() -> int:
     sb = Sandbox(extra_settings=SETTINGS)
     try:
         cache = os.path.join(sb.dir, "cache")
+        os_users = fake_os_users(sb.dir)
         runs_log = os.path.join(sb.dir, "runs.log")
         sb.write(sb.agent, "slow-suite.sh", "echo ran >> %s\nsleep %d\necho 'Ran 12 tests'\necho OK\n" % (runs_log, SLOW_SECONDS))
         sb.branch("work")
@@ -34,7 +35,7 @@ def main() -> int:
         def check(label: str, *extra: str):
             before = runs()
             started = time.time()
-            out = sb.kit_run(["check", "--level", "proof"] + list(extra), sb.agent, "agent", check=False, KIT_CACHE_DIR=cache)
+            out = sb.kit_run(["check", "--level", "proof"] + list(extra), sb.agent, "agent", check=False, KIT_CACHE_DIR=cache, **os_users)
             return {"label": label, "seconds": time.time() - started, "code": out.returncode,
                     "ran": runs() - before, "output": (out.stdout + out.stderr).strip()}
 

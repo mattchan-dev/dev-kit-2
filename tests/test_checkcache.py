@@ -1,9 +1,11 @@
 import os
 import stat
 import sys
+import tempfile
 import unittest
+from unittest import mock
 
-from harness import ROOT, Sandbox, git
+from harness import KIT_USERS, ROOT, Sandbox, fake_os_users, git
 
 sys.path.insert(0, os.path.join(ROOT, "src"))
 
@@ -39,13 +41,19 @@ class KeyTest(unittest.TestCase):
         self.assertNotIn("tests", signs)
 
     def test_who_never_uses_the_cache(self):
-        self.assertEqual(checkcache.disabled_reason("agent", env={}), "")
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, fake_os_users(folder)):
+            self.assertEqual(checkcache.disabled_reason("agent", env={}), "")
         self.assertIn("--no-cache", checkcache.disabled_reason("agent", no_cache=True, env={}))
         self.assertIn("KIT_NO_CACHE", checkcache.disabled_reason("agent", env={"KIT_NO_CACHE": "1"}))
         self.assertIn("runner", checkcache.disabled_reason("runner", env={}))
         self.assertIn("scheduler", checkcache.disabled_reason("scheduler", env={}))
         self.assertIn("CI", checkcache.disabled_reason("agent", env={"CI": "true"}))
         self.assertIn("CI", checkcache.disabled_reason("agent", env={"GITHUB_ACTIONS": "true"}))
+
+    def test_the_runner_hosts_users_never_use_the_cache(self):
+        for name in KIT_USERS.values():
+            with mock.patch.object(checkcache.osusers, "name_of", return_value=name):
+                self.assertIn("Runner host", checkcache.disabled_reason("agent", env={}), name)
 
     def test_a_row_can_opt_out(self):
         self.assertTrue(checkcache.cacheable(row()))
@@ -64,6 +72,7 @@ class CacheSandboxTest(unittest.TestCase):
             'level lv-writer checks=writer queue=standard trigger=any\n'
             'level lv-optout checks=optout queue=standard trigger=any\n'))
         self.cache = os.path.join(self.sb.dir, "cache")
+        self.os_users = fake_os_users(self.sb.dir)
         self.log = os.path.join(self.sb.dir, "runs.log")
         for name in ("counted", "fragile", "writer", "optout"):
             self.sb.write(self.sb.agent, name + ".sh", "echo %s >> %s\n" % (name, self.log))
@@ -79,6 +88,7 @@ class CacheSandboxTest(unittest.TestCase):
 
     def check(self, level: str, *extra: str, **env: str):
         env.setdefault("KIT_CACHE_DIR", self.cache)
+        env = dict(self.os_users, **env)
         return self.sb.kit_run(["check", "--level", level] + list(extra), self.sb.agent, "agent", check=False, **env)
 
     def runs(self, name: str) -> int:

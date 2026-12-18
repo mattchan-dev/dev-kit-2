@@ -11,6 +11,12 @@ from test_doors_review import ReviewBase
 
 from kit import preflight, review, tofix, watch
 
+
+def read_text(path: str) -> str:
+    with open(path) as handle:
+        return handle.read()
+
+
 OWNER, AGENT = "owner", "agent"
 GATEKEEPER = "kit-gatekeeper"
 
@@ -72,10 +78,10 @@ class CollectTest(unittest.TestCase):
             out = os.path.join(folder, "got")
             watch.start_detached("cat > %s" % out, "the list", folder)
             for _ in range(50):
-                if os.path.exists(out) and open(out).read() == "the list":
+                if os.path.exists(out) and read_text(out) == "the list":
                     break
                 time.sleep(0.1)
-            self.assertEqual(open(out).read(), "the list")
+            self.assertEqual(read_text(out), "the list")
         finally:
             shutil.rmtree(folder, ignore_errors=True)
 
