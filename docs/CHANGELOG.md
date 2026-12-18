@@ -2,6 +2,10 @@
 
 Newest first. Each PR adds a file in `changelog.d/` with `kit changelog add`; the runner folds them in here.
 
+## 2026-12-18
+
+- Raise the review loop limit from 3 to 12 rounds
+
 ## 2026-12-17
 
 - The Runner no longer posts a new sign-off box on every poll when another comment quotes the box's tag
