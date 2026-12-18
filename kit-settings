@@ -46,4 +46,4 @@ door     release-tag  one-way  run="python3 scripts/release_tag.py"  msg="tags m
 # options
 option   backlog-prefix  B
 option   no-comments  on
-option   review-rounds  3
+option   review-rounds  12
