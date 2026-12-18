@@ -879,8 +879,7 @@ def poll(repo: str, host: hostmod.Host, gh: Optional[github.GitHub] = None, judg
         if judge:
             argv = [sys.executable, judge, "runner", "poll", "--repo", repo, "--judged"] + ([] if merge_ready else ["--no-merge"])
             sys.stdout.flush()
-            os.environ[HANDED_OVER] = "1"
-            os.execv(sys.executable, argv)
+            os.execve(sys.executable, argv, dict(os.environ, **{HANDED_OVER: "1"}))
     tip = ws.tip()
     settings = ws.settings_at(tip)
     owner = settings.role_login("owner")

@@ -304,8 +304,8 @@ class DashboardFallbackTest(unittest.TestCase):
         from kit import dashboard
         state = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, state, True)
-        cases = ((mock.patch.object(runner, "judge_path", side_effect=PermissionError("judges folder not writable")), mock.patch.object(dashboard.os, "execv")),
-                 (mock.patch.object(runner, "judge_path", return_value="/judges/x.pyz"), mock.patch.object(dashboard.os, "execv", side_effect=OSError("exec format error"))))
+        cases = ((mock.patch.object(runner, "judge_path", side_effect=PermissionError("judges folder not writable")), mock.patch.object(dashboard.os, "execve")),
+                 (mock.patch.object(runner, "judge_path", return_value="/judges/x.pyz"), mock.patch.object(dashboard.os, "execve", side_effect=OSError("exec format error"))))
         for judge, execv in cases:
             with mock.patch.object(runner, "running_pyz", return_value="/k.pyz"), \
                     mock.patch.object(dashboard.hostmod, "load", return_value=mock.Mock(state_dir=lambda: state)), \
@@ -322,7 +322,7 @@ class DashboardFallbackTest(unittest.TestCase):
         with mock.patch.object(runner, "running_pyz", return_value="/k.pyz"), mock.patch.object(dashboard.hostmod, "load", return_value=host), \
                 mock.patch.object(runner, "pinned_for_host", return_value=(self.LOCK, b"x")), \
                 mock.patch.object(runner, "judge_path", return_value="/judges/x.pyz"), \
-                mock.patch.object(dashboard.os, "execv") as execv, mock.patch("sys.stderr") as err:
+                mock.patch.object(dashboard.os, "execve") as execv, mock.patch("sys.stderr") as err:
             dashboard.hand_over_to_pinned(["dashboard", "--serve"])
             self.assertEqual(execv.call_count, 1)
             self.assertEqual(dashboard.hand_over_to_pinned(["dashboard", "--serve"]), self.LOCK["checksum"])

@@ -695,8 +695,7 @@ def hand_over_to_pinned(argv: List[str]) -> Optional[str]:
         judge = runner.judge_path(pinned[0], pinned[1], host.state_dir())
         if judge and not handed_over_just_now(host.state_dir(), pinned[0].get("checksum", "")):
             print("dashboard: kit %s hands over to %s, the kit main pins" % (VERSION, pinned[0].get("version", "?")), file=sys.stderr, flush=True)
-            os.environ[runner.HANDED_OVER] = "1"
-            os.execv(sys.executable, [sys.executable, judge] + argv)
+            os.execve(sys.executable, [sys.executable, judge] + argv, dict(os.environ, **{runner.HANDED_OVER: "1"}))
     except (errors.KitError, OSError) as exc:
         print("dashboard: %s; serving with kit %s" % (exc, VERSION), file=sys.stderr, flush=True)
     return pinned[0].get("checksum")
