@@ -35,9 +35,10 @@ flowchart LR
     scripts[scripts: build kit.pyz] --> pyz[kit.pyz + kit.lock in each project]
     src[src/kit] --> scripts
     tests[tests: sandbox with fake GitHub] --> src
-    pyz -->|pinned kit| runner[Runner host: merge, full check, review, sign; other jobs and the dashboard]
+    pyz -->|kit.lock pin the gate let through, checksum-checked| pinned[pinned kit: poll, nightly, release run, maintenance, dashboard]
     pyz -.->|kit.lock source: an admin installs it| launcher[launcher: sweep, audit]
-    launcher -->|follows the pin the gate let through| runner
+    launcher -->|hands over| pinned
+    pinned --> gate[gate, per PR: build the merge, fold notes, full check, marks, review, To fix, sign, merge]
 ```
 
-For each PR the Runner builds the merge, folds the changelog and overview notes, runs the full check, the marks, the review and To fix, then signs and merges. On a Runner host, `/usr/local/lib/kit/kit.pyz` is a launcher. The poll, nightly, release run, maintenance and dashboard hand over to the kit each project's `kit.lock` pins on the newest commit the gate let through, so a new release needs no install there. A kit from before that rule is not handed over to. The sweep and the audit run the launcher itself, and `kit host check` says when to update it ([docs/setup/automation.md](docs/setup/automation.md)).
+On a Runner host, `/usr/local/lib/kit/kit.pyz` is a launcher. The poll, nightly, release run, maintenance and dashboard hand over to the kit each project's `kit.lock` pins on the newest commit the gate let through, so a new release needs no install there. A kit from before that rule is not handed over to. The sweep and the audit run the launcher itself, and `kit host check` says when to update it ([docs/setup/automation.md](docs/setup/automation.md)).
