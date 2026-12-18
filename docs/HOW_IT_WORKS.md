@@ -6,7 +6,7 @@ When a word has a special meaning here, it's in **bold** the first time you see 
 
 ## The short version
 
-Picture a workshop with a quality inspector at the door.
+Picture a workshop with a quality inspector at the door. (The table [below](#plain-words-and-the-repos-words) maps each everyday word here to the term the repo uses.)
 
 - **AI assistants do the work.** They write the changes.
 - **One person decides what goes out.** We call them the **Owner**.
@@ -25,6 +25,28 @@ flowchart LR
     D --> E["🔒 Gatekeeper<br/>lets it in"]
     E --> F["✅ Official version"]
 ```
+
+## Plain words and the repo's words
+
+This page uses everyday words. Use this table to map them to the terms the rest of the repo, the kit's commands and GitHub use.
+
+| On this page | In the repo |
+|---|---|
+| AI assistant | **Agent** |
+| inspector | the **Runner** (tests) together with the **Reviewer** (second opinion) |
+| second opinion | peer review by a **Reviewer** |
+| proposal | **pull request** (PR) |
+| the official version | the `main` branch (the **target**) |
+| checklist of good habits | the **preflight** list, [PREFLIGHT.md](../PREFLIGHT.md) |
+| the checks run again on their own | the Runner's **full check** |
+| list of problems to fix | the **To fix** list |
+| things only a person can decide | the **sign-off box** |
+| stamped as approved | a signed **pass certificate** |
+| adding a change | a **merge** |
+| risky action | a **door** (**one-way** or **two-way**) |
+| proof that it works | a **feature** row's **proof** and its **evidence** |
+| proposal to undo a change | a **revert PR** |
+| the settings file | `kit-settings` (one **row** per check) |
 
 ## Who does what
 
