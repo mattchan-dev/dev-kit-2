@@ -66,19 +66,6 @@ class CollectTest(unittest.TestCase):
         self.assertEqual([i["text"] for i in self.items(comments, pr_reviews[:1])], ["old ask", "new ask", "old review"],
                          "without an approval every Owner item stays")
 
-    def test_the_detached_session_gets_its_input_and_the_file_is_closed(self):
-        folder = tempfile.mkdtemp(prefix="kit-detached-")
-        try:
-            out = os.path.join(folder, "got")
-            watch.start_detached("cat > %s" % out, "the list", folder)
-            for _ in range(50):
-                if os.path.exists(out) and open(out).read() == "the list":
-                    break
-                time.sleep(0.1)
-            self.assertEqual(open(out).read(), "the list")
-        finally:
-            shutil.rmtree(folder, ignore_errors=True)
-
     def test_answers_come_from_the_agent_only(self):
         first = self.items([{"id": 1, "author": OWNER, "body": "why?"}])
         rid = first[0]["id"]
@@ -155,7 +142,7 @@ class WatchTest(unittest.TestCase):
         self.assertIsNone(watch.results_for(gh, "r", 1, "h" * 40, GATEKEEPER))
         self.assertIsNone(watch.results_for(FakeGh([], {1: fake}), "r", 1, "h" * 40, ""))
         started = []
-        self.assertEqual(watch.sweep(gh, "r", self.folder, "agent", "/", lambda c, body, cwd: started.append(body), gatekeeper=GATEKEEPER), [])
+        self.assertEqual(watch.sweep(gh, "r", self.folder, "agent", "/", lambda job: started.append(job["body"]), gatekeeper=GATEKEEPER), [])
         self.assertEqual(started, [])
 
     def test_a_stopped_loop_exits_4_not_0(self):
@@ -167,13 +154,14 @@ class WatchTest(unittest.TestCase):
         open_list = tofix.render([{"id": "aaaaaaaa", "tag": "blocker", "raised": "r", "text": "t", "answer": ""}], {}, "h" * 40, 1, 3, False)
         gh = FakeGh([{"number": 1, "author": AGENT, "head_sha": "h" * 40}], {1: open_list})
 
-        def fail(command, body, cwd):
+        def fail(job):
             raise OSError("no such command")
 
-        with self.assertRaises(OSError):
-            watch.sweep(gh, "r", self.folder, "agent", "/", fail, gatekeeper=GATEKEEPER)
+        problems = []
+        self.assertEqual(watch.sweep(gh, "r", self.folder, "agent", "/", fail, gatekeeper=GATEKEEPER, problems=problems), [])
+        self.assertEqual(problems, ["PR #1: no such command"])
         started = []
-        self.assertEqual(watch.sweep(gh, "r", self.folder, "agent", "/", lambda c, body, cwd: started.append(body), gatekeeper=GATEKEEPER), [1])
+        self.assertEqual(watch.sweep(gh, "r", self.folder, "agent", "/", lambda job: started.append(job["body"]), gatekeeper=GATEKEEPER), [1])
 
     def test_the_sweep_starts_one_session_per_head_and_never_beside_a_live_watch(self):
         open_list = tofix.render([{"id": "aaaaaaaa", "tag": "blocker", "raised": "r", "text": "t", "answer": ""}], {}, "h" * 40, 1, 3, False)
@@ -182,9 +170,9 @@ class WatchTest(unittest.TestCase):
         gh = FakeGh(prs, {1: open_list, 2: open_list, 3: open_list, 4: tofix.render([], {}, "h" * 40, 1, 3, False)})
         watch.beat(self.folder, 3, "h" * 40)
         started = []
-        self.assertEqual(watch.sweep(gh, "r", self.folder, "agent", "/", lambda c, body, cwd: started.append(body), gatekeeper=GATEKEEPER), [1])
+        self.assertEqual(watch.sweep(gh, "r", self.folder, "agent", "/", lambda job: started.append(job["body"]), gatekeeper=GATEKEEPER), [1])
         self.assertIn("`aaaaaaaa`", started[0])
-        self.assertEqual(watch.sweep(gh, "r", self.folder, "agent", "/", lambda c, body, cwd: started.append(body), gatekeeper=GATEKEEPER), [])
+        self.assertEqual(watch.sweep(gh, "r", self.folder, "agent", "/", lambda job: started.append(job["body"]), gatekeeper=GATEKEEPER), [])
 
 
 class LoopSandboxTest(ReviewBase):

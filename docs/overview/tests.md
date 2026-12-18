@@ -10,6 +10,8 @@ Run them with `python3 -m unittest discover -s tests`. Most tests drive the real
 
 - `layout_cases.py`: the ported iOS layout cases used by `test_layout.py`.
 
+- `proofs/agent_wakes.py`: the `agent wakes on To fix` feature proof: on a sandbox, an Owner comment on a checked head makes `kit watch` start a stand-in agent in a worktree of the PR's branch with the PR and its To fix list; a rerun starts nothing, a second comment starts a new session, another host's fresh claim holds it back.
+
 - `proofs/dashboard_open_anywhere.py`: the `dashboard open anywhere` feature proof, using the fakes in `proofs/remote_fakes.py`.
 
 - `proofs/dashboard_split.py`: the `dashboard split layout` feature proof: it serves the dashboard with `--no-open` and drives it in headless Chrome (over `--remote-debugging-pipe`, standard library only) at 1440 and 800 px, saving screenshots to `KIT_EVIDENCE_DIR`; it needs Chrome on the machine that runs it and adds `--no-sandbox` as root.
@@ -29,6 +31,8 @@ Run them with `python3 -m unittest discover -s tests`. Most tests drive the real
 - `proofs/review_loop.py`: the `review loop` feature proof: a reviewer blocker and an Owner comment reach the agent (a stranger's comment is ignored), the agent answers with `kit answer`, `kit pr --watch` wakes, and the round limit stops the loop.
 
 - `proofs/scripted_marks.py`: the `scripted marks` feature proof: the kit sets the marks it can prove, the agent types over one, and the Runner writes it back and keeps the sign-off box in step.
+
+- `test_agent_wake.py`: the scheduled watcher: open item ids, a new Owner comment on the same head starts a new session and the same items never two, a stopped loop starts nothing, claims from other hosts (fresh, stale, done) and this host, the session cap; a session's input, environment, claims, time limit and broken claim; the branch worktree; the Claude allowlist command and the systemd and launchd schedules; `kit pr --title` lives in `test_kit_made_prs.py`; the evidence comment after a check with no proofs.
 
 - `test_app.py`: the App manifest flow against a fake GitHub.
 

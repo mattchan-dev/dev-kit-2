@@ -655,6 +655,13 @@ def post_comments(gh: github.GitHub, repo: str, pr: Dict[str, Any], record: Dict
     gh.upsert_comment(repo, pr["number"], STATUS_MARKER, render_status(record))
     if ws is not None and record.get("proofs"):
         gh.upsert_comment(repo, pr["number"], EVIDENCE_MARKER, render_evidence(ws, record))
+    elif gh.find_comment(repo, pr["number"], EVIDENCE_MARKER, gh.login):
+        gh.upsert_comment(repo, pr["number"], EVIDENCE_MARKER, no_evidence(pr["head_sha"]))
+
+
+def no_evidence(head: str) -> str:
+    """The evidence comment once a later full check ran no feature proofs, so proof of an older head never stands."""
+    return "%s\n### Feature proof evidence\n\nNo feature proofs ran on head `%s`. Earlier evidence was for an older head.\n" % (EVIDENCE_MARKER, head[:10])
 
 
 def post_sign_off(gh: github.GitHub, repo: str, pr: Dict[str, Any], record: Dict[str, Any], owner: str,

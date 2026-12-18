@@ -81,3 +81,13 @@ Set up on the Runner host, as the Owner:
 4. `kit host check` checks both ways: the runner user cannot read the gatekeeper's keys or the reviewer's login files (each file, so a mode 711 home is caught too), and the reviewer user cannot read the gatekeeper's keys or state. A missing runner or reviewer user fails the check.
 
 Re-run a review: `kit peer-review --pr <n> --again`. If the runner is working on that PR right now, it says so and stops; run it again afterwards.
+
+## Waking the agent on its own (`kit watch`)
+
+The Runner refreshes each PR's To fix list on every poll, also on a head it already certified, so a new Owner comment shows there within a poll. On the agent's always-on machine, in the agent's own clone and as the agent's user:
+
+    kit watch install --agent claude
+
+That runs `kit watch --agent claude` every 2 minutes (a systemd user timer on Linux and WSL; a launchd agent on a Mac, which runs only while it is awake). On Linux an admin runs `sudo loginctl enable-linger <agent user>` once, so the timer runs with nobody logged in. The job uses a login shell, so the agent token and PATH from the user's profile apply.
+
+Each run starts one session per PR whose open items are new: a new head, or a new Owner comment on the same head. The same open items never start a second session, and after the round limit nothing starts. A session runs in a worktree of the PR's branch (never the main clone), gets the PR line and the To fix list on stdin, posts a claim comment on the PR when it starts and ends, and is stopped after 60 minutes (`--limit-minutes`). At most 2 run at once (`--max-sessions`). `kit pr --watch` posts the same claim, so a second host skips a PR another host's agent is on. Claude runs headless with an allowlist of tools (`--allow` adds one), never with every permission skipped. `kit watch status` shows the last run, live sessions and logs; `kit watch uninstall` removes the schedule. Other agents: `--agent-command "<cmd>"`.

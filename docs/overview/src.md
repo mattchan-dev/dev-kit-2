@@ -94,8 +94,8 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 
 - `kit/templates.py`: starting files for `kit install`.
 
-- `kit/tofix.py`: the To fix list: failed checks, tagged reviewer findings and the Owner's comments, the agent's answers, the Owner's ticks, the round limit, the merge gate.
+- `kit/tofix.py`: the To fix list (and `open_ids`, the items still owed): failed checks, tagged reviewer findings and the Owner's comments, the agent's answers, the Owner's ticks, the round limit, the merge gate.
 
 - `kit/upgrade.py`: `kit upgrade`.
 
-- `kit/watch.py`: `kit pr --watch` and the scheduled `kit watch`; it reads only the Gatekeeper's To fix comment.
+- `kit/watch.py`: `kit pr --watch` and the scheduled `kit watch`: it reads only the Gatekeeper's To fix comment, starts one agent session per new set of open items (a new head or a new Owner comment), skips a PR with a live session, a live watch or another host's fresh claim, caps sessions at once; `kit watch session` runs one in a worktree of the PR's branch with the PR in its environment, a claim comment, a time limit and a log; `kit watch install` writes the systemd user timer or launchd agent; `kit watch status`.

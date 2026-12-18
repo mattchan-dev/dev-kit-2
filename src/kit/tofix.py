@@ -146,6 +146,16 @@ def open_count(comment_body: str) -> Optional[int]:
     return int(match.group("count")) if match else None
 
 
+def open_ids(comment_body: str) -> List[str]:
+    """Ids of the items the list shows as still owed by the agent: not ticked, not answered, not a note."""
+    found = []
+    for line in (comment_body or "").splitlines():
+        match = ITEM_LINE.match(line)
+        if match and match.group("mark") == " " and "_answer:" not in line and "**note**" not in line:
+            found.append(match.group("id"))
+    return found
+
+
 def is_for_head(comment_body: str, head: str) -> bool:
     return (HEAD_LINE % head[:10]) in (comment_body or "")
 

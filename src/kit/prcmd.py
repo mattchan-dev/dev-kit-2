@@ -128,15 +128,19 @@ def preview(root: str, base: str, gh: Optional[github.GitHub] = None, repo: str 
 
 
 def open_or_update(gh: github.GitHub, repo: str, head: str, base: str, title: str, body: str,
-                   habits: Optional[List[str]] = None) -> Tuple[int, bool]:
-    """The one place the kit opens or updates a PR. With habits, it refuses a body whose preflight list is incomplete."""
+                   habits: Optional[List[str]] = None, rename: bool = False) -> Tuple[int, bool]:
+    """The one place the kit opens or updates a PR. With habits, it refuses a body whose preflight list is incomplete.
+    An open PR keeps its title unless rename is set (`kit pr --title`)."""
     if habits is not None:
         problems = preflight.check_body(body, habits)
         if problems:
             raise errors.KitError("the kit will not open a PR with an incomplete preflight list:\n  " + "\n  ".join(problems))
     existing = gh.find_pr(repo, head)
     if existing:
-        gh.update_pr(repo, existing["number"], body=body)
+        if rename and title and title != existing.get("title"):
+            gh.update_pr(repo, existing["number"], title=title, body=body)
+        else:
+            gh.update_pr(repo, existing["number"], body=body)
         return existing["number"], True
     return gh.create_pr(repo, head, base, title, body), False
 
@@ -203,6 +207,7 @@ def run(root: str, settings: Settings, summary: str = "", title: str = "", sessi
     gh = gh or github.for_role("agent")
     if push:
         gitutil.run(["push", "-q", "-u", "origin", "HEAD:refs/heads/%s" % branch], cwd=root, env=gh.git_env())
+    rename = bool(title)
     title = title or gitutil.out(["log", "-1", "--format=%s"], cwd=root)
     habits = preflight.habits_from(gitutil.show(base, "PREFLIGHT.md", cwd=root))
     head = "%s:%s" % (gh.login, branch)
@@ -225,7 +230,7 @@ def run(root: str, settings: Settings, summary: str = "", title: str = "", sessi
                           proofs.body_section(drive, fresh) + (note or []), kit_marks, marksmod.hints(found), kit_made)
 
     body = body_for()
-    number, updated = open_or_update(gh, repo, head, targets[0], title, body, check_habits)
+    number, updated = open_or_update(gh, repo, head, targets[0], title, body, check_habits, rename)
     evidence = publish_author_evidence(root, gh, repo, number, drive, fresh) if push else {}
     if evidence.get("link"):
         body = body_for(evidence_link=str(evidence["link"]))
