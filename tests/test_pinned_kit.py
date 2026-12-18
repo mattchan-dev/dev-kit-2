@@ -128,7 +128,7 @@ class ArgvTest(unittest.TestCase):
                     rebuilt = cli.argv_of("probe", args)
                 except errors.KitError:
                     refused += 1
-                    self.assertTrue(any(v.startswith("-") for v in args.pair), vars(args))
+                    self.assertTrue(any(v.startswith("-") for v in args.pair or []) or "--" in (args.tag or []) + [args.summary], vars(args))
                     continue
                 self.assertEqual(vars(parser.parse_args(rebuilt[1:])), vars(args), rebuilt)
             self.assertLess(refused, 200)

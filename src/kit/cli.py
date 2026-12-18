@@ -48,7 +48,8 @@ def opt(*flags: str, **kwargs) -> tuple:
 def argv_of(name: str, args: argparse.Namespace, drop: tuple = ()) -> List[str]:
     """The command line that parses back to args, built from the command's own parser, so a hand-over to another kit
     carries every option the command has (minus the dests in drop). Values go as --option=value, so a value that starts
-    with a dash survives; positionals go last, after -- (a remainder as it was given)."""
+    with a dash survives; positionals go last, after -- (a remainder as it was given). An option value that is exactly --
+    raises: Python 3.9's parser drops it from --option=--."""
     out, positional, remainder = name.split(), [], []
     for action in COMMANDS[name].parser()._actions:
         value = getattr(args, action.dest, None)
@@ -62,6 +63,8 @@ def argv_of(name: str, args: argparse.Namespace, drop: tuple = ()) -> List[str]:
         elif action.nargs == 0:
             repeat = value - (action.default or 0) if isinstance(value, int) and not isinstance(value, bool) else 1
             out += [action.option_strings[-1]] * repeat
+        elif action.option_strings and "--" in values:
+            raise errors.KitError("%s: a value of %s is --, so it cannot be passed on" % (name, action.option_strings[-1]))
         elif isinstance(action, argparse._AppendAction):
             out += ["%s=%s" % (action.option_strings[-1], v) for v in values]
         elif isinstance(value, list):
