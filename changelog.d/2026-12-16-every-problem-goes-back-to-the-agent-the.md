@@ -1,1 +1,0 @@
-Every problem goes back to the agent: the Runner keeps a To fix list per PR (failed checks, tagged reviewer findings, the Owner's comments), kit pr --watch wakes the agent, kit answer replies, and the loop stops after 3 rounds

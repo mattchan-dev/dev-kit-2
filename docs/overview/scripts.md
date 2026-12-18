@@ -1,7 +1,8 @@
 # scripts
 
 covers: scripts/
-fingerprint: scripts/=7a1018752e2081997e534b8c15167b9491f99128
+fingerprint: scripts/=8b163bcb8f2b918f180e7f73eadd06b52cedb5c4
+last-confirmed: combine-marks-review-release
 
 Build tooling.
 

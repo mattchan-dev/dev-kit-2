@@ -1,8 +1,8 @@
 # src
 
 covers: src/
-fingerprint: src/=244e63cd61064b0505a3b4be4d699f9cbb839051
-last-confirmed: fix-proof-only-changed-features
+fingerprint: src/=b3ee0e09589eabda0598d3a7b3bda50366c6295b
+last-confirmed: combine-marks-review-release
 
 The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9+, standard library only).
 
