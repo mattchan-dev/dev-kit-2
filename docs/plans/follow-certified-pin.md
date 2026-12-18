@@ -37,7 +37,7 @@ Why each rule:
 - a certified PR that changes the pin is followed;
 - an Owner override pin is followed;
 - a certified merge or an Owner override on top of an uncertified pin does not adopt it, neither behind a host-key change nor behind a checksum line, and a sneaked host key does not ride in on an unrelated certified merge;
-- a kit that was handed over to never hands over again (one hand-over at most);
+- a kit that was handed over to never hands over again (one hand-over at most), and the flag that says so is taken out of its environment at start, so the full check and other children it runs never see it;
 - the dashboard follows the same commit;
 - a swapped host key cannot vouch for a forged certificate;
 - an override that the sweep reports after an uncertified commit made someone else the Owner is not followed;

@@ -82,7 +82,7 @@ class Workspace:
         Says so when newer commits on the target are not followed."""
         commit, skipped = pinchain.followed_commit(self.git_dir, self.tip(), self.target, self.state_path("pin.json"),
                                                    lambda sha: self.gh.push_actor(self.repo, sha))
-        if skipped and not os.environ.get(HANDED_OVER):
+        if skipped and not WAS_HANDED_OVER:
             print("%s: %d newer commit(s) on %s have no pass certificate or Owner override (newest %s); following the kit "
                   "pinned at %s" % (self.repo, len(skipped), self.target, skipped[-1][:10], commit[:10]), flush=True)
         return commit
@@ -236,6 +236,7 @@ def running_checksum() -> Optional[str]:
 
 
 HANDED_OVER = "KIT_HANDED_OVER_BY_LAUNCHER"
+WAS_HANDED_OVER = os.environ.pop(HANDED_OVER, "") == "1"
 FOLLOWS_ONLY_CERTIFIED_PINS = "follows-only-certified-pins"
 
 
@@ -262,7 +263,7 @@ def judge_path(lock: Dict[str, str], data: bytes, state_dir: str) -> Optional[st
     in the host's judges cache."""
     if running_checksum() == lock["checksum"]:
         return None
-    if os.environ.get(HANDED_OVER):
+    if WAS_HANDED_OVER:
         print("this kit (%s) was handed over to, and would hand over again to %s; the launcher and this kit disagree on "
               "the pin, so this kit runs instead" % (VERSION, lock.get("version", "?")), file=sys.stderr, flush=True)
         return None

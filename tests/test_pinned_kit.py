@@ -417,10 +417,17 @@ class JudgeCacheTest(unittest.TestCase):
             archive.writestr("kit/pinchain.py", "")
         return buffer.getvalue()
 
+    def test_the_hand_over_flag_does_not_reach_the_kits_own_child_processes(self):
+        script = "import os, sys; sys.path.insert(0, sys.argv[1]); from kit import runner; print(runner.WAS_HANDED_OVER, os.environ.get(runner.HANDED_OVER))"
+        src = os.path.dirname(os.path.dirname(os.path.abspath(runner.__file__)))
+        proc = subprocess.run([sys.executable, "-c", script, src], env=dict(os.environ, **{runner.HANDED_OVER: "1"}),
+                              capture_output=True, text=True, check=True)
+        self.assertEqual(proc.stdout.split(), ["True", "None"])
+
     def test_a_kit_that_was_handed_over_to_never_hands_over_again(self):
         data = kit_archive(b"another kit")
         with tempfile.TemporaryDirectory() as state, mock.patch.object(runner, "running_checksum", return_value="sha256:other"), \
-                mock.patch.dict(os.environ, {runner.HANDED_OVER: "1"}), mock.patch("sys.stderr") as err:
+                mock.patch.object(runner, "WAS_HANDED_OVER", True), mock.patch("sys.stderr") as err:
             self.assertIsNone(runner.judge_path({"checksum": lockfile.checksum(data), "version": "release-9"}, data, state))
         self.assertIn("would hand over again to release-9", "".join(c.args[0] for c in err.write.call_args_list))
 
