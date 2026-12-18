@@ -1,7 +1,7 @@
 """Check levels and the checks they run. A level is a row in kit-settings: a set of checks, a queue, and who may trigger it.
 
-Built-in checks only read files and never run project code: settings, secrets, rules, overview, docs, commits,
-preflight. Project checks are `check` rows with `run=`; they run in the level's queue, as whatever user the caller
+Built-in checks only read files and never run project code: settings, secrets, rules, comments, overview, docs,
+commits, preflight. Project checks are `check` rows with `run=`; they run in the level's queue, as whatever user the caller
 chooses (the runner user under the Gatekeeper's supervisor).
 """
 import os
@@ -11,12 +11,12 @@ import subprocess
 import time
 from typing import Callable, Dict, List, Optional, Set
 
-from kit import doors, errors, generate, gitutil, overview, preflight, proofs, queues, review, rules, secretguard
+from kit import doors, errors, fixproof, generate, gitutil, nocomments, overview, preflight, proofs, queues, review, rules, secretguard
 from kit.settings import Row, Settings, parse_rows
 
-BUILTIN = ("settings", "secrets", "rules", "overview", "docs", "commits", "preflight", "proofs")
+BUILTIN = ("settings", "secrets", "rules", "comments", "overview", "docs", "commits", "preflight", "proofs")
 DEFAULT_LEVELS = [
-    Row("level", ["instant"], {"checks": "settings,secrets,rules", "queue": "express", "trigger": "any"}, 0, "default"),
+    Row("level", ["instant"], {"checks": "settings,secrets,rules,comments", "queue": "express", "trigger": "any"}, 0, "default"),
     Row("level", ["quick-check"], {"checks": "instant,overview,docs,commits,preflight,@standard", "queue": "standard", "trigger": "any"}, 0, "default"),
     Row("level", ["full-check"], {"checks": "quick-check,@all,proofs", "queue": "heavy", "trigger": "runner"}, 0, "default"),
     Row("level", ["nightly"], {"checks": "full-check", "queue": "heavy", "trigger": "scheduler"}, 0, "default"),
@@ -143,8 +143,9 @@ def run_builtin(name: str, ctx: Context) -> Result:
     lines: List[str] = []
     advisory = False
     if name == "settings":
-        lines += ["warning: " + w for w in ctx.settings.warnings]
-        found = proofs.problems(ctx.settings, ctx.root) + doors.settings_problems(ctx.settings) + review.settings_problems(ctx.settings)
+        lines += ["warning: " + w for w in ctx.settings.warnings + doors.settings_notes(ctx.settings)]
+        found = (proofs.problems(ctx.settings, ctx.root) + doors.settings_problems(ctx.settings) + review.settings_problems(ctx.settings)
+                 + fixproof.settings_problems(ctx.settings))
         lines += found
         ok = not found
     elif name == "proofs":
@@ -191,6 +192,13 @@ def run_builtin(name: str, ctx: Context) -> Result:
         ok = not new
         lines += [v.text() for v in new]
         lines += ["to-do (listed in kit-todo, fix before the deadline): " + v.text() for v in tolerated]
+    elif name == "comments":
+        ok = True
+        if not nocomments.is_on(ctx.settings):
+            lines.append("off: `option %s on` in kit-settings turns it on" % nocomments.OPTION)
+        elif ctx.base:
+            lines += nocomments.find(ctx.root, ctx.base, None if ctx.working else ctx.edit_head)
+            ok = not lines
     elif name == "overview":
         problems = overview.stale_areas(ctx.root, ctx.changed(), ctx.fingerprint_treeish)
         if ctx.base:

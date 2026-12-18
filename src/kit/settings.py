@@ -9,7 +9,7 @@ from kit import errors
 
 KNOWN_KINDS = {
     "target", "role", "level", "check", "suite", "feature", "forbid", "restrict",
-    "also-update", "no-skip", "reviewer", "option", "door", "maintenance", "property", "verify",
+    "also-update", "no-skip", "reviewer", "option", "door", "maintenance", "property", "verify", "fix-proof",
 }
 SAFETY_KINDS_NOT_APPLIED: Dict[str, str] = {}
 IGNORED_KINDS_THIS_RELEASE: Set[str] = set()

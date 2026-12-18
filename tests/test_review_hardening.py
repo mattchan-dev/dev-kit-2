@@ -31,18 +31,18 @@ def row(text):
 
 
 class ApprovalTest(unittest.TestCase):
-    def approve(self, comments, kind="ask-first"):
+    def approve(self, comments, kind="two-way"):
         return doors.approval(comments, "owner", RID, "upload", kind, now=NOW, markers_from=["agent"])
 
     def test_a_bad_until_date_is_skipped_and_later_comments_still_count(self):
         self.assertEqual(doors.until_end("2026-13-45"), None)
-        ok, _ = self.approve([comment("owner", "kit door yes ask-first until 2026-13-45", at=NOW - 3 * 86400)])
+        ok, _ = self.approve([comment("owner", "kit door yes two-way until 2026-13-45", at=NOW - 3 * 86400)])
         self.assertFalse(ok)
-        ok, why = self.approve([comment("owner", "kit door yes ask-first until 2026-13-45"), comment("owner", "kit door yes upload")])
+        ok, why = self.approve([comment("owner", "kit door yes two-way until 2026-13-45"), comment("owner", "kit door yes upload")])
         self.assertTrue(ok, why)
 
     def test_a_comment_someone_else_edited_does_not_count(self):
-        self.assertFalse(self.approve([comment("owner", "kit door yes ask-first", tampered=True)])[0])
+        self.assertFalse(self.approve([comment("owner", "kit door yes two-way", tampered=True)])[0])
 
     def test_only_the_agent_or_owner_can_spend_a_one_way_yes(self):
         yes = comment("owner", "kit door yes " + RID)
@@ -51,19 +51,19 @@ class ApprovalTest(unittest.TestCase):
         self.assertTrue(self.approve([yes, comment("agent", "kit door used " + RID), comment("owner", "kit door yes " + RID)], "one-way")[0],
                         "a new yes after the used marker counts once more")
 
-    def test_an_ask_first_yes_by_id_lasts_one_day(self):
+    def test_an_two_way_yes_by_id_lasts_one_day(self):
         self.assertTrue(self.approve([comment("owner", "kit door yes " + RID, at=NOW - 3600)])[0])
         self.assertFalse(self.approve([comment("owner", "kit door yes " + RID, at=NOW - 2 * 86400)])[0])
 
     def test_door_rows_need_a_locked_command(self):
-        settings = load_text("door  upload  ask-first\n")
+        settings = load_text("door  upload  two-way\n")
         self.assertTrue(any("run=" in p for p in doors.settings_problems(settings)))
-        good = load_text("door  upload  ask-first  run=\"./up.sh --to 'beta testers'\"\n")
+        good = load_text("door  upload  two-way  run=\"./up.sh --to 'beta testers'\"\n")
         self.assertEqual(doors.command_of(doors.door_rows(good)["upload"]), ["./up.sh", "--to", "beta testers"])
 
     def test_issue_text_is_scrubbed(self):
         token = "ghp_" + "Z" * 30
-        text = doors.request_text(RID, "upload", "ask-first", ["./up.sh", "--token", token], "c" * 40, "key " + token, "")
+        text = doors.request_text(RID, "upload", "two-way", ["./up.sh", "--token", token], "c" * 40, "key " + token, "")
         self.assertNotIn(token, text)
         self.assertNotIn(token, doors.used_text(RID, ["./up.sh", token], "c" * 40))
 
@@ -144,19 +144,39 @@ class TrustTest(unittest.TestCase):
         self.assertEqual(review.merge_problem(good, "h", settings, [], "base-1"), "")
         self.assertIn("no approving review", review.merge_problem(good, "h", settings, [], "base-2"))
 
+    def test_owner_only_files_need_as_many_trusted_tools_as_the_option_says(self):
+        one = [{"tool": "claude", "head": "h", "counts": True, "verdict": "approve"}]
+        two = one + [{"tool": "codex", "head": "h", "counts": True, "verdict": "approve"}]
+        default = load_text(self.ROW)
+        self.assertEqual(review.owner_only_tools(default), 1)
+        self.assertEqual(review.merge_problem(one, "h", default, ["kit-settings"]), "")
+        second = load_text(self.ROW + "option  owner-only-review-tools  2\n")
+        self.assertIn("2 different trusted tools", review.merge_problem(one, "h", second, ["kit-settings"]))
+        self.assertEqual(review.merge_problem(one, "h", second, []), "", "only owner-only changes need more tools")
+        self.assertEqual(review.merge_problem(two, "h", second, ["kit-settings"]), "")
+        self.assertEqual(review.merge_problem(two + [dict(one[0])], "h", second, ["kit-settings"]), "", "one tool twice still counts once")
+        self.assertIn("2 different", review.merge_problem(one + [dict(one[0])], "h", second, ["kit-settings"]))
+        for bad in ("0", "two", "-1", "\u00b2"):
+            settings = load_text(self.ROW + "option  owner-only-review-tools  %s\n" % bad)
+            self.assertTrue(any("owner-only-review-tools" in p for p in review.settings_problems(settings)), bad)
+            self.assertIn("whole number", review.merge_problem(two, "h", settings, ["kit-settings"]))
+        self.assertEqual(review.settings_problems(second), [])
+
     def test_skip_agreement_comes_only_from_an_approving_counting_review(self):
         reviews = [{"tool": "a", "head": "h", "counts": True, "verdict": "approve", "accepted_skips": ["plan first"]},
                    {"tool": "b", "head": "h", "counts": True, "verdict": "changes", "accepted_skips": ["script the chore"]},
                    {"tool": "c", "head": "h", "counts": False, "verdict": "approve", "accepted_skips": ["formal model"]}]
-        self.assertEqual(review.skip_agreement(reviews, "h"), {"plan first": ["a"]})
-        record = {"pr_head": "h", "sign_off": [["skip", "Plan first: skipped: tiny"], ["skip", "Formal model: skipped: none"]]}
-        items = runner.sign_off_items(record, reviews)
-        self.assertEqual([i[1] for i in items], ["Plan first: skipped: tiny", "Formal model: skipped: none"], "nothing leaves the box")
+        self.assertEqual(review.skip_agreement(reviews, "h"), {"plan and design first": ["a"]})
+        record = {"pr_head": "h", "sign_off": [["owner-file", "owner-only file changed: kit-settings"]]}
+        body = "- Plan first: skipped: tiny\n- Formal model for hard state machines: skipped: none"
+        items = runner.sign_off_items(record, reviews, body)
+        plan, formal = "Plan and design first: skipped: tiny", "Formal model for hard state machines: skipped: none"
+        self.assertEqual([i[1] for i in items], [plan, formal, "owner-only file changed: kit-settings"], "nothing leaves the box")
         self.assertEqual(items[0][2], "reviewer agrees (a)")
         box = preflight.render_sign_off(items)
-        self.assertEqual(preflight.checkbox_lines(box), {"Plan first: skipped: tiny": False, "Formal model: skipped: none": False},
+        self.assertEqual(preflight.checkbox_lines(box), {plan: False, formal: False, "owner-only file changed: kit-settings": False},
                          "the note is not part of the ticked line")
-        self.assertEqual(preflight.cleared(items, {}, False), ["Plan first: skipped: tiny", "Formal model: skipped: none"])
+        self.assertEqual(preflight.cleared(items, {}, False), [plan, formal, "owner-only file changed: kit-settings"])
 
 
 class ResilienceTest(unittest.TestCase):

@@ -1,8 +1,8 @@
 # tests
 
 covers: tests/
-fingerprint: tests/=21232d18827afa2cad569612ff83286d3092840d
-last-confirmed: fix-proof-only-changed-features
+fingerprint: tests/=837870935710c68cf902ed1bd664be7da4e849c4
+last-confirmed: combine-marks-review-release
 
 Run them with `python3 -m unittest discover -s tests`. Most tests drive the real kit.pyz in a sandbox; small unit cases (such as `LayoutTest`, `FoldTest` and `NotesPropertyTest` in `test_overview_notes.py`) import `kit` directly.
 
@@ -14,11 +14,25 @@ Run them with `python3 -m unittest discover -s tests`. Most tests drive the real
 
 - `proofs/dashboard_split.py`: the `dashboard split layout` feature proof: it serves the dashboard with `--no-open` and drives it in headless Chrome (over `--remote-debugging-pipe`, standard library only) at 1440 and 800 px, saving screenshots to `KIT_EVIDENCE_DIR`; it needs Chrome on the machine that runs it and adds `--no-sandbox` as root.
 
+- `proofs/fix_proof.py`: the `fix proof` feature proof: a PR fixes a bug and changes the test that catches it; the Runner runs that test on main and on the PR and writes the habit 2 mark.
+
+- `proofs/merge_gate.py`: the `merge gate` feature proof: a trusted reviewer raises a blocker, the Owner approves and the Runner still holds the merge until the Owner ticks it.
+
 - `proofs/overview_merges_cleanly.py`: the `overview merges cleanly` feature proof: runs the two-PR scenario of `test_overview_notes.py` on a sandbox and saves the Runner's poll log, status comments and the resulting fingerprint lines to `KIT_EVIDENCE_DIR`.
+
+- `proofs/pr_evidence.py`: the `kit pr posts evidence` feature proof: runs `kit test-drive` and `kit pr` against the fake GitHub and keeps the output, the comment, the PR body and the evidence ref as text.
+
+- `proofs/release_door.py`: the `release-door` feature proof: in a scratch repo with a fake GitHub, release-N is tagged only after the Owner's yes, and only once per yes.
 
 - `proofs/remote_fakes.py`: fake ssh, sudo, tailscale and browser for `test_dashboard_remote.py` and the `dashboard open anywhere` proof.
 
+- `proofs/review_loop.py`: the `review loop` feature proof: a reviewer blocker and an Owner comment reach the agent (a stranger's comment is ignored), the agent answers with `kit answer`, `kit pr --watch` wakes, and the round limit stops the loop.
+
+- `proofs/scripted_marks.py`: the `scripted marks` feature proof: the kit sets the marks it can prove, the agent types over one, and the Runner writes it back and keeps the sign-off box in step.
+
 - `test_app.py`: the App manifest flow against a fake GitHub.
+
+- `test_author_evidence.py`: `kit pr` publishes the author's test-drive evidence (ref on the fork, one comment, text excerpts, stale and failed-push cases, unsafe files kept out).
 
 - `test_automation.py`: release 4's "done when" (scheduled runs merge nothing; auto-merge conditions, opt-in, outsider door lines ignored, the merge gate) and the repo view, plus the state.json lock (no lost updates).
 
@@ -34,6 +48,8 @@ Run them with `python3 -m unittest discover -s tests`. Most tests drive the real
 
 - `test_errors.py`: runs every command where it cannot work (no repo, unreadable host config, another user's files, a taken dashboard port) and fails on any Python traceback; it also covers the error layer (scrubbed messages, last-error.log, a kit bug's trace on a non-terminal stderr, the gatekeeper-only retry hint).
 
+- `test_fix_proof.py`: the fix proof (a changed test that fails on main and passes on the PR; helpers go on main with the tests; a proof error never blocks the certificate).
+
 - `test_gate.py`: release 1's "done when" tests.
 
 - `test_help.py`: the help-text rule.
@@ -44,7 +60,13 @@ Run them with `python3 -m unittest discover -s tests`. Most tests drive the real
 
 - `test_install.py`: installing on an existing repo.
 
+- `test_kit_made_prs.py`: every PR the kit opens (upgrade, revert, scheduled run) has a complete preflight list and goes through `prcmd.open_or_update`, and `kit upgrade` refuses a branch that changes more than kit.pyz and kit.lock.
+
 - `test_layout.py`: the ported layout cases.
+
+- `test_marks.py`: scripted marks: the 13 habits and old 14-line lists, "not used", each mark rule, the "consider a row" hints, the comment check, and the Runner writing its lines back and keeping the sign-off box current.
+
+- `test_merge_gate.py`: the To fix merge gate (Owner items, trusted blockers, the Owner's tick override, an Owner comment after approval still holds the merge).
 
 - `test_osusers.py`: fails if any module asks the machine for OS users directly.
 
@@ -60,6 +82,10 @@ Run them with `python3 -m unittest discover -s tests`. Most tests drive the real
 
 - `test_proofs.py`: release 2's "done when" (planted bug in a required feature) and the proof rules.
 
+- `test_release_door.py`: the release door's "done when" (two-way rename, which tag requests the Gatekeeper honours).
+
 - `test_review_hardening.py`: release 3's unit cases (yes rules, verdict parser, trust, process-group timeout, both-way host check, Agent token, /tmp drop folders, launchd log path).
+
+- `test_review_loop.py`: the review loop (findings, Owner comments only, answers, ticks, `kit pr --watch` reading only the Gatekeeper's list, the scheduled watcher, the round limit).
 
 - `test_rules.py`: small rule cases.

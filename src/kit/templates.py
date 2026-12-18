@@ -9,7 +9,7 @@ role     gatekeeper  app=kit-gatekeeper  can-write=main
 target   main        check=full-check  approver=owner  signing-role=gatekeeper
 
 # check levels: checks, queue, who may trigger (instant, quick check and full check are built in; add rows to change them)
-# level  instant      checks=settings,secrets,rules              queue=express   trigger=any
+# level  instant      checks=settings,secrets,rules,comments     queue=express   trigger=any
 # level  quick-check  checks=instant,overview,docs,commits,preflight,@standard  queue=standard  trigger=any
 # level  full-check   checks=quick-check,@all,proofs             queue=heavy     trigger=runner
 
@@ -32,11 +32,11 @@ no-skip  in={code_scope}
 # also-update docs/API.md  when=server/api/
 
 # doors: actions that need the Owner's yes. Each row locks the one command `kit door <name>` runs (run="...").
-# one-way = irreversible (yes every time, preflight list); ask-first = reversible (can be batch-approved)
+# one-way = irreversible (yes every time, preflight list); two-way = reversible (can be batch-approved)
 # door     app-store-release   one-way    run="./scripts/release.sh"
-# door     paid-api-call       ask-first  run="./scripts/paid-call.sh"
-# door     testflight-upload   ask-first  run="./scripts/upload.sh"
-# door     test-deploy         ask-first  run="./scripts/deploy.sh --test"
+# door     paid-api-call       two-way    run="./scripts/paid-call.sh"
+# door     testflight-upload   two-way    run="./scripts/upload.sh"
+# door     test-deploy         two-way    run="./scripts/deploy.sh --test"
 
 # peer reviewers: run as the reviewer OS user in a fresh session, read-only. A row counts only with trusted=yes AND a
 # passing `kit peer-review --test <name>` on the Runner host for its current command and version; otherwise its review
@@ -45,6 +45,8 @@ no-skip  in={code_scope}
 # reviewer codex   run="codex exec --json --sandbox read-only --skip-git-repo-check -"  session=json:thread_id  version="codex --version"  trusted=no
 # (agy: add its read-only flag to run= before trusted=yes; none is confirmed yet)
 # reviewer agy     run="agy -p --output-format json"  session=json:session_id  version="agy --version"  min-version=1.1.8  trusted=no
+# changes to owner-only files need approvals from this many different trusted tools (default 1; 2 = a second model):
+# option   owner-only-review-tools  2
 
 # maintenance bots: routine chores run by the Runner host as the runner user; a change becomes a PR (never merged by the bot)
 # maintenance  refresh-data  run="python3 scripts/refresh.py"  every=daily  title="refresh data"
@@ -56,6 +58,9 @@ no-skip  in={code_scope}
 
 # options
 option   backlog-prefix  B
+# option   review-rounds  3    (review loop: after this many pushes with open To fix items, the Owner decides)
+# fix-proof checks  run="sh {{file}}"  files=tests/check_*.sh   (habit 2: a changed test that fails on main and passes on the PR)
+# option   no-comments  on     (the comment check: a new code comment fails it, and it sets the "No comments" mark)
 """
 
 AGENTS_MD = """# Agent rules
