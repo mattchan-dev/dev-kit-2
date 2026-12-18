@@ -5,26 +5,34 @@ import re
 import shlex
 from typing import Dict, List
 
-from kit import errors, host as hostmod, lockfile, runner
+from kit import errors, gitutil, host as hostmod, lockfile, runner
 
 SHA256_CHECK = "python3 -c 'import hashlib,sys; sys.exit(hashlib.sha256(open(sys.argv[1],\"rb\").read()).hexdigest() != sys.argv[2])'"
+
+PLAIN_VERSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*$")
+SHA256_HEX = re.compile(r"[0-9a-f]{64}$")
 
 
 def install_command(lock: Dict[str, str], installed: str) -> str:
     """What an admin runs to put the pinned kit at the launcher's path: download into a fresh private folder (mktemp -d,
     so no other user can swap the file between the check and the install), check the checksum, install beside the
     launcher, check that copy, then move it over the launcher, so a failed check never leaves a bad launcher. Empty when
-    kit.lock names no source to download from."""
-    version = shlex.quote(lock.get("version", "?"))
+    kit.lock names no source, or a version or checksum that is not plain: values from main must not become options of
+    the admin's commands."""
+    raw_version = lock.get("version", "")
+    raw_sha = lock.get("checksum", "").split(":", 1)[-1]
+    if not PLAIN_VERSION.match(raw_version) or not SHA256_HEX.match(raw_sha):
+        return ""
+    version = shlex.quote(raw_version)
     source = lock.get("source", "").rstrip("/")
-    sha = shlex.quote(lock["checksum"].split(":", 1)[1])
+    sha = shlex.quote(raw_sha)
     github_release = re.match(r"https://github\.com/([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)/releases/download$", source)
     if github_release:
-        fetch = "gh release download %s -R %s -p kit.pyz -D \"$d\"" % (version, shlex.quote(github_release.group(1)))
+        fetch = "gh release download -R %s -p kit.pyz -D \"$d\" -- %s" % (shlex.quote(github_release.group(1)), version)
     elif re.match(r"https?://", source):
-        fetch = "curl -fsSL %s -o \"$d/kit.pyz\"" % shlex.quote("%s/%s/kit.pyz" % (source, lock.get("version", "?")))
+        fetch = "curl -fsSL -o \"$d/kit.pyz\" %s" % shlex.quote("%s/%s/kit.pyz" % (source, raw_version))
     elif source:
-        fetch = "cp %s \"$d/kit.pyz\"" % shlex.quote(os.path.join(source, lock.get("version", "?"), "kit.pyz"))
+        fetch = "cp -- %s \"$d/kit.pyz\"" % shlex.quote(os.path.join(source, raw_version, "kit.pyz"))
     else:
         return ""
     target = shlex.quote(installed)
@@ -61,7 +69,7 @@ def warnings(host: hostmod.Host, installed: str) -> List[str]:
         except OSError as exc:
             out.append("cannot read the kit %s pins: %s" % (row.name, exc))
             continue
-        if not pinned and os.path.isdir(repo_dir):
+        if not pinned and os.path.isdir(repo_dir) and gitutil.run(["rev-parse", "--git-dir"], cwd=repo_dir, check=False).returncode:
             out.append("git could not read %s's state clone (%s) as this user (git refuses a clone another user owns); run "
                        "`kit host check` as the gatekeeper user to compare the launcher with its pinned kit" % (row.name, repo_dir))
             continue
@@ -82,8 +90,8 @@ def warnings(host: hostmod.Host, installed: str) -> List[str]:
     line = install_command(lock, installed)
     if not line:
         return out + ["%s is not %s (%s). The nightly, release run, maintenance and dashboard hand over to the pinned kit, but "
-                      "the sweep and the audit still run this old launcher, so update it. kit.lock names no source, so no "
-                      "install line is printed." % (installed, lock.get("version", "?"), pins)]
+                      "the sweep and the audit still run this old launcher, so update it. kit.lock names no source, or a "
+                      "version or checksum that is not plain, so no install line is printed." % (installed, lock.get("version", "?"), pins)]
     return out + ["%s is not %s (%s). The nightly, release run, maintenance and dashboard hand over to the pinned kit, but "
                   "the sweep and the audit still run this old launcher, so update it. That kit was chosen by whoever merged "
                   "to main, and this check does not review it; read the release first. To update the launcher, an admin "

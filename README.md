@@ -35,7 +35,7 @@ flowchart LR
     scripts[scripts: build kit.pyz] --> pyz[kit.pyz + kit.lock in each project]
     src[src/kit] --> scripts
     tests[tests: sandbox with fake GitHub] --> src
-    pyz --> launcher[launcher /usr/local/lib/kit/kit.pyz: sweep, audit]
+    pyz -.->|an admin installs a release| launcher[launcher /usr/local/lib/kit/kit.pyz: sweep, audit]
     launcher -->|hands over to the kit.lock pin| runner[Runner host: build the merge and fold changelog and overview notes, full check, marks, review, To fix, sign, merge]
 ```
 
