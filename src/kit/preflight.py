@@ -13,15 +13,17 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 HABITS = [
     ("Plan and design first", "make the mistake impossible in code or structure first; a new feature, data or API change or "
-                              "one-way door starts with a short plan in `docs/plans/<name>.md`."),
-    ("Every correction becomes a check", "a fix that could recur is covered by a test, lint or rule."),
+                              "one-way door, or anything the Owner asks to plan, starts with a short plan in `docs/plans/<name>.md`."),
+    ("Every correction becomes a check", "a fix that could recur is covered by a test, lint or rule; a small change to an existing test "
+                                         "counts the same as a new one."),
     ("Feature proof with evidence", "\"done\" means shown working like a user would use it (screenshots, logs, video)."),
     ("Peer review (fresh session)", "a session that did not write the change reviews it."),
     ("One-way doors", "an irreversible decision needs the Owner's yes; prefer archive to delete."),
     ("No comments", "clear code; the lint message carries the \"why\"."),
     ("Clean up old patterns", "agents copy what they see; delete dead code."),
     ("Property tests where useful", "generate inputs where examples miss cases."),
-    ("Formal model for hard state machines", "model-check what tests cannot cover."),
+    ("Formal model for hard state machines", "model-check what tests cannot cover; propose one when a change adds a state "
+                                             "machine with more than a few states."),
     ("Reusable verify driver", "one script that drives the product like a user."),
     ("Ban what is easy to misuse", "a lint with a clear message beats advice."),
     ("Keep written rules thin", "if a rule can be a check, make it one."),
