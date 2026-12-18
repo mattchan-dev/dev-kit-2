@@ -35,5 +35,12 @@ flowchart LR
     scripts[scripts: build kit.pyz] --> pyz[kit.pyz + kit.lock in each project]
     src[src/kit] --> scripts
     tests[tests: sandbox with fake GitHub] --> src
-    pyz --> runner[Runner host: build the merge and fold changelog and overview notes, full check, marks, review, To fix, sign, merge]
+    agent[Agent: kit pr] --> build[Runner: build the merge, fold changelog and overview notes]
+    pyz --> build
+    build --> check[Runner: full check, marks, peer review]
+    check --> tofix[To fix list]
+    tofix -- items open --> agent
+    tofix -- nothing open --> owner[Owner: ticks and approval]
+    owner --> merge[Gatekeeper: sign and merge to main]
+    owner -- yes on a release-tag door --> tag[Gatekeeper: tag release-N]
 ```

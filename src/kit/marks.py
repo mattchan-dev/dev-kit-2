@@ -253,9 +253,12 @@ def proof_line(e: Evidence) -> Optional[Mark]:
     """Applied only on passing proofs with evidence. When main has feature rows the kit decides every case, so an
     agent cannot mark it applied over a failed or missing proof. Without feature rows it is the agent's line."""
     features = [p for p in e.proofs or [] if p.get("kind") == "feature"]
+    ran = [str(p.get("feature")) for p in features]
+    not_run = [n for n in e.named if n not in ran]
     if features and all(p.get("ok") for p in features) and e.evidence_posted:
-        names = list(dict.fromkeys(list(e.named) + [str(p.get("feature")) for p in features]))
-        return "applied", KIT + "%s passed on this commit; the evidence is on the PR" % preflight.feature_reason(names)
+        if not_run:
+            return "skipped", KIT + "%s did not run on this commit" % preflight.feature_reason(not_run)
+        return "applied", KIT + "%s passed on this commit; the evidence is on the PR" % preflight.feature_reason(ran)
     if not e.feature_rows:
         return None
     if e.proofs is None:

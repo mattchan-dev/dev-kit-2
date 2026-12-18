@@ -251,6 +251,23 @@ class ReviewFixesTest(unittest.TestCase):
         self.assertIn("- my own note about the rollout", out)
         self.assertNotIn("_Clean up old patterns_", out)
 
+    def test_a_named_feature_that_did_not_run_is_never_reported_as_passed(self):
+        e = marks.Evidence()
+        e.feature_rows = 2
+        e.proofs = [{"feature": "greets the user", "kind": "feature", "ok": True}]
+        e.evidence_posted = True
+        e.named = ["greets the user"]
+        status, reason = marks.proof_mark(e)
+        self.assertEqual(status, "applied")
+        self.assertIn('feature "greets the user" passed on this commit', reason)
+        e.named = ["greets the user", "pays the bill"]
+        status, reason = marks.proof_mark(e)
+        self.assertEqual(status, "skipped")
+        self.assertIn('feature "pays the bill" did not run on this commit', reason)
+        self.assertNotIn("passed", reason)
+        self.assertEqual(preflight.named_features("- %s: %s: %s" % (preflight.FEATURE_PROOF, status, reason)),
+                         ["pays the bill", "greets the user"])
+
     def test_an_old_target_list_gets_every_old_name_and_no_not_used(self):
         old = ["Design first", "Every correction becomes a check", "Doors", "Property tests where useful", "Plan first"]
         decided = {preflight.norm("Plan first"): ("applied", "kit: plan docs/plans/x.md"),
