@@ -152,9 +152,10 @@ class CacheSandboxTest(unittest.TestCase):
 
     def test_no_cache_flag_and_variable_run_fresh(self):
         self.check("lv-counted")
-        self.check("lv-counted", "--no-cache")
-        self.check("lv-counted", KIT_NO_CACHE="1")
+        self.assertIn("check cache off: --no-cache", self.check("lv-counted", "--no-cache").stdout)
+        self.assertIn("check cache off: KIT_NO_CACHE", self.check("lv-counted", KIT_NO_CACHE="1").stdout)
         self.assertEqual(self.runs("counted"), 3)
+        self.assertNotIn("check cache off", self.check("lv-counted").stdout)
 
     def test_ci_never_uses_the_cache(self):
         self.check("lv-counted")
@@ -169,7 +170,7 @@ class CacheSandboxTest(unittest.TestCase):
 
     def test_a_check_that_changes_the_tree_is_not_saved(self):
         out = self.check("lv-writer")
-        self.assertIn("not cached: this check changed files", out.stdout)
+        self.assertIn("not cached: the working tree changed while this check ran", out.stdout)
         self.check("lv-writer")
         self.assertEqual(self.runs("writer"), 2)
 

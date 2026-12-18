@@ -237,6 +237,8 @@ def running_checksum() -> Optional[str]:
 
 HANDED_OVER = "KIT_HANDED_OVER_BY_LAUNCHER"
 WAS_HANDED_OVER = os.environ.pop(HANDED_OVER, "") == "1"
+"""Read and removed when this module is first imported, before any other code can see the flag or pass it to a child
+process; keep it at module level (docs/plans/follow-certified-pin.md)."""
 FOLLOWS_ONLY_CERTIFIED_PINS = "follows-only-certified-pins"
 
 

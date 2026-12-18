@@ -3,8 +3,8 @@
 A check that passed on exactly the same inputs is not run again. The key covers the working tree (committed, edited
 and untracked files with their modes, minus git-ignored files), the check row, the kit's own code, the Python runtime,
 the user, PATH, the KIT_* variables that change behaviour, the variables that steer language tools (TOOL_ENV), and
-/bin/sh plus every tool the command names. Git-ignored files (a virtualenv, node_modules, build output) are not part of
-the key: a check that depends on them sets cache=no. Only passes are saved, never a check that changed the tree. The Runner, the Gatekeeper, CI and the scheduler never use the cache.
+/bin/sh plus every tool the command names. Git-ignored files (a virtualenv, node_modules, build output) and packages
+installed outside the repo are not part of the key: a check that depends on them sets cache=no. Only passes are saved, never a check that changed the tree. The Runner, the Gatekeeper, CI and the scheduler never use the cache.
 """
 import functools
 import hashlib

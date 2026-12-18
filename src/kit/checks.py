@@ -346,7 +346,7 @@ def run_level(level: str, ctx: Context, project_runner: Optional[ProjectRunner] 
                 checkcache.save(entry, name, lines, seconds)
             else:
                 tree[0] = after
-                lines = lines + ["not cached: this check changed files in the working tree"]
+                lines = lines + ["not cached: the working tree changed while this check ran"]
         else:
             tree.clear()
         results.append(Result(name, outcome.code == 0, lines, False, seconds, outcome.queue))

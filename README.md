@@ -8,6 +8,8 @@ One gate between coding agents and `main`: agents open PRs from their fork, a Ru
 
 Review loop: the Runner keeps one To fix comment per PR with failed checks, reviewer findings and the Owner's own PR comments. The agent waits for it with `kit pr --watch`, fixes and pushes, or answers an item with `kit answer`; `kit watch` starts a new agent session when none is waiting. After `option review-rounds` rounds (12 here) the loop stops waking the agent and hands the PR to the Owner. The Owner's items and a trusted reviewer's blockers hold the merge until the Owner ticks them.
 
+`kit check` on an agent's machine reuses a check's pass on exactly the same code; `kit check --no-cache` or `cache=no` on a check row runs it fresh, and the Runner always runs every check.
+
 New here, or not an engineer? Start with [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md), a plain-language tour with worked examples.
 
 Install in a project: `python3 kit.pyz install --dry-run`, then without `--dry-run`. `python3 kit.pyz --help` lists every command. Where things stand: [docs/STATUS.md](docs/STATUS.md). GitHub org and Gatekeeper App setup: [docs/setup/github-app.md](docs/setup/github-app.md). Doors and peer review: [docs/setup/doors-and-review.md](docs/setup/doors-and-review.md). Scheduled runs, stats and auto-merge: [docs/setup/automation.md](docs/setup/automation.md).
@@ -59,7 +61,7 @@ On a Runner host the kit runs like this:
 
 ```mermaid
 flowchart LR
-    pyz[kit.pyz + kit.lock in each project] -->|kit.lock pin the gate let through, checksum-checked| pinned[pinned kit: poll, nightly, release run, maintenance, dashboard]
+    pyz[kit.pyz + kit.lock in each project] -->|certified pin, checksum-checked| pinned[pinned kit: poll, nightly, release run, maintenance, dashboard]
     pyz -.->|an admin installs the release named in kit.lock| launcher[launcher: sweep, audit]
     launcher -->|hands over| pinned
 ```

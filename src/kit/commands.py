@@ -83,7 +83,10 @@ def cmd_check(args) -> int:
     body = open(args.pr_body, encoding="utf-8").read() if args.pr_body else None
     ctx = checks.Context(root, settings, base=base, pr_body=body, role=role, working=True, all_files=args.all,
                          preflight_text=open(os.path.join(root, "PREFLIGHT.md")).read() if os.path.isfile(os.path.join(root, "PREFLIGHT.md")) else None)
-    use_cache = not checkcache.disabled_reason(role, args.no_cache) and args.level not in ("full-check", "nightly")
+    cache_off = checkcache.disabled_reason(role, args.no_cache)
+    use_cache = not cache_off and args.level not in ("full-check", "nightly")
+    if cache_off and args.level not in ("full-check", "nightly"):
+        print("check cache off: %s" % cache_off)
     with queues.slot(queue, "kit check --level %s" % args.level, args.level):
         results = checks.run_level(args.level, ctx, use_cache=use_cache)
     print(checks.render(args.level, results))
