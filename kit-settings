@@ -33,6 +33,7 @@ no-skip  in=scripts/,src/,tests/  except=src/kit/rules.py,tests/test_rules.py
 # forbid   "console.log"   in=server/  except=server/logger.js  msg="use the logger; logs are scrubbed"
 # restrict "payments.charge("  in=server/billing.js
 # also-update docs/API.md  when=server/api/
+also-update  docs/HOW_IT_WORKS.md  when=PREFLIGHT.md,docs/setup/doors-and-review.md,src/kit/doors.py,src/kit/tofix.py  msg="docs/HOW_IT_WORKS.md explains the habits, doors and the To fix loop in plain words; update it to match in this PR"
 
 # peer reviewers: run as the reviewer OS user in a fresh session, read-only. A row counts only with trusted=yes AND a
 # passing `kit peer-review --test <name>` on the Runner host for its current command and version; otherwise its review
