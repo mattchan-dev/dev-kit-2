@@ -32,6 +32,8 @@ Run them with `python3 -m unittest discover -s tests`. Most tests drive the real
 
 - `test_app.py`: the App manifest flow against a fake GitHub.
 
+- `test_audit.py`: `kit audit` with an app allowed in kit-settings: ok while only the Gatekeeper App and admins may skip main's push rule, flagged when no rule stops pushes, when others may skip it, or when the skip list cannot be read.
+
 - `test_author_evidence.py`: `kit pr` publishes the author's test-drive evidence (ref on the fork, one comment, text excerpts, stale and failed-push cases, unsafe files kept out).
 
 - `test_automation.py`: release 4's "done when" (scheduled runs merge nothing; auto-merge conditions, opt-in, outsider door lines ignored, the merge gate) and the repo view, plus the state.json lock (no lost updates).

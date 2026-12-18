@@ -4,6 +4,8 @@
 role     owner       github=MattChanTK
 role     agent       github=mattchantk-agent
 role     gatekeeper  app=kit-gatekeeper  can-write=main
+# apps the Owner allows to write; kit audit counts them ok only while the rules on main hold their pushes back
+role     writer      app=claude
 target   main        check=full-check  approver=owner  signing-role=gatekeeper
 
 # check levels: checks, queue, who may trigger (instant, quick check and full check are built in; add rows to change them)

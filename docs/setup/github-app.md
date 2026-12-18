@@ -101,7 +101,7 @@ This writes `github app-id=... installation-id=... app-key=... app-slug=kit-gate
 sudo -u kit-gatekeeper -H python3 /usr/local/lib/kit/kit.pyz host check
 ```
 
-It must say PASS: the runner user cannot read the signing key or the App key. Then run the first permission audit (`kit audit`). It should list exactly the Owner and the Gatekeeper App as writers.
+It must say PASS: the runner user cannot read the signing key or the App key. Then run the first permission audit (`kit audit`). It should list exactly the Owner and the Gatekeeper App as writers. To keep another app that needs write access (for example a coding assistant's GitHub App), the Owner adds a `role writer app=<slug>` row to kit-settings. The audit then marks that app ok, but only while a rule on main stops direct pushes and only the Gatekeeper App and admins may skip it. The App needs Administration access for the audit to see who may skip the rules; without it, the allowed app is flagged.
 
 ## Merging as the org admin before the gate is on
 
