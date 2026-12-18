@@ -350,11 +350,10 @@ class ReviewRoundsTest(unittest.TestCase):
         self.assertIn("Peer review: 2 rounds", second)
         self.assertEqual(preflight.owner_ticks(revisions, "owner"), {"Script the chore: skipped: none": True})
 
-    def test_the_peer_review_mark_ends_with_the_rounds_unless_it_goes_to_the_box(self):
+    def test_only_a_review_that_ran_carries_the_rounds(self):
         done = [{"tool": "claude", "verdict": "approve", "counts": True}]
-        self.assertEqual(marks.review_mark(evidence(reviewer_rows=1, reviews=done, review_round=2)),
-                         ("applied", "kit: reviewed on this commit by claude (approve, counts); 2 rounds"))
-        self.assertTrue(marks.review_mark(evidence(reviewer_rows=1, review_round=1))[1].endswith("; 1 round"))
+        self.assertTrue(marks.review_mark(evidence(reviewer_rows=1, reviews=done, review_round=2))[1].endswith("; 2 rounds"))
+        self.assertNotIn("round", marks.review_mark(evidence(reviewer_rows=1, review_round=1))[1], "a pending review ran no round")
         self.assertEqual(marks.review_mark(evidence(review_round=4)), ("skipped", "kit: main's kit-settings has no reviewer rows"),
                          "a skip is a sign-off line keyed by its text, so a count there would clear the Owner's tick")
 
@@ -459,6 +458,7 @@ class RunnerMarksTest(unittest.TestCase):
         result = sb.poll()
         self.assertEqual(result["checked"], [{"pr": number, "ok": True}], result)
         self.assertNotIn("Formal model", self.box(number), "not used stays out of the sign-off box")
+        self.assertNotIn("Peer review:", self.box(number), "no reviewer rows, so no review rounds to show")
 
         gh = sb.fake("agent")
         typed_over = self.body(number).replace("Formal model for hard state machines: not used", "Formal model for hard state machines: applied")
