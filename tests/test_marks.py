@@ -196,11 +196,11 @@ class RowHintTest(unittest.TestCase):
         finally:
             subprocess.run(["rm", "-rf", root])
 
-    def test_the_habits_and_agents_block_say_when_to_add_a_row(self):
-        text = dict(preflight.HABITS)
-        self.assertIn("parser, serializer or encoder", text["Property tests where useful"])
-        self.assertIn("state machine with more than a few states", text["Formal model for hard state machines"])
-        self.assertIn("third feature proof", text["Reusable verify driver"])
+    def test_preflight_md_is_one_line_per_habit_and_the_agents_block_says_who_adds_rows(self):
+        text = preflight.preflight_md()
+        habit_lines = [l for l in text.splitlines() if l[:1].isdigit()]
+        self.assertEqual(len(habit_lines), len(preflight.HABITS))
+        self.assertNotIn("The kit marks it applied", text)
         self.assertIn("add the row in your PR; the Owner approves it", generate.agents_section())
 
 
