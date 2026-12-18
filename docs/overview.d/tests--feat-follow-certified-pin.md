@@ -3,4 +3,4 @@
 Written by `kit overview confirm`; the Runner folds it into docs/overview/tests.md at merge and deletes it.
 
 area: tests
-fingerprint: tests/=6e85242bf696cc6a351aee647c55948d697f58c0
+fingerprint: tests/=8396d27e43de8dc22f4bf4a0a4109488ad3f18c7
