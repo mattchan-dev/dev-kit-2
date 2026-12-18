@@ -411,7 +411,7 @@ class JudgeCacheTest(unittest.TestCase):
     def _older_archive() -> bytes:
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, "w") as archive:
-            archive.writestr("kit/__init__.py", '"""an older kit"""\n')
+            archive.writestr("kit/__init__.py", '"""an older kit; not follows-only-certified-pins"""\n')
             archive.writestr("kit/pinchain.py", "")
         return buffer.getvalue()
 

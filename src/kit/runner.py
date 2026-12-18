@@ -4,6 +4,7 @@ Who judges: the kit.pyz named by kit.lock on the target branch's newest commit t
 checked against its checksum. The
 checker, supervisor, signer and kit-settings all come from that pinned kit and the target branch, never from the PR.
 """
+import ast
 import contextlib
 import fcntl
 import io
@@ -243,9 +244,16 @@ def follows_only_certified_pins(data: bytes) -> bool:
     so handing over to one would hand on to a pin that skipped the gate."""
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
-            return FOLLOWS_ONLY_CERTIFIED_PINS in archive.read("kit/__init__.py").decode("utf-8", "replace")
-    except (zipfile.BadZipFile, KeyError):
+            module = ast.parse(archive.read("kit/__init__.py"))
+    except (zipfile.BadZipFile, KeyError, SyntaxError, ValueError):
         return False
+    for node in module.body:
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "CAPABILITIES" for t in node.targets):
+            try:
+                return FOLLOWS_ONLY_CERTIFIED_PINS in ast.literal_eval(node.value)
+            except (ValueError, TypeError):
+                return False
+    return False
 
 
 def judge_path(lock: Dict[str, str], data: bytes, state_dir: str) -> Optional[str]:
@@ -785,16 +793,11 @@ def merge(ws: Workspace, number: int, settings: Settings, record: Optional[Dict[
     return commit
 
 
-def baseline(ws: Workspace, tip: str) -> Optional[str]:
-    """The commit where kit.lock first landed on the target's first-parent line; history before it predates the kit."""
-    return pinchain.first_kit_commit(ws.git_dir, tip)
-
-
 def auto_revert(ws: Workspace, settings: Settings, state: Dict[str, Any]) -> List[str]:
     """Every commit on the target's first-parent line since the kit landed needs a pass certificate. Returns actions taken."""
     gh = ws.gh
     tip = ws.tip()
-    start = baseline(ws, tip)
+    start = pinchain.first_kit_commit(ws.git_dir, tip)
     if not start:
         return []
     keys = ws.host_keys(tip)

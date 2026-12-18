@@ -144,8 +144,8 @@ class FollowCertifiedPinTest(SandboxTest):
         self.assertIn("following the kit pinned at", out)
         repo_dir = os.path.join(sb.dir, "hosts", "wsl-a", "state", "org_app", "repo")
         self.assertEqual(pinchain.pin_of(repo_dir, sb.main_tip()), pinchain.pin_of(repo_dir, sneaked))
-        self.assertNotEqual(pinchain.pin_of(repo_dir, sneaked), pinchain.pin_of(repo_dir, sneaked + "^"))
-        self.assertNotIn(None, pinchain.pin_of(repo_dir, sneaked))
+        self.assertEqual(pinchain.changed_fields(pinchain.pin_of(repo_dir, sneaked + "^"), pinchain.pin_of(repo_dir, sneaked)),
+                         ["checksum", "kit.pyz", "version"])
 
     def test_the_dashboard_and_host_check_read_the_commit_a_job_followed(self):
         from unittest import mock
@@ -186,8 +186,8 @@ class PlainRepoTest(unittest.TestCase):
         git(["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", message], self.repo)
         return git(["rev-parse", "HEAD"], self.repo).strip()
 
-    def lock(self, signer):
-        return "version=release-1\nchecksum=sha256:%s\nhost-key.h=%s\n" % ("1" * 64, self.keys[signer][1])
+    def lock(self, signer, checksum="1" * 64, extra=""):
+        return "version=release-1\nchecksum=sha256:%s\nhost-key.h=%s\n%s" % (checksum, self.keys[signer][1], extra)
 
     def certify(self, commit, signer):
         tree = git(["rev-parse", commit + "^{tree}"], self.repo).strip()
@@ -211,43 +211,86 @@ class KeyChainTest(PlainRepoTest):
         self.assertEqual(pinchain.followed_commit(self.repo, start, "main", os.path.join(self.dir, "fresh.json")), (start, []))
 
 
-class GeneratedHistoryTest(PlainRepoTest):
-    """Random first-parent histories of certified and uncertified commits, pin changes and certified reverts: the pin
-    followed is always the first pin or one a certified commit's own diff introduced, and a certified pin change at the
-    tip is always followed."""
+class SneakedPinTest(PlainRepoTest):
+    """A certified merge on an uncertified pin must not adopt it behind a smaller kit.lock change of its own."""
 
-    def test_the_followed_pin_was_always_introduced_by_a_vouched_commit(self):
+    def setUp(self):
+        super().setUp()
+        self.start = self.commit({"kit.lock": self.lock("runner"), "kit.pyz": "kit"}, "install the kit")
+        self.cache = os.path.join(self.dir, "pin.json")
+
+    def walk(self, tip):
+        return pinchain.followed_commit(self.repo, tip, "main", os.path.join(self.dir, "%s.json" % tip), lambda sha: None)
+
+    def test_a_host_key_change_on_a_sneaked_pair_does_not_adopt_it(self):
+        sneaked = self.commit({"kit.lock": self.lock("runner", "2" * 64), "kit.pyz": "evil kit"}, "sneaked pair")
+        merge = self.commit({"kit.lock": self.lock("runner", "2" * 64, "host-key.h2=%s\n" % self.keys["runner"][1])}, "add a host key")
+        self.certify(merge, "runner")
+        self.assertEqual(self.walk(merge), (self.start, [sneaked, merge]))
+
+    def test_a_checksum_line_matching_a_sneaked_kit_does_not_adopt_it(self):
+        sneaked = self.commit({"kit.pyz": "evil kit"}, "sneaked kit.pyz only")
+        merge = self.commit({"kit.lock": self.lock("runner", "3" * 64)}, "update the checksum")
+        self.certify(merge, "runner")
+        self.assertEqual(self.walk(merge), (self.start, [sneaked, merge]))
+
+    def test_a_sneaked_host_key_does_not_ride_in_on_an_unrelated_certified_merge(self):
+        sneaked = self.commit({"kit.lock": self.lock("runner", extra="host-key.x=%s\n" % self.keys["attacker"][1])}, "sneaked key")
+        merge = self.commit({"app.py": "A = 1\n"}, "unrelated certified change")
+        self.certify(merge, "runner")
+        self.assertEqual(self.walk(merge), (self.start, [sneaked, merge]))
+
+    def test_a_certified_key_or_pin_change_on_a_clean_base_is_adopted(self):
+        key = self.commit({"kit.lock": self.lock("runner", extra="host-key.h2=%s\n" % self.keys["runner"][1])}, "add a host key")
+        self.certify(key, "runner")
+        pin = self.commit({"kit.lock": self.lock("runner", "4" * 64, "host-key.h2=%s\n" % self.keys["runner"][1]), "kit.pyz": "kit 4"}, "pin")
+        self.certify(pin, "runner")
+        self.assertEqual(self.walk(pin), (pin, []))
+
+
+class GeneratedHistoryTest(PlainRepoTest):
+    """Random first-parent histories of certified and uncertified commits that change kit.pyz, the checksum line, a host
+    key or nothing in the pin, and certified reverts: everything in the followed pin was put there by a vouched commit's
+    own diff, and a certified change of the whole kit at the tip is followed."""
+
+    def test_the_followed_pin_was_always_introduced_by_vouched_commits(self):
         for seed in range(6):
             randomness = random.Random(seed)
             repo = self.repo = os.path.join(self.dir, "repo-%d" % seed)
             git(["init", "-q", "-b", "main", repo], self.dir)
-            lock = self.lock("runner")
-            start = self.commit({"kit.lock": lock, "kit.pyz": "kit 0"}, "install the kit")
-            allowed, history = {"kit 0"}, [start]
-            for step in range(8):
-                kind = randomness.choice(["change", "pin", "revert"])
+            state = {"checksum": "1" * 64, "extra": "", "kit": "kit 0"}
+            start = self.commit({"kit.lock": self.lock("runner"), "kit.pyz": state["kit"]}, "install the kit")
+            vouched_values = {(field, value) for field, value in pinchain.pin_of(repo, start).items()}
+            history = [start]
+            for step in range(10):
+                kind = randomness.choice(["change", "kit", "checksum", "key", "both", "revert"])
                 certified = randomness.random() < 0.5
                 if kind == "revert" and len(history) > 1:
                     git(["-c", "user.name=t", "-c", "user.email=t@t", "revert", "--no-edit", "HEAD"], repo)
                     commit = git(["rev-parse", "HEAD"], repo).strip()
-                elif kind == "pin":
-                    commit = self.commit({"kit.pyz": "kit %d-%d" % (seed, step)}, "pin %d" % step)
                 else:
-                    commit = self.commit({"app.py": "A = %d\n" % step}, "change %d" % step)
-                parent_kit = git(["show", commit + "^:kit.pyz"], repo)
-                kit_now = git(["show", commit + ":kit.pyz"], repo)
+                    if kind in ("kit", "both"):
+                        state["kit"] = "kit %d-%d" % (seed, step)
+                    if kind in ("checksum", "both"):
+                        state["checksum"] = ("%d%d" % (seed, step)).ljust(64, "0")
+                    if kind == "key":
+                        state["extra"] = "host-key.k%d=%s\n" % (step, self.keys["runner"][1])
+                    files = {"kit.lock": self.lock("runner", state["checksum"], state["extra"]), "kit.pyz": state["kit"]}
+                    if kind == "change":
+                        files = {"app.py": "A = %d\n" % step}
+                    commit = self.commit(files, "%s %d" % (kind, step))
                 if certified:
                     self.certify(commit, "runner")
-                    if kit_now != parent_kit:
-                        allowed.add(kit_now)
+                    before, after = pinchain.pin_of(repo, commit + "^"), pinchain.pin_of(repo, commit)
+                    vouched_values |= {(field, after.get(field)) for field in pinchain.changed_fields(before, after)}
                 history.append(commit)
                 followed, skipped = pinchain.followed_commit(repo, commit, "main", os.path.join(self.dir, "fresh-%d-%d.json" % (seed, step)))
-                followed_kit = git(["show", followed + ":kit.pyz"], repo)
-                self.assertIn(followed_kit, allowed, (seed, step, kind, certified))
+                for field, value in pinchain.pin_of(repo, followed).items():
+                    self.assertIn((field, value), vouched_values, (seed, step, kind, certified, field))
                 self.assertEqual(history[:len(history) - len(skipped)][-1], followed)
-                if certified and kit_now != parent_kit:
-                    self.assertEqual((followed, skipped), (commit, []), (seed, step, "a certified pin change at the tip"))
-
+                tip_change = pinchain.changed_fields(pinchain.pin_of(repo, commit + "^"), pinchain.pin_of(repo, commit))
+                if certified and set(tip_change) >= set(pinchain.changed_fields(pinchain.pin_of(repo, followed), pinchain.pin_of(repo, commit))) and tip_change:
+                    self.assertEqual((followed, skipped), (commit, []), (seed, step, "a certified change of the whole difference at the tip"))
 
 class ReaderMemoTest(PlainRepoTest):
     def test_a_reader_walks_from_the_start_once_per_tip_until_a_job_caches(self):

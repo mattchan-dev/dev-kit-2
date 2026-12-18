@@ -5,9 +5,10 @@ Starting at the commit where kit.lock landed, each later commit becomes the foll
 - certified: it is the merge commit a pass certificate names (signed by a host key in the followed commit's kit.lock;
   a certificate is keyed by tree, and another commit with the same tree, such as the commit a certified revert PR
   undoes back to, does not count), and its pin
-  (kit.lock and kit.pyz) is the followed commit's pin, or differs from the pin of the base the certificate names, so the
-  merge's own diff, which the check reviewed, changed it. So a certified merge on top of an uncertified commit never
-  adopts that commit's pin; or
+  (every kit.lock field, host keys included, and kit.pyz) is the followed commit's pin, or each field that differs from
+  the followed commit's also differs from the base the certificate names, so the merge's own diff, which the check
+  reviewed, changed it. So a certified merge on top of an uncertified commit never adopts anything that commit put in
+  the pin: not its kit.pyz behind a host-key change, nor its kit.pyz behind a new checksum line; or
 - an Owner override: an `owner-override:` commit the Owner pushed, by GitHub's push record, with the Owner named in
   the followed commit's kit-settings (not the sweep's list of reported overrides, which names the Owner from the tip).
 Keys and the Owner always come from the followed commit, so an uncertified commit cannot add a key or an Owner that
@@ -24,7 +25,7 @@ from kit import certs, errors, gitutil, lockfile
 from kit.settings import load_text
 
 OVERRIDE = re.compile(r"^owner-override:\s*\S", re.M)
-_FIRST_WALKS: Dict[Tuple[str, str, str], Tuple[str, List[str]]] = {}
+_FIRST_WALKS: Dict[Tuple[str, str], Tuple[str, Tuple[str, List[str]]]] = {}
 
 
 def first_kit_commit(git_dir: str, tip: str) -> Optional[str]:
@@ -33,10 +34,16 @@ def first_kit_commit(git_dir: str, tip: str) -> Optional[str]:
     return found[-1] if found else None
 
 
-def pin_of(git_dir: str, commit: str) -> Tuple[Optional[str], Optional[str]]:
-    """The blob ids of kit.lock and kit.pyz at commit."""
-    return gitutil.path_hash(commit, "kit.lock", cwd=git_dir), gitutil.path_hash(commit, "kit.pyz", cwd=git_dir)
+def pin_of(git_dir: str, commit: str) -> Dict[str, Optional[str]]:
+    """What the host runs, field by field: every kit.lock value (checksum, version, source, each host key) and the blob
+    id of kit.pyz."""
+    fields: Dict[str, Optional[str]] = dict(lockfile.parse(gitutil.show(commit, "kit.lock", cwd=git_dir)))
+    fields["kit.pyz"] = gitutil.path_hash(commit, "kit.pyz", cwd=git_dir)
+    return fields
 
+
+def changed_fields(before: Dict[str, Optional[str]], after: Dict[str, Optional[str]]) -> List[str]:
+    return sorted(field for field in set(before) | set(after) if before.get(field) != after.get(field))
 
 def owner_at(git_dir: str, commit: str) -> str:
     text = gitutil.show(commit, "kit-settings", cwd=git_dir)
@@ -91,9 +98,9 @@ def followed_commit(git_dir: str, tip: str, target: str, cache_path: str,
     if followed and skipped and not _is_ancestor(git_dir, skipped[-1], tip):
         skipped = []
     if not followed:
-        memo_key = (git_dir, target, tip)
-        if push_actor is None and memo_key in _FIRST_WALKS:
-            return _FIRST_WALKS[memo_key]
+        remembered = _FIRST_WALKS.get((git_dir, target))
+        if push_actor is None and remembered and remembered[0] == tip:
+            return remembered[1]
         followed, skipped = first_kit_commit(git_dir, tip), []
     if not followed:
         return tip, []
@@ -113,7 +120,7 @@ def followed_commit(git_dir: str, tip: str, target: str, cache_path: str,
     if push_actor is not None:
         _save(cache_path, target, *(settled or (followed, skipped)))
     elif not _cached(cache_path, target)[0]:
-        _FIRST_WALKS[(git_dir, target, tip)] = (followed, list(skipped))
+        _FIRST_WALKS[(git_dir, target)] = (tip, (followed, list(skipped)))
     return followed, skipped
 
 
@@ -134,9 +141,10 @@ def _vouched(git_dir: str, commit: str, followed: str, target: str,
     if not ok or (cert or {}).get("candidate_commit") != commit:
         return None if unknown else False
     pin = pin_of(git_dir, commit)
-    if pin == pin_of(git_dir, followed):
+    changed = changed_fields(pin_of(git_dir, followed), pin)
+    if not changed:
         return True
     base = str((cert or {}).get("base") or "")
-    if base and gitutil.rev(base, cwd=git_dir) and pin != pin_of(git_dir, base):
+    if base and gitutil.rev(base, cwd=git_dir) and set(changed) <= set(changed_fields(pin_of(git_dir, base), pin)):
         return True
     return None if unknown else False
