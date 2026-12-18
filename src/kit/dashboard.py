@@ -19,6 +19,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -26,7 +27,7 @@ import urllib.request
 import webbrowser
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from kit import errors, friendly, host as hostmod, queues, secretguard
+from kit import VERSION, errors, friendly, host as hostmod, queues, runner, secretguard
 
 TAIL_LINES = 150
 TAIL_BYTES = 32768
@@ -168,7 +169,7 @@ def repo_status(host: hostmod.Host) -> List[Dict[str, Any]]:
 
 def snapshot() -> Dict[str, Any]:
     host = hostmod.load()
-    return {"time": time.time(), "queues": queue_view(queues.queue_dir()), "logs": log_tails(),
+    return {"time": time.time(), "kit_version": VERSION, "queues": queue_view(queues.queue_dir()), "logs": log_tails(),
             "health": cached("health", 15, health), "repos": cached("repos", 5, lambda: repo_status(host)),
             "hosts": cached("hosts", 5, lambda: registered_hosts(host))}
 
@@ -366,8 +367,8 @@ def render_html(data: Dict[str, Any], token: str = "") -> str:
     grid = "<div class=strip>%s</div><div class=panes>%s</div>" % (strip, panes)
     return ("<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
             "<noscript><meta http-equiv=refresh content=5></noscript><title>kit dashboard</title><style>%s</style></head><body>"
-            "<header><h1>kit dashboard</h1><span><span id=age class=dim></span> <span id=badge class=dim>connecting&hellip;</span> "
-            "<span id=toast></span></span></header>%s<script>%s</script></body></html>" % (CSS, grid, SCRIPT))
+            "<header><h1>kit dashboard <span class=dim>kit %s</span></h1><span><span id=age class=dim></span> <span id=badge class=dim>connecting&hellip;</span> "
+            "<span id=toast></span></span></header>%s<script>%s</script></body></html>" % (CSS, _esc(VERSION), grid, SCRIPT))
 
 
 def repo_view_page(repo: Dict[str, Any]) -> str:
@@ -672,7 +673,104 @@ def open_remote(target: str, port: int, local_port: int, remote_kit: Optional[st
     return 1 if hint else 0
 
 
-def serve(port: int, bind: str = "127.0.0.1", on_ready: Optional[Callable[[str], None]] = None) -> None:
+PIN_CHECK_SECONDS = 60
+PIN_CHANGED_EXIT = 75
+
+
+def hand_over_to_pinned(argv: List[str]) -> Optional[str]:
+    """The background service starts in the kit main pins, so a new pin in kit.lock needs no install on the host. A
+    pinned kit that fails its checksum is not run; the dashboard is read-only, so it serves with this kit and says so.
+    Returns the pin's checksum this decision was made on, for the pin watcher to compare with (None: no pin)."""
+    if not runner.running_pyz():
+        return None
+    try:
+        host = hostmod.load()
+        pinned = runner.pinned_for_host(host)
+    except Exception as exc:
+        print("dashboard: %s; serving with kit %s" % (exc, VERSION), file=sys.stderr, flush=True)
+        return None
+    if not pinned:
+        return None
+    try:
+        judge = runner.judge_path(pinned[0], pinned[1], host.state_dir())
+        if judge and not handed_over_just_now(host.state_dir(), pinned[0].get("checksum", "")):
+            print("dashboard: kit %s hands over to %s, the kit main pins" % (VERSION, pinned[0].get("version", "?")), file=sys.stderr, flush=True)
+            os.execv(sys.executable, [sys.executable, judge] + argv)
+    except (errors.KitError, OSError) as exc:
+        print("dashboard: %s; serving with kit %s" % (exc, VERSION), file=sys.stderr, flush=True)
+    return pinned[0].get("checksum")
+
+
+HAND_OVER_RETRY_SECONDS = 120
+
+
+def handed_over_just_now(state_dir: str, checksum: str) -> bool:
+    """True when this service handed over to the same pinned kit moments ago and is starting again, so that kit exited
+    soon after starting (a crash, or an option it does not know); the launcher then serves until the pin changes,
+    instead of handing over in a loop. Otherwise records this hand-over and returns False."""
+    record = os.path.join(state_dir, "dashboard-hand-over.json")
+    try:
+        with open(record) as handle:
+            last = json.load(handle)
+        if last.get("checksum") == checksum and 0 <= time.time() - float(last.get("at", 0)) < HAND_OVER_RETRY_SECONDS:
+            print("dashboard: the kit main pins exited within %ds of the last hand-over; serving with kit %s until the pin "
+                  "changes" % (HAND_OVER_RETRY_SECONDS, VERSION), file=sys.stderr, flush=True)
+            return True
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
+    try:
+        descriptor, temporary = tempfile.mkstemp(dir=state_dir, suffix=".tmp")
+        with os.fdopen(descriptor, "w") as handle:
+            json.dump({"checksum": checksum, "at": time.time()}, handle)
+        os.replace(temporary, record)
+    except OSError:
+        pass
+    return False
+
+
+def current_pin() -> Dict[str, str]:
+    """kit.lock's values for the pin the dashboard follows; empty when there is none it could run."""
+    try:
+        pinned = runner.pinned_for_host(hostmod.load())
+    except (errors.KitError, OSError):
+        return {}
+    return pinned[0] if pinned else {}
+
+
+def watch_pin(server: http.server.HTTPServer, every: float, changed: threading.Event, started: Optional[str] = None) -> None:
+    """Stop serving when main pins another kit than the one pinned at start (and set changed): the service (launchd
+    KeepAlive, systemd Restart=always) starts the launcher again, which hands over to the new pin. Comparing with the
+    pin at start, not the running kit, keeps a dashboard whose hand-over failed from restarting every minute. started is
+    the pin the hand-over decided on, so a pin that moves between the hand-over and here is still seen as a change."""
+    if not runner.running_pyz():
+        return
+    if not started:
+        try:
+            started = current_pin().get("checksum") or runner.running_checksum()
+        except Exception as exc:
+            print("dashboard: pin check failed (%s); following the running kit" % exc, file=sys.stderr, flush=True)
+            started = runner.running_checksum()
+
+    def loop() -> None:
+        while True:
+            time.sleep(every)
+            try:
+                pin = current_pin()
+            except Exception as exc:
+                print("dashboard: pin check failed (%s); trying again in %ds" % (exc, every), file=sys.stderr, flush=True)
+                continue
+            if pin and pin["checksum"] != started:
+                print("dashboard: main now pins %s; stopping so the service restarts in it" % pin.get("version", "?"),
+                      file=sys.stderr, flush=True)
+                changed.set()
+                server.shutdown()
+                return
+    threading.Thread(target=loop, daemon=True).start()
+
+
+def serve(port: int, bind: str = "127.0.0.1", on_ready: Optional[Callable[[str], None]] = None, watch: bool = False,
+          pin_at_start: Optional[str] = None) -> bool:
+    """Serve until stopped; True when it stopped because main pins another kit (with watch)."""
     try:  # bind first: a taken port must not rewrite the token or the bookmark of the dashboard already running
         server = http.server.ThreadingHTTPServer((bind, port), http.server.BaseHTTPRequestHandler)
     except OSError as exc:
@@ -687,4 +785,8 @@ def serve(port: int, bind: str = "127.0.0.1", on_ready: Optional[Callable[[str],
     print("dashboard on port %d; the bookmark with its token is in %s/url.txt" % (port, config_dir()), file=sys.stderr, flush=True)
     if on_ready:
         on_ready(url)
+    changed = threading.Event()
+    if watch:
+        watch_pin(server, float(os.environ.get("KIT_PIN_CHECK_SECONDS") or PIN_CHECK_SECONDS), changed, pin_at_start)
     server.serve_forever()
+    return changed.is_set()

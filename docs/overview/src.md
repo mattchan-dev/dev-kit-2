@@ -1,8 +1,8 @@
 # src
 
 covers: src/
-fingerprint: src/=b3ee0e09589eabda0598d3a7b3bda50366c6295b
-last-confirmed: combine-marks-review-release
+fingerprint: src/=fa3e7f1488e833777c9053208e4503472636e64d
+last-confirmed: feat-jobs-use-pinned-kit
 
 The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9+, standard library only).
 
@@ -10,7 +10,7 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 
 - `kit/audit.py`: the permission audit.
 
-- `kit/autocmd.py`: `kit runner nightly/release-run/maintenance` and `kit stats` (release 4).
+- `kit/autocmd.py`: `kit runner nightly/release-run/maintenance/sweep` and `kit stats`; one per-repo loop; each repo's nightly, release run and maintenance run with the kit its main pins, the sweep always with the installed launcher.
 
 - `kit/automation.py`: stats, the opt-in auto-merge and its five conditions, door slips from trusted authors only (release 4).
 
@@ -20,11 +20,11 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 
 - `kit/checks.py`: check levels instant / quick check / full check and the built-in checks; the overview check also runs `overview.layout_problems` on the area files a PR changes.
 
-- `kit/cli.py`: entry: command registry, help from each command's own definition; no command ever shows a traceback.
+- `kit/cli.py`: entry: command registry, help from each command's own definition (and `argv_of`, a command line rebuilt from parsed args for a hand-over); no command ever shows a traceback.
 
 - `kit/commands.py`: every `kit` command.
 
-- `kit/dashboard.py`: dark page that polls `/status.json`: a strip of queue and host cards over side-by-side Open PRs and Logs panes with a draggable splitter; log tails read only the last 32 KB of each file; `kit dashboard` opens it in the browser, serving it first when needed; `--no-open` prints the address instead; it always prints the address, reading the service's bookmark with sudo when needed; `--print-url` prints only the address; `--remote` opens another machine's dashboard over an ssh tunnel or the tailnet; the service runs `--serve`. The release 4 repo view lives here too.
+- `kit/dashboard.py`: dark page that polls `/status.json` (it shows its kit version; the service starts in the pinned kit and stops when the pin changes so its service manager restarts it): a strip of queue and host cards over side-by-side Open PRs and Logs panes with a draggable splitter; log tails read only the last 32 KB of each file; `kit dashboard` opens it in the browser, serving it first when needed; `--no-open` prints the address instead; it always prints the address, reading the service's bookmark with sudo when needed; `--print-url` prints only the address; `--remote` opens another machine's dashboard over an ssh tunnel or the tailnet; the service runs `--serve`. The release 4 repo view lives here too.
 
 - `kit/doors.py`: door rows, one-way or two-way (old word ask-first), with their locked command; the Owner's yes read from the "kit: door requests" issue; which release-tag requests the Gatekeeper may honour (release 3).
 
@@ -47,6 +47,8 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 - `kit/hostsetup.py`: `kit host setup` for macOS, Linux and WSL2.
 
 - `kit/install.py`: `kit install` (with `templates.py`).
+
+- `kit/launcher.py`: the installed launcher: `kit host check`'s warning when it is not the kit the repos pin, and the checked install line an admin runs (none when the repos disagree).
 
 - `kit/layout.py`: iOS layout rules, ported from 1.x (release 2).
 
@@ -80,7 +82,7 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 
 - `kit/runas.py`: runs the full check as the runner user; `runas.shared_dir` makes folders under /tmp that the runner and reviewer users can read.
 
-- `kit/runner.py`: the gate: poll, release tags after the Owner's yes for the release-tag door, supervise the full check as the runner user via `runas.py`, sign with `signer.py`, store `certs.py`, merge, auto-revert.
+- `kit/runner.py`: the gate: hand-over to the kit `kit.lock` pins (poll, nightly, release run, maintenance, dashboard; not the sweep or the audit; checksum-checked), poll, release tags after the Owner's yes for the release-tag door, supervise the full check as the runner user via `runas.py`, sign with `signer.py`, store `certs.py`, merge, auto-revert.
 
 - `kit/scheduled.py`: nightly run, release run, maintenance bots; each opens a PR or a report and merges nothing (release 4).
 

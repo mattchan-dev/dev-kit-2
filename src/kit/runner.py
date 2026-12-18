@@ -195,35 +195,96 @@ def release_tags(ws: Workspace, settings: Settings, tip: str) -> List[Dict[str, 
     return [{"tag": d["tag"], "commit": d["commit"][:12], "created": d["ok"], "why": d["why"]} for d in decisions]
 
 
-def resolve_judge(ws: Workspace) -> Optional[str]:
-    """None when this kit is the judge; else the path of the pinned kit.pyz to hand over to."""
-    tip = ws.tip()
-    lock = lockfile.parse(ws.show(tip, "kit.lock"))
+def pinned_kit(git_dir: str, tip: str, state_dir: str, where: str) -> Tuple[Dict[str, str], bytes]:
+    """kit.lock on tip and the kit.pyz it pins (from tip, else the host's release cache), checksum-checked; where names
+    the repo and branch in errors."""
+    lock = lockfile.parse(gitutil.show(tip, "kit.lock", cwd=git_dir))
     if not lock.get("checksum"):
-        raise errors.KitError("%s has no kit.lock with a checksum on %s; nothing can judge it yet" % (ws.repo, ws.target))
-    data = gitutil.show_bytes(tip, "kit.pyz", cwd=ws.git_dir)
+        raise errors.KitError("%s has no kit.lock with a checksum; nothing can judge it yet" % where)
+    data = gitutil.show_bytes(tip, "kit.pyz", cwd=git_dir)
     if data is None:
-        cached = os.path.join(ws.host.state_dir(), "releases", lock.get("version", "?"), "kit.pyz")
+        cached = os.path.join(state_dir, "releases", lock.get("version", "?"), "kit.pyz")
         if os.path.isfile(cached):
             with open(cached, "rb") as handle:
                 data = handle.read()
     if data is None:
-        raise errors.KitError("kit.pyz for %s is neither on %s nor in the host's release cache" % (lock.get("version"), ws.target))
+        raise errors.KitError("kit.pyz for %s is neither on %s nor in the host's release cache" % (lock.get("version"), where))
     if lockfile.checksum(data) != lock["checksum"]:
-        raise errors.KitError("kit.pyz on %s does not match the checksum in kit.lock; refusing to judge with it" % ws.target)
+        raise errors.KitError("kit.pyz on %s does not match the checksum in kit.lock; refusing to run it" % where)
+    return lock, data
+
+
+def running_checksum() -> Optional[str]:
     mine = running_pyz()
-    if mine:
-        with open(mine, "rb") as handle:
-            if lockfile.checksum(handle.read()) == lock["checksum"]:
-                return None
-    folder = os.path.join(ws.host.state_dir(), "judges")
+    if not mine:
+        return None
+    with open(mine, "rb") as handle:
+        return lockfile.checksum(handle.read())
+
+
+def judge_path(lock: Dict[str, str], data: bytes, state_dir: str) -> Optional[str]:
+    """None when the running kit is the pinned one; else the pinned kit's path in the host's judges cache."""
+    if running_checksum() == lock["checksum"]:
+        return None
+    folder = os.path.join(state_dir, "judges")
     os.makedirs(folder, exist_ok=True)
     path = os.path.join(folder, lock["checksum"].split(":", 1)[1] + ".pyz")
-    if not os.path.isfile(path):
-        with open(path + ".tmp", "wb") as handle:
-            handle.write(data)
-        os.replace(path + ".tmp", path)
+    if os.path.isfile(path):
+        with open(path, "rb") as handle:
+            cached_ok = lockfile.checksum(handle.read()) == lock["checksum"]
+    else:
+        cached_ok = False
+    if not cached_ok:
+        descriptor, temporary = tempfile.mkstemp(dir=folder, suffix=".tmp")
+        with os.fdopen(descriptor, "wb") as out:
+            out.write(data)
+        os.chmod(temporary, 0o644)
+        os.replace(temporary, path)
     return path
+
+
+def resolve_judge(ws: Workspace) -> Optional[str]:
+    """None when this kit is the judge; else the path of the pinned kit.pyz to hand over to."""
+    lock, data = pinned_kit(ws.git_dir, ws.tip(), ws.host.state_dir(), "%s %s" % (ws.repo, ws.target))
+    return judge_path(lock, data, ws.host.state_dir())
+
+
+def pinned_for_repo(host: hostmod.Host, row) -> Optional[Tuple[Dict[str, str], bytes]]:
+    """kit.lock and the kit it pins on one host repo's target branch, from the state clone the poll keeps fetched (no
+    network); None before the first poll."""
+    target = row.opts.get("target", "main")
+    repo_dir = os.path.join(host.state_dir(), slug(row.name), "repo")
+    tip = gitutil.rev("refs/remotes/origin/%s" % target, cwd=repo_dir) if os.path.isdir(repo_dir) else None
+    return pinned_kit(repo_dir, tip, host.state_dir(), "%s %s" % (row.name, target)) if tip else None
+
+
+def pinned_for_host(host: hostmod.Host) -> Optional[Tuple[Dict[str, str], bytes]]:
+    """The pin the host-wide dashboard service follows: the first host repo's that can be run (jobs follow each repo's
+    own); when none can, the first repo's error."""
+    first_error = None
+    for row in host.repos():
+        try:
+            pinned = pinned_for_repo(host, row)
+        except errors.KitError as exc:
+            first_error = first_error or exc
+            continue
+        if pinned:
+            return pinned
+    if first_error:
+        raise first_error
+    return None
+
+
+def run_pinned(ws: Workspace, argv: List[str]) -> Optional[int]:
+    """Scheduled jobs run with the kit main pins, as the poll does: None when that is this kit (the pinned kit, run by a
+    hand-over, finds its own checksum pinned, so it never hands over again); else the exit code of argv run by the pinned
+    kit. A pinned kit.pyz that fails its checksum refuses."""
+    lock, data = pinned_kit(ws.git_dir, ws.tip(), ws.host.state_dir(), "%s %s" % (ws.repo, ws.target))
+    judge = judge_path(lock, data, ws.host.state_dir())
+    if not judge:
+        return None
+    print("%s: kit %s hands over to %s, the kit %s pins" % (ws.repo, VERSION, lock.get("version", "?"), ws.target), flush=True)
+    return subprocess.run([sys.executable, judge] + argv).returncode
 
 
 class Candidate:

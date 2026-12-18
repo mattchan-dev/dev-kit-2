@@ -4,6 +4,15 @@
 
 `kit host setup` installs these jobs on the Runner host (launchd on macOS, systemd timers on Linux), run as the gatekeeper user. Each opens a PR or posts a report (a GitHub issue). None merges anything: their PRs go through the same gate and the Owner's yes.
 
+Which kit runs them:
+
+- The sweep always runs with the installed launcher (`/usr/local/lib/kit/kit.pyz`): it judges commits that skipped the gate, so such a commit must not choose its code. It exits 1 when any repo fails.
+- Every other job starts from the launcher and, for each repo, hands over to the kit that repo's `kit.lock` pins on main. A new release, or a rollback, needs no install on the host.
+- A `kit.pyz` on main that does not match the checksum in `kit.lock`, a `kit.lock` with no checksum, or a pinned kit found neither on main nor in the host's release cache makes the job refuse for that repo; the other repos still run.
+- `kit audit` also always runs with the launcher: it is a security control too.
+- The dashboard service also runs as the gatekeeper user. It follows the first repo whose pinned kit can be run (so that repo decides its code for the whole host) and restarts itself into a new pin within a minute (it exits with code 75; launchd or systemd starts it again).
+- No job replaces the launcher: it is root-owned. `kit host check` warns when it is old and prints the line an admin runs to update it (none when the repos pin different kits, or when `kit.lock`'s version or checksum is not plain; read the release first, since main chose it). That line downloads into a fresh `mktemp -d` folder, checks the checksum, installs beside the launcher, checks that copy, then moves it into place.
+
 | Run | Command | When | Output |
 |---|---|---|---|
 | Nightly | `kit runner nightly --all` | daily | Full check and test-drive on `main`, rules over every file, required docs present. A failure becomes an issue "kit nightly: <date> failed on main". The flaky list for `docs/STATUS.md` arrives as the PR "Nightly: flaky list in STATUS" (branch `kit/nightly-numbers`). |

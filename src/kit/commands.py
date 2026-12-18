@@ -7,8 +7,9 @@ import sys
 from typing import List, Optional
 
 from kit import (VERSION, audit as auditmod, changelog_cmd, checks, errors, generate, github, gitutil, guard, host as hostmod,
-                 hosts, hostsetup, install as installmod, lockfile, marks, osusers, overview, prcmd, preflight, queues, runner,
-                 secretguard, signer, tofix, upgrade as upgrademod, watch)
+                 friendly, hosts, hostsetup, install as installmod, lockfile, marks, osusers, overview, prcmd, preflight, queues,
+                 runner, secretguard, signer, tofix, upgrade as upgrademod, watch)
+from kit import cli, launcher
 from kit.cli import command, opt
 from kit.settings import load
 
@@ -126,24 +127,6 @@ def cmd_runner_poll(args) -> int:
     return 0
 
 
-@command("runner sweep", "Auto-revert sweep: every commit on main needs a pass certificate; others get a revert PR",
-         "kit runner sweep --repo my-org/my-app", [opt("--repo"), opt("--all", action="store_true")], runnable_example=False)
-def cmd_runner_sweep(args) -> int:
-    host = hostmod.load()
-    for repo in host_repos(args):
-        gh = github.for_role("gatekeeper", host.github())
-        ws = runner.Workspace(repo, gh, host)
-        ws.fetch()
-        registry, _ = hosts.load(ws.git_dir, env=gh.git_env())
-        if registry.get("active") not in (None, host.name()):
-            print("%s: standby host; the active host (%s) sweeps" % (repo, registry.get("active")))
-            continue
-        settings = ws.settings_at(ws.tip())
-        actions = ws.update_state(lambda state: runner.auto_revert(ws, settings, state))
-        print("%s: %s" % (repo, "; ".join(actions) or "every commit has a pass certificate"))
-    return 0
-
-
 @command("install", "Put the kit in a new or existing repo on a branch (old kit removed, docs, rules to-do list, hot-file scan)",
          "kit install --dry-run",
          [opt("--dry-run", action="store_true", help="print what it would do; write nothing"),
@@ -217,6 +200,8 @@ def cmd_host_check(args) -> int:
     problems = hostsetup.separation_problems(host.users(), secrets)
     if any("sudo rule missing" in line for line in problems) and getpass.getuser() != host.users()["gatekeeper"] and not osusers.is_admin():
         raise errors.NeedsUser("host check tests the other users through the gatekeeper's sudo rule", host.users()["gatekeeper"])
+    for line in launcher.warnings(host, friendly.INSTALLED_PYZ):
+        print("WARN " + line)
     for line in problems:
         print("FAIL " + line)
     print("PASS: the runner user can read none of the keys or the reviewer's logins, and the reviewer user none of the "
@@ -476,7 +461,12 @@ def cmd_dashboard(args) -> int:
         raise errors.KitError("no dashboard is running on port %d. Start it with `kit dashboard`" % args.port)
     if not args.serve and dashboard.port_in_use(args.port):
         return dashboard.open_running(args.port, opener, print_url=args.print_url)
-    dashboard.serve(args.port, args.bind, None if args.serve else lambda url: dashboard.show_url(url, opener(url)))
+    pin_at_start = None
+    if args.serve:
+        pin_at_start = dashboard.hand_over_to_pinned(cli.argv_of("dashboard", args))
+    if dashboard.serve(args.port, args.bind, None if args.serve else lambda url: dashboard.show_url(url, opener(url)), watch=args.serve,
+                       pin_at_start=pin_at_start):
+        return dashboard.PIN_CHANGED_EXIT
     return 0
 
 
