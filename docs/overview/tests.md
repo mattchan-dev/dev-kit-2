@@ -1,8 +1,8 @@
 # tests
 
 covers: tests/
-fingerprint: tests/=837870935710c68cf902ed1bd664be7da4e849c4
-last-confirmed: combine-marks-review-release
+fingerprint: tests/=1fcbb6c614d1cda4b01fe744cd21c3453906cfbb
+last-confirmed: feat-jobs-use-pinned-kit
 
 Run them with `python3 -m unittest discover -s tests`. Most tests drive the real kit.pyz in a sandbox; small unit cases (such as `LayoutTest`, `FoldTest` and `NotesPropertyTest` in `test_overview_notes.py`) import `kit` directly.
 

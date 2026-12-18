@@ -1,8 +1,8 @@
 # src
 
 covers: src/
-fingerprint: src/=b3ee0e09589eabda0598d3a7b3bda50366c6295b
-last-confirmed: combine-marks-review-release
+fingerprint: src/=fa3e7f1488e833777c9053208e4503472636e64d
+last-confirmed: feat-jobs-use-pinned-kit
 
 The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9+, standard library only).
 
