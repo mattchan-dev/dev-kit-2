@@ -1,8 +1,8 @@
 # src
 
 covers: src/
-fingerprint: src/=244e63cd61064b0505a3b4be4d699f9cbb839051
-last-confirmed: fix-proof-only-changed-features
+fingerprint: src/=b3ee0e09589eabda0598d3a7b3bda50366c6295b
+last-confirmed: combine-marks-review-release
 
 The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9+, standard library only).
 
@@ -26,7 +26,9 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 
 - `kit/dashboard.py`: dark page that polls `/status.json` (it shows its kit version; the service starts in the pinned kit and stops when the pin changes so its service manager restarts it): a strip of queue and host cards over side-by-side Open PRs and Logs panes with a draggable splitter; log tails read only the last 32 KB of each file; `kit dashboard` opens it in the browser, serving it first when needed; `--no-open` prints the address instead; it always prints the address, reading the service's bookmark with sudo when needed; `--print-url` prints only the address; `--remote` opens another machine's dashboard over an ssh tunnel or the tailnet; the service runs `--serve`. The release 4 repo view lives here too.
 
-- `kit/doors.py`: door rows with their locked command, the Owner's yes read from the "kit: door requests" issue (release 3).
+- `kit/doors.py`: door rows, one-way or two-way (old word ask-first), with their locked command; the Owner's yes read from the "kit: door requests" issue; which release-tag requests the Gatekeeper may honour (release 3).
+
+- `kit/fixproof.py`: habit 2's fix proof: the PR's changed test files run on main's code and on the PR.
 
 - `kit/friendly.py`: plain-English messages with the exact `sudo ...` command to run.
 
@@ -52,31 +54,35 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 
 - `kit/lockfile.py`: `kit.lock`: kit checksum and each host's public key.
 
+- `kit/marks.py`: `kit marks`: every mark the kit proves from evidence (an applied Feature proof mark names each feature it proves, so the Runner keeps running the ones the author named); `kit pr` previews it, the Runner writes it into the PR body; it also hints "consider a ... row" when the diff shows a habit's trigger and no row covers it.
+
+- `kit/nocomments.py`: the comment check (tool pragmas are not comments).
+
 - `kit/osusers.py`: the only place that looks up OS users, their homes and admin rights; `KIT_FAKE_OS_USERS` replaces the machine's answers in kit's own tests.
 
 - `kit/overview.py`: code-overview freshness: `kit overview confirm` writes a per-branch note in docs/overview.d/; an area is fresh when a note or (older PRs) its own fingerprint line matches the PR head; the bullet layout check; `kit overview migrate` moves a branch made before notes onto them.
 
-- `kit/prcmd.py`: `kit pr` (`--feature` test-drives a feature the PR fixes or adds and names it in the Feature proof mark); writes this branch's overview note for each area whose text it edited.
+- `kit/prcmd.py`: `kit pr` (`--feature` test-drives a feature the PR fixes or adds and names it in the Feature proof mark); writes this branch's overview note for each area whose text it edited; `open_or_update` is the one step that opens every PR the kit makes, refusing an incomplete preflight list, and a PR the kit opens for itself (`kit upgrade`) may change only kit.pyz and kit.lock; after a fresh `kit test-drive` it pushes the author's evidence ref to the fork and keeps one `kit:author-evidence` comment.
 
 - `kit/preflight.py`: habit marks, sign-off box.
 
 - `kit/proofcmd.py`: `kit test-drive` (touched features by default, `--all` for every one), `kit verify`, `kit flaky`, `kit report tests`, `kit ios ...` (release 2).
 
-- `kit/proofs.py`: feature and property rows, retry once, required or advisory, evidence collection and the PR comment (release 2); a PR runs and shows only the features it touches (a new or changed row, a changed proof script, or a changed helper beside it) or names in its Feature proof mark, while the nightly and release runs drive every feature and count toward graduation.
+- `kit/proofs.py`: feature and property rows, retry once, required or advisory, evidence collection, the PR comment with text evidence shown as its last lines, and `publish_evidence`: the one step that writes `refs/kit/evidence/pr-<n>` for the Runner and for `kit pr` (release 2); a PR runs and shows only the features it touches (a new or changed row, a changed proof script, or a changed helper beside it) or names in its Feature proof mark, while the nightly and release runs drive every feature and count toward graduation.
 
 - `kit/queues.py`: machine-wide express / standard / heavy queues.
 
-- `kit/review.py`: reviewer rows, fresh-session check, trust bound to command and version, last-line verdict, skip agreement notes, per-row timeout, merge rule (release 3).
+- `kit/review.py`: reviewer rows, fresh-session check, trust bound to command and version, last-line verdict, skip agreement notes, per-row timeout, merge rule with `option owner-only-review-tools` trusted tools for owner-only files (default 1) (release 3).
 
 - `kit/reviewcmd.py`: `kit door`, `kit peer-review` (release 3).
 
 - `kit/roller.py`: rolls the changelog when it grows too big.
 
-- `kit/rules.py`: forbid, restrict, also-update, no-skip over `git grep`.
+- `kit/rules.py`: forbid, restrict, also-update, no-skip over `git grep`; `TOOL_PRAGMA` names the type-checker, linter and build pragmas that the comment check does not count.
 
 - `kit/runas.py`: runs the full check as the runner user; `runas.shared_dir` makes folders under /tmp that the runner and reviewer users can read.
 
-- `kit/runner.py`: the gate: hand-over to the kit `kit.lock` pins (poll, nightly, release run, maintenance, dashboard; not the sweep or the audit; checksum-checked), poll, supervise the full check as the runner user via `runas.py`, sign with `signer.py`, store `certs.py`, merge, auto-revert.
+- `kit/runner.py`: the gate: hand-over to the kit `kit.lock` pins (poll, nightly, release run, maintenance, dashboard; not the sweep or the audit; checksum-checked), poll, release tags after the Owner's yes for the release-tag door, supervise the full check as the runner user via `runas.py`, sign with `signer.py`, store `certs.py`, merge, auto-revert.
 
 - `kit/scheduled.py`: nightly run, release run, maintenance bots; each opens a PR or a report and merges nothing (release 4).
 
@@ -88,4 +94,8 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 
 - `kit/templates.py`: starting files for `kit install`.
 
+- `kit/tofix.py`: the To fix list: failed checks, tagged reviewer findings and the Owner's comments, the agent's answers, the Owner's ticks, the round limit, the merge gate.
+
 - `kit/upgrade.py`: `kit upgrade`.
+
+- `kit/watch.py`: `kit pr --watch` and the scheduled `kit watch`; it reads only the Gatekeeper's To fix comment.

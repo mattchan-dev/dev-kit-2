@@ -16,7 +16,7 @@ import subprocess
 import time
 from typing import Any, Dict, List, Optional
 
-from kit import automation, checks, errors, gitutil, preflight, proofs, review, runas, secretguard
+from kit import automation, checks, errors, gitutil, prcmd, preflight, proofs, review, runas, secretguard
 from kit.runner import Candidate, Workspace, flaky_report, make_bundle, run_level_as_runner
 from kit.settings import Settings
 
@@ -55,14 +55,10 @@ def commit_and_open(ws: Workspace, wt: str, branch: str, title: str, summary: st
         raise errors.KitError("the bot's change holds a secret; nothing pushed:\n" + secretguard.report(found))
     gitutil.run(["commit", "-q", "-m", title], cwd=wt)
     gitutil.run(["push", "-q", "-f", "origin", "HEAD:refs/heads/%s" % branch], cwd=wt, env=ws.gh.git_env())
-    existing = ws.gh.find_pr(ws.repo, branch)
-    if existing:
-        return existing["number"]
     habits = preflight.habits_from(ws.show(ws.tip(), "PREFLIGHT.md"))
-    decided = {preflight.norm(h): ("skipped", "scheduled run by the Gatekeeper; the Owner reviews it") for h in habits}
-    decided[preflight.norm("Script the chore")] = ("applied", "")
+    decided = preflight.kit_made(habits, "scheduled run by the Gatekeeper; the Owner reviews it")
     body = "%s\n\nOpened by a scheduled run. It merges only through the normal gate.\n\n%s\n" % (summary, preflight.template(habits, decided))
-    return ws.gh.create_pr(ws.repo, branch, ws.target, secretguard.scrub(title), secretguard.scrub(body))
+    return prcmd.open_or_update(ws.gh, ws.repo, branch, ws.target, secretguard.scrub(title), secretguard.scrub(body), habits)[0]
 
 
 def report(ws: Workspace, title: str, body: str) -> int:
