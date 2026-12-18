@@ -62,7 +62,7 @@ Run them with `python3 -m unittest discover -s tests`. Most tests drive the real
 
 - `test_layout.py`: the ported layout cases.
 
-- `test_marks.py`: scripted marks: the 13 habits and old 14-line lists, "not used", each mark rule, the "consider a row" hints, the comment check, and the Runner writing its lines back and keeping the sign-off box current.
+- `test_marks.py`: scripted marks: the 13 habits and old 14-line lists, "not used", each mark rule, the "consider a row" hints, the comment check, the Runner writing its lines back and keeping the sign-off box current, and the review round count in the box and the Peer review mark.
 
 - `test_merge_gate.py`: the To fix merge gate (Owner items, trusted blockers, the Owner's tick override, an Owner comment after approval still holds the merge).
 
