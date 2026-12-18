@@ -78,7 +78,7 @@ flowchart LR
 4. **The agent sends in the proposal.** One command fills in the description, a log entry and a checklist of good habits (the **preflight** list, see [PREFLIGHT.md](../PREFLIGHT.md)), and attaches the evidence.
 5. **The Runner checks everything again on its own.** It doesn't take the agent's word for anything. It builds exactly what would go in, runs every test, runs the proofs again and posts the evidence on the PR. A fresh reviewer reads the change too.
 6. **Problems come back as one list.** Failed tests, the reviewer's comments and the Owner's own comments all land in one **To fix** list. The agent fixes each item or explains why not. If it still isn't settled after a few rounds (three, in this repo), the agent stops and the Owner takes over.
-7. **The Owner decides.** They look at the evidence and at a short **sign-off box**, which only lists the habits that were skipped. Everything the kit could confirm itself is already ticked. Once the Owner says yes, the Runner stamps that exact version as approved (a **pass certificate**), and the Gatekeeper adds it.
+7. **The Owner decides.** They look at the evidence and at a short **sign-off box**, which only lists the habits that were skipped or waived (excused by the Owner). Everything the kit could confirm itself is already ticked. Once the Owner says yes, the Runner stamps that exact version as approved (a **pass certificate**), and the Gatekeeper adds it.
 8. **Safety nets keep running.** Every night the Runner tests the whole official version again and raises an alarm if something broke. If anything ever gets in without approval, the kit automatically opens a proposal to undo it.
 
 ### Risky actions need a yes every time
