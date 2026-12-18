@@ -8,6 +8,7 @@ The users' own words for features, alphabetical. Feature proofs are named with t
 - **kit pr posts evidence**: after the Agent's `kit test-drive`, `kit pr` puts that proof on the PR: the files on an evidence ref in the Agent's fork, and one comment showing each proof's result, pictures and the last lines of its logs and output.
 - **merge gate**: the Runner holds the merge while the Owner's To fix items or a trusted reviewer's blocker are not ticked.
 - **overview merges cleanly**: two open PRs that both change the code and its overview text both merge, one after the other, with no new push: `kit overview confirm` writes a per-branch note and the Runner writes the area's `fingerprint:` line at merge.
+- **parallel full checks**: a Runner host checks as many PRs at once as it has heavy slots (one per 6 cores, 1 to 3; `queue heavy slots=N` in the host config overrides it), each in its own process with its share of the cores (`KIT_CPUS`); a 1-slot host checks them one after another.
 - **release-door**: the Agent asks for the next release with `kit door release-tag`; after the Owner's yes, the Gatekeeper tags `main` as `release-N` (once per yes), and kit.pyz is published from that tag.
 - **review loop**: every problem on a PR goes back to the agent through one To fix list until it is fixed, answered or ticked by the Owner.
 - **scripted marks**: the kit sets the preflight marks it can prove and writes them in the PR body; the agent marks only judgment habits.

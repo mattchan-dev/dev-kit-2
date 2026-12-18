@@ -1,5 +1,6 @@
 """Review fixes for release 2: secrets that span lines are scrubbed whole, evidence collection keeps only safe plain files,
 proof history is capped per feature, and a failed evidence push does not lose the verdict."""
+import contextlib
 import json
 import os
 import subprocess
@@ -126,6 +127,7 @@ class PublishEvidenceTest(unittest.TestCase):
         ws = runner.Workspace.__new__(runner.Workspace)
         ws.git_dir = git_dir
         ws.push = push
+        ws.git_lock = contextlib.nullcontext
         return ws
 
     def test_a_failed_push_returns_a_note_instead_of_raising(self):

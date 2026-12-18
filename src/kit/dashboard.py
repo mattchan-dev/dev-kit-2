@@ -217,8 +217,13 @@ body.dragging{cursor:col-resize;user-select:none}
 """.replace("SPLIT_DEFAULT", str(SPLIT_DEFAULT))
 
 QUEUE_BLURB = {"express": "Quick commands: many at once, each capped at a few seconds.",
-               "standard": "Tests and checks: a few at once.",
-               "heavy": "Builds and other big jobs: one at a time."}
+               "standard": "Tests and checks: %s.",
+               "heavy": "Builds and other big jobs: %s."}
+
+
+def queue_blurb(name: str, slots: int) -> str:
+    text = QUEUE_BLURB.get(name, "")
+    return text % ("one at a time" if slots == 1 else "%d at a time" % slots) if "%s" in text else text
 
 SCRIPT_TEMPLATE = """
 "use strict";
@@ -280,7 +285,7 @@ def _esc(value: Any) -> str:
 def queue_body(name: str, queue: Dict[str, Any]) -> str:
     esc = _esc
     busy, slots, waiting = len(queue["holders"]), queue["slots"], len(queue["waiters"])
-    out = ["<h2>%s</h2><div class=desc>%s</div>" % (esc(name), esc(QUEUE_BLURB.get(name, ""))),
+    out = ["<h2>%s</h2><div class=desc>%s</div>" % (esc(name), esc(queue_blurb(name, slots))),
            "<div><span class='%s'>%d/%d busy</span><span class='%s'>%d waiting</span></div>"
            % ("pill warn" if busy >= slots else "pill ok" if busy else "pill", busy, slots, "pill warn" if waiting else "pill", waiting)]
     for h in queue["holders"]:
