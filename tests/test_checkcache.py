@@ -27,6 +27,9 @@ class KeyTest(unittest.TestCase):
         self.assertNotEqual(base, checkcache.key("tree-a", row(queue="heavy"), env))
         self.assertNotEqual(base, checkcache.key("tree-a", row(), dict(env, PATH="/usr/bin")))
         self.assertNotEqual(base, checkcache.key("tree-a", row(), dict(env, KIT_FLAVOUR="x")))
+        for name in ("PYTHONPATH", "VIRTUAL_ENV", "NODE_PATH", "GOFLAGS", "LD_LIBRARY_PATH", "LANG"):
+            self.assertNotEqual(base, checkcache.key("tree-a", row(), dict(env, **{name: "x"})), name)
+        self.assertEqual(base, checkcache.key("tree-a", row(), dict(env, TERM_SESSION_ID="x")))
 
     def test_queue_slot_and_cache_variables_do_not_change_the_key(self):
         env = {"PATH": os.environ.get("PATH", "")}

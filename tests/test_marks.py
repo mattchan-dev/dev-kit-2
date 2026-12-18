@@ -169,7 +169,7 @@ class RowHintTest(unittest.TestCase):
         lines = marks.hints(evidence(prose_added=["AGENTS.md: always run the linter", "CLAUDE.md: never push on Friday"]))
         self.assertIn("Plan and design first: this PR adds no plan in docs/plans/; write one line on the design and why no "
                       "plan was needed", lines)
-        self.assertIn("Keep written rules thin: this PR adds 2 prose rule lines; say why each one cannot be a check", lines)
+        self.assertIn("Keep written rules thin: this PR adds or rewrites 2 prose rule lines; say why each one cannot be a check", lines)
         quiet = " ".join(marks.hints(evidence(plans=["docs/plans/x.md"])))
         self.assertNotIn("Plan and design first", quiet)
         self.assertNotIn("Keep written rules thin", quiet)

@@ -2,8 +2,9 @@
 
 A check that passed on exactly the same inputs is not run again. The key covers the working tree (committed, edited
 and untracked files with their modes, minus git-ignored files), the check row, the kit's own code, the Python runtime,
-the user, PATH, the KIT_* variables that change behaviour, and /bin/sh plus every tool the command names. Only passes
-are saved, never a check that changed the tree. The Runner, the Gatekeeper, CI and the scheduler never use the cache.
+the user, PATH, the KIT_* variables that change behaviour, the variables that steer language tools (TOOL_ENV), and
+/bin/sh plus every tool the command names. Git-ignored files (a virtualenv, node_modules, build output) are not part of
+the key: a check that depends on them sets cache=no. Only passes are saved, never a check that changed the tree. The Runner, the Gatekeeper, CI and the scheduler never use the cache.
 """
 import hashlib
 import json
@@ -22,6 +23,8 @@ from kit.settings import Row
 FORMAT = 1
 IGNORED_ENV = ("KIT_QUEUE_RANK", "KIT_QUEUE_DIR", "KIT_QUEUE_LOG_DIR", "KIT_NO_CACHE", "KIT_CACHE_DIR")
 CI_ENV = ("CI", "GITHUB_ACTIONS")
+TOOL_ENV = ("PYTHON", "VIRTUAL_ENV", "CONDA", "NODE", "NPM", "YARN", "GO", "CARGO", "RUST", "JAVA", "GRADLE", "MAVEN",
+            "LD_", "DYLD_", "LANG", "LC_")
 
 
 def disabled_reason(role: str, no_cache: bool = False, env: Optional[Dict[str, str]] = None) -> str:
@@ -113,6 +116,7 @@ def key(tree: str, row: Row, env: Optional[Dict[str, str]] = None) -> str:
         "uid": os.getuid(),
         "path": env.get("PATH", ""),
         "env": sorted((k, v) for k, v in env.items() if k.startswith("KIT_") and k not in IGNORED_ENV),
+        "tool_env": sorted((k, v) for k, v in env.items() if k.startswith(TOOL_ENV)),
         "tools": tool_signs(row.opts.get("run", ""), env),
     }
     return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()

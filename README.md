@@ -40,6 +40,7 @@ flowchart LR
     build --> check[Runner: full check, marks, peer review]
     check --> tofix[To fix list]
     tofix -- items open --> agent
+    tofix -- round limit reached --> owner
     tofix -- nothing open --> owner[Owner: ticks and approval]
     owner --> merge[Gatekeeper: sign and merge to main]
 ```
@@ -59,7 +60,7 @@ On a Runner host the kit runs like this:
 ```mermaid
 flowchart LR
     pyz[kit.pyz + kit.lock in each project] -->|kit.lock pin the gate let through, checksum-checked| pinned[pinned kit: poll, nightly, release run, maintenance, dashboard]
-    pyz -.->|kit.lock source: an admin installs it| launcher[launcher: sweep, audit]
+    pyz -.->|an admin installs the release named in kit.lock| launcher[launcher: sweep, audit]
     launcher -->|hands over| pinned
 ```
 

@@ -385,7 +385,7 @@ def hints(e: Evidence) -> List[str]:
         found.append("Plan and design first: this PR adds no plan in docs/plans/; write one line on the design and why no "
                      "plan was needed")
     if e.prose_added:
-        found.append("Keep written rules thin: this PR adds %d prose rule line%s; say why each one cannot be a check" % (
+        found.append("Keep written rules thin: this PR adds or rewrites %d prose rule line%s; say why each one cannot be a check" % (
             len(e.prose_added), "" if len(e.prose_added) == 1 else "s"))
     if e.lines_removed:
         found.append("Clean up old patterns: this PR removes %d line%s in %d file%s" % (

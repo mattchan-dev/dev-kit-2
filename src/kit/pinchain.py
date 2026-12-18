@@ -61,7 +61,7 @@ def _cached(cache_path: str, target: str) -> Tuple[Optional[str], List[str]]:
             data = json.load(handle)
     except (OSError, ValueError):
         return None, []
-    if data.get("target") != target or not isinstance(data.get("commit"), str):
+    if not isinstance(data, dict) or data.get("target") != target or not isinstance(data.get("commit"), str):
         return None, []
     return data["commit"], [c for c in data.get("skipped") or [] if isinstance(c, str)]
 

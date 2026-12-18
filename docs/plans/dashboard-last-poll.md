@@ -13,7 +13,7 @@ The Owner asked (project thread, 2026-12-17) how to see whether the Runner is ru
 
 ## Not in this change
 
-A `feature` row for it (kit-settings is owner-only); with the Owner's yes, a proof could serve the dashboard against a sandbox status and screenshot both states, like `dashboard split layout`.
+A `feature` row for it: this small view change was kept to the plan's scope; a later change could add a proof that serves the dashboard against a sandbox status and screenshot both states, like `dashboard split layout`.
 
 ## Done when
 

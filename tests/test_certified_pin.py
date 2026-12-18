@@ -196,6 +196,16 @@ class PlainRepoTest(unittest.TestCase):
         certs.sign_and_store(self.repo, self.keys[signer][0], data)
 
 
+class CacheShapeTest(unittest.TestCase):
+    def test_a_pin_cache_that_is_not_a_json_object_starts_over(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "pin.json")
+            for text in ("[]", '"x"', "3", "null"):
+                with open(path, "w") as handle:
+                    handle.write(text)
+                self.assertEqual(pinchain._cached(path, "main"), (None, []), text)
+
+
 class KeyChainTest(PlainRepoTest):
     """Keys come from the followed commit: an uncertified commit that swaps a host key cannot vouch for the next one."""
 
