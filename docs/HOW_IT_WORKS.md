@@ -2,9 +2,27 @@
 
 A plain-language tour for anyone who wants to understand what happens to a change before it lands, such as a program manager, a partner or a new teammate. You do not need to read code to follow it. Words the kit uses are in **bold** the first time; the [glossary](GLOSSARY.md) has the full list.
 
-## The idea in one paragraph
+## The idea in brief
 
-Coding agents (AI assistants that write code) do most of the work, and one person, the **Owner**, decides what ships. Between the two sits one gate. Every change arrives as a proposal (a **pull request**, or PR). A separate machine, the **Runner**, tests it, collects proof that it works, gets a second opinion, and lists anything wrong. The agent fixes what it can. The Owner looks only at the proof and at the few things that need a human call, then says yes. Only then does a locked-down robot account, the **Gatekeeper**, put the change into the shared, official version (`main`). Nothing else can.
+Think of it like a workshop with a quality inspector at the door.
+
+- **AI assistants do the work.** Coding agents write the changes.
+- **One person decides what ships.** That person is the **Owner**.
+- **Every change is a proposal first.** It arrives as a **pull request** (PR), never straight into the official version.
+- **An inspector checks every proposal.** A separate machine, the **Runner**, tests it, collects proof that it works, gets a second opinion, and lists anything wrong.
+- **The assistant fixes what was found.** Then the inspector checks again.
+- **The Owner gives the final yes.** They look only at the proof and the few things that need a human call.
+- **Only a locked door lets changes in.** A robot account, the **Gatekeeper**, puts the approved change into the official version (`main`). Nothing else can.
+
+```mermaid
+flowchart LR
+    A["🤖 AI assistant<br/>makes a change"] --> B["📋 Proposal<br/>(pull request)"]
+    B --> C["🔍 Inspector<br/>tests it and<br/>collects proof"]
+    C -->|"something's wrong"| A
+    C -->|"all good"| D["🙋 Owner<br/>looks at the proof<br/>and says yes"]
+    D --> E["🔒 Gatekeeper<br/>lets it in"]
+    E --> F["✅ Official version"]
+```
 
 ## Who is who
 
