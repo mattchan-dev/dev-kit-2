@@ -11,19 +11,30 @@ Coding agents (AI assistants that write code) do most of the work, and one perso
 | Role | Who | What they do |
 |---|---|---|
 | Owner | a person | asks for work, approves changes and risky actions |
-| Agent | an AI coding assistant, on its own account | does the work, answers every problem found |
+| **Agent** | an AI coding assistant, on its own account | does the work, answers every problem found |
 | Runner | a computer the Owner controls (today a Mac) | tests each change and posts the results |
-| Reviewer | a fresh AI session that did not write the change | reads it and gives a second opinion |
+| **Reviewer** | a fresh AI session that did not write the change | reads it and gives a second opinion |
 | Gatekeeper | a GitHub robot account | the only one allowed to update `main` |
 
 ## A change, start to finish
 
+```mermaid
+flowchart LR
+    owner[Owner asks] --> agent[Agent builds and proves it]
+    agent --> pr[Pull request]
+    pr --> runner[Runner checks, posts evidence, reviewer reads]
+    runner -->|problems| tofix[To fix list]
+    tofix --> agent
+    runner -->|all clear| signoff[Owner reads evidence and says yes]
+    signoff --> gate[Gatekeeper merges into main]
+```
+
 1. **The Owner asks.** For example: "the hug should let go if it is squeezed too hard." For anything new, the agent first writes a short plan (a page in `docs/plans/`) so the design can be questioned before work starts.
 2. **The agent works in its own copy.** It never touches the official version directly. It runs the quick checks on its own machine as it goes.
-3. **The agent shows it working.** Each **feature** has a small script, its **proof**, that uses the feature the way a person would and saves what it saw: screenshots, logs, a plot. The agent runs the proofs its change touches (`kit test-drive`).
-4. **The agent opens the PR.** One command (`kit pr`) writes the change log entry, fills in a checklist of 13 good habits (the **preflight** list; see [PREFLIGHT.md](../PREFLIGHT.md)) and attaches its proof.
+3. **The agent shows it working.** Each **feature** has a small script, its **proof**, that uses the feature the way a person would and saves what it saw (its **evidence**): screenshots, logs, a plot. The agent runs the proofs its change touches (`kit test-drive`).
+4. **The agent opens the PR.** One command (`kit pr`) writes the change log entry, fills in a checklist of good habits (the **preflight** list; see [PREFLIGHT.md](../PREFLIGHT.md)) and attaches its proof.
 5. **The Runner checks it on its own.** It does not trust the agent's results. It builds exactly what would land, runs every check as a restricted user, reruns the proofs, and posts the evidence on the PR. A fresh reviewer session reads the change.
-6. **Problems come back as one list.** Failed checks, reviewer findings and the Owner's own comments go into a single **To fix** list on the PR. The agent fixes each item and pushes again, or answers it with a reason ("won't fix: ..."). After three rounds the loop stops and hands the PR to the Owner.
+6. **Problems come back as one list.** Failed checks, reviewer findings and the Owner's own comments go into a single **To fix** list on the PR. The agent fixes each item and pushes again, or answers it with a reason ("won't fix: ..."). After a set number of rounds (three in this repo) the loop stops and hands the PR to the Owner.
 7. **The Owner decides.** The Owner reads the evidence and a short **sign-off box** that lists only the habits that were skipped. Everything the kit could prove is already ticked. With the Owner's yes, the Runner signs a **pass certificate** for that exact version, and the Gatekeeper merges it.
 8. **Safety nets keep running.** Every night the Runner tests the whole official version again and opens an issue if something broke. Anything that reaches `main` without a certificate is undone automatically with a revert PR.
 
@@ -117,7 +128,7 @@ door         send-print  two-way  run="python3 scripts/send_print.py cad/out/pod
 - The print check runs the printer's slicer and fails if the print would take too long; the time and grams go on the PR.
 - The proof posts pictures of the part from several angles.
 - The **also-update** rule means a change to the model must also update the written spec, so whoever builds the outer shell is never working from old numbers.
-- Whether the part really fits and feels right still needs a test print. The kit cannot judge that, so the habit stays in the Owner's sign-off box until the Owner ticks it.
+- Whether the part really fits and feels right still needs a test print, and the kit cannot judge that. A passing render proof does not prove fit, so the agent marks the Feature proof habit as skipped with the reason "needs a test print". That puts it in the Owner's sign-off box, and the Owner ticks it only after printing the part.
 
 ## What the kit cannot do
 

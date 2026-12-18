@@ -8,6 +8,8 @@ One gate between coding agents and `main`: agents open PRs from their fork, a Ru
 
 Review loop: the Runner keeps one To fix comment per PR with failed checks, reviewer findings and the Owner's own PR comments. The agent waits for it with `kit pr --watch`, fixes and pushes, or answers an item with `kit answer`; `kit watch` starts a new agent session when none is waiting. After `option review-rounds` rounds (3 here) the loop stops waking the agent and hands the PR to the Owner. The Owner's items and a trusted reviewer's blockers hold the merge until the Owner ticks them.
 
+New here, or not an engineer? Start with [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md), a plain-language tour with worked examples.
+
 Install in a project: `python3 kit.pyz install --dry-run`, then without `--dry-run`. `python3 kit.pyz --help` lists every command. Where things stand: [docs/STATUS.md](docs/STATUS.md). GitHub org and Gatekeeper App setup: [docs/setup/github-app.md](docs/setup/github-app.md). Doors and peer review: [docs/setup/doors-and-review.md](docs/setup/doors-and-review.md). Scheduled runs, stats and auto-merge: [docs/setup/automation.md](docs/setup/automation.md).
 
 ## Dashboard
