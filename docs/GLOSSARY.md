@@ -2,6 +2,7 @@
 
 The users' own words for features, alphabetical. Feature proofs are named with these words.
 
+- **agent wakes on To fix**: when a PR's To fix list gets new items (a new push's results or a new Owner comment, even on a commit already checked), an agent session starts on its own within minutes on the agent's always-on machine, in a worktree of the PR's branch, and says on the PR that it picked it up.
 - **dashboard open anywhere**: `kit dashboard` always prints its full address with the token, reads it with sudo when the background service owns it, prints only the address with `--print-url`, and opens another machine's dashboard from the Mac with `--remote` (ssh tunnel) or `--remote --via-tailscale`.
 - **dashboard split layout**: the dashboard shows Open PRs and Logs side by side with a divider you can drag (30% to 75%, double-click for 60%), remembers where you left it, and stacks the two on narrow screens.
 - **fix proof**: a test the PR changed fails on main and passes on the PR, which shows the correction is caught by a check.
