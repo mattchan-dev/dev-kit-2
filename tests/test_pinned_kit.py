@@ -81,15 +81,12 @@ def job(sb: Sandbox, args, kit=None, check=True) -> subprocess.CompletedProcess:
 class ArgvTest(unittest.TestCase):
     def test_every_command_line_parses_back_to_the_same_args(self):
         from kit import cli, commands
-        covered = 0
         for name, cmd in cli.COMMANDS.items():
             args = cmd.parser().parse_args(shlex.split(cmd.example)[1 + len(name.split()):])
-            covered += 1
             rebuilt = cli.argv_of(name, args)
             self.assertEqual(rebuilt[:len(name.split())], name.split())
             self.assertEqual(vars(cmd.parser().parse_args(rebuilt[len(name.split()):])), vars(args), (name, rebuilt))
-        self.assertEqual(covered, len(cli.COMMANDS))
-        self.assertGreater(covered, 30)
+        self.assertGreater(len(cli.COMMANDS), 30)
 
     def test_every_kind_of_option_survives(self):
         from kit import cli
@@ -144,11 +141,21 @@ class InstallCommandTest(unittest.TestCase):
         self.lock = {"version": "release-5", "source": os.path.join(self.work, "releases"), "checksum": lockfile.checksum(b"pinned kit")}
         self.target = os.path.join(self.work, "launcher dir", "kit.pyz")
         os.makedirs(os.path.dirname(self.target))
+        self.fake_bin = os.path.join(self.work, "bin")
+        self.options_seen = os.path.join(self.work, "options-seen")
+        os.makedirs(self.fake_bin)
+        for tool in ("gh", "curl"):
+            with open(os.path.join(self.fake_bin, tool), "w") as handle:
+                handle.write("#!/bin/sh\nfor a in \"$@\"; do printf '%%s\\n' \"$a\"; done >> %s\nexit 1\n" % shlex.quote(self.options_seen))
+            os.chmod(os.path.join(self.fake_bin, tool), 0o755)
 
     def run_line(self, lock):
         line = launcher.install_command(lock, self.target)
+        if not line:
+            return None
         self.assertIn("sudo install -m 755 \"$d/kit.pyz\" ", line)
-        return subprocess.run(["bash", "-c", line.replace("sudo ", "")], capture_output=True, text=True)
+        return subprocess.run(["bash", "-c", line.replace("sudo ", "")], capture_output=True, text=True,
+                              env=dict(os.environ, PATH=self.fake_bin + os.pathsep + os.environ["PATH"]))
 
     def test_it_downloads_into_a_fresh_private_folder_checks_installs_and_checks_again(self):
         proc = self.run_line(self.lock)
@@ -173,14 +180,31 @@ class InstallCommandTest(unittest.TestCase):
 
     def test_values_from_kit_lock_stay_words(self):
         marker = os.path.join(self.work, "pwned")
-        self.run_line(dict(self.lock, version="release-5; touch %s" % marker))
+        self.assertEqual(launcher.install_command(dict(self.lock, version="release-5; touch %s" % marker), self.target), "")
+        self.run_line(dict(self.lock, source=self.lock["source"] + "; touch %s" % marker))
         self.assertFalse(os.path.exists(marker))
+
+    def test_a_version_or_checksum_that_is_not_plain_gets_no_install_line(self):
+        for bad in ({"version": "--output=/home/admin/.bashrc"}, {"version": "-O"}, {"version": ""}, {"version": "../x"},
+                    {"checksum": "sha256:--help"}, {"checksum": "sha256:" + "A" * 64}):
+            for source in (self.lock["source"], "https://x.example/rel", "https://github.com/org/kit/releases/download"):
+                self.assertEqual(launcher.install_command(dict(self.lock, source=source, **bad), self.target), "", (bad, source))
+
+    def test_a_source_that_starts_with_a_dash_is_an_operand_not_an_option(self):
+        folder = os.path.join(self.work, "-r")
+        os.makedirs(os.path.join(folder, "release-5"))
+        shutil.copy(os.path.join(self.release, "kit.pyz"), os.path.join(folder, "release-5", "kit.pyz"))
+        line = launcher.install_command(dict(self.lock, source="-r"), self.target)
+        self.assertIn("cp -- -r/release-5/kit.pyz", line)
+        proc = subprocess.run(["bash", "-c", line.replace("sudo ", "")], capture_output=True, text=True, cwd=self.work)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
 
     def test_generated_kit_lock_values_never_run_as_shell(self):
         rand = random.Random(38)
         marker = os.path.join(self.work, "pwned")
         pieces = ["$(touch %s)" % marker, "`touch %s`" % marker, "; touch %s" % marker, "' ; touch %s ; '" % marker,
-                  '" ; touch %s ; "' % marker, "&& touch %s" % marker, "| touch %s" % marker, "\n touch %s\n" % marker, "$d", "*", "~"]
+                  '" ; touch %s ; "' % marker, "&& touch %s" % marker, "| touch %s" % marker, "\n touch %s\n" % marker, "$d", "*", "~",
+                  "--output=%s" % marker, "-O", "-o%s" % marker, "--", "-"]
         for _ in range(60):
             lock = dict(self.lock)
             for key in rand.sample(["version", "source"], rand.randint(1, 2)):
@@ -188,11 +212,15 @@ class InstallCommandTest(unittest.TestCase):
             for source in (lock.get("source", ""), "https://x.example/" + lock.get("source", ""), "https://github.com/a/b/releases/download"):
                 self.run_line(dict(lock, source=source))
                 self.assertFalse(os.path.exists(marker), lock)
+        with open(self.options_seen) as handle:
+            arguments = handle.read().splitlines()
+        self.assertTrue(any(marker in a for a in arguments), "the generated values reached gh and curl")
+        self.assertFalse([a for a in arguments if marker in a and a.startswith("-")], "a kit.lock value became an option of gh or curl")
 
     def test_a_github_release_or_url_source(self):
-        self.assertIn("gh release download release-5 -R org/kit -p kit.pyz -D \"$d\"",
+        self.assertIn("gh release download -R org/kit -p kit.pyz -D \"$d\" -- release-5",
                       launcher.install_command(dict(self.lock, source="https://github.com/org/kit/releases/download"), "/k.pyz"))
-        self.assertIn("curl -fsSL https://x.example/rel/release-5/kit.pyz -o \"$d/kit.pyz\"",
+        self.assertIn("curl -fsSL -o \"$d/kit.pyz\" https://x.example/rel/release-5/kit.pyz",
                       launcher.install_command(dict(self.lock, source="https://x.example/rel/"), "/k.pyz"))
 
 
@@ -255,6 +283,24 @@ class DashboardFallbackTest(unittest.TestCase):
                 dashboard.hand_over_to_pinned(["dashboard", "--serve"])
             self.assertEqual(execv.call_count, 3, "a new pin hands over at once")
         self.assertIn("exited within 120s of the last hand-over", "".join(c.args[0] for c in err.write.call_args_list))
+
+    def test_the_pinned_kit_clears_the_record_after_serving_so_a_later_restart_hands_over(self):
+        from kit import dashboard
+        state = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, state, True)
+        record = os.path.join(state, "dashboard-hand-over.json")
+        self.assertFalse(dashboard.handed_over_just_now(state, self.LOCK["checksum"]))
+        self.assertTrue(os.path.exists(record))
+        with mock.patch.object(dashboard, "HAND_OVER_RETRY_SECONDS", 0.05), mock.patch.object(runner, "running_pyz", return_value="/k.pyz"), \
+                mock.patch.object(runner, "running_checksum", return_value=self.LOCK["checksum"]), \
+                mock.patch.object(dashboard.hostmod, "load", return_value=mock.Mock(state_dir=lambda: state)), \
+                mock.patch.object(runner, "pinned_for_host", return_value=(self.LOCK, b"x")), \
+                mock.patch.object(runner, "judge_path", return_value=None):
+            self.assertEqual(dashboard.hand_over_to_pinned(["dashboard", "--serve"]), self.LOCK["checksum"])
+            deadline = time.time() + 5
+            while os.path.exists(record) and time.time() < deadline:
+                time.sleep(0.02)
+        self.assertFalse(os.path.exists(record))
 
     def test_any_failure_before_the_hand_over_serves_with_this_kit(self):
         from kit import dashboard
@@ -412,7 +458,7 @@ class LauncherPinsDisagreeTest(unittest.TestCase):
             for row in pins:
                 pins[row] = (dict(pins[row][0], source=""), b"")
             out = launcher.warnings(host, installed)
-            self.assertIn("kit.lock names no source, so no install line is printed", out[0])
+            self.assertIn("kit.lock names no source, or a version or checksum that is not plain, so no install line is printed", out[0])
             self.assertNotIn("<release folder>", out[0])
         with mock.patch.object(runner, "pinned_for_repo", side_effect=PermissionError("denied")):
             out = launcher.warnings(host, installed)
@@ -425,6 +471,11 @@ class LauncherPinsDisagreeTest(unittest.TestCase):
                 out = launcher.warnings(host, installed)
         self.assertEqual(len(out), 1)
         self.assertIn("git could not read org/a's state clone", out[0])
+        with tempfile.TemporaryDirectory() as state:
+            git(["init", "-q", os.path.join(state, "org_a", "repo")], state)
+            host = mock.Mock(repos=lambda: rows[:1], state_dir=lambda: state)
+            with mock.patch.object(runner, "pinned_for_repo", return_value=None), mock.patch.object(runner, "slug", return_value="org_a"):
+                self.assertEqual(launcher.warnings(host, installed), [], "a clone git can read, not fetched yet, is not a warning")
 
 
 class FirstRepoTest(unittest.TestCase):
@@ -521,7 +572,7 @@ class LauncherCheckTest(SandboxTest):
             host = hostmod.load()
             self.assertEqual(launcher.warnings(host, pyz("release-2")), [], "no state clone yet: nothing to compare")
             sb.poll()
-            self.assertIn("kit.lock names no source, so no install line is printed", launcher.warnings(host, pyz("release-2"))[0])
+            self.assertIn("kit.lock names no source, or a version or checksum that is not plain, so no install line is printed", launcher.warnings(host, pyz("release-2"))[0])
             pin(sb, "release-1", source="https://github.com/org/kit/releases/download")
             sb.poll()
             warning = launcher.warnings(host, pyz("release-2"))
