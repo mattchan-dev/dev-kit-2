@@ -74,7 +74,8 @@ def warnings(host: hostmod.Host, installed: str) -> List[str]:
             out.append("git could not read %s's state clone (%s) as this user (git refuses a clone another user owns); run "
                        "`kit host check` as the gatekeeper user to compare the launcher with its pinned kit" % (row.name, repo_dir))
             continue
-        unknown.pop()
+        if pinned or os.path.isdir(repo_dir):
+            unknown.pop()
         if pinned:
             every_pin.append((row.name, pinned[0]))
             if pinned[0]["checksum"] != mine:
@@ -92,7 +93,7 @@ def warnings(host: hostmod.Host, installed: str) -> List[str]:
     if unknown:
         return out + ["%s is not %s (%s). The nightly, release run, maintenance and dashboard hand over to the pinned kit, but "
                       "the sweep and the audit still run this old launcher for every repo, and what %s pins is not known "
-                      "(above), so no install line is printed." % (installed, lock.get("version", "?"), pins, ", ".join(unknown))]
+                      "(not readable, or not polled yet), so no install line is printed." % (installed, lock.get("version", "?"), pins, ", ".join(unknown))]
     line = install_command(lock, installed)
     if not line:
         return out + ["%s is not %s (%s). The nightly, release run, maintenance and dashboard hand over to the pinned kit, but "

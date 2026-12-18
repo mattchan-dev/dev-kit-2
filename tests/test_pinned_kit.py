@@ -485,8 +485,18 @@ class LauncherPinsDisagreeTest(unittest.TestCase):
         out = self.warnings_for({"org/a": self.pin("release-6", "sha256:" + "6" * 64), "org/b": PermissionError("denied")})
         self.assertEqual(len(out), 2)
         self.assertIn("cannot read the kit org/b pins: denied", out[0])
-        self.assertIn("what org/b pins is not known (above), so no install line is printed", out[1])
+        self.assertIn("what org/b pins is not known (not readable, or not polled yet), so no install line is printed", out[1])
         self.assertNotIn("sudo install", out[1])
+
+    def test_a_repo_not_polled_yet_withholds_the_install_line(self):
+        with tempfile.TemporaryDirectory() as state:
+            os.makedirs(os.path.join(state, "org_a", "repo"))
+            self.host = mock.Mock(repos=lambda: self.rows, state_dir=lambda: state)
+            with mock.patch.object(runner, "slug", side_effect=lambda name: name.replace("/", "_")):
+                out = self.warnings_for({"org/a": self.pin("release-6", "sha256:" + "6" * 64), "org/b": None})
+        self.assertEqual(len(out), 1)
+        self.assertIn("what org/b pins is not known", out[0])
+        self.assertNotIn("sudo install", out[0])
 
     def test_unreadable_pins_are_warnings(self):
         out = self.warnings_for({"org/a": PermissionError("denied"), "org/b": PermissionError("denied")})
