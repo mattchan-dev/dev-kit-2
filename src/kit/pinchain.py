@@ -46,6 +46,7 @@ def pin_of(git_dir: str, commit: str) -> Dict[str, Optional[str]]:
 def changed_fields(before: Dict[str, Optional[str]], after: Dict[str, Optional[str]]) -> List[str]:
     return sorted(field for field in set(before) | set(after) if before.get(field) != after.get(field))
 
+
 def owner_at(git_dir: str, commit: str) -> str:
     text = gitutil.show(commit, "kit-settings", cwd=git_dir)
     try:

@@ -70,19 +70,24 @@ class CacheSandboxTest(unittest.TestCase):
             'check fragile run="sh fragile.sh" queue=standard\n'
             'check writer run="sh writer.sh" queue=standard\n'
             'check optout run="sh optout.sh" queue=standard cache=no\n'
+            'check maker run="sh maker.sh" queue=standard cache=no\n'
+            'check later run="sh later.sh" queue=standard\n'
             'level lv-counted checks=counted queue=standard trigger=any\n'
             'level lv-fragile checks=fragile queue=standard trigger=any\n'
             'level lv-writer checks=writer queue=standard trigger=any\n'
-            'level lv-optout checks=optout queue=standard trigger=any\n'))
+            'level lv-optout checks=optout queue=standard trigger=any\n'
+            'level lv-mixed checks=counted,maker,later queue=standard trigger=any\n'))
         self.cache = os.path.join(self.sb.dir, "cache")
         self.os_users = fake_os_users(self.sb.dir)
         self.log = os.path.join(self.sb.dir, "runs.log")
-        for name in ("counted", "fragile", "writer", "optout"):
+        for name in ("counted", "fragile", "writer", "optout", "maker", "later"):
             self.sb.write(self.sb.agent, name + ".sh", "echo %s >> %s\n" % (name, self.log))
         with open(os.path.join(self.sb.agent, "fragile.sh"), "a") as handle:
             handle.write("test -f pass-me\n")
         with open(os.path.join(self.sb.agent, "writer.sh"), "a") as handle:
             handle.write("date >> written.txt\n")
+        with open(os.path.join(self.sb.agent, "maker.sh"), "a") as handle:
+            handle.write("echo made > made.txt\n")
         self.sb.write(self.sb.agent, ".gitignore", "ignored.txt\n")
         self.sb.branch("work")
 
@@ -147,6 +152,13 @@ class CacheSandboxTest(unittest.TestCase):
         self.assertIn("not cached: this check changed files", out.stdout)
         self.check("lv-writer")
         self.assertEqual(self.runs("writer"), 2)
+
+    def test_a_check_after_one_that_wrote_files_is_keyed_on_the_new_tree(self):
+        first = self.check("lv-mixed")
+        self.assertNotIn("not cached", first.stdout)
+        second = self.check("lv-mixed")
+        self.assertIn("cached: passed on this exact tree", second.stdout)
+        self.assertEqual((self.runs("maker"), self.runs("later")), (2, 1))
 
     def test_a_row_with_cache_no_always_runs(self):
         self.check("lv-optout")

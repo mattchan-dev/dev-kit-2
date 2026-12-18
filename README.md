@@ -35,9 +35,9 @@ kit dashboard --remote you@thinkpad --via-tailscale                             
 The code layout (src, tests, scripts and how kit.pyz is built) is in `docs/overview/`. A PR goes through this loop:
 
 ```mermaid
-flowchart LR
-    agent[Agent: kit pr] --> build[Runner: build the merge, fold changelog and overview notes]
-    build --> check[Runner: full check, marks, peer review]
+flowchart TD
+    agent[Agent: kit pr] --> build[Runner: build the merge]
+    build --> check[Runner: full check and review]
     check --> tofix[To fix list]
     tofix -- items open --> agent
     tofix -- round limit reached --> owner

@@ -324,6 +324,7 @@ class GeneratedHistoryTest(PlainRepoTest):
                 self.assertLessEqual(set(states[followed].items()), written_by_certified, where)
                 self.assertEqual(history[:len(history) - len(skipped)][-1], followed, where)
 
+
 class ReaderMemoTest(PlainRepoTest):
     def test_a_reader_walks_from_the_start_once_per_tip_until_a_job_caches(self):
         self.commit({"kit.lock": self.lock("runner"), "kit.pyz": "kit"}, "install the kit")

@@ -313,6 +313,7 @@ def run_level(level: str, ctx: Context, project_runner: Optional[ProjectRunner] 
     for name in names:
         if name in BUILTIN:
             results.append(builtin_runner(name, ctx))
+            tree.clear()
             continue
         row = project[name]
         if "run" not in row.opts:
@@ -346,6 +347,8 @@ def run_level(level: str, ctx: Context, project_runner: Optional[ProjectRunner] 
             else:
                 tree[0] = after
                 lines = lines + ["not cached: this check changed files in the working tree"]
+        else:
+            tree.clear()
         results.append(Result(name, outcome.code == 0, lines, False, seconds, outcome.queue))
     return results
 
