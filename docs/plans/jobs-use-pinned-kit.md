@@ -22,7 +22,7 @@ The checksum in `kit.lock` proves the file is the one main pins, not who made it
 
 A pinned kit older than this change has no pin check of its own: the dashboard it serves moves on at its next restart, not at the next pin change. Jobs are unaffected, since each starts from the launcher (tested with release-5 as the pinned kit). Run from source (`python3 -m kit`), a job always hands over, as the poll does, since there is no running kit.pyz to compare.
 
-A pinned kit that exits right after the dashboard hands over to it (a crash, or an option it does not know) would make the service manager restart the launcher, which hands over again. The dashboard records each hand-over; starting again within two minutes for the same pin, it serves with the launcher's kit until the pin changes. The pinned kit clears the record once it has served for two minutes, so a deliberate restart later hands over again.
+A pinned kit that exits right after the dashboard hands over to it (a crash, or an option it does not know) would make the service manager restart the launcher, which hands over again. The dashboard records each hand-over; starting again within two minutes for the same pin, it serves with the launcher's kit until the pin changes. A restart after that window, deliberate or not, hands over again.
 
 A job's command line is rebuilt from the launcher's parser. An option a rolled-back older kit does not know makes that repo's job fail with the parser's error; default options are not passed on, so only a job run with a non-default option is affected.
 

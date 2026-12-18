@@ -261,9 +261,10 @@ class EachRepoTest(unittest.TestCase):
                 mock.patch.object(commands, "host_repos", return_value=list(outcomes)), \
                 mock.patch.object(autocmd.runner, "Workspace", side_effect=lambda repo, gh, host: mock.Mock(repo=repo)), \
                 mock.patch.object(autocmd.runner, "run_pinned", side_effect=pinned), \
-                mock.patch.object(friendly, "report", return_value=1) as reported:
+                mock.patch.object(friendly, "report", return_value=1) as reported, mock.patch("sys.stdout") as out:
             code = autocmd.each_repo(mock.Mock(), lambda ws, settings, user: done.append(ws.repo), "runner nightly")
         self.assertEqual((code, done), (1, ["org/d"]))
+        self.assertIn("org/d: kit ", "".join(c.args[0] for c in out.write.call_args_list))
         self.assertEqual(reported.call_count, 1)
 
 
@@ -305,24 +306,6 @@ class DashboardFallbackTest(unittest.TestCase):
                 dashboard.hand_over_to_pinned(["dashboard", "--serve"])
             self.assertEqual(execv.call_count, 3, "a new pin hands over at once")
         self.assertIn("exited within 120s of the last hand-over", "".join(c.args[0] for c in err.write.call_args_list))
-
-    def test_the_pinned_kit_clears_the_record_after_serving_so_a_later_restart_hands_over(self):
-        from kit import dashboard
-        state = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, state, True)
-        record = os.path.join(state, "dashboard-hand-over.json")
-        self.assertFalse(dashboard.handed_over_just_now(state, self.LOCK["checksum"]))
-        self.assertTrue(os.path.exists(record))
-        with mock.patch.object(dashboard, "HAND_OVER_RETRY_SECONDS", 0.05), mock.patch.object(runner, "running_pyz", return_value="/k.pyz"), \
-                mock.patch.object(runner, "running_checksum", return_value=self.LOCK["checksum"]), \
-                mock.patch.object(dashboard.hostmod, "load", return_value=mock.Mock(state_dir=lambda: state)), \
-                mock.patch.object(runner, "pinned_for_host", return_value=(self.LOCK, b"x")), \
-                mock.patch.object(runner, "judge_path", return_value=None):
-            self.assertEqual(dashboard.hand_over_to_pinned(["dashboard", "--serve"]), self.LOCK["checksum"])
-            deadline = time.time() + 5
-            while os.path.exists(record) and time.time() < deadline:
-                time.sleep(0.02)
-        self.assertFalse(os.path.exists(record))
 
     def test_any_failure_before_the_hand_over_serves_with_this_kit(self):
         from kit import dashboard
