@@ -57,7 +57,8 @@ def warnings(host: hostmod.Host, installed: str) -> List[str]:
         except errors.KitError as exc:
             out.append("the kit %s pins cannot be run: %s" % (row.name, exc))
             continue
-        except OSError:
+        except OSError as exc:
+            out.append("cannot read the kit %s pins: %s" % (row.name, exc))
             continue
         if pinned and pinned[0]["checksum"] != mine:
             differ.append((row.name, pinned[0]))

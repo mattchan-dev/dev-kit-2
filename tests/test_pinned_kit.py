@@ -220,6 +220,15 @@ class DashboardFallbackTest(unittest.TestCase):
                 dashboard.hand_over_to_pinned(["dashboard", "--serve"])
             self.assertIn("; serving with kit", "".join(c.args[0] for c in err.write.call_args_list))
 
+    def test_any_failure_before_the_hand_over_serves_with_this_kit(self):
+        from kit import dashboard
+        for patch in (mock.patch.object(dashboard.hostmod, "load", side_effect=ValueError("bad host file")),
+                      mock.patch.object(runner, "pinned_for_host", side_effect=RuntimeError("git crashed"))):
+            with mock.patch.object(runner, "running_pyz", return_value="/k.pyz"), mock.patch.object(dashboard.hostmod, "load"), \
+                    patch, mock.patch("sys.stderr") as err:
+                self.assertIsNone(dashboard.hand_over_to_pinned(["dashboard", "--serve"]))
+            self.assertIn("; serving with kit", "".join(c.args[0] for c in err.write.call_args_list))
+
     def test_a_failed_first_look_at_the_pin_does_not_stop_the_service(self):
         from kit import dashboard
         server, changed = mock.Mock(), dashboard.threading.Event()
@@ -345,6 +354,10 @@ class LauncherPinsDisagreeTest(unittest.TestCase):
             out = launcher.warnings(host, installed)
             self.assertIn("kit.lock names no source, so no install line is printed", out[0])
             self.assertNotIn("<release folder>", out[0])
+        with mock.patch.object(runner, "pinned_for_repo", side_effect=PermissionError("denied")):
+            out = launcher.warnings(host, installed)
+        self.assertEqual(len(out), 2)
+        self.assertIn("cannot read the kit org/a pins: denied", out[0])
 
 
 class FirstRepoTest(unittest.TestCase):
