@@ -211,14 +211,39 @@ class DashboardFallbackTest(unittest.TestCase):
 
     def test_a_failure_to_cache_or_start_the_pinned_kit_serves_with_this_kit_instead_of_crash_looping(self):
         from kit import dashboard
+        state = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, state, True)
         cases = ((mock.patch.object(runner, "judge_path", side_effect=PermissionError("judges folder not writable")), mock.patch.object(dashboard.os, "execv")),
                  (mock.patch.object(runner, "judge_path", return_value="/judges/x.pyz"), mock.patch.object(dashboard.os, "execv", side_effect=OSError("exec format error"))))
         for judge, execv in cases:
             with mock.patch.object(runner, "running_pyz", return_value="/k.pyz"), \
+                    mock.patch.object(dashboard.hostmod, "load", return_value=mock.Mock(state_dir=lambda: state)), \
                     mock.patch.object(runner, "pinned_for_host", return_value=(self.LOCK, b"x")), judge, execv, \
                     mock.patch("sys.stderr") as err:
                 dashboard.hand_over_to_pinned(["dashboard", "--serve"])
             self.assertIn("; serving with kit", "".join(c.args[0] for c in err.write.call_args_list))
+
+    def test_a_pinned_kit_that_exits_right_after_the_hand_over_is_not_handed_over_to_again(self):
+        from kit import dashboard
+        state = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, state, True)
+        host = mock.Mock(state_dir=lambda: state)
+        with mock.patch.object(runner, "running_pyz", return_value="/k.pyz"), mock.patch.object(dashboard.hostmod, "load", return_value=host), \
+                mock.patch.object(runner, "pinned_for_host", return_value=(self.LOCK, b"x")), \
+                mock.patch.object(runner, "judge_path", return_value="/judges/x.pyz"), \
+                mock.patch.object(dashboard.os, "execv") as execv, mock.patch("sys.stderr") as err:
+            dashboard.hand_over_to_pinned(["dashboard", "--serve"])
+            self.assertEqual(execv.call_count, 1)
+            self.assertEqual(dashboard.hand_over_to_pinned(["dashboard", "--serve"]), self.LOCK["checksum"])
+            self.assertEqual(execv.call_count, 1, "the restart right after a hand-over serves with this kit")
+            with mock.patch.object(dashboard.time, "time", return_value=time.time() + dashboard.HAND_OVER_RETRY_SECONDS + 1):
+                dashboard.hand_over_to_pinned(["dashboard", "--serve"])
+            self.assertEqual(execv.call_count, 2, "a restart later hands over again")
+            other = dict(self.LOCK, checksum="sha256:" + "1" * 64)
+            with mock.patch.object(runner, "pinned_for_host", return_value=(other, b"x")):
+                dashboard.hand_over_to_pinned(["dashboard", "--serve"])
+            self.assertEqual(execv.call_count, 3, "a new pin hands over at once")
+        self.assertIn("exited within 120s of the last hand-over", "".join(c.args[0] for c in err.write.call_args_list))
 
     def test_any_failure_before_the_hand_over_serves_with_this_kit(self):
         from kit import dashboard
@@ -338,6 +363,7 @@ class LauncherPinsDisagreeTest(unittest.TestCase):
         rows[0].name, rows[1].name = "org/a", "org/b"
         host = mock.Mock(repos=lambda: rows, state_dir=lambda: tempfile.gettempdir())
         source = "https://github.com/org/kit/releases/download"
+        launcher_checksum = lockfile.checksum(b"launcher")
         pins = {"org/a": ({"version": "release-6", "checksum": "sha256:" + "6" * 64, "source": source}, b""),
                 "org/b": ({"version": "release-7", "checksum": "sha256:" + "7" * 64, "source": source}, b"")}
         with mock.patch.object(runner, "pinned_for_repo", side_effect=lambda h, row: pins[row.name]):
@@ -345,6 +371,10 @@ class LauncherPinsDisagreeTest(unittest.TestCase):
             self.assertEqual(len(out), 1)
             self.assertIn("they disagree (org/a pins release-6, org/b pins release-7)", out[0])
             self.assertNotIn("sudo install", out[0])
+            pins["org/b"] = ({"version": "release-5", "checksum": launcher_checksum, "source": source}, b"")
+            out = launcher.warnings(host, installed)
+            self.assertIn("they disagree (org/a pins release-6, org/b pins release-5)", out[0])
+            self.assertNotIn("sudo install", out[0], "a repo that pins the launcher's kit still disagrees")
             pins["org/b"] = pins["org/a"]
             out = launcher.warnings(host, installed)
             self.assertIn("(org/a pins release-6, org/b pins release-6)", out[0])
@@ -358,6 +388,13 @@ class LauncherPinsDisagreeTest(unittest.TestCase):
             out = launcher.warnings(host, installed)
         self.assertEqual(len(out), 2)
         self.assertIn("cannot read the kit org/a pins: denied", out[0])
+        with tempfile.TemporaryDirectory() as state:
+            os.makedirs(os.path.join(state, "org_a", "repo"))
+            host = mock.Mock(repos=lambda: rows[:1], state_dir=lambda: state)
+            with mock.patch.object(runner, "pinned_for_repo", return_value=None), mock.patch.object(runner, "slug", return_value="org_a"):
+                out = launcher.warnings(host, installed)
+        self.assertEqual(len(out), 1)
+        self.assertIn("git could not read org/a's state clone", out[0])
 
 
 class FirstRepoTest(unittest.TestCase):

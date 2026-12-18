@@ -37,7 +37,8 @@ def install_command(lock: Dict[str, str], installed: str) -> str:
 
 def warnings(host: hostmod.Host, installed: str) -> List[str]:
     """One warning per repo whose pinned kit is not the launcher, or cannot be read or run. The install line is printed
-    only when every repo that differs pins the same kit: the launcher runs the sweep and the audit for all of them."""
+    only when every repo pins the same kit: the launcher runs the sweep and the audit for all of them, including the
+    repos that pin the launcher's own kit."""
     if not os.path.isfile(installed):
         return []
     try:
@@ -45,7 +46,7 @@ def warnings(host: hostmod.Host, installed: str) -> List[str]:
             mine = lockfile.checksum(handle.read())
     except OSError:
         return []
-    out, differ = [], []
+    out, differ, every_pin = [], [], []
     for row in host.repos():
         repo_dir = os.path.join(host.state_dir(), runner.slug(row.name), "repo")
         if os.path.isdir(repo_dir) and not os.access(repo_dir, os.R_OK | os.X_OK):
@@ -60,12 +61,18 @@ def warnings(host: hostmod.Host, installed: str) -> List[str]:
         except OSError as exc:
             out.append("cannot read the kit %s pins: %s" % (row.name, exc))
             continue
-        if pinned and pinned[0]["checksum"] != mine:
-            differ.append((row.name, pinned[0]))
+        if not pinned and os.path.isdir(repo_dir):
+            out.append("git could not read %s's state clone (%s) as this user (git refuses a clone another user owns); run "
+                       "`kit host check` as the gatekeeper user to compare the launcher with its pinned kit" % (row.name, repo_dir))
+            continue
+        if pinned:
+            every_pin.append((row.name, pinned[0]))
+            if pinned[0]["checksum"] != mine:
+                differ.append((row.name, pinned[0]))
     if not differ:
         return out
-    pins = ", ".join("%s pins %s" % (name, lock.get("version", "?")) for name, lock in differ)
-    if len({lock["checksum"] for _, lock in differ}) > 1:
+    pins = ", ".join("%s pins %s" % (name, lock.get("version", "?")) for name, lock in every_pin)
+    if len({lock["checksum"] for _, lock in every_pin}) > 1:
         return out + ["%s is not the kit the repos pin, and they disagree (%s). The nightly, release run, maintenance and "
                       "dashboard hand over to each repo's pinned kit, but the sweep and the audit still run this old launcher "
                       "for every repo. Pick the release you trust and install it from its release page; no install line is "

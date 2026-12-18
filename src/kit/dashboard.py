@@ -693,12 +693,37 @@ def hand_over_to_pinned(argv: List[str]) -> Optional[str]:
         return None
     try:
         judge = runner.judge_path(pinned[0], pinned[1], host.state_dir())
-        if judge:
+        if judge and not handed_over_just_now(host.state_dir(), pinned[0].get("checksum", "")):
             print("dashboard: kit %s hands over to %s, the kit main pins" % (VERSION, pinned[0].get("version", "?")), file=sys.stderr, flush=True)
             os.execv(sys.executable, [sys.executable, judge] + argv)
     except (errors.KitError, OSError) as exc:
         print("dashboard: %s; serving with kit %s" % (exc, VERSION), file=sys.stderr, flush=True)
     return pinned[0].get("checksum")
+
+
+HAND_OVER_RETRY_SECONDS = 120
+
+
+def handed_over_just_now(state_dir: str, checksum: str) -> bool:
+    """True when this service handed over to the same pinned kit moments ago and is starting again, so that kit exited
+    soon after starting (a crash, or an option it does not know); the launcher then serves until the pin changes,
+    instead of handing over in a loop. Otherwise records this hand-over and returns False."""
+    record = os.path.join(state_dir, "dashboard-hand-over.json")
+    try:
+        with open(record) as handle:
+            last = json.load(handle)
+        if last.get("checksum") == checksum and 0 <= time.time() - float(last.get("at", 0)) < HAND_OVER_RETRY_SECONDS:
+            print("dashboard: the kit main pins exited within %ds of the last hand-over; serving with kit %s until the pin "
+                  "changes" % (HAND_OVER_RETRY_SECONDS, VERSION), file=sys.stderr, flush=True)
+            return True
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
+    try:
+        with open(record, "w") as handle:
+            json.dump({"checksum": checksum, "at": time.time()}, handle)
+    except OSError:
+        pass
+    return False
 
 
 def current_pin() -> Dict[str, str]:
