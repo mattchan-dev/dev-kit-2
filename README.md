@@ -35,7 +35,7 @@ flowchart LR
     scripts[scripts: build kit.pyz] --> pyz[kit.pyz + kit.lock in each project]
     src[src/kit] --> scripts
     tests[tests: sandbox with fake GitHub] --> src
-    pyz --> runner[Runner host: build the merge and fold changelog and overview notes, full check, marks, review, To fix, sign, merge]
+    pyz -->|launcher hands over to the kit.lock pin| runner[Runner host: build the merge and fold changelog and overview notes, full check, marks, review, To fix, sign, merge]
 ```
 
 On a Runner host, `/usr/local/lib/kit/kit.pyz` is a launcher. The poll, nightly, release run, maintenance and dashboard hand over to the kit each project's `kit.lock` pins on the newest commit the gate let through, so a new release needs no install there. The sweep and the audit run the launcher itself, and `kit host check` says when to update it ([docs/setup/automation.md](docs/setup/automation.md)).

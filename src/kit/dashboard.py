@@ -683,10 +683,10 @@ def hand_over_to_pinned(argv: List[str]) -> Optional[str]:
     Returns the pin's checksum this decision was made on, for the pin watcher to compare with (None: no pin)."""
     if not runner.running_pyz():
         return None
-    host = hostmod.load()
     try:
+        host = hostmod.load()
         pinned = runner.pinned_for_host(host)
-    except (errors.KitError, OSError) as exc:
+    except Exception as exc:
         print("dashboard: %s; serving with kit %s" % (exc, VERSION), file=sys.stderr, flush=True)
         return None
     if not pinned:
