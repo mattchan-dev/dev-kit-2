@@ -11,6 +11,7 @@ import time
 import unittest
 from unittest import mock
 
+import json
 import types
 
 from harness import git
@@ -196,6 +197,15 @@ class CommandAndScheduleTest(unittest.TestCase):
         self.assertIn("Bash(make:*)", line)
         self.assertNotIn("dangerously", line)
         self.assertIn("kit pr --summary", line)
+        self.assertIn("Do not fix a NOTE now", line)
+        self.assertIn("kit backlog add", line)
+
+    def test_a_list_with_only_notes_wakes_nobody(self):
+        folder = tempfile.mkdtemp(prefix="kit-notes-")
+        self.addCleanup(shutil.rmtree, folder, True)
+        gh = FakeGh([pr(1)], {1: listing([item("aaaaaaaa", tag="note"), item("bbbbbbbb", tag="note")])})
+        self.assertEqual(tofix.open_count(gh.lists[1]), 0)
+        self.assertEqual(watch.sweep(gh, "org/app", folder, "agent", "/", lambda job: None, gatekeeper=GATEKEEPER, me="t"), [])
 
     def test_linux_gets_a_systemd_user_timer_and_macos_a_launchd_agent(self):
         home = tempfile.mkdtemp(prefix="kit-home-")
@@ -242,6 +252,19 @@ class EvidenceTest(unittest.TestCase):
         del gh.boxes[runner.EVIDENCE_MARKER]
         runner.post_comments(gh, "org/app", {"number": 3, "head_sha": "n" * 40}, {"ok": True, "results": [], "proofs": []}, ws=object())
         self.assertNotIn(runner.EVIDENCE_MARKER, gh.boxes, "no evidence comment is made when there never was one")
+
+
+class NotesTest(unittest.TestCase):
+    def test_unanswered_notes_become_backlog_tickets_and_logged_ones_do_not(self):
+        items = [item("aaaaaaaa", tag="note"), item("bbbbbbbb", tag="note", answer="logged: docs/backlog/new-x.md"),
+                 item("cccccccc", tag="should-fix")]
+        notes = tofix.unlogged_notes(items, 5)
+        self.assertEqual([n["id"] for n in notes], ["aaaaaaaa"])
+        files = tofix.note_backlog_files(notes, "2026-12-18")
+        (path, text), = files.items()
+        self.assertTrue(path.startswith("docs/backlog/new-note-pr5-aaaaaaaa"), path)
+        self.assertIn("status: open", text)
+        self.assertIn("Reviewer note on PR #5", text)
 
 
 class RetestTest(unittest.TestCase):
@@ -340,6 +363,25 @@ class AgreementSandboxTest(ReviewBase):
         self.assertNotIn("out of quota", self.to_fix(number), "the override reason is not a To fix item")
         said = [c["body"] for c in sb.fake("x").list_comments("org/app", number) if "peer review override" in c["body"]]
         self.assertTrue(said and "out of quota" in said[0], said)
+
+
+    def test_a_review_with_only_notes_ends_the_loop_and_the_notes_reach_the_backlog(self):
+        sb = self.sb
+        self.trust_tools()
+        self.reviewer_says(session="fresh-12", verdict="approve", note="\\nNOTE: the helper could use a clearer name")
+        number = self.pr({"app/util.py": "X = 1\n"}, "Add a helper")
+        sb.poll()
+        body = self.to_fix(number)
+        self.assertEqual(tofix.open_count(body), 0, "notes wake nobody")
+        sb.approve(number)
+        self.assertEqual(sb.poll().get("merged"), [number])
+        out = sb.kit_run(["runner", "nightly", "--repo", "org/app"], sb.dir, "kit-gatekeeper[bot]").stdout
+        result = json.loads([l for l in out.splitlines() if l.startswith("{")][-1])
+        self.assertTrue(result.get("notes_pr"), result)
+        notes_pr = sb.fake("x").get_pr("org/app", result["notes_pr"])
+        self.assertEqual(notes_pr["title"], "Backlog: reviewer notes from merged PRs")
+        files = git(["ls-tree", "-r", "--name-only", notes_pr["head_sha"], "docs/backlog"], sb.base).split()
+        self.assertEqual(len([f for f in files if "new-note-pr%d-" % number in f]), 2, "one ticket per reviewer row's note")
 
 
 if __name__ == "__main__":

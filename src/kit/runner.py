@@ -834,6 +834,9 @@ def merge(ws: Workspace, number: int, settings: Settings, record: Optional[Dict[
     if isinstance(gh, github.FakeGitHub):
         gh.close_pr(ws.repo, number, merged=True)
     ws.update_state(lambda state: automation.record_merge(state, pr, record, auto=not approved))
+    notes = tofix.unlogged_notes(fix["items"], number) if not github.same_login(pr.get("author", ""), gh.login) else []
+    if notes:
+        ws.update_state(lambda state: state.setdefault("review_notes", []).extend(notes))
     if overridden:
         ws.update_state(lambda state: automation.record_event(state, "owner-override", commit))
         gh.add_comment(ws.repo, number, "Merged as %s with the Owner's peer review override (%s). Reason: %s. It counts against "

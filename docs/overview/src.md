@@ -84,7 +84,7 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 
 - `kit/runner.py`: the gate: hand-over to the kit `kit.lock` pins (poll, nightly, release run, maintenance, dashboard; not the sweep or the audit; checksum-checked), poll, release tags after the Owner's yes for the release-tag door, supervise the full check as the runner user via `runas.py`, sign with `signer.py`, store `certs.py`, peer review (again on the same head after defer or won't-fix answers; a re-test when a trusted tool's version changed), the Owner's per-head peer review override line, merge, auto-revert.
 
-- `kit/scheduled.py`: nightly run, release run, maintenance bots; each opens a PR or a report and merges nothing (release 4).
+- `kit/scheduled.py`: nightly run (also the Gatekeeper PR that files kept reviewer notes in the backlog), release run, maintenance bots; each opens a PR or a report and merges nothing (release 4).
 
 - `kit/secretguard.py`: block and scrub secrets.
 
@@ -94,7 +94,7 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 
 - `kit/templates.py`: starting files for `kit install`.
 
-- `kit/tofix.py`: the To fix list (and `open_ids`, the items still owed; reviewer ACCEPT/REJECT of defer and won't-fix answers; `blockers_cleared`; the Owner's `owner-override:` reason): failed checks, tagged reviewer findings and the Owner's comments, the agent's answers, the Owner's ticks, the round limit, the merge gate.
+- `kit/tofix.py`: the To fix list (and `open_ids`, the items still owed; reviewer ACCEPT/REJECT of defer and won't-fix answers; `blockers_cleared`; the Owner's `owner-override:` reason; notes never owed, unanswered notes kept for the backlog): failed checks, tagged reviewer findings and the Owner's comments, the agent's answers, the Owner's ticks, the round limit, the merge gate.
 
 - `kit/upgrade.py`: `kit upgrade`.
 

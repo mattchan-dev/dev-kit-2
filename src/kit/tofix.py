@@ -21,6 +21,11 @@ reviewer row (its review counts) blocks until the Owner ticks it or the reviewer
 alone does not clear it. Any item the Owner ticks is overridden. Once every trusted blocker is cleared, the trusted
 reviewer's "changes" verdict no longer holds the merge either.
 
+Notes never wake the agent or keep the loop going: only checks, blockers, should-fix and Owner items are owed, so a
+review with only notes ends the loop. Notes need no fix. An agent session that runs for other items files them with
+`kit backlog add` and answers `logged: <path>`; at merge the Runner keeps every note left unanswered, and the nightly
+run opens one Gatekeeper PR that adds them to the backlog for a later PR (`unlogged_notes`, `note_backlog_files`).
+
 Rounds: each new head the Runner checks is a round. After `option review-rounds` rounds (default 3) the loop stops:
 nothing wakes the agent again, and the sign-off box asks the Owner.
 """
@@ -181,6 +186,26 @@ def owner_override(comments: List[Dict[str, Any]], owner: str) -> str:
         if match and owner and comment.get("author") == owner and not comment.get("tampered"):
             reason = short(match.group("reason"))
     return reason
+
+
+def unlogged_notes(items: List[Dict[str, Any]], number: int) -> List[Dict[str, Any]]:
+    """The reviewer notes on this list that no agent answer filed, to keep at merge."""
+    return [{"pr": number, "id": i["id"], "text": i["text"], "raised": i["raised"]} for i in items if i["tag"] == "note" and not i["answer"]]
+
+
+def note_path(note: Dict[str, Any]) -> str:
+    from kit import generate
+    return "%s/new-note-pr%d-%s-%s.md" % (generate.BACKLOG_DIR, note["pr"], note["id"], generate.slug(note["text"], 32))
+
+
+def note_backlog_files(notes: List[Dict[str, Any]], today: str) -> Dict[str, str]:
+    """One backlog ticket per kept reviewer note, in the format `kit backlog add` writes."""
+    files = {}
+    for note in notes:
+        title = " ".join(note["text"].split())[:80] or "Reviewer note"
+        files[note_path(note)] = "# %s\n\nstatus: open\nadded: %s\n\nReviewer note on PR #%d (%s, item %s): %s\n" % (
+            title, today, note["pr"], note["raised"], note["id"], note["text"])
+    return files
 
 
 def open_count(comment_body: str) -> Optional[int]:
