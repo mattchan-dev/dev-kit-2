@@ -1,0 +1,28 @@
+{
+ "base": "069f1c0c3f772c73acc291538af90c6136006ea9",
+ "candidate_commit": "7fecbcb548f1b366f7d4df8238f75cb13d161e43",
+ "check": "full-check",
+ "checks": [
+  "settings",
+  "secrets",
+  "rules",
+  "comments",
+  "overview",
+  "docs",
+  "commits",
+  "preflight",
+  "tests",
+  "proofs"
+ ],
+ "host": "thinkpad",
+ "issued_at": "2026-12-18T23:52:20Z",
+ "kind": "kit-pass-certificate",
+ "kit_checksum": "sha256:360b41c69af3f8d8a77d792c29c34bc0672658a95686e94fd610dd0b4bb6b0c5",
+ "kit_version": "release-6",
+ "pr": 50,
+ "pr_head": "46fc545516a6e934c7c697d53012c7b005a65b27",
+ "repo": "mattchan-dev/dev-kit-2",
+ "signing_role": "gatekeeper",
+ "target": "main",
+ "tree": "fd2b72dafce4424fc44a4fad6f3990bddbde16cd"
+}
