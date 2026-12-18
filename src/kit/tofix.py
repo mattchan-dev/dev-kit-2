@@ -8,12 +8,18 @@ Items, each with who raised it:
 Only the Owner's own comments and the Gatekeeper's own results count: on a public repo anyone else's comment is ignored.
 Check and review items belong to one head, so a new push brings fresh ones. Owner items stay until the Owner ticks
 them or approves the PR; an Owner approval also settles every Owner comment and request-changes review made before it,
-so only what the Owner says after their latest approval is still owed. The Agent answers in a PR comment line `kit answer <id>: <text>` ("fixed in <sha>" or
-"won't fix: <reason>"), which `kit answer` posts. A tick counts only when the Owner made it.
+so only what the Owner says after their latest approval is still owed. The Agent answers in a PR comment line `kit answer <id>: <text>` ("fixed in <sha>",
+"defer: <reason>" with a backlog item, or "won't fix: <reason>"), which `kit answer` posts. A tick counts only when the Owner made it.
+An Owner comment that starts with `owner-override:` is the reason for a peer review override, not an item.
+
+Agreement: a trusted reviewer's next review of the head answers each deferred or declined finding with `ACCEPT: <id>` or
+`REJECT: <id>: why`. An accepted answer clears that blocker as an Owner tick would; a rejected one is open for the agent
+again.
 
 Merge gate: an Owner item blocks the merge until the Owner ticks it or approves the PR. A blocker from a trusted
-reviewer row (its review counts) blocks until the Owner ticks it; approval alone does not clear it. Any item the Owner
-ticks is overridden.
+reviewer row (its review counts) blocks until the Owner ticks it or the reviewer accepts the agent's answer; approval
+alone does not clear it. Any item the Owner ticks is overridden. Once every trusted blocker is cleared, the trusted
+reviewer's "changes" verdict no longer holds the merge either.
 
 Rounds: each new head the Runner checks is a round. After `option review-rounds` rounds (default 3) the loop stops:
 nothing wakes the agent again, and the sign-off box asks the Owner.
@@ -29,6 +35,8 @@ MARKER = "<!-- kit:to-fix -->"
 ROUNDS_OPTION = "review-rounds"
 DEFAULT_ROUNDS = 3
 ANSWER = re.compile(r"^\s*kit answer\s+(?P<id>[0-9a-f]{8})\s*:\s*(?P<text>.+?)\s*$", re.M)
+OVERRIDE = re.compile(r"^\s*owner-override:\s*(?P<reason>\S.*?)\s*$", re.M | re.I)
+SETTLING = re.compile(r"^(defer|won't fix|wont fix)\b", re.I)
 ITEM_LINE = re.compile(r"^\s*[-*]\s*\[(?P<mark>[ xX])\]\s*`(?P<id>[0-9a-f]{8})`")
 OPEN_LINE = re.compile(r"^Open for the agent: (?P<count>\d+)", re.M)
 HEAD_LINE = "head `%s`"
@@ -75,6 +83,8 @@ def collect(record: Dict[str, Any], reviews: List[Dict[str, Any]], comments: Lis
     for comment in comments:
         if approved_at is not None and (comment.get("created_at") or 0.0) <= approved_at:
             continue
+        if OVERRIDE.match(comment.get("body") or ""):
+            continue
         if owner and comment.get("author") == owner and not comment.get("tampered") and "<!-- kit:" not in (comment.get("body") or ""):
             add("owner", "Owner comment", comment.get("body") or "", "comment:%s" % comment.get("id"))
     for done in pr_reviews:
@@ -87,8 +97,22 @@ def collect(record: Dict[str, Any], reviews: List[Dict[str, Any]], comments: Lis
         if agent and comment.get("author") == agent and not comment.get("tampered"):
             for match in ANSWER.finditer(comment.get("body") or ""):
                 answers[match.group("id")] = short(match.group("text"))
+    accepted: Dict[str, str] = {}
+    rejected: Dict[str, str] = {}
+    for done in review.current(reviews, head, base):
+        if done.get("counts"):
+            for found in done.get("accepted_answers") or []:
+                accepted[found] = done.get("tool", "")
+            for found, why in (done.get("rejected_answers") or {}).items():
+                rejected[found] = why
     for item in items:
         item["answer"] = answers.get(item["id"], "")
+        if item["answer"] and SETTLING.match(item["answer"]) and item["tag"] in ("blocker", "should-fix"):
+            if item["id"] in rejected:
+                item["rejected"] = short("%s (answer was: %s)" % (rejected[item["id"]] or "no reason given", item["answer"]))
+                item["answer"] = ""
+            elif item["id"] in accepted:
+                item["accepted"] = accepted[item["id"]]
     return items
 
 
@@ -117,6 +141,8 @@ def render(items: List[Dict[str, Any]], ticks: Dict[str, bool], head: str, round
         lines.append("Nothing to fix.")
     for item in items:
         note = (" — _answer: %s_" % item["answer"]) if item["answer"] else ""
+        note += (" — _reviewer accepted (%s)_" % item["accepted"]) if item.get("accepted") else ""
+        note += (" — _rejected: %s_" % item["rejected"]) if item.get("rejected") else ""
         note += " — **blocks the merge**" if blocks_merge(item) and not ticks.get(item["id"]) else ""
         lines.append("- [%s] `%s` **%s** (%s): %s%s" % ("x" if ticks.get(item["id"]) else " ", item["id"], item["tag"], item["raised"],
                                                        item["text"], note))
@@ -135,10 +161,26 @@ def merge_blockers(items: List[Dict[str, Any]], ticks: Dict[str, bool]) -> List[
     from before their latest approval, so an Owner item left here was raised after it and clears only with a tick."""
     waiting = []
     for item in items:
-        if ticks.get(item["id"]) or not blocks_merge(item):
+        if ticks.get(item["id"]) or not blocks_merge(item) or (item["tag"] == "blocker" and item.get("accepted")):
             continue
         waiting.append("`%s` %s (%s)" % (item["id"], item["tag"], item["raised"]))
     return waiting
+
+
+def blockers_cleared(items: List[Dict[str, Any]], ticks: Dict[str, bool]) -> bool:
+    """Every trusted blocker is ticked by the Owner or accepted by the reviewer (and there is at least one)."""
+    trusted = [i for i in items if i["tag"] == "blocker" and i.get("trusted")]
+    return bool(trusted) and all(ticks.get(i["id"]) or i.get("accepted") for i in trusted)
+
+
+def owner_override(comments: List[Dict[str, Any]], owner: str) -> str:
+    """The reason in the Owner's latest `owner-override: <reason>` comment, or ""."""
+    reason = ""
+    for comment in comments:
+        match = OVERRIDE.match(comment.get("body") or "")
+        if match and owner and comment.get("author") == owner and not comment.get("tampered"):
+            reason = short(match.group("reason"))
+    return reason
 
 
 def open_count(comment_body: str) -> Optional[int]:
@@ -152,7 +194,7 @@ def open_ids(comment_body: str) -> List[str]:
     for line in (comment_body or "").splitlines():
         match = ITEM_LINE.match(line)
         if match and match.group("mark") == " " and "_answer:" not in line and "**note**" not in line:
-            found.append(match.group("id"))
+            found.append(match.group("id") + (":rejected" if "_rejected:" in line else ""))
     return found
 
 

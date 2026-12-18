@@ -15,6 +15,7 @@ target   main        check=full-check  approver=owner  signing-role=gatekeeper
 check    tests  run="cd tests && python3 -m unittest discover -s ."   queue=standard
 # feature proofs: `kit test-drive` runs them and the Runner posts their evidence on the PR
 feature  "agent wakes on To fix"  proof="python3 tests/proofs/agent_wakes.py"  suite=src
+feature  "reviewer agreement"  proof="python3 tests/proofs/reviewer_agreement.py"  suite=src
 feature  "dashboard open anywhere"  proof="python3 tests/proofs/dashboard_open_anywhere.py"  suite=src
 feature  "dashboard split layout"  proof="python3 tests/proofs/dashboard_split.py"  suite=src
 feature  "overview merges cleanly"  proof="python3 tests/proofs/overview_merges_cleanly.py"  suite=src

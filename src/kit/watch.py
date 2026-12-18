@@ -43,10 +43,13 @@ CLAUDE_TOOLS = ["Read", "Edit", "Write", "Glob", "Grep", "Bash(git:*)", "Bash(ki
                 "Bash(cd:*)", "Bash(ls:*)", "Bash(cat:*)", "Bash(grep:*)", "Bash(head:*)", "Bash(tail:*)", "Bash(wc:*)"]
 CLAUDE_PROMPT = (
     "You were started by `kit watch` because a PR you wrote has new items on its To fix list. The PR, its branch and "
-    "the list are below; this folder is a worktree of that branch. Read AGENTS.md first and follow it. For each open "
-    "item: fix it, or answer it with `kit answer <id> \"won't fix: reason\"`. Then run `kit check` and push with "
-    "`kit pr --summary \"<one line>\"`. Do not run `kit pr --watch`: when the Runner posts new results, a new session "
-    "starts. Stop when every open item is fixed or answered.")
+    "the list are below; this folder is a worktree of that branch. Read AGENTS.md first and follow it. You want this PR "
+    "to merge, so settle every item. A BLOCKER must be fixed, or answered with `kit answer <id> \"defer: <reason>\"` (it "
+    "files a backlog item) or `kit answer <id> \"won't fix: <reason>\"` with a reason the reviewer will accept; until the "
+    "reviewer accepts it or the Owner ticks it, it still blocks the merge. A rejected answer means fix it or give a "
+    "better reason. Fix a SHOULD-FIX by default, or defer or decline it with a reason. A NOTE is optional. Fix the "
+    "Owner's items. Then run `kit check` and push with `kit pr --summary \"<one line>\"`. Do not run `kit pr --watch`: "
+    "when the Runner posts new results, a new session starts. Stop when every open item is fixed or answered.")
 
 
 def state_dir(root: str) -> str:

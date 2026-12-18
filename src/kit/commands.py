@@ -259,7 +259,7 @@ def cmd_pr(args) -> int:
     return watch.exit_code(found)
 
 
-@command("answer", "Answer one item of your PR's To fix list (\"fixed in <sha>\" or \"won't fix: reason\")",
+@command("answer", "Answer one item of your PR's To fix list (\"fixed in <sha>\", \"defer: reason\" with a backlog item, or \"won't fix: reason\")",
          "kit answer 1a2b3c4d \"won't fix: the old name is part of the public API\"",
          [opt("id", help="the item's id from the To fix list"), opt("text", help="your answer"),
           opt("--pr", type=int, help="the PR number (default: this branch's PR)")], runnable_example=False)
@@ -274,9 +274,18 @@ def cmd_answer(args) -> int:
         if not found:
             raise errors.KitError("no open PR for this branch; pass --pr <number>")
         number = found["number"]
-    if not tofix.ANSWER.match("kit answer %s: %s" % (args.id, " ".join(args.text.split()))):
+    text = " ".join(args.text.split())
+    if not tofix.ANSWER.match("kit answer %s: %s" % (args.id, text)):
         raise errors.KitError("%r is not an item id; copy the 8-character id from the To fix list" % args.id)
-    gh.add_comment(repo, number, "kit answer %s: %s" % (args.id, " ".join(args.text.split())))
+    if text.lower().startswith("defer:"):
+        reason = text.split(":", 1)[1].strip()
+        if not reason:
+            raise errors.KitError("say why it can wait: kit answer <id> \"defer: <reason>\"")
+        path = changelog_cmd.backlog_add(root, reason[:80], "Deferred from PR #%d, To fix item %s: %s" % (number, args.id, reason))
+        prcmd.commit_paths(root, [path], "Backlog: %s" % reason[:60])
+        text = "defer: %s (backlog item %s)" % (reason, path)
+        print("added %s and committed it; push it with `kit pr`" % path)
+    gh.add_comment(repo, number, "kit answer %s: %s" % (args.id, text))
     print("answered %s on PR #%d; the Runner shows it in the To fix list on its next poll" % (args.id, number))
     return 0
 

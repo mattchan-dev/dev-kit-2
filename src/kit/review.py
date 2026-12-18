@@ -38,6 +38,8 @@ VERDICT_LINE = re.compile(r"^\s*VERDICT:\s*(approve|changes)\s*$", re.I)
 ACCEPT_LINE = re.compile(r"^\s*ACCEPT-SKIP:\s*(.+?)\s*$")
 FINDING = re.compile(r"^\s*[-*]?\s*\**(?P<tag>BLOCKER|SHOULD-FIX|NOTE|CHALLENGE)\**\s*:\s*(?P<text>.+?)\s*$", re.I | re.M)
 FINDING_TAGS = ("blocker", "should-fix", "note")
+ACCEPT_ANSWER = re.compile(r"^\s*[-*]?\s*\**ACCEPT\**\s*:\s*`?(?P<id>[0-9a-f]{8})`?\s*$", re.I | re.M)
+REJECT_ANSWER = re.compile(r"^\s*[-*]?\s*\**REJECT\**\s*:\s*`?(?P<id>[0-9a-f]{8})`?\s*:?\s*(?P<why>.*?)\s*$", re.I | re.M)
 TEST_PROMPT = "This is a connection test from dev-kit. Reply with the single word OK."
 DEFAULT_TIMEOUT_S = 900
 TEXT_LIMIT = 6000
@@ -130,7 +132,9 @@ def prompt(pr: Dict[str, Any]) -> str:
             "this part may be one line, \"no design impact\"; you decide that, not the author.\n\n"
             "Put each finding on its own line, tagged `BLOCKER: ...` (must change before merge), `SHOULD-FIX: ...` or "
             "`NOTE: ...`. To dispute a preflight mark in pr.md, write `CHALLENGE: <habit>: why`. Judge the author's "
-            "answers in history.md: raise a finding again only if the answer does not hold.\n\n"
+            "answers in history.md: raise a finding again only if the answer does not hold. For each item there the author "
+            "answered `defer:` (a backlog item for a later PR) or `won't fix:`, write one line `ACCEPT: <id>` if the "
+            "reason holds or `REJECT: <id>: why` if it does not; an accepted answer clears that finding.\n\n"
             "End with this block and nothing after it: one line `ACCEPT-SKIP: <habit name>` for each habit the PR marks "
             "skipped whose reason holds (none if no reason holds), then exactly one last line: `VERDICT: approve` or "
             "`VERDICT: changes`.\n\nPR #%d: %s\n" % (pr["number"], " ".join(str(pr.get("title", "")).split())))
@@ -189,6 +193,8 @@ def parse(output: str) -> Dict[str, Any]:
     if not has_parts:
         verdict, accepted = "", []
     return {"verdict": verdict, "accepted_skips": accepted, "text": clean(text.strip(), TEXT_LIMIT), "findings": findings(text),
+            "accepted_answers": [m.group("id") for m in ACCEPT_ANSWER.finditer(text)],
+            "rejected_answers": {m.group("id"): clean(m.group("why"), 300) for m in REJECT_ANSWER.finditer(text)},
             "problem": "" if verdict else ("the review lacks the two parts" if not has_parts
                                            else "the last line is not `VERDICT: approve` or `VERDICT: changes`")}
 
@@ -321,13 +327,17 @@ def owner_only_tools(settings: Settings) -> Optional[int]:
 
 
 def merge_problem(reviews: List[Dict[str, Any]], head: str, settings: Settings, owner_files: List[str],
-                  base: Optional[str] = None) -> str:
-    """Why the reviews do not yet allow a merge, or "" when they do. Without a trusted=yes row reviews are advice only."""
+                  base: Optional[str] = None, blockers_cleared: bool = False) -> str:
+    """Why the reviews do not yet allow a merge, or "" when they do. Without a trusted=yes row reviews are advice only.
+    With blockers_cleared (every trusted blocker ticked by the Owner or accepted by the reviewer), a trusted "changes"
+    verdict counts as that tool's approval."""
     if not [row for row in reviewers(settings) if row.opts.get("trusted") == "yes"]:
         return ""
     good = counting(reviews, head, base)
-    if any(r.get("counts") and r.get("verdict") == "changes" for r in current(reviews, head, base)):
+    changes = [r for r in current(reviews, head, base) if r.get("counts") and r.get("verdict") == "changes"]
+    if changes and not blockers_cleared:
         return "a trusted reviewer asked for changes"
+    good = good + changes
     if not good:
         return "no approving review from a trusted reviewer in a fresh session yet"
     need = owner_only_tools(settings)

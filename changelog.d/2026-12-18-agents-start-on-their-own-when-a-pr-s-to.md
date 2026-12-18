@@ -1,1 +1,1 @@
-Agents start on their own when a PR's To fix list gets new items (kit watch install), kit pr --title renames an open PR, and stale proof evidence is replaced
+Agents start on their own when a PR's To fix list gets new items (kit watch install); the agent can settle a reviewer's blocker by a reason the reviewer accepts, and the Owner can override a blocking review for one head; the Runner re-tests a reviewer tool after it updates; kit pr --title renames an open PR; stale proof evidence is replaced

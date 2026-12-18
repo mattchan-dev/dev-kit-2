@@ -49,7 +49,7 @@ HINTS_INTRO = "Kit hints for the judgment lines:"
 SIGN_OFF_MARKER = "<!-- kit:sign-off -->"
 APPLIED_MARK, OPEN_MARK, NOT_USED_MARK = "\u2705", "\u2b1c", "\u2796"
 NOTE_SEP = " \u2014 "
-NOTE = re.compile(re.escape(NOTE_SEP) + r"_reviewer agrees \([^)]*\)_$")
+NOTE = re.compile(re.escape(NOTE_SEP) + r"_(?:reviewer agrees \([^)]*\)|peer review blocks: [^\n]*)_$")
 LINE = re.compile(r"^\s*[-*]\s*(?:\[[ xX]\]\s*|[\u2705\u2b1c\u2796]\ufe0f?\s*)?(?P<name>[^:\n]+?)\s*:\s*(?P<status>applied|not used|skipped|waived)\b\s*[:\-\u2014]*\s*(?P<reason>.*)$", re.I)
 CHECKBOX = re.compile(r"^\s*[-*]\s*\[(?P<mark>[ xX])\]\s*(?P<text>.+?)\s*$")
 
@@ -217,13 +217,18 @@ def render_sign_off(items: List[Tuple[str, ...]], ticked: Optional[Dict[str, boo
     if not_ready:
         intro = ("Sign-off box not ready: %s. Owner-only files and to-do items are listed once the full check runs."
                  % not_ready.rstrip("."))
-    elif items:
+    elif [i for i in items if i[0] not in OPTIONAL_KINDS]:
         intro = "Owner: tick each line, or approve the PR. To-do items need a tick each. Only the Owner's own edits count."
+    elif items:
+        intro = "Nothing required: no skipped or waived habits, no owner-only files, no to-do items. The lines below are optional."
     else:
         intro = "Nothing to sign off: no skipped or waived habits, no owner-only files, no to-do items."
     lines = [SIGN_OFF_MARKER, "### Sign-off box", "", intro, ""]
     for item in items:
         text, note = item[1], (item[2] if len(item) > 2 else "")
+        if item[0] == "info":
+            lines.append("- %s%s" % (text, (NOTE_SEP + "_" + note + "_") if note else ""))
+            continue
         lines.append("- [%s] %s%s" % ("x" if ticked.get(text) else " ", text, (NOTE_SEP + "_" + note + "_") if note else ""))
     return "\n".join(lines) + "\n"
 
@@ -258,12 +263,15 @@ def owner_ticks(revisions: List[Dict[str, str]], owner: str) -> Dict[str, bool]:
     return {text: mark and bool(owner) and last_editor.get(text) == owner for text, mark in state.items()}
 
 
+OPTIONAL_KINDS = ("override", "info")
+
+
 def cleared(items: List[Tuple[str, ...]], ticks: Dict[str, bool], owner_approved: bool) -> List[str]:
     """Lines still waiting on the Owner. An approval clears habit and owner-file lines; to-do items need their own tick."""
     waiting = []
     for item in items:
         kind, text = item[0], item[1]
-        if ticks.get(text):
+        if ticks.get(text) or kind in OPTIONAL_KINDS:
             continue
         if owner_approved and kind != "todo":
             continue

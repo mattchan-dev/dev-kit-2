@@ -67,11 +67,17 @@ reviewer codex   run="codex exec --json --sandbox read-only --skip-git-repo-chec
 A review counts only when:
 
 1. its row has `trusted=yes` (the Owner's call), and
-2. `kit peer-review --test <name>` passed on the Runner host for the row's current command and the tool's current version (it runs the tool as the reviewer user, reads a session id, checks `min-version`). Change the row or upgrade the tool, and the row is advice until you test it again, and
+2. `kit peer-review --test <name>` passed on the Runner host for the row's current command and the tool's current version (it runs the tool as the reviewer user, reads a session id, checks `min-version`). Change the row, and the row is advice until you test it again. When only the tool's version changes, the Runner runs the test again itself before the next review and says so in the sign-off box; if that test fails, the row is advice until it passes, and
 3. its session is not the author's: the `session: <tool>:<id>` line `kit pr` writes in the PR body. A PR with no session line gets advice only, and the review says to add the line, and
 4. the tool ran as the separate reviewer user. With `runner mode=same-user` (development only) reviews are always advice.
 
 Any other review is advice. Reviews are kept per PR head and target tip, so a moved target means a new review. While at least one row has `trusted=yes`, a merge needs an approving counting review on the PR's current head, and a PR that changes owner-only files needs approving counting reviews from `option owner-only-review-tools N` different tools: 1 by default, `2` for a second model. A value that is not a whole number of 1 or more fails the settings check and blocks merging owner-only changes.
+
+### Agreement and the Owner's override
+
+A trusted reviewer's `BLOCKER:` holds the merge until it is fixed, the reviewer accepts the agent's answer, or the Owner ticks it on the To fix list. The agent answers with `kit answer <id> "fixed in <sha>"`, `kit answer <id> "defer: <reason>"` (it files a backlog item on the branch first) or `kit answer <id> "won't fix: <reason>"`. A defer or won't-fix answer makes the Runner review the same head again, with the answers in history.md; the reviewer writes `ACCEPT: <id>` or `REJECT: <id>: why` for each. An accepted answer clears that blocker; a rejected one is open for the agent again. Each such re-review counts as a round toward `option review-rounds`. Once every trusted blocker is cleared, that reviewer's `changes` verdict no longer holds the merge either.
+
+When the review gate still blocks a passing head (a `changes` verdict with nothing to answer, the tool down or out of quota), the sign-off box shows an optional line "Override peer review for head <sha>". The Owner ticks it and comments `owner-override: <reason>` on the PR. The next merge goes through, the PR gets a comment with the reason, and the override counts against auto-merge and in `kit stats`. It covers that head only: a new push needs a new tick. The certified merge commit itself cannot carry the reason, since it was signed before the override.
 
 Set up on the Runner host, as the Owner:
 

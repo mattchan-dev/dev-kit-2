@@ -5,6 +5,7 @@ checker, supervisor, signer and kit-settings all come from that pinned kit and t
 """
 import contextlib
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -515,35 +516,77 @@ def rules_text(ws: Workspace, base: str) -> str:
 
 def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], settings: Settings,
                 tool_runner: review.ToolRunner, isolated: bool = True) -> List[Dict[str, Any]]:
-    """Run every reviewer row on a PR that passed its full check (once per PR head and target tip) and keep the
-    results in state, saved after each row. One row that hangs or crashes records a problem; the rest still run."""
+    """Run every reviewer row on a PR that passed its full check (once per PR head and target tip, and again on the
+    same head when the agent has since deferred or declined findings, so the reviewer can accept or reject the answers)
+    and keep the results in state, saved after each row. One row that hangs or crashes records a problem; the rest
+    still run. A trusted row whose tool changed version since its `--test` is tested again first."""
     rows = review.reviewers(settings)
     if not rows or not record.get("ok"):
         return []
     base = record["base"]
     key = review_key(pr, base)
     done = reviews_for(ws, pr, base)
-    if done and len(done) >= len(rows):
+    earlier = ws.gh.find_comment(ws.repo, pr["number"], tofix.MARKER, ws.gh.login)
+    history = earlier["body"] if earlier and earlier["author"] == ws.gh.login else ""
+    answers = answers_key(history, pr["head_sha"])
+    if done and len(done) >= len(rows) and all(r.get("answers", "") == answers for r in done):
         return done
-    results = list(done)
+    results = [r for r in done if r.get("answers", "") == answers]
+    if answers and len(results) < len(done):
+        count_round(ws, pr, "%s#%s" % (pr["head_sha"], answers))
     finished = {r.get("tool") for r in results}
     packet = runas.shared_dir("kit-review-")
     try:
         diff = gitutil.run(["diff", "%s...%s" % (base, pr["head_sha"])], cwd=ws.git_dir).stdout
         evidence = render_evidence(ws, record) if record.get("proofs") else "No feature proofs ran.\n"
-        earlier = ws.gh.find_comment(ws.repo, pr["number"], tofix.MARKER, ws.gh.login)
-        history = earlier["body"] if earlier and earlier["author"] == ws.gh.login else ""
         review.write_packet(packet, diff, rules_text(ws, base), evidence, pr.get("body") or "", history)
         tested = review.load_tested(ws.host.state_dir())
         for row in rows:
             if row.name in finished:
                 continue
-            results.append(review.safe_review(row, pr, packet, tool_runner, tested, isolated, base))
+            note = retest_if_new_version(ws, row, tool_runner, packet, tested) if isolated else ""
+            if note:
+                tested = review.load_tested(ws.host.state_dir())
+            result = review.safe_review(row, pr, packet, tool_runner, tested, isolated, base)
+            result.update(answers=answers, **({"retest": note} if note else {}))
+            results.append(result)
             ws.update_state(lambda state: state.setdefault("reviews", {}).__setitem__(key, list(results)))
     finally:
         shutil.rmtree(packet, ignore_errors=True)
     ws.gh.upsert_comment(ws.repo, pr["number"], review.MARKER, review.render(results, pr["head_sha"]))
     return results
+
+
+def answers_key(history: str, head: str) -> str:
+    """A key for the agent's defer and won't-fix answers on this head's To fix list ("" when there are none, the list
+    is for another head, or the round limit stopped the loop)."""
+    if not history or not tofix.is_for_head(history, head) or tofix.STOPPED_LINE in history:
+        return ""
+    found = sorted(line.strip() for line in history.splitlines()
+                   if tofix.ITEM_LINE.match(line) and re.search(r"_answer: (defer|won't fix|wont fix)", line, re.I))
+    return hashlib.sha1("\n".join(found).encode()).hexdigest()[:12] if found else ""
+
+
+def retest_if_new_version(ws: Workspace, row: Any, run: review.ToolRunner, folder: str, tested: Dict[str, Any]) -> str:
+    """When a trusted tool's version changed since its passing `--test` (and its row did not), run the test again and
+    say so; the Owner's trusted=yes is still what makes it count."""
+    if row.opts.get("trusted") != "yes" or not row.opts.get("version"):
+        return ""
+    before = tested.get(row.name) or {}
+    if not before.get("ok") or before.get("command") != review.command_hash(row):
+        return ""
+    try:
+        version = review.tool_version(row, run, folder)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    if not version or version == before.get("version", ""):
+        return ""
+    result = review.test_tool(row, run, folder)
+    review.save_tested(ws.host.state_dir(), row.name, result)
+    if result["ok"]:
+        return "%s changed to version %s; the Runner re-ran `kit peer-review --test %s` and it passed" % (row.name, version, row.name)
+    return "%s changed to version %s; the Runner re-ran `kit peer-review --test %s` and it failed (%s), so its reviews are advice only" % (
+        row.name, version, row.name, "; ".join(result["problems"]))
 
 
 def refresh_marks(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], reviews: List[Dict[str, Any]], settings: Settings) -> str:
@@ -578,9 +621,10 @@ def sign_off_items(record: Dict[str, Any], reviews: List[Dict[str, Any]], body: 
     habits = record.get("habits") or [name for name, _ in preflight.HABITS]
     fixed = [tuple(i) for i in record.get("sign_off", []) if i[0] not in ("skip", "waiver")]
     items = []
-    for kind, text in preflight.sign_off_items(body, habits, [], []) + fixed + list(extra or []):
+    for kind, text in preflight.sign_off_items(body, habits, [], []) + fixed + [tuple(e[:2]) for e in extra or [] if len(e) == 2]:
         tools = agreed.get(preflight.norm(text.split(": skipped:", 1)[0])) if kind == "skip" else None
         items.append((kind, text, "reviewer agrees (%s)" % ", ".join(sorted(set(tools))) if tools else ""))
+    items += [tuple(e) for e in extra or [] if len(e) == 3]
     return items + changed_after_check(record, body)
 
 
@@ -605,10 +649,37 @@ def to_fix_state(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], revi
     existing = gh.find_comment(ws.repo, number, tofix.MARKER, gh.login)
     ticks = tofix.owner_ticks(gh.comment_revisions(ws.repo, existing["id"]), owner) if existing and existing["author"] == gh.login else {}
     heads = ws.load_state().get("rounds", {}).get(str(number), [])
-    round_number = heads.index(pr["head_sha"]) + 1 if pr["head_sha"] in heads else max(1, len(heads))
+    mine = [i for i, entry in enumerate(heads) if entry.split("#", 1)[0] == pr["head_sha"]]
+    round_number = mine[-1] + 1 if mine else max(1, len(heads))
     limit = tofix.rounds_limit(settings)
     stopped = round_number >= limit and bool(tofix.open_for_agent(items, ticks))
-    return {"items": items, "ticks": ticks, "round": round_number, "limit": limit, "stopped": stopped}
+    return {"items": items, "ticks": ticks, "round": round_number, "limit": limit, "stopped": stopped,
+            "override": tofix.owner_override(comments, owner)}
+
+
+def override_line(head: str) -> str:
+    return "Override peer review for head %s (also comment `owner-override: <reason>`)" % head[:10]
+
+
+def review_extra(pr: Dict[str, Any], record: Dict[str, Any], reviews: List[Dict[str, Any]], settings: Settings,
+                 fix: Dict[str, Any]) -> List[tuple]:
+    """Sign-off lines from peer review that never hold the merge by themselves: a note when the Runner re-tested a
+    reviewer tool, and, while the review gate blocks a passing head, the Owner's override line for that head."""
+    items: List[tuple] = []
+    for done in review.current(reviews, pr["head_sha"], record.get("base")):
+        if done.get("retest"):
+            items.append(("info", done["retest"]))
+    if record.get("ok"):
+        problem = review.merge_problem(reviews, pr["head_sha"], settings, owner_files_in(record), record.get("base"),
+                                       tofix.blockers_cleared(fix["items"], fix["ticks"]))
+        if problem:
+            items.append(("override", override_line(pr["head_sha"]), "peer review blocks: %s" % problem))
+    return items
+
+
+def sign_off_ticks(gh: github.GitHub, repo: str, number: int, owner: str) -> Dict[str, bool]:
+    comment = gh.find_comment(repo, number, preflight.SIGN_OFF_MARKER, gh.login)
+    return preflight.owner_ticks(gh.comment_revisions(repo, comment["id"]), owner) if comment else {}
 
 
 def post_to_fix(ws: Workspace, pr: Dict[str, Any], state: Dict[str, Any]) -> None:
@@ -616,11 +687,14 @@ def post_to_fix(ws: Workspace, pr: Dict[str, Any], state: Dict[str, Any]) -> Non
                          tofix.render(state["items"], state["ticks"], pr["head_sha"], state["round"], state["limit"], state["stopped"]))
 
 
-def count_round(ws: Workspace, pr: Dict[str, Any]) -> None:
+def count_round(ws: Workspace, pr: Dict[str, Any], entry: str = "") -> None:
+    """A new head is a round; so is a new review of the same head after the agent's answers (entry head#answers)."""
+    entry = entry or pr["head_sha"]
+
     def change(state: Dict[str, Any]) -> None:
         heads = state.setdefault("rounds", {}).setdefault(str(pr["number"]), [])
-        if pr["head_sha"] not in heads:
-            heads.append(pr["head_sha"])
+        if entry not in heads:
+            heads.append(entry)
     ws.update_state(change)
 
 
@@ -724,14 +798,21 @@ def merge(ws: Workspace, number: int, settings: Settings, record: Optional[Dict[
         if not review.counting(reviews, pr["head_sha"], base):
             raise errors.KitError("PR #%d has neither the Owner's approval nor an approving review from a trusted reviewer; "
                                   "auto-merge never merges an unreviewed change" % number)
-    problem = review.merge_problem(reviews, pr["head_sha"], settings, owner_files_in(record), base)
-    if problem:
-        raise errors.KitError("PR #%d: peer review: %s" % (number, problem))
     fix = to_fix_state(ws, pr, record, reviews, settings)
+    overridden = ""
+    problem = review.merge_problem(reviews, pr["head_sha"], settings, owner_files_in(record), base,
+                                   tofix.blockers_cleared(fix["items"], fix["ticks"]))
+    if problem:
+        ticked = sign_off_ticks(gh, ws.repo, number, owner).get(override_line(pr["head_sha"]))
+        if not (ticked and fix["override"]):
+            raise errors.KitError("PR #%d: peer review: %s (the Owner can tick the override line in the sign-off box and comment "
+                                  "`owner-override: <reason>`)" % (number, problem))
+        overridden = fix["override"]
     blocking = tofix.merge_blockers(fix["items"], fix["ticks"])
     if blocking:
         raise errors.KitError("PR #%d: the To fix list still blocks the merge: %s" % (number, "; ".join(blocking)))
-    waiting = sign_off_waiting(gh, ws.repo, pr, record, owner, approved, reviews, tofix.loop_sign_off(fix))
+    waiting = sign_off_waiting(gh, ws.repo, pr, record, owner, approved, reviews,
+                               tofix.loop_sign_off(fix) + review_extra(pr, record, reviews, settings, fix))
     if waiting:
         raise errors.KitError("PR #%d: the sign-off box still waits on the Owner for: %s" % (number, "; ".join(waiting)))
     tree = record["tree"]
@@ -753,6 +834,10 @@ def merge(ws: Workspace, number: int, settings: Settings, record: Optional[Dict[
     if isinstance(gh, github.FakeGitHub):
         gh.close_pr(ws.repo, number, merged=True)
     ws.update_state(lambda state: automation.record_merge(state, pr, record, auto=not approved))
+    if overridden:
+        ws.update_state(lambda state: automation.record_event(state, "owner-override", commit))
+        gh.add_comment(ws.repo, number, "Merged as %s with the Owner's peer review override (%s). Reason: %s. It counts against "
+                       "auto-merge and shows in `kit stats`." % (commit[:10], problem, overridden))
     return commit
 
 
@@ -893,7 +978,7 @@ def poll(repo: str, host: hostmod.Host, gh: Optional[github.GitHub] = None, judg
             refresh_marks(ws, pr, record, reviews, settings)
             fix = to_fix_state(ws, pr, record, reviews, settings)
             post_to_fix(ws, pr, fix)
-            post_sign_off(gh, repo, pr, record, owner, reviews, tofix.loop_sign_off(fix))
+            post_sign_off(gh, repo, pr, record, owner, reviews, tofix.loop_sign_off(fix) + review_extra(pr, record, reviews, settings, fix))
             summary.setdefault("prs", []).append(pr_view(pr, record, reviews))
             if record.get("ok") and merge_ready:
                 try:

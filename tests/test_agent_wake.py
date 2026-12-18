@@ -11,9 +11,13 @@ import time
 import unittest
 from unittest import mock
 
-from harness import git
+import types
 
-from kit import runner, tofix, watch
+from harness import git
+from test_doors_review import ReviewBase
+
+from kit import preflight, review, runner, tofix, watch
+from kit.settings import Row
 
 AGENT, GATEKEEPER = "agent", "kit-gatekeeper"
 HEAD = "h" * 40
@@ -238,6 +242,104 @@ class EvidenceTest(unittest.TestCase):
         del gh.boxes[runner.EVIDENCE_MARKER]
         runner.post_comments(gh, "org/app", {"number": 3, "head_sha": "n" * 40}, {"ok": True, "results": [], "proofs": []}, ws=object())
         self.assertNotIn(runner.EVIDENCE_MARKER, gh.boxes, "no evidence comment is made when there never was one")
+
+
+class RetestTest(unittest.TestCase):
+    def test_a_new_tool_version_is_tested_again_and_said(self):
+        folder = tempfile.mkdtemp(prefix="kit-retest-")
+        self.addCleanup(shutil.rmtree, folder, True)
+        row = Row("reviewer", ["claude"], {"run": "claude -p", "version": "claude --version", "trusted": "yes"}, 1, "kit-settings")
+        version = ["2.1.0"]
+
+        def run(line, stdin_text, cwd, timeout):
+            if line == "claude --version":
+                return 0, version[0]
+            return 0, '{"session_id": "s-1", "result": "OK"}'
+
+        ws = types.SimpleNamespace(host=types.SimpleNamespace(state_dir=lambda: folder))
+        review.save_tested(folder, "claude", review.test_tool(row, run, folder))
+        self.assertEqual(runner.retest_if_new_version(ws, row, run, folder, review.load_tested(folder)), "", "same version")
+        version[0] = "2.2.0"
+        note = runner.retest_if_new_version(ws, row, run, folder, review.load_tested(folder))
+        self.assertIn("changed to version 2.2.0", note)
+        self.assertIn("it passed", note)
+        self.assertTrue(review.is_trusted(row, review.load_tested(folder), "2.2.0")[0])
+        untrusted = Row("reviewer", ["claude"], dict(row.opts, trusted="no"), 1, "kit-settings")
+        version[0] = "2.3.0"
+        self.assertEqual(runner.retest_if_new_version(ws, untrusted, run, folder, review.load_tested(folder)), "",
+                         "only rows the Owner trusts are re-tested")
+
+
+class AgreementSandboxTest(ReviewBase):
+    def to_fix(self, number):
+        return self.sb.fake("x").find_comment("org/app", number, tofix.MARKER)["body"]
+
+    def blockers(self, body):
+        return [line.split("`")[1] for line in body.splitlines() if "**blocker**" in line]
+
+    def start(self, note):
+        self.trust_tools()
+        self.reviewer_says(session="fresh-9", note=note, verdict="changes")
+        number = self.pr({"app/util.py": "X = 1\n"}, "Add a helper")
+        self.sb.poll()
+        return number
+
+    def answer_all(self, number, ids, text):
+        for found in ids:
+            self.sb.kit_run(["answer", found, text], self.sb.agent, "agent")
+        self.sb.poll()
+
+    def test_the_reviewer_accepts_a_wont_fix_and_its_changes_verdict_stops_blocking(self):
+        sb = self.sb
+        number = self.start("\\nBLOCKER: rename the helper")
+        ids = self.blockers(self.to_fix(number))
+        self.assertEqual(len(ids), 2, "one per reviewer row")
+        self.answer_all(number, ids, "won't fix: the name is part of the public API")
+        self.reviewer_says(session="fresh-10", verdict="changes",
+                           note="\\nBLOCKER: rename the helper" + "".join("\\nACCEPT: %s" % i for i in ids))
+        sb.poll()
+        body = self.to_fix(number)
+        self.assertIn("_reviewer accepted (", body)
+        self.assertIn("Round 2 of", body, "the re-review of the same head after the answers is a round")
+        self.assertEqual(tofix.open_count(body), 0)
+        sb.approve(number)
+        result = sb.poll()
+        self.assertEqual(result.get("merged"), [number], result)
+
+    def test_a_rejected_answer_is_open_for_the_agent_again(self):
+        sb = self.sb
+        number = self.start("\\nBLOCKER: handle an empty list")
+        ids = self.blockers(self.to_fix(number))
+        self.answer_all(number, ids, "defer: later")
+        self.reviewer_says(session="fresh-11", verdict="changes",
+                           note="\\nBLOCKER: handle an empty list" + "".join("\\nREJECT: %s: it crashes on every call" % i for i in ids))
+        sb.poll()
+        body = self.to_fix(number)
+        self.assertIn("_rejected: it crashes on every call", body)
+        self.assertEqual(tofix.open_count(body), 2)
+        self.assertTrue(all(i.endswith(":rejected") for i in tofix.open_ids(body)))
+        self.assertTrue(any(p.startswith("docs/backlog/") for p in git(["diff", "--name-only", "upstream/main...HEAD"], sb.agent).split()),
+                        "a defer files a backlog item on the branch")
+        sb.approve(number)
+        self.assertEqual(sb.poll().get("merged"), [])
+
+    def test_the_owner_overrides_the_whole_review_for_one_head_with_a_reason(self):
+        sb = self.sb
+        number = self.start("")
+        sb.approve(number)
+        self.assertEqual(sb.poll().get("merged"), [], "a trusted changes verdict blocks")
+        gh = sb.fake("owner")
+        box = gh.find_comment("org/app", number, preflight.SIGN_OFF_MARKER)
+        line = runner.override_line(gh.get_pr("org/app", number)["head_sha"])
+        self.assertIn("- [ ] " + line, box["body"])
+        gh.edit_comment(box["id"], box["body"].replace("- [ ] " + line, "- [x] " + line))
+        self.assertEqual(sb.poll().get("merged"), [], "the tick alone is not enough: the Owner gives a reason")
+        gh.add_comment("org/app", number, "owner-override: the reviewer is out of quota today")
+        result = sb.poll()
+        self.assertEqual(result.get("merged"), [number], result)
+        self.assertNotIn("out of quota", self.to_fix(number), "the override reason is not a To fix item")
+        said = [c["body"] for c in sb.fake("x").list_comments("org/app", number) if "peer review override" in c["body"]]
+        self.assertTrue(said and "out of quota" in said[0], said)
 
 
 if __name__ == "__main__":
