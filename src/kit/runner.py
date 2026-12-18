@@ -610,6 +610,7 @@ def refresh_marks(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], rev
     found.fix_proof = record.get("fix_proof")
     found.evidence_posted = bool((record.get("evidence") or {}).get("commit"))
     found.reviews = review.current(reviews, head, base) if record.get("ok") else None
+    found.review_round = review_round(ws, pr)
     if found.one_way_rows:
         found.doors = marks.door_requests(ws.gh, ws.repo, settings, ws.git_dir, base, head)
     habits = preflight.habits_from(ws.show(base, "PREFLIGHT.md"))
@@ -654,11 +655,15 @@ def to_fix_state(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], revi
     items = tofix.collect(record, reviews, comments, gh.reviews(ws.repo, number), owner, settings.role_login("agent"))
     existing = gh.find_comment(ws.repo, number, tofix.MARKER, gh.login)
     ticks = tofix.owner_ticks(gh.comment_revisions(ws.repo, existing["id"]), owner) if existing and existing["author"] == gh.login else {}
-    heads = ws.load_state().get("rounds", {}).get(str(number), [])
-    round_number = heads.index(pr["head_sha"]) + 1 if pr["head_sha"] in heads else max(1, len(heads))
+    round_number = review_round(ws, pr)
     limit = tofix.rounds_limit(settings)
     stopped = round_number >= limit and bool(tofix.open_for_agent(items, ticks))
     return {"items": items, "ticks": ticks, "round": round_number, "limit": limit, "stopped": stopped}
+
+
+def review_round(ws: Workspace, pr: Dict[str, Any]) -> int:
+    heads = ws.load_state().get("rounds", {}).get(str(pr["number"]), [])
+    return heads.index(pr["head_sha"]) + 1 if pr["head_sha"] in heads else max(1, len(heads))
 
 
 def post_to_fix(ws: Workspace, pr: Dict[str, Any], state: Dict[str, Any]) -> None:
@@ -708,7 +713,8 @@ def post_comments(gh: github.GitHub, repo: str, pr: Dict[str, Any], record: Dict
 
 
 def post_sign_off(gh: github.GitHub, repo: str, pr: Dict[str, Any], record: Dict[str, Any], owner: str,
-                  reviews: Optional[List[Dict[str, Any]]] = None, extra: Optional[List[tuple]] = None) -> None:
+                  reviews: Optional[List[Dict[str, Any]]] = None, extra: Optional[List[tuple]] = None,
+                  review_round: Optional[int] = None) -> None:
     """Post or refresh the sign-off box. Only the Owner's own ticks are kept; any other tick is cleared again."""
     items = sign_off_items(record, reviews or [], pr.get("body") or "", extra)
     comment = gh.find_comment(repo, pr["number"], preflight.SIGN_OFF_MARKER, gh.login)
@@ -716,7 +722,7 @@ def post_sign_off(gh: github.GitHub, repo: str, pr: Dict[str, Any], record: Dict
     if comment:
         keep = preflight.owner_ticks(gh.comment_revisions(repo, comment["id"]), owner)
     not_ready = "" if "sign_off" in record else check_failed_early(record)
-    gh.upsert_comment(repo, pr["number"], preflight.SIGN_OFF_MARKER, preflight.render_sign_off(items, keep, not_ready))
+    gh.upsert_comment(repo, pr["number"], preflight.SIGN_OFF_MARKER, preflight.render_sign_off(items, keep, not_ready, review_round))
 
 
 def needs_update(record: Dict[str, Any]) -> bool:
@@ -938,7 +944,7 @@ def poll(repo: str, host: hostmod.Host, gh: Optional[github.GitHub] = None, judg
             refresh_marks(ws, pr, record, reviews, settings)
             fix = to_fix_state(ws, pr, record, reviews, settings)
             post_to_fix(ws, pr, fix)
-            post_sign_off(gh, repo, pr, record, owner, reviews, tofix.loop_sign_off(fix))
+            post_sign_off(gh, repo, pr, record, owner, reviews, tofix.loop_sign_off(fix), fix["round"])
             summary.setdefault("prs", []).append(pr_view(pr, record, reviews))
             if record.get("ok") and merge_ready:
                 try:

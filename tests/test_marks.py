@@ -329,6 +329,36 @@ class ReviewFixesTest(unittest.TestCase):
             self.assertEqual(again, body)
 
 
+class ReviewRoundsTest(unittest.TestCase):
+    ITEMS = [("skip", "Script the chore: skipped: none")]
+
+    def test_the_box_shows_the_rounds_as_a_plain_line_under_the_intro(self):
+        box = preflight.render_sign_off(self.ITEMS, {}, "", 3)
+        lines = box.splitlines()
+        self.assertEqual(lines[lines.index("Peer review: 3 rounds") - 2][:6], "Owner:")
+        self.assertNotIn("of 12", box)
+        self.assertEqual(list(preflight.checkbox_lines(box)), ["Script the chore: skipped: none"])
+        self.assertIn("Peer review: 1 round\n", preflight.render_sign_off(self.ITEMS, {}, "", 1))
+        self.assertNotIn("Peer review:", preflight.render_sign_off(self.ITEMS, {}))
+
+    def test_an_owner_tick_survives_the_count_going_up(self):
+        first = preflight.render_sign_off(self.ITEMS, {}, "", 1)
+        ticked = first.replace("- [ ] Script", "- [x] Script")
+        keep = preflight.owner_ticks([{"editor": "bot", "body": first}, {"editor": "owner", "body": ticked}], "owner")
+        second = preflight.render_sign_off(self.ITEMS, keep, "", 2)
+        revisions = [{"editor": "bot", "body": first}, {"editor": "owner", "body": ticked}, {"editor": "bot", "body": second}]
+        self.assertIn("Peer review: 2 rounds", second)
+        self.assertEqual(preflight.owner_ticks(revisions, "owner"), {"Script the chore: skipped: none": True})
+
+    def test_the_peer_review_mark_ends_with_the_rounds_unless_it_goes_to_the_box(self):
+        done = [{"tool": "claude", "verdict": "approve", "counts": True}]
+        self.assertEqual(marks.review_mark(evidence(reviewer_rows=1, reviews=done, review_round=2)),
+                         ("applied", "kit: reviewed on this commit by claude (approve, counts); 2 rounds"))
+        self.assertTrue(marks.review_mark(evidence(reviewer_rows=1, review_round=1))[1].endswith("; 1 round"))
+        self.assertEqual(marks.review_mark(evidence(review_round=4)), ("skipped", "kit: main's kit-settings has no reviewer rows"),
+                         "a skip is a sign-off line keyed by its text, so a count there would clear the Owner's tick")
+
+
 class CommentCheckTest(unittest.TestCase):
     def test_python_comments_are_found_with_tokenize(self):
         text = "#!/usr/bin/env python3\n# -*- coding: utf-8 -*-\nX = '# not a comment'\ny = 1  # a comment\n# another\n"
