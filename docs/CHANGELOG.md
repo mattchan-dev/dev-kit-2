@@ -10,6 +10,7 @@ Newest first. Each PR adds a file in `changelog.d/` with `kit changelog add`; th
 - A PR runs and shows only the feature proofs it touches or names as fixed or added (kit pr --feature); the nightly and release runs still drive every feature
 - Owner-only changes now need 1 trusted reviewer tool by default (was 2); set `option owner-only-review-tools 2` to keep the old rule
 - Scheduled runs now update the body of their already-open PR through the same step that opens every kit PR, so its preflight list stays complete
+- Upgrade the kit from release-5 to release-6
 
 ## 2026-12-16
 
