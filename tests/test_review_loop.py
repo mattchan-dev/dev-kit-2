@@ -11,6 +11,12 @@ from test_doors_review import ReviewBase
 
 from kit import preflight, review, tofix, watch
 
+
+def read_text(path: str) -> str:
+    with open(path) as handle:
+        return handle.read()
+
+
 OWNER, AGENT = "owner", "agent"
 GATEKEEPER = "kit-gatekeeper"
 
@@ -193,6 +199,9 @@ class LoopSandboxTest(ReviewBase):
         sb.poll()
         body = self.to_fix(number)["body"]
         self.assertIn("Round 1 of 2", body)
+        box = sb.fake("x").find_comment("org/app", number, preflight.SIGN_OFF_MARKER)["body"]
+        self.assertIn("Peer review: 1 round\n", box)
+        self.assertIn("; 1 round", sb.fake("x").get_pr("org/app", number)["body"])
         self.assertEqual(len(self.ids(body, "blocker")), 2, body)
         self.assertEqual(tofix.open_count(body), 2)
 
@@ -230,6 +239,8 @@ class LoopSandboxTest(ReviewBase):
         self.assertEqual(tofix.open_count(body), 0, "the loop stops waking the agent")
         box = sb.fake("x").find_comment("org/app", number, preflight.SIGN_OFF_MARKER)["body"]
         self.assertIn("review loop stopped after 2 rounds", box)
+        self.assertIn("Peer review: 2 rounds", box)
+        self.assertNotIn("of 2", box)
 
 
 if __name__ == "__main__":

@@ -4,6 +4,7 @@ does), so a host needs no install when the pin moves, up or down. The root-owned
 `kit host check` warns when it is not the pinned kit."""
 import argparse
 import atexit
+import io
 import json
 import os
 import random
@@ -16,6 +17,7 @@ import tempfile
 import time
 import unittest
 import urllib.request
+import zipfile
 from typing import Dict
 from unittest import mock
 
@@ -26,29 +28,31 @@ from kit import errors, host as hostmod, hostsetup, launcher, lockfile, runner
 JOBS = [[a for a in args if a != "--all"] for name, args, schedule in hostsetup.JOBS
         if schedule != "always" and name not in ("poll", "sweep", "audit")]
 JOBS.append(["runner", "release-run"])
-BEFORE_THIS_CHANGE = "01a746a757"
+_OLDER: Dict[str, str] = {}
 
 
-_BEFORE: Dict[str, str] = {}
-
-
-def kit_before_this_change() -> str:
-    """kit.pyz built from the commit this change started from (it has no hand-over), whatever the repo pins later. It
-    is built afresh in a private folder in each test run."""
-    if "pyz" not in _BEFORE:
+def kit_without_the_certified_pin_rule() -> str:
+    """A runnable kit.pyz built afresh from this checkout's source with the follows-only-certified-pins capability taken
+    out, as every kit from before that rule is; it needs no git history, so it builds on a shallow clone."""
+    if "pyz" not in _OLDER:
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        archive = subprocess.run(["git", "-C", root, "archive", BEFORE_THIS_CHANGE, "src", "scripts"], capture_output=True)
-        if archive.returncode:
-            raise AssertionError("this test needs the full history (commit %s); fetch it, or clone without --depth: %s"
-                                 % (BEFORE_THIS_CHANGE, archive.stderr.decode().strip()))
         folder = tempfile.mkdtemp()
         atexit.register(shutil.rmtree, folder, True)
-        subprocess.run(["tar", "-x", "-C", folder], input=archive.stdout, check=True)
+        for part in ("src", "scripts"):
+            shutil.copytree(os.path.join(root, part), os.path.join(folder, part), ignore=shutil.ignore_patterns("__pycache__"))
+        init = os.path.join(folder, "src", "kit", "__init__.py")
+        with open(init) as handle:
+            text = handle.read()
+        marker = 'CAPABILITIES = ("follows-only-certified-pins",)'
+        if marker not in text:
+            raise AssertionError("src/kit/__init__.py no longer declares %s" % marker)
+        with open(init, "w") as handle:
+            handle.write(text.replace(marker, "CAPABILITIES = ()"))
         out = os.path.join(folder, "kit.pyz")
         subprocess.run([sys.executable, os.path.join(folder, "scripts", "build_pyz.py"), "--version", "release-5", "--out", out],
                        check=True, capture_output=True)
-        _BEFORE["pyz"] = out
-    return _BEFORE["pyz"]
+        _OLDER["pyz"] = out
+    return _OLDER["pyz"]
 
 
 def pin(sb: Sandbox, version: str, lock_version: str = "", kit_path: str = "", source: str = "") -> None:
@@ -61,6 +65,15 @@ def pin(sb: Sandbox, version: str, lock_version: str = "", kit_path: str = "", s
     git(["add", "kit.pyz", "kit.lock"], sb.owner)
     git(["commit", "-qm", "owner-override: pin %s" % version], sb.owner)
     git(["push", "-q", "origin", "HEAD:main"], sb.owner, env={"KIT_FAKE_PUSHER": "owner"})
+
+
+def kit_archive(payload: bytes) -> bytes:
+    """A kit.pyz stand-in that declares the certified-pin rule, so a host would hand over to it."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_STORED) as archive:
+        archive.writestr("kit/__init__.py", 'CAPABILITIES = ("follows-only-certified-pins",)\n')
+        archive.writestr("payload", payload)
+    return buffer.getvalue()
 
 
 def job(sb: Sandbox, args, kit=None, check=True) -> subprocess.CompletedProcess:
@@ -294,8 +307,8 @@ class DashboardFallbackTest(unittest.TestCase):
         from kit import dashboard
         state = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, state, True)
-        cases = ((mock.patch.object(runner, "judge_path", side_effect=PermissionError("judges folder not writable")), mock.patch.object(dashboard.os, "execv")),
-                 (mock.patch.object(runner, "judge_path", return_value="/judges/x.pyz"), mock.patch.object(dashboard.os, "execv", side_effect=OSError("exec format error"))))
+        cases = ((mock.patch.object(runner, "judge_path", side_effect=PermissionError("judges folder not writable")), mock.patch.object(dashboard.os, "execve")),
+                 (mock.patch.object(runner, "judge_path", return_value="/judges/x.pyz"), mock.patch.object(dashboard.os, "execve", side_effect=OSError("exec format error"))))
         for judge, execv in cases:
             with mock.patch.object(runner, "running_pyz", return_value="/k.pyz"), \
                     mock.patch.object(dashboard.hostmod, "load", return_value=mock.Mock(state_dir=lambda: state)), \
@@ -312,7 +325,7 @@ class DashboardFallbackTest(unittest.TestCase):
         with mock.patch.object(runner, "running_pyz", return_value="/k.pyz"), mock.patch.object(dashboard.hostmod, "load", return_value=host), \
                 mock.patch.object(runner, "pinned_for_host", return_value=(self.LOCK, b"x")), \
                 mock.patch.object(runner, "judge_path", return_value="/judges/x.pyz"), \
-                mock.patch.object(dashboard.os, "execv") as execv, mock.patch("sys.stderr") as err:
+                mock.patch.object(dashboard.os, "execve") as execv, mock.patch("sys.stderr") as err:
             dashboard.hand_over_to_pinned(["dashboard", "--serve"])
             self.assertEqual(execv.call_count, 1)
             self.assertEqual(dashboard.hand_over_to_pinned(["dashboard", "--serve"]), self.LOCK["checksum"])
@@ -391,8 +404,41 @@ class DashboardFallbackTest(unittest.TestCase):
 
 
 class JudgeCacheTest(unittest.TestCase):
+    def test_a_kit_without_the_certified_pin_rule_is_never_handed_over_to(self):
+        with tempfile.TemporaryDirectory() as state, mock.patch.object(runner, "running_checksum", return_value="sha256:other"), \
+                mock.patch("sys.stderr") as err:
+            for data in (b"not a zip", self._older_archive()):
+                self.assertIsNone(runner.judge_path({"checksum": lockfile.checksum(data), "version": "release-5"}, data, state))
+        self.assertIn("(release-5) predates following only a kit the gate let through", "".join(c.args[0] for c in err.write.call_args_list))
+
+    @staticmethod
+    def _older_archive() -> bytes:
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr("kit/__init__.py", '"""an older kit; not follows-only-certified-pins"""\n')
+            archive.writestr("kit/pinchain.py", "")
+        return buffer.getvalue()
+
+    def test_the_hand_over_flag_does_not_reach_the_kits_own_child_processes(self):
+        script = "import os, sys; sys.path.insert(0, sys.argv[1]); from kit import runner; print(runner.WAS_HANDED_OVER, os.environ.get(runner.HANDED_OVER))"
+        src = os.path.dirname(os.path.dirname(os.path.abspath(runner.__file__)))
+        proc = subprocess.run([sys.executable, "-c", script, src], env=dict(os.environ, **{runner.HANDED_OVER: "1"}),
+                              capture_output=True, text=True, check=True)
+        self.assertEqual(proc.stdout.split(), ["True", "None"])
+
+    def test_a_kit_that_was_handed_over_to_never_hands_over_again(self):
+        data = kit_archive(b"another kit")
+        with tempfile.TemporaryDirectory() as state, mock.patch.object(runner, "running_checksum", return_value="sha256:other"), \
+                mock.patch.object(runner, "WAS_HANDED_OVER", True), mock.patch("sys.stderr") as err:
+            self.assertIsNone(runner.judge_path({"checksum": lockfile.checksum(data), "version": "release-9"}, data, state))
+        self.assertIn("would hand over again to release-9", "".join(c.args[0] for c in err.write.call_args_list))
+
+    def test_a_built_kit_declares_the_rule(self):
+        with open(pyz("release-2"), "rb") as handle:
+            self.assertTrue(runner.follows_only_certified_pins(handle.read()))
+
     def test_a_cached_judge_that_was_changed_is_written_again(self):
-        data = b"the pinned kit"
+        data = kit_archive(b"the pinned kit")
         lock = {"checksum": lockfile.checksum(data)}
         state = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, state, True)
@@ -408,7 +454,7 @@ class JudgeCacheTest(unittest.TestCase):
 class JudgeCacheWritersTest(unittest.TestCase):
     def test_many_writers_at_once_never_leave_a_partial_judge(self):
         import threading
-        data = os.urandom(4 << 20)
+        data = kit_archive(os.urandom(4 << 20))
         lock = {"checksum": lockfile.checksum(data)}
         state = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, state, True)
@@ -446,8 +492,8 @@ class LauncherPinsDisagreeTest(unittest.TestCase):
         self.rows[0].name, self.rows[1].name = "org/a", "org/b"
         self.host = mock.Mock(repos=lambda: self.rows, state_dir=lambda: tempfile.gettempdir())
 
-    def pin(self, version, checksum, source=SOURCE):
-        return {"version": version, "checksum": checksum, "source": source}, b""
+    def pin(self, version, checksum, source=SOURCE, data=None):
+        return {"version": version, "checksum": checksum, "source": source}, kit_archive(b"") if data is None else data
 
     def warnings_for(self, pins):
         def pinned(_host, row):
@@ -474,6 +520,12 @@ class LauncherPinsDisagreeTest(unittest.TestCase):
         out = self.warnings_for({"org/a": same, "org/b": same})
         self.assertIn("(org/a pins release-6, org/b pins release-6)", out[0])
         self.assertIn("sudo install", out[0])
+
+    def test_a_kit_from_before_the_rule_gets_no_install_line(self):
+        older = self.pin("release-6", "sha256:" + "6" * 64, data=JudgeCacheTest._older_archive())
+        out = self.warnings_for({"org/a": older, "org/b": older})
+        self.assertIn("predates following only a kit the gate let through", out[0])
+        self.assertNotIn("sudo install", out[0], "a launcher from before the rule would follow the tip again")
 
     def test_a_pin_without_a_source_gets_no_install_line(self):
         same = self.pin("release-6", "sha256:" + "6" * 64, source="")
@@ -562,13 +614,14 @@ class PinnedKitJobsTest(SandboxTest):
         self.assertIn("org/app: kit release-2 hands over to release-1, the kit main pins", out)
         self.assertIn("org/app: kit release-1\n", out)
 
-    def test_a_hand_over_to_a_kit_older_than_this_change_runs_the_job_there(self):
+    def test_a_kit_older_than_following_certified_pins_is_not_handed_over_to(self):
         sb = self.sb
-        pin(sb, "release-5", kit_path=kit_before_this_change())
+        pin(sb, "release-5", kit_path=kit_without_the_certified_pin_rule())
         proc = job(sb, ["runner", "maintenance"])
-        self.assertIn("org/app: kit release-1 hands over to release-5, the kit main pins", proc.stdout)
+        self.assertNotIn("hands over", proc.stdout)
+        self.assertIn("the kit main pins (release-5) predates following only a kit the gate let through", proc.stderr)
+        self.assertIn("org/app: kit release-1\n", proc.stdout)
         self.assertIn("org/app: no maintenance bot due", proc.stdout)
-        self.assertNotIn("org/app: kit release-5", proc.stdout, "the older kit has no hand-over and no version line")
 
     def test_the_pinned_kit_runs_its_job_itself(self):
         out = job(self.sb, ["runner", "maintenance"]).stdout

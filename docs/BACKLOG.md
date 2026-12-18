@@ -7,7 +7,7 @@ Generated from `docs/backlog/` (one file per ticket; add one with `kit backlog a
 | Ticket | Title | Status | Added |
 | --- | --- | --- | --- |
 | [B-001](backlog/B-001-alert-when-a-runner-host-s-launcher-lags-the-pin.md) | Alert when a Runner host's launcher lags the pinned kit | open | 2026-12-18 |
-| [B-003](backlog/B-003-jobs-and-the-dashboard-follow-only-a-certified-c.md) | Jobs and the dashboard follow only a certified commit's kit pin | open | 2026-12-17 |
+| [B-005](backlog/B-005-seed-a-new-runner-host-s-certified-pin-cache-fro.md) | seed a new Runner host's certified-pin cache from the active host | open | 2026-12-17 |
 
 ## Reported problems
 
@@ -15,8 +15,11 @@ Generated from `docs/backlog/` (one file per ticket; add one with `kit backlog a
 | --- | --- | --- | --- |
 | [B-002](backlog/B-002-dashboard-open-anywhere-proof-fails-on-the-runne.md) | dashboard open anywhere proof fails on the Runner's evidence host | open | none yet |
 | [B-004](backlog/B-004-sweep-stops-for-a-repo-when-a-commit-past-the-ga.md) | sweep stops for a repo when a commit past the gate breaks kit-settings | open | none yet |
+| [B-006](backlog/B-006-the-sweep-and-the-poll-read-the-owner-and-settin.md) | the sweep and the poll read the Owner and settings from main's tip | open | none yet |
+| [B-007](backlog/B-007-the-sweep-checks-certificates-with-the-tip-s-hos.md) | The sweep checks certificates with the tip's host keys | open | none yet |
 
 ## Done
 
 | Ticket | Title | Done |
 | --- | --- | --- |
+| [B-003](backlog/B-003-jobs-and-the-dashboard-follow-only-a-certified-c.md) | Jobs and the dashboard follow only a certified commit's kit pin | 2026-12-18 |

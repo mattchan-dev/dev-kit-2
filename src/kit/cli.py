@@ -93,6 +93,8 @@ def find(argv: List[str]) -> tuple:
 
 
 def main(argv: List[str]) -> int:
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(line_buffering=True)
     from kit import commands  # registers the commands
     if not argv or argv[0] in ("-h", "--help", "help"):
         print(top_help())
