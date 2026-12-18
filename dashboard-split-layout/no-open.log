@@ -1,0 +1,8 @@
+$ kit dashboard --no-open   (nothing running)
+dashboard on port 57815; the bookmark with its token is in /tmp/kit-dashboard-proof-fn02btde/dashboard/url.txt
+Open it in a browser on this machine:
+  http://127.0.0.1:57815/?token=REDACTED
+
+$ kit dashboard --no-open   (already running)
+The dashboard is already running. Open it in a browser on this machine:
+  http://127.0.0.1:57815/?token=REDACTED
