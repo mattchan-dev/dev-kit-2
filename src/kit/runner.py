@@ -25,7 +25,6 @@ from kit import VERSION, automation, certs, hosts, checks, errors, fixproof, gen
 from kit.settings import Settings, load_text
 
 STATUS_MARKER = "<!-- kit:status -->"
-OVERRIDE = pinchain.OVERRIDE
 PRIORITY_LABEL = "kit:priority"
 STATUS_REF = "refs/kit/status"
 
@@ -82,7 +81,7 @@ class Workspace:
         Says so when newer commits on the target are not followed."""
         commit, skipped = pinchain.followed_commit(self.git_dir, self.tip(), self.target, self.state_path("pin.json"),
                                                    lambda sha: self.gh.push_actor(self.repo, sha))
-        if skipped:
+        if skipped and not os.environ.get(SKIPPED_COMMITS_LOGGED):
             print("%s: %d newer commit(s) on %s have no pass certificate or Owner override (newest %s); following the kit "
                   "pinned at %s" % (self.repo, len(skipped), self.target, skipped[-1][:10], commit[:10]), flush=True)
         return commit
@@ -208,13 +207,13 @@ def release_tags(ws: Workspace, settings: Settings, tip: str) -> List[Dict[str, 
     return [{"tag": d["tag"], "commit": d["commit"][:12], "created": d["ok"], "why": d["why"]} for d in decisions]
 
 
-def pinned_kit(git_dir: str, tip: str, state_dir: str, where: str) -> Tuple[Dict[str, str], bytes]:
-    """kit.lock on tip and the kit.pyz it pins (from tip, else the host's release cache), checksum-checked; where names
-    the repo and branch in errors."""
-    lock = lockfile.parse(gitutil.show(tip, "kit.lock", cwd=git_dir))
+def pinned_kit(git_dir: str, commit: str, state_dir: str, where: str) -> Tuple[Dict[str, str], bytes]:
+    """kit.lock at commit (the followed commit, Workspace.pin_commit, never simply the tip) and the kit.pyz it pins (from
+    commit, else the host's release cache), checksum-checked; where names the repo and branch in errors."""
+    lock = lockfile.parse(gitutil.show(commit, "kit.lock", cwd=git_dir))
     if not lock.get("checksum"):
         raise errors.KitError("%s has no kit.lock with a checksum; nothing can judge it yet" % where)
-    data = gitutil.show_bytes(tip, "kit.pyz", cwd=git_dir)
+    data = gitutil.show_bytes(commit, "kit.pyz", cwd=git_dir)
     if data is None:
         cached = os.path.join(state_dir, "releases", lock.get("version", "?"), "kit.pyz")
         if os.path.isfile(cached):
@@ -235,13 +234,17 @@ def running_checksum() -> Optional[str]:
         return lockfile.checksum(handle.read())
 
 
+SKIPPED_COMMITS_LOGGED = "KIT_SKIPPED_COMMITS_LOGGED_BY_LAUNCHER"
+FOLLOWS_ONLY_CERTIFIED_PINS = "follows-only-certified-pins"
+
+
 def follows_only_certified_pins(data: bytes) -> bool:
-    """Whether a kit.pyz has this rule (kit/pinchain.py): an older kit's poll and jobs read kit.lock at the tip, so
-    handing over to one would hand on to a pin that skipped the gate."""
+    """Whether a kit.pyz declares this rule in kit.CAPABILITIES (kit/__init__.py): an older kit's poll and jobs read kit.lock at the tip,
+    so handing over to one would hand on to a pin that skipped the gate."""
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
-            return "kit/pinchain.py" in archive.namelist()
-    except zipfile.BadZipFile:
+            return FOLLOWS_ONLY_CERTIFIED_PINS in archive.read("kit/__init__.py").decode("utf-8", "replace")
+    except (zipfile.BadZipFile, KeyError):
         return False
 
 
@@ -317,7 +320,7 @@ def run_pinned(ws: Workspace, argv: List[str]) -> Optional[int]:
     if not judge:
         return None
     print("%s: kit %s hands over to %s, the kit %s pins" % (ws.repo, VERSION, lock.get("version", "?"), ws.target), flush=True)
-    return subprocess.run([sys.executable, judge] + argv).returncode
+    return subprocess.run([sys.executable, judge] + argv, env=dict(os.environ, **{SKIPPED_COMMITS_LOGGED: "1"})).returncode
 
 
 class Candidate:
@@ -808,7 +811,7 @@ def auto_revert(ws: Workspace, settings: Settings, state: Dict[str, Any]) -> Lis
         if ok:
             continue
         message = gitutil.out(["log", "-1", "--format=%B", commit], cwd=ws.git_dir)
-        if OVERRIDE.search(message) and owner and gh.push_actor(ws.repo, commit) == owner:
+        if pinchain.OVERRIDE.search(message) and owner and gh.push_actor(ws.repo, commit) == owner:
             gh.open_issue(ws.repo, "owner-override commit on %s: %s" % (ws.target, commit[:10]),
                           "Commit %s was pushed straight to %s by the Owner with an `owner-override:` line. It is reported, not "
                           "reverted, and counts against auto-merge.\n\n%s" % (commit, ws.target, secretguard.scrub(message)))

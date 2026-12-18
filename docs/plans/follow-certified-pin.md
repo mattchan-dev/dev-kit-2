@@ -2,7 +2,7 @@
 
 ## Why
 
-After #38 the poll, nightly, release run, maintenance and dashboard follow `kit.lock` on main's tip. The checksum only proves `kit.pyz` matches `kit.lock`. A commit that reached main without the gate could carry a matching pair, and it would then run as the gatekeeper user, which holds the signing key, before the sweep reverts it. The #38 review raised this, and the Owner chose to merge #38 and fix it next (project thread, 2026-12-18).
+After #38 the poll, nightly, release run, maintenance and dashboard follow `kit.lock` on main's tip. The checksum only proves `kit.pyz` matches `kit.lock`. A commit that reached main without the gate could carry a matching pair, and it would then run as the gatekeeper user, which holds the signing key, before the sweep reverts it. The #38 review raised this, and the Owner chose to merge #38 and fix it next (project thread, 2026-12-17).
 
 ## What changes
 
@@ -25,7 +25,10 @@ Why each rule:
 - A pin change is adopted when the certified merge's pin differs from the pin of the base its certificate names, so a PR head that came from a fork and was never fetched on this host does not matter.
 - A first walk (a new or standby host, or a deleted `pin.json`) depends on data that may be gone: GitHub keeps push records for a limited time, so an old Owner-override pin change may no longer be verified, and a certificate is stored per tree, so a later certified revert to the same tree can replace the certificate of the commit it restores. The host then follows an older pin until the next certified pin change. Seeding a new host's cache from the active host is filed in the backlog ("seed a new Runner host's certified-pin cache from the active host").
 - The first run on a host walks every first-parent commit since `kit.lock` landed and checks each certificate (one `ssh-keygen` per commit). After that the cache keeps it to new commits.
-- Settings, proofs and checks still come from main's tip; only which kit runs is changed here.
+- Settings, proofs and checks still come from main's tip; only which kit runs is changed here. The sweep and the poll read the Owner from the tip, so a commit past the gate can name a new Owner whose override the sweep then reports rather than reverts; hosts do not follow it, and the sweep side is filed in the backlog ("the sweep and the poll read the Owner and settings from main's tip").
+- A rewritten target (the followed commit no longer on it) keeps the host on the followed commit's kit, and the job log says so; the start of a rewritten history is not trusted. The Owner checks the history, then deletes `pin.json` to start over. If the followed commit is gone from the clone, jobs fail until then.
+- Before any job has run, the dashboard and `kit host check` walk from the start; the dashboard keeps that walk in memory per tip, so it is not repeated every minute.
+- A job that hands over logs the not-followed line once, in the launcher; the pinned kit does not repeat it.
 
 ## Done when
 
@@ -41,4 +44,6 @@ Why each rule:
 - jobs cache the followed commit and the commits after it, readers do not write the cache, and a bad cache starts over;
 - an override with no push record is checked again, not cached;
 - the poll does not hand over through an older pinned kit to an uncertified pin, and a job stays on the launcher;
-- generated histories (certified and uncertified commits, pin changes, certified reverts): the followed pin was always introduced by a vouched commit, and a certified pin change at the tip is followed.
+- generated histories (certified and uncertified commits, pin changes, certified reverts): the followed pin was always introduced by a vouched commit, and a certified pin change at the tip is followed;
+- a rewritten target keeps the host on the followed commit until the Owner deletes the cache, and a cached commit that is gone fails closed;
+- the dashboard and host check read the commit a job followed (an Owner override they cannot see themselves).

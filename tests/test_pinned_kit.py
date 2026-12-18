@@ -66,10 +66,10 @@ def pin(sb: Sandbox, version: str, lock_version: str = "", kit_path: str = "", s
 
 
 def kit_archive(payload: bytes) -> bytes:
-    """A kit.pyz stand-in that has the certified-pin rule (kit/pinchain.py), so a host would hand over to it."""
+    """A kit.pyz stand-in that declares the certified-pin rule, so a host would hand over to it."""
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_STORED) as archive:
-        archive.writestr("kit/pinchain.py", "")
+        archive.writestr("kit/__init__.py", 'CAPABILITIES = ("follows-only-certified-pins",)\n')
         archive.writestr("payload", payload)
     return buffer.getvalue()
 
@@ -332,8 +332,13 @@ class JudgeCacheTest(unittest.TestCase):
     def _older_archive() -> bytes:
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, "w") as archive:
-            archive.writestr("kit/runner.py", "")
+            archive.writestr("kit/__init__.py", '"""an older kit"""\n')
+            archive.writestr("kit/pinchain.py", "")
         return buffer.getvalue()
+
+    def test_a_built_kit_declares_the_rule(self):
+        with open(pyz("release-2"), "rb") as handle:
+            self.assertTrue(runner.follows_only_certified_pins(handle.read()))
 
     def test_a_cached_judge_that_was_changed_is_written_again(self):
         data = kit_archive(b"the pinned kit")

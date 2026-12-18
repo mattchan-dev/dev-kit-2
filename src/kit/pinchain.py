@@ -18,12 +18,13 @@ again.
 import json
 import os
 import re
-from typing import Callable, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 from kit import certs, errors, gitutil, lockfile
 from kit.settings import load_text
 
 OVERRIDE = re.compile(r"^owner-override:\s*\S", re.M)
+_FIRST_WALKS: Dict[Tuple[str, str, str], Tuple[str, List[str]]] = {}
 
 
 def first_kit_commit(git_dir: str, tip: str) -> Optional[str]:
@@ -75,9 +76,24 @@ def followed_commit(git_dir: str, tip: str, target: str, cache_path: str,
                     push_actor: Optional[Callable[[str], Optional[str]]] = None) -> Tuple[str, List[str]]:
     """(the followed commit, the commits after it on the first-parent line that were not followed, oldest first).
     With push_actor (a job, which has GitHub access) the result is cached for every reader. Without it (the dashboard,
-    `kit host check`) the cache is read, not written: an Owner override counts for them once a job has followed it."""
+    `kit host check`) the cache is read, not written: an Owner override counts for them once a job has followed it, and
+    a walk from the start, before any job ran, is kept in memory per tip. A cached commit that is no longer on the target
+    (a rewritten history) keeps this host on its kit until the Owner deletes the cache: the start of a rewritten history
+    is not trusted."""
     followed, skipped = _cached(cache_path, target)
-    if not followed or not _is_ancestor(git_dir, (skipped or [followed])[-1], tip):
+    if followed and not _is_ancestor(git_dir, followed, tip):
+        if not gitutil.rev(followed, cwd=git_dir):
+            raise errors.KitError("%s was rewritten and the followed commit %s is gone, so no kit is trusted; the Owner checks "
+                                  "the history, then deletes %s to start over" % (target, followed[:10], cache_path))
+        print("%s was rewritten: the followed commit %s is no longer on it, so this host stays on its kit; the Owner checks "
+              "the history, then deletes %s to start over" % (target, followed[:10], cache_path), flush=True)
+        return followed, []
+    if followed and skipped and not _is_ancestor(git_dir, skipped[-1], tip):
+        skipped = []
+    if not followed:
+        memo_key = (git_dir, target, tip)
+        if push_actor is None and memo_key in _FIRST_WALKS:
+            return _FIRST_WALKS[memo_key]
         followed, skipped = first_kit_commit(git_dir, tip), []
     if not followed:
         return tip, []
@@ -96,6 +112,8 @@ def followed_commit(git_dir: str, tip: str, target: str, cache_path: str,
             skipped.append(commit)
     if push_actor is not None:
         _save(cache_path, target, *(settled or (followed, skipped)))
+    elif not _cached(cache_path, target)[0]:
+        _FIRST_WALKS[(git_dir, target, tip)] = (followed, list(skipped))
     return followed, skipped
 
 

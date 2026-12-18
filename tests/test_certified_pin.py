@@ -6,12 +6,13 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 from harness import Sandbox, SandboxTest, git, pyz
 
 from test_pinned_kit import job
 
-from kit import certs, pinchain, preflight
+from kit import certs, errors, pinchain, preflight
 
 
 def push_pin(sb: Sandbox, version: str, pusher: str, message: str) -> str:
@@ -58,7 +59,7 @@ class FollowCertifiedPinTest(SandboxTest):
             self.assertNotIn("hands over", sb.kit_run(["runner", "poll", "--repo", "org/app"], sb.dir, "kit-gatekeeper[bot]",
                                                       check=False).stdout)
 
-    def test_an_override_the_sweep_reports_after_a_sneaked_owner_change_is_not_followed(self):
+    def test_an_override_pushed_by_an_owner_that_a_commit_past_the_gate_named_is_not_followed(self):
         sb = self.sb
         git(["pull", "-q", "origin", "main"], sb.owner, env={"KIT_FAKE_PUSHER": "owner"})
         settings = os.path.join(sb.owner, "kit-settings")
@@ -68,8 +69,7 @@ class FollowCertifiedPinTest(SandboxTest):
         git(["commit", "-qam", "Make the App the Owner"], sb.owner)
         git(["push", "-q", "origin", "HEAD:main"], sb.owner, env={"KIT_FAKE_PUSHER": "kit-gatekeeper[bot]"})
         push_pin(sb, "release-2", "kit-gatekeeper[bot]", "owner-override: pin release-2")
-        sweep = job(sb, ["runner", "sweep"], check=False).stdout
-        self.assertIn("reported", sweep, "the sweep, reading the Owner at the tip, reports the override instead of reverting it")
+        job(sb, ["runner", "sweep"], check=False)
         sb.kit_run(["runner", "poll", "--repo", "org/app"], sb.dir, "kit-gatekeeper[bot]", check=False)
         out = job(sb, ["runner", "maintenance"], check=False).stdout
         self.assertNotIn("hands over to release-2", out)
@@ -147,16 +147,20 @@ class FollowCertifiedPinTest(SandboxTest):
         self.assertNotEqual(pinchain.pin_of(repo_dir, sneaked), pinchain.pin_of(repo_dir, sneaked + "^"))
         self.assertNotIn(None, pinchain.pin_of(repo_dir, sneaked))
 
-    def test_the_dashboard_and_host_check_follow_the_same_commit(self):
+    def test_the_dashboard_and_host_check_read_the_commit_a_job_followed(self):
         from unittest import mock
-        from kit import host as hostmod, runner
+        from kit import host as hostmod, launcher, runner
         sb = self.sb
         sb.poll()
-        push_pin(sb, "release-2", "kit-gatekeeper[bot]", "Pin release-2")
-        sb.poll(check=False)
+        push_pin(sb, "release-2", "owner", "owner-override: pin release-2")
+        git(["fetch", "-q", "origin"], os.path.join(sb.dir, "hosts", "wsl-a", "state", "org_app", "repo"), env={"KIT_FAKE_PUSHER": "owner"})
         with mock.patch.dict(os.environ, {"KIT_HOST_CONFIG": sb.hosts["wsl-a"]}):
-            lock, _ = runner.pinned_for_host(hostmod.load())
-        self.assertEqual(lock["version"], "release-1")
+            host = hostmod.load()
+            self.assertEqual(runner.pinned_for_host(host)[0]["version"], "release-1", "no GitHub access: the override is not known yet")
+            self.assertEqual(launcher.warnings(host, pyz("release-1")), [])
+            self.assertIn("hands over to release-2", job(sb, ["runner", "maintenance"]).stdout)
+            self.assertEqual(runner.pinned_for_host(host)[0]["version"], "release-2", "the dashboard reads the job's pin.json")
+            self.assertIn("is not release-2 (org/app pins release-2)", launcher.warnings(host, pyz("release-1"))[0], "so does host check")
 
 
 class PlainRepoTest(unittest.TestCase):
@@ -245,6 +249,38 @@ class GeneratedHistoryTest(PlainRepoTest):
                     self.assertEqual((followed, skipped), (commit, []), (seed, step, "a certified pin change at the tip"))
 
 
+class ReaderMemoTest(PlainRepoTest):
+    def test_a_reader_walks_from_the_start_once_per_tip_until_a_job_caches(self):
+        self.commit({"kit.lock": self.lock("runner"), "kit.pyz": "kit"}, "install the kit")
+        tip = self.commit({"app.py": "A = 1\n"}, "uncertified change")
+        cache = os.path.join(self.dir, "pin.json")
+        first = pinchain.followed_commit(self.repo, tip, "main", cache)
+        with mock.patch.object(pinchain, "_vouched", side_effect=AssertionError("walked again")):
+            self.assertEqual(pinchain.followed_commit(self.repo, tip, "main", cache), first)
+        newer = self.commit({"app.py": "A = 2\n"}, "another")
+        self.assertEqual(pinchain.followed_commit(self.repo, newer, "main", cache)[1], first[1] + [newer], "a new tip is walked")
+
+
+class RewrittenHistoryTest(PlainRepoTest):
+    def test_a_rewritten_target_keeps_the_host_on_the_followed_commit_until_the_owner_starts_over(self):
+        self.commit({"kit.lock": self.lock("runner"), "kit.pyz": "kit"}, "install the kit")
+        good = self.commit({"app.py": "A = 1\n"}, "certified change")
+        self.certify(good, "runner")
+        cache = os.path.join(self.dir, "pin.json")
+        self.assertEqual(pinchain.followed_commit(self.repo, good, "main", cache, lambda sha: None), (good, []))
+        git(["checkout", "-q", "--orphan", "rewritten"], self.repo)
+        git(["rm", "-rfq", "."], self.repo)
+        evil = self.commit({"kit.lock": self.lock("attacker"), "kit.pyz": "evil kit"}, "a new first commit")
+        with mock.patch("sys.stdout") as out:
+            self.assertEqual(pinchain.followed_commit(self.repo, evil, "main", cache, lambda sha: None), (good, []))
+        self.assertIn("main was rewritten: the followed commit %s is no longer on it" % good[:10],
+                      "".join(c.args[0] for c in out.write.call_args_list))
+        self.assertEqual(pinchain.followed_commit(self.repo, evil, "main", cache), (good, []), "readers stay too")
+        os.remove(cache)
+        self.assertEqual(pinchain.followed_commit(self.repo, evil, "main", cache, lambda sha: None), (evil, []),
+                         "the Owner deleting the cache starts over (the start of a history is trusted, as on a new host)")
+
+
 class ChainTest(SandboxTest):
     def test_the_followed_commit_and_its_skipped_tail_are_cached_by_jobs_only(self):
         from unittest import mock
@@ -262,8 +298,12 @@ class ChainTest(SandboxTest):
         with mock.patch.object(pinchain, "_vouched", side_effect=AssertionError("checked again")):
             self.assertEqual(pinchain.followed_commit(repo_dir, tip, "main", cache, lambda sha: None), (parent, [tip]))
         with open(cache, "w") as handle:
+            handle.write('{"target": "main", "commit": [')
+        self.assertEqual(pinchain.followed_commit(repo_dir, tip, "main", cache, lambda sha: None), (parent, [tip]), "a cache that does not parse starts over")
+        with open(cache, "w") as handle:
             handle.write('{"target": "main", "commit": "0000000000000000000000000000000000000000", "skipped": []}')
-        self.assertEqual(pinchain.followed_commit(repo_dir, tip, "main", cache), (parent, [tip]), "a bad cache starts over")
+        with self.assertRaisesRegex(errors.KitError, "is gone, so no kit is trusted"):
+            pinchain.followed_commit(repo_dir, tip, "main", cache)
 
 
 if __name__ == "__main__":
