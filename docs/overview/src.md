@@ -8,7 +8,7 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 
 - `kit/appcmd.py`: `kit app create` by GitHub's App manifest flow, and `kit host set-app` (release 2).
 
-- `kit/audit.py`: the permission audit; an app allowed by a `role writer` row counts as ok only while the rules on each target branch stop its direct pushes and only the Gatekeeper App and admins may skip them.
+- `kit/audit.py`: the permission audit; an app allowed by a `role writer` row counts as ok only while a Restrict updates rule on each target branch stops its pushes and merges (a pull request rule alone does not) and only the Gatekeeper App and admins may skip it.
 
 - `kit/autocmd.py`: `kit runner nightly/release-run/maintenance` and `kit stats` (release 4).
 
@@ -34,7 +34,7 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 
 - `kit/generate.py`: generated files: changelog, backlog index, overview pointers, status line, AGENTS.md block; `fold_overview_notes` turns the docs/overview.d/ notes into each area's `fingerprint:` and `last-confirmed:` lines and deletes them, only when the Runner builds the merge (`fold_notes=True`); local runs keep a branch's notes.
 
-- `kit/github.py`: real GitHub and a fake one for tests that sees everyone's comments like GitHub does; a kit box is the newest comment by the kit's own login whose body starts with its tag, so a comment quoting the tag is never taken for it; `main_guard` reads which rules on a branch stop direct pushes and who may skip them.
+- `kit/github.py`: real GitHub and a fake one for tests that sees everyone's comments like GitHub does; a kit box is the newest comment by the kit's own login whose body starts with its tag, so a comment quoting the tag is never taken for it; `main_guard` reads whether a Restrict updates rule on a branch stops pushes and merges and who may skip it.
 
 - `kit/gitutil.py`: thin git wrappers; `path_hashes_now` hashes paths as the folder is now, also outside git (a scratch copy).
 

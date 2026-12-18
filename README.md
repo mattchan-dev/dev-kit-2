@@ -32,15 +32,19 @@ kit dashboard --remote you@thinkpad --via-tailscale                             
 
 ```mermaid
 flowchart LR
-    scripts[scripts: build kit.pyz] --> pyz[kit.pyz + kit.lock in each project]
-    src[src/kit] --> scripts
-    tests[tests: sandbox with fake GitHub] --> src
     agent[Agent: kit pr] --> build[Runner: build the merge, fold changelog and overview notes]
-    pyz --> build
     build --> check[Runner: full check, marks, peer review]
     check --> tofix[To fix list]
     tofix -- items open --> agent
     tofix -- nothing open --> owner[Owner: ticks and approval]
     owner --> merge[Gatekeeper: sign and merge to main]
-    owner -- yes on a release-tag door --> tag[Gatekeeper: tag release-N]
+```
+
+A release is its own small path, after the merge:
+
+```mermaid
+flowchart LR
+    door[Agent: kit door release-tag on main] --> yes[Owner: yes in the door issue]
+    yes --> tag[Gatekeeper: tag release-N on its next poll]
+    tag --> pyz[kit.pyz published from the tag; projects pin it in kit.lock]
 ```

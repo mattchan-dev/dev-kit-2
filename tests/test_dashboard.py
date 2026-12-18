@@ -2,8 +2,8 @@
 import io
 import json
 import os
-import signal
 import random
+import signal
 import socket
 import subprocess
 import sys
@@ -101,7 +101,7 @@ class RenderTest(unittest.TestCase):
         self.assertIn("checked 13 PRs: 0 passed, 13 need an update from main &middot; merged 0 PRs", dashboard.poll_counts(stuck))
 
     def test_a_pr_that_does_not_merge_onto_main_needs_an_update_instead_of_failing(self):
-        repo = dict(DATA["repos"][0], last_poll={"prs": [{"pr": 7, "title": "t", "ok": False, "failing": ["merge"]},
+        repo = dict(DATA["repos"][0], last_poll={"prs": [{"pr": 7, "title": "t", "ok": False, "failing": ["merge"], "needs_update": True},
                                                          {"pr": 8, "title": "u", "ok": False, "failing": ["tests"]}]})
         view = dashboard.repo_view_html(repo, "org/app")
         self.assertIn("<span class='pill warn'>needs update from main</span>", view)
@@ -195,26 +195,34 @@ class RenderTest(unittest.TestCase):
                        "@media (min-width:960px)", "max-height:28vh", "height:100vh", "localStorage", "dblclick", "pointerdown", "#repos{max-height:60vh;overflow:auto}"):
             self.assertIn(needle, self.page)
 
-    def test_log_tails_keep_the_last_150_lines(self):
+    def tail_of(self, text):
         work = tempfile.mkdtemp()
         self.addCleanup(lambda: subprocess.run(["rm", "-rf", work]))
         with open(os.path.join(work, "queue-x.log"), "w") as handle:
-            handle.write("".join("line %d\n" % n for n in range(400)))
+            handle.write(text)
         with mock.patch.object(dashboard.queues, "log_dir", return_value=work):
-            tail = dashboard.log_tails()[0]["tail"].splitlines()
+            return dashboard.log_tails()[0]["tail"].splitlines()
+
+    def test_log_tails_keep_the_last_150_lines(self):
+        tail = self.tail_of("".join("line %d\n" % n for n in range(400)))
         self.assertEqual(dashboard.TAIL_LINES, 150)
         self.assertEqual(tail, ["line %d" % n for n in range(250, 400)])
 
     def test_a_tail_cut_inside_a_long_line_never_shows_that_partial_line(self):
-        work = tempfile.mkdtemp()
-        self.addCleanup(lambda: subprocess.run(["rm", "-rf", work]))
         lines = ["%04d %s" % (n, "x" * 295) for n in range(400)]
-        with open(os.path.join(work, "queue-wide.log"), "w") as handle:
-            handle.write("".join(line + "\n" for line in lines))
-        with mock.patch.object(dashboard.queues, "log_dir", return_value=work):
-            tail = dashboard.log_tails()[0]["tail"].splitlines()
+        tail = self.tail_of("".join(line + "\n" for line in lines))
         self.assertLess(len(tail), dashboard.TAIL_LINES, "32 KB of 300-byte lines holds fewer than 150")
         self.assertEqual(tail, lines[-len(tail):])
+
+    def test_a_tail_cut_right_after_a_line_end_keeps_the_next_whole_line(self):
+        lines = ["%04d %s" % (n, "x" * 250) for n in range(400)]
+        self.assertEqual(dashboard.TAIL_BYTES % 256, 0, "each line is 256 bytes, so the cut lands on a line start")
+        tail = self.tail_of("".join(line + "\n" for line in lines))
+        self.assertEqual(tail, lines[-(dashboard.TAIL_BYTES // 256):])
+
+    def test_a_window_inside_one_endless_line_shows_its_end(self):
+        tail = self.tail_of("y" * (dashboard.TAIL_BYTES * 2) + "end")
+        self.assertEqual(tail, ["y" * (dashboard.TAIL_BYTES - 3) + "end"])
 
     def test_log_tails_read_only_the_end_of_a_big_log(self):
         work = tempfile.mkdtemp()
@@ -233,7 +241,7 @@ class RenderTest(unittest.TestCase):
                 mock.patch.object(dashboard, "open", create=True, side_effect=lambda path, mode: CountingReader(io.FileIO(path, "r"))):
             tail = dashboard.log_tails()[0]["tail"].splitlines()
         self.assertEqual(tail, ["line %d" % n for n in range(99850, 100000)])
-        self.assertLessEqual(sum(reads), dashboard.TAIL_BYTES)
+        self.assertLessEqual(sum(reads), dashboard.TAIL_BYTES + 1)
 
     def test_the_host_card_says_checking_until_the_first_health_lookup_finishes(self):
         card = dashboard.host_body(dict(DATA, health=None), "tok")

@@ -822,7 +822,10 @@ def poll(repo: str, host: hostmod.Host, gh: Optional[github.GitHub] = None, judg
                 ws.update_state(lambda state: state.setdefault("verdicts", {}).__setitem__(key, fresh))
                 count_round(ws, pr)
                 post_comments(gh, repo, pr, record, ws)
-                summary["checked"].append(dict({"pr": pr["number"], "ok": record["ok"]}, **({"needs_update": True} if needs_update(record) else {})))
+                checked = {"pr": pr["number"], "ok": record["ok"]}
+                if needs_update(record):
+                    checked["needs_update"] = True
+                summary["checked"].append(checked)
             reviews: List[Dict[str, Any]] = []
             if record.get("ok") and review.reviewers(settings):
                 runner_fn, isolated = reviewer_setup(host, gh)
@@ -854,6 +857,7 @@ def pr_view(pr: Dict[str, Any], record: Dict[str, Any], reviews: List[Dict[str, 
     """One PR's line in the dashboard's repo view."""
     return {"pr": pr["number"], "title": pr.get("title", ""), "ok": bool(record.get("ok")), "certificate": record.get("certificate", ""),
             "failing": [r["name"] for r in record.get("results", []) if not r.get("ok") and not r.get("advisory")],
+            "needs_update": needs_update(record),
             "flaky": [p["feature"] for p in record.get("proofs") or [] if p.get("retried") and p.get("ok")],
             "sign_off": [text + (" (%s)" % note if note else "") for _, text, note in sign_off_items(record, reviews, pr.get("body") or "")],
             "reviews": ["%s: %s" % (r["tool"], r.get("verdict") or "none") for r in review.current(reviews, pr["head_sha"], record.get("base"))]}

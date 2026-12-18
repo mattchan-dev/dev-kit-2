@@ -32,7 +32,7 @@ Run them with `python3 -m unittest discover -s tests`. Most tests drive the real
 
 - `test_app.py`: the App manifest flow against a fake GitHub.
 
-- `test_audit.py`: `kit audit` with an app allowed in kit-settings: ok while only the Gatekeeper App and admins may skip main's push rule, flagged when no rule stops pushes, when others may skip it, or when the skip list cannot be read.
+- `test_audit.py`: `kit audit` with an app allowed in kit-settings: ok while only the Gatekeeper App and admins may skip main's Restrict updates rule, flagged when there is no such rule, when others may skip it, or when the skip list cannot be read. The real GitHub client reads canned ruleset answers: a pull request rule alone does not count, and each kind of bypass actor gets its name.
 
 - `test_author_evidence.py`: `kit pr` publishes the author's test-drive evidence (ref on the fork, one comment, text excerpts, stale and failed-push cases, unsafe files kept out).
 
@@ -40,7 +40,7 @@ Run them with `python3 -m unittest discover -s tests`. Most tests drive the real
 
 - `test_comment_upsert.py`: checks that an Agent comment quoting the sign-off tag gets no new box per poll, the box matching rules against a stubbed real GitHub, and the dedupe script's selection.
 
-- `test_dashboard.py`: renders the dashboard cards and the split layout, the Runner's last-poll line in the host card (green, red when stale, none yet, a poll from a host that is not the active one, a poll time ahead of this clock) and each repo's poll age, the standby note, checked and merged as counts with merge conflicts as needing an update from main, checks that host health is looked up in the background (with a fake `xcrun` that sleeps 20 s, `/status.json` still answers in under a second and the card says checking), and that `--serve` starts the first host health lookup before any page asks, checks the 150-line log tails (reading only the last 32 KB of a big log and never showing the partial line that cut leaves) and that `--no-open` never starts a browser (a fake `BROWSER` script leaves a marker), and drives a live one; a Runner poll rewrites the poll time the dashboard reads.
+- `test_dashboard.py`: the dashboard's pages and its live server. It renders the cards and the split layout. The host card shows the Runner's last-poll line: green, red when stale, none yet, a poll from a host that is not the active one, or a poll time ahead of this clock; each repo shows its poll age. It checks the standby note, and that checked and merged show as counts with merge conflicts as needing an update from main. Host health is looked up in the background: with a fake `xcrun` that sleeps 20 s, `/status.json` still answers in under a second and the card says checking, and `--serve` starts the first lookup before any page asks. The 150-line log tails read only the last 32 KB of a big log, never show the partial line a cut leaves, keep the whole line when the cut lands on a line start, and show the end of one endless line. `--no-open` never starts a browser (a fake `BROWSER` script leaves a marker). It drives a live dashboard, and a Runner poll rewrites the poll time it reads.
 
 - `test_dashboard_remote.py`: covers the sudo fallback, `--print-url`, `--remote` and `--via-tailscale` with the fakes in `proofs/remote_fakes.py`.
 

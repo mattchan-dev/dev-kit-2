@@ -165,10 +165,12 @@ def log_tails(limit: int = 12) -> List[Dict[str, Any]]:
     for entry in entries[:limit]:
         with open(entry.path, "rb") as handle:
             start = max(0, os.fstat(handle.fileno()).st_size - TAIL_BYTES)
-            handle.seek(start)
-            lines = handle.read(TAIL_BYTES).decode("utf-8", "replace").splitlines()
-        whole = lines[1:] if start else lines
-        tails.append({"name": entry.name, "tail": secretguard.scrub("\n".join(whole[-TAIL_LINES:]))})
+            handle.seek(max(0, start - 1))
+            data = handle.read(TAIL_BYTES + 1)
+        if start:
+            data = data[data.find(b"\n") + 1:] if b"\n" in data else data[1:]
+        lines = data.decode("utf-8", "replace").splitlines()
+        tails.append({"name": entry.name, "tail": secretguard.scrub("\n".join(lines[-TAIL_LINES:]))})
     return tails
 
 
@@ -525,7 +527,7 @@ def repo_view_html(repo: Dict[str, Any], name: str = "") -> str:
         if not isinstance(pr, dict):
             continue
         verdict = ("ok", "passed, certified") if pr.get("certificate") else ("warn", "passed") if pr.get("ok") else \
-            ("warn", "needs update from main") if pr.get("failing") == ["merge"] else ("bad", "failed")
+            ("warn", "needs update from main") if pr.get("needs_update") is True else ("bad", "failed")
         parts.append("<tr><td>#%s <a href='https://github.com/%s/pull/%s' target=_blank rel=noreferrer>%s</a></td>"
                      "<td><span class='pill %s'>%s</span></td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
                          esc(pr.get("pr", "?")), esc(name), esc(pr.get("pr", "")), esc(pr.get("title", "")), verdict[0], verdict[1],

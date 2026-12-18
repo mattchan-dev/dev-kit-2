@@ -200,6 +200,9 @@ class RowHintTest(unittest.TestCase):
         text = preflight.preflight_md()
         habit_lines = [l for l in text.splitlines() if l[:1].isdigit()]
         self.assertEqual(len(habit_lines), len(preflight.HABITS))
+        for number, (line, (name, _)) in enumerate(zip(habit_lines, preflight.HABITS), 1):
+            self.assertTrue(line.startswith("%d. **%s:** " % (number, name)), line)
+            self.assertLessEqual(len(line), 200, "one short line per habit: %s" % name)
         self.assertNotIn("The kit marks it applied", text)
         self.assertIn("add the row in your PR; the Owner approves it", generate.agents_section())
 
@@ -280,6 +283,7 @@ class ReviewFixesTest(unittest.TestCase):
         self.assertEqual(status, "skipped")
         self.assertIn('feature "pays the bill" did not run on this commit', reason)
         self.assertNotIn("passed", reason)
+        self.assertIn('(named: feature "greets the user", feature "pays the bill")', reason)
         self.assertEqual(preflight.named_features("- %s: %s: %s" % (preflight.FEATURE_PROOF, status, reason)),
                          ["pays the bill", "greets the user"])
 

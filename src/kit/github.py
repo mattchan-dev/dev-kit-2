@@ -20,7 +20,7 @@ from typing import Any, Dict, Iterator, List, Optional
 from kit import errors
 
 APP_SUFFIX = "[bot]"
-BLOCKING_RULES = ("pull_request", "update")
+RESTRICT_UPDATES = "update"
 ADMIN_ROLE_ID = 5
 
 
@@ -71,8 +71,9 @@ class GitHub:
         raise NotImplementedError
 
     def main_guard(self, repo: str, branch: str, app_login: str) -> Dict[str, Any]:
-        """Whether rules on branch stop direct pushes ("blocked") and who may skip them ("bypass": "app:<login>",
-        "role:admin", "org-admin", or "<type>:<id>"). bypass is None when the caller cannot read the bypass list."""
+        """Whether a Restrict updates rule on branch stops every push and PR merge ("blocked"; a pull request rule alone
+        lets a writer merge its own PR) and who may skip it ("bypass": "app:<login>", "role:admin", "org-admin", or
+        "<type>:<id>"). bypass is None when the caller cannot read the bypass list."""
         raise NotImplementedError
 
     def push_actor(self, repo: str, sha: str) -> Optional[str]:
@@ -267,13 +268,6 @@ class FakeGitHub(GitHub):
                     found.append({"kind": "app", "name": app["slug"] + APP_SUFFIX, "permission": "write"})
             return found
 
-
-    def main_guard(self, repo: str, branch: str, app_login: str) -> Dict[str, Any]:
-        with _locked_state(self.path) as state:
-            guard = self._repo(state, repo).get("main_guard")
-        if guard is None:
-            return {"blocked": False, "bypass": []}
-        return {"blocked": bool(guard.get("blocked")), "bypass": None if guard.get("bypass") is None else list(guard["bypass"])}
     def push_actor(self, repo: str, sha: str) -> Optional[str]:
         with _locked_state(self.path) as state:
             if sha in state["pushes"]:
@@ -457,7 +451,7 @@ class RealGitHub(GitHub):
 
     def main_guard(self, repo: str, branch: str, app_login: str) -> Dict[str, Any]:
         rules = self._pages("/repos/%s/rules/branches/%s" % (repo, branch))
-        ids = sorted({r.get("ruleset_id") for r in rules if r.get("type") in BLOCKING_RULES and r.get("ruleset_id")})
+        ids = sorted({r.get("ruleset_id") for r in rules if r.get("type") == RESTRICT_UPDATES and r.get("ruleset_id")})
         if not ids:
             return {"blocked": False, "bypass": []}
         app_id = None
