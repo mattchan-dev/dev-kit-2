@@ -11,6 +11,7 @@ import hmac
 import html
 import http.server
 import json
+import math
 import os
 import re
 import secrets
@@ -27,11 +28,13 @@ import urllib.request
 import webbrowser
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from kit import VERSION, errors, friendly, host as hostmod, queues, runner, secretguard
+from kit import VERSION, errors, friendly, host as hostmod, hostsetup, queues, runner, secretguard
 
 TAIL_LINES = 150
 TAIL_BYTES = 32768
 SPLIT_DEFAULT, SPLIT_MIN, SPLIT_MAX = 60, 30, 75
+STALE_POLL_SECONDS = 5 * hostsetup.POLL_EVERY_S
+CLOCK_SLACK_SECONDS = 60
 
 
 def config_dir() -> str:
@@ -79,7 +82,7 @@ _CACHE: Dict[str, Any] = {}
 
 
 def cached(key: str, seconds: float, make: Callable[[], Any]) -> Any:
-    """The page polls every few seconds; slow lookups (xcrun, git) are redone at most this often."""
+    """The page polls every few seconds; git lookups are redone at most this often."""
     found = _CACHE.get(key)
     if found is None or time.time() - found[0] > seconds:
         found = _CACHE[key] = (time.time(), make())
@@ -109,6 +112,37 @@ def health() -> Dict[str, Any]:
     return found
 
 
+_HEALTH: Dict[str, Any] = {"at": 0.0, "value": None, "running": False}
+_HEALTH_LOCK = threading.Lock()
+
+
+def refresh_health() -> None:
+    try:
+        value = health()
+    except Exception as exc:
+        value = {"error": "%s: %s" % (type(exc).__name__, exc)}
+    with _HEALTH_LOCK:
+        _HEALTH.update(value=value, at=time.time(), running=False)
+
+
+def latest_health(seconds: float = 15) -> Optional[Dict[str, Any]]:
+    """The last host health found, at once; slow lookups (xcrun simctl) run in a background thread at most this often.
+    None until the first lookup finishes."""
+    with _HEALTH_LOCK:
+        start = not _HEALTH["running"] and time.time() - _HEALTH["at"] > seconds
+        if start:
+            _HEALTH["running"] = True
+        value = _HEALTH["value"]
+    if start:
+        try:
+            threading.Thread(target=refresh_health, name="kit-dashboard-health", daemon=True).start()
+        except RuntimeError:
+            with _HEALTH_LOCK:
+                _HEALTH["running"] = False
+            raise
+    return value
+
+
 def queue_view(root: str) -> Dict[str, Any]:
     now = time.time()
     view = {q: {"slots": queues.slots(q), "holders": [], "waiters": []} for q in queues.QUEUES}
@@ -134,9 +168,13 @@ def log_tails(limit: int = 12) -> List[Dict[str, Any]]:
     tails = []
     for entry in entries[:limit]:
         with open(entry.path, "rb") as handle:
-            handle.seek(max(0, os.fstat(handle.fileno()).st_size - TAIL_BYTES))
-            text = handle.read(TAIL_BYTES).decode("utf-8", "replace")
-        tails.append({"name": entry.name, "tail": secretguard.scrub("\n".join(text.splitlines()[-TAIL_LINES:]))})
+            start = max(0, os.fstat(handle.fileno()).st_size - TAIL_BYTES)
+            handle.seek(max(0, start - 1))
+            data = handle.read(TAIL_BYTES + 1)
+        if start:
+            data = data[data.find(b"\n") + 1:] if b"\n" in data else data[1:]
+        lines = data.decode("utf-8", "replace").splitlines()
+        tails.append({"name": entry.name, "tail": secretguard.scrub("\n".join(lines[-TAIL_LINES:]))})
     return tails
 
 
@@ -169,13 +207,13 @@ def repo_status(host: hostmod.Host) -> List[Dict[str, Any]]:
 
 def snapshot() -> Dict[str, Any]:
     host = hostmod.load()
-    return {"time": time.time(), "kit_version": VERSION, "queues": queue_view(queues.queue_dir()), "logs": log_tails(),
-            "health": cached("health", 15, health), "repos": cached("repos", 5, lambda: repo_status(host)),
+    return {"time": time.time(), "me": host.name(), "kit_version": VERSION, "queues": queue_view(queues.queue_dir()),
+            "logs": log_tails(), "health": latest_health(15), "repos": cached("repos", 5, lambda: repo_status(host)),
             "hosts": cached("hosts", 5, lambda: registered_hosts(host))}
 
 
 CSS = """
-:root{color-scheme:dark;--bg:#0d1117;--card:#161b22;--line:#30363d;--fg:#e6edf3;--dim:#8b949e;--ok:#3fb950;--warn:#d29922;--bad:#f85149;--acc:#58a6ff;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;--split:SPLIT_DEFAULT%}
+:root{color-scheme:dark;--bg:#0d1117;--card:#161b22;--line:#30363d;--fg:#e6edf3;--dim:#8b949e;--ok:#3fb950;--warn:#d29922;--bad:#f85149;--acc:#58a6ff;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;--split:@DEF@%}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;padding:16px}
 header{display:flex;justify-content:space-between;align-items:center;margin:0 0 12px;gap:12px;flex-wrap:wrap}
 h1{font-size:18px;margin:0}h2{font-size:12px;text-transform:uppercase;letter-spacing:.07em;color:var(--dim);margin:0 0 4px}
@@ -215,7 +253,7 @@ header{flex:none}
 #splitter:focus{outline:none}
 body.dragging{cursor:col-resize;user-select:none}
 }
-""".replace("SPLIT_DEFAULT", str(SPLIT_DEFAULT))
+""".replace("@DEF@", str(SPLIT_DEFAULT))
 
 QUEUE_BLURB = {"express": "Quick commands: many at once, each capped at a few seconds.",
                "standard": "Tests and checks: a few at once.",
@@ -297,7 +335,12 @@ def queue_body(name: str, queue: Dict[str, Any]) -> str:
 
 def host_body(data: Dict[str, Any], token: str) -> str:
     esc = _esc
-    health_data = data.get("health") or {}
+    if data.get("health") is None:
+        return "<h2>Host health</h2><div class=dim>checking&hellip;</div>" + hosts_part(data, token)
+    health_data = data["health"]
+    if health_data.get("error"):
+        return ("<h2>Host health</h2><div class=bad>the health lookup failed: %s (it tries again in 15 s)</div>"
+                % esc(health_data["error"])) + hosts_part(data, token)
     out = ["<h2>Host health</h2>"]
     load, cpus = health_data.get("load"), health_data.get("cpus") or 1
     if load:
@@ -314,8 +357,14 @@ def host_body(data: Dict[str, Any], token: str) -> str:
     sims = health_data.get("simulators")
     out.append("<div>%s</div>" % ("Simulators: none (no Xcode)" if sims is None else "Booted simulators: %d" % len(sims)))
     out += ["<div class=dim>&bull; %s</div>" % esc(name) for name in sims or []]
+    return "".join(out) + hosts_part(data, token)
+
+
+def hosts_part(data: Dict[str, Any], token: str) -> str:
+    esc = _esc
     registry = data.get("hosts") or {}
-    out.append("<h3>Runner hosts</h3><div>Active: <b>%s</b> %s</div>" % (esc(registry.get("active") or "none"), esc(registry.get("state", ""))))
+    out = ["<h3>Runner hosts</h3><div>Active: <b>%s</b> %s</div>" % (esc(registry.get("active") or "none"), esc(registry.get("state", "")))]
+    out.append(runner_line(data.get("repos") or [], data["time"], str(registry.get("active") or "")))
     for name in sorted(registry.get("hosts", {})):
         if name != registry.get("active"):
             out.append("<form class=switch method=post action=/switch><input type=hidden name=token value='%s'>"
@@ -324,14 +373,105 @@ def host_body(data: Dict[str, Any], token: str) -> str:
     return "".join(out)
 
 
-def repo_section(repo: Dict[str, Any]) -> str:
+def ago(seconds: float) -> str:
+    seconds = max(0, int(seconds))
+    if seconds < 60:
+        return "%ds" % seconds
+    if seconds < 3600:
+        return "%dm" % (seconds // 60)
+    return "%dh %dm" % (seconds // 3600, seconds % 3600 // 60)
+
+
+def poll_time(repo: Dict[str, Any]) -> Optional[float]:
+    try:
+        value = float(repo.get("updated"))
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return value if math.isfinite(value) else None
+
+
+def stale(age: float) -> bool:
+    return age > STALE_POLL_SECONDS
+
+
+def runner_line(repos: List[Dict[str, Any]], now: float, active: str = "") -> str:
+    polls = [(poll_time(r), str((r.get("last_poll") or {}).get("host") or "")) for r in repos if isinstance(r, dict)]
+    polls = [p for p in polls if p[0] is not None]
+    ahead = [p for p in polls if now - p[0] < -CLOCK_SLACK_SECONDS]
+    usable = [p for p in polls if p not in ahead]
+    out = []
+    if usable:
+        updated, host = max(usable, key=lambda poll: poll[0])
+        who, age = _esc("Runner " + host if host else "Runner"), now - updated
+        if stale(age):
+            out.append("<div class=bad><b>%s last polled %s ago</b>: its poll job may have stopped. On %s run "
+                       "<code>kit host check</code> and look at the kit jobs (<code>launchctl list | grep kit</code> on macOS, "
+                       "<code>systemctl list-timers | grep kit</code> on Linux)</div>" % (who, ago(age), _esc(host or "the Runner host")))
+        else:
+            out.append("<div class=ok>%s last polled %s ago</div>" % (who, ago(age)))
+        if active and host and host != active:
+            out.append("<div class=warn>The last poll came from %s, but the active host is %s: check %s's poll job, or make %s "
+                       "the active host</div>" % (_esc(host), _esc(active), _esc(active), _esc(host)))
+    elif not ahead:
+        out.append("<div class=bad>Runner: no poll recorded yet</div>")
+    if ahead:
+        out.append("<div class=warn>%d repo status%s a poll time up to %s ahead of this machine's clock; check both clocks</div>"
+                   % (len(ahead), " has" if len(ahead) == 1 else "es have", ago(max(p[0] for p in ahead) - now)))
+    return "".join(out)
+
+
+def repo_poll_age(repo: Dict[str, Any], now: float) -> str:
+    updated = poll_time(repo)
+    if updated is None:
+        return "<span class=bad>no poll time in its status</span>"
+    age = now - updated
+    if age < -CLOCK_SLACK_SECONDS:
+        return "<span class=warn>polled %s ahead of this clock</span>" % ago(-age)
+    return "<span class=%s>polled %s ago</span>" % ("bad" if stale(age) else "ok", ago(age))
+
+
+def standby_line(repo: Dict[str, Any], me: str, active: str, now: float) -> str:
+    """On a host that is not the active Runner, the repo status is whatever this host last wrote, so say how old it is."""
+    updated = poll_time(repo)
+    when = "no date" if updated is None else "%s, %s ago" % (time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(updated)), ago(max(0.0, now - updated)))
+    return ("<div class=warn><b>Standby host %s is not the active Runner: this data is old, from %s.</b> The active Runner is %s; "
+            "open its dashboard (<code>kit dashboard --remote &lt;user&gt;@%s</code>) for current status.</div>"
+            % (_esc(me), _esc(when), _esc(active), _esc(active)))
+
+
+def poll_counts(poll: Dict[str, Any]) -> str:
+    """The last poll's checked and merged PRs as counts; the Runner records them as lists, older status files as numbers.
+    A PR whose full check stopped at the merge step needs an update from main, which is not a failure of its own."""
+    def count(value: Any) -> int:
+        return value if isinstance(value, int) and not isinstance(value, bool) else len(value) if isinstance(value, list) else 0
+
+    def prs(n: int) -> str:
+        return "%d PR%s" % (n, "" if n == 1 else "s")
+
+    checked = poll.get("checked")
+    text = "checked %s" % prs(count(checked))
+    if isinstance(checked, list) and checked:
+        rows = [c for c in checked if isinstance(c, dict)]
+        update = len([c for c in rows if c.get("needs_update")])
+        failed = len([c for c in rows if not c.get("ok") and not c.get("needs_update")])
+        parts = ["%d passed" % len([c for c in rows if c.get("ok")])]
+        parts += ["%d failed" % failed] if failed else []
+        parts += ["%d %s an update from main" % (update, "needs" if update == 1 else "need")] if update else []
+        text += ": " + ", ".join(parts)
+    return "%s &middot; merged %s" % (text, prs(count(poll.get("merged"))))
+
+
+def repo_section(repo: Dict[str, Any], now: Optional[float] = None, me: str = "", active: str = "") -> str:
     esc = _esc
     poll = repo.get("last_poll") or {}
     name = str(repo.get("repo"))
+    standby = bool(me and active and me != active)
+    when = time.time() if now is None else now
     out = ["<div class=row><h3><a href='https://github.com/%s' target=_blank rel=noreferrer>%s</a></h3>" % (esc(name), esc(name)),
-           "<div class=dim>kit %s &middot; main %s &middot; checked %s &middot; merged %s &middot; waiting %s</div>"
-           % (esc(repo.get("kit_version")), esc(str(repo.get("tip"))[:10]), esc(poll.get("checked")), esc(poll.get("merged")),
-              esc(len(poll.get("waiting", []))))]
+           standby_line(repo, me, active, when) if standby else "",
+           "<div class=dim>kit %s &middot; main %s &middot; %slast poll: %s &middot; waiting %s</div>"
+           % (esc(repo.get("kit_version")), esc(str(repo.get("tip"))[:10]), "" if standby else repo_poll_age(repo, when) + " &middot; ",
+              poll_counts(poll), esc(len(poll.get("waiting", []))))]
     flagged = [f["feature"] for f in repo.get("flaky", []) if f.get("flagged")]
     if flagged:
         out.append("<p class=warn><b>Flaky (retries over the limit):</b> %s</p>" % esc(", ".join(flagged)))
@@ -350,9 +490,11 @@ def logs_body(data: Dict[str, Any]) -> str:
 
 def cards(data: Dict[str, Any], token: str = "") -> Dict[str, str]:
     """The inner HTML of each live card by element id: one source of truth for the first paint and for /status.json."""
+    data = dict(data, time=float(data.get("time") or time.time()))
     found = {"queue-" + name: queue_body(name, queue) for name, queue in data["queues"].items()}
     found["host"] = host_body(data, token)
-    found["repos"] = "<h2>Repos and open PRs</h2>" + ("".join(repo_section(r) for r in data["repos"])
+    me, active = str(data.get("me") or ""), str((data.get("hosts") or {}).get("active") or "")
+    found["repos"] = "<h2>Repos and open PRs</h2>" + ("".join(repo_section(r, data.get("time"), me, active) for r in data["repos"])
                                                       or "<div class=dim>No repo has published a status yet (the Runner writes one on every poll).</div>")
     return found
 
@@ -391,7 +533,8 @@ def repo_view_html(repo: Dict[str, Any], name: str = "") -> str:
     for pr in (repo.get("last_poll") or {}).get("prs") or []:
         if not isinstance(pr, dict):
             continue
-        verdict = ("ok", "passed, certified") if pr.get("certificate") else (("warn", "passed") if pr.get("ok") else ("bad", "failed"))
+        verdict = ("ok", "passed, certified") if pr.get("certificate") else ("warn", "passed") if pr.get("ok") else \
+            ("warn", "needs update from main") if pr.get("needs_update") else ("bad", "failed")
         parts.append("<tr><td>#%s <a href='https://github.com/%s/pull/%s' target=_blank rel=noreferrer>%s</a></td>"
                      "<td><span class='pill %s'>%s</span></td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
                          esc(pr.get("pr", "?")), esc(name), esc(pr.get("pr", "")), esc(pr.get("title", "")), verdict[0], verdict[1],
@@ -695,7 +838,7 @@ def hand_over_to_pinned(argv: List[str]) -> Optional[str]:
         judge = runner.judge_path(pinned[0], pinned[1], host.state_dir())
         if judge and not handed_over_just_now(host.state_dir(), pinned[0].get("checksum", "")):
             print("dashboard: kit %s hands over to %s, the kit main pins" % (VERSION, pinned[0].get("version", "?")), file=sys.stderr, flush=True)
-            os.execv(sys.executable, [sys.executable, judge] + argv)
+            os.execve(sys.executable, [sys.executable, judge] + argv, dict(os.environ, **{runner.HANDED_OVER: "1"}))
     except (errors.KitError, OSError) as exc:
         print("dashboard: %s; serving with kit %s" % (exc, VERSION), file=sys.stderr, flush=True)
     return pinned[0].get("checksum")
@@ -783,6 +926,7 @@ def serve(port: int, bind: str = "127.0.0.1", on_ready: Optional[Callable[[str],
     url = local_url(port, token)
     write_private(os.path.join(config_dir(), "url.txt"), url + "\n")
     print("dashboard on port %d; the bookmark with its token is in %s/url.txt" % (port, config_dir()), file=sys.stderr, flush=True)
+    latest_health(15)
     if on_ready:
         on_ready(url)
     changed = threading.Event()

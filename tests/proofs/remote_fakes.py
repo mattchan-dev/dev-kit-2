@@ -45,7 +45,9 @@ def make_fakes(work: str, served_url_file: str, serve_port: str = "", kit_on_pat
     with open(host_config, "w") as handle:
         handle.write("users runner=kit-fake-runner gatekeeper=kit-fake-gatekeeper reviewer=kit-fake-reviewer\n")
     no_os_users = os.path.join(work, "fake-os-users.json")
-    with open(no_os_users, "w") as handle:
+    fd = os.open(no_os_users, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.fchmod(fd, 0o600)
+    with os.fdopen(fd, "w") as handle:
         json.dump({"admin": False, "users": {}}, handle)
     log = os.path.join(work, "fake.log")
     remote_env = {"PATH": remote_bin + os.pathsep + "/usr/bin:/bin", "PYTHONPATH": SRC, "HOME": work,

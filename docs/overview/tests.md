@@ -1,14 +1,16 @@
 # tests
 
 covers: tests/
-fingerprint: tests/=1fcbb6c614d1cda4b01fe744cd21c3453906cfbb
-last-confirmed: feat-jobs-use-pinned-kit
+fingerprint: tests/=9fa37e7af2263e0a305c1b52809301c38839a143
+last-confirmed: combine-dashboard-followups
 
 Run them with `python3 -m unittest discover -s tests`. Most tests drive the real kit.pyz in a sandbox; small unit cases (such as `LayoutTest`, `FoldTest` and `NotesPropertyTest` in `test_overview_notes.py`) import `kit` directly.
 
 - `harness.py`: builds a sandbox per test: a fake GitHub (bare repos with a pre-receive hook that plays the ruleset and write access), the Owner's and the Agent's clones, and one or two Runner host configs with their own signing keys. The sandbox host config names users no real account has and the sandbox's kit gets none of the outer run's `KIT_*` variables, so the suite gives the same result when the Runner's own user runs it; a test that needs OS users or admin rights takes them from `harness.fake_os_users` (only those users exist, admin only when asked), so it passes the same on the Mac, the ThinkPad, CI and cloud sessions; tests that need `sudo -n -u nobody` fail on GitHub Actions and are reported as skipped where that user has no sudo (`require_sudo_nobody`).
 
 - `layout_cases.py`: the ported iOS layout cases used by `test_layout.py`.
+
+- `proofs/check_cache.py`: the `check cache` feature proof: on a sandbox with a 4-second project check, times a cold `kit check`, a re-run on the same code (reuses the pass), a 1-line edit (runs fresh), the edit undone (reuses the pass) and `--no-cache`. It gives kit a fake OS users file, so the Runner's own users, which never use the cache, get the same result.
 
 - `proofs/dashboard_open_anywhere.py`: the `dashboard open anywhere` feature proof, using the fakes in `proofs/remote_fakes.py`.
 
@@ -36,9 +38,13 @@ Run them with `python3 -m unittest discover -s tests`. Most tests drive the real
 
 - `test_automation.py`: release 4's "done when" (scheduled runs merge nothing; auto-merge conditions, opt-in, outsider door lines ignored, the merge gate) and the repo view, plus the state.json lock (no lost updates).
 
+- `test_certified_pin.py`: hosts follow only a kit the gate let through: an uncertified matching kit.pyz/kit.lock pair is not followed (and the log says so), a certified pin change and an Owner override are, a certified merge on an uncertified pin does not adopt it, a swapped host key cannot vouch, the followed commit is cached.
+
+- `test_checkcache.py`: the check cache: the key (the kit's code hashed once per process), who never uses it, a check keyed on the tree left by the check before it, reuse on the same tree, fresh runs after an edit, a new file or a mode change, failures and tree-changing checks never saved, `cache=no`, corrupt entries, the private folder, the real index untouched. The sandbox runs use a fake OS users file, so the result does not depend on which user runs the tests.
+
 - `test_comment_upsert.py`: checks that an Agent comment quoting the sign-off tag gets no new box per poll, the box matching rules against a stubbed real GitHub, and the dedupe script's selection.
 
-- `test_dashboard.py`: renders the dashboard cards and the split layout, checks the 150-line log tails (reading only the last 32 KB of a big log) and that `--no-open` never starts a browser (a fake `BROWSER` script leaves a marker), and drives a live one.
+- `test_dashboard.py`: the dashboard's pages and its live server. It renders the cards and the split layout. The host card shows the Runner's last-poll line: green, red when stale, none yet, a poll from a host that is not the active one, or a poll time ahead of this clock; each repo shows its poll age. It checks the standby note, and that checked and merged show as counts with merge conflicts as needing an update from main. Host health is looked up in the background: with a fake `xcrun` that sleeps 20 s, `/status.json` still answers in under a second and the card says checking; a failed lookup shows its error instead of checking. The 150-line log tails read only the last 32 KB of a big log, never show the partial line a cut leaves, keep the whole line when the cut lands on a line start, and show the end of one endless line. `--no-open` never starts a browser (a fake `BROWSER` script leaves a marker). It drives a live dashboard, and a Runner poll rewrites the poll time it reads.
 
 - `test_dashboard_remote.py`: covers the sudo fallback, `--print-url`, `--remote` and `--via-tailscale` with the fakes in `proofs/remote_fakes.py`.
 
@@ -48,7 +54,7 @@ Run them with `python3 -m unittest discover -s tests`. Most tests drive the real
 
 - `test_fix_proof.py`: the fix proof (a changed test that fails on main and passes on the PR; helpers go on main with the tests; a proof error never blocks the certificate).
 
-- `test_gate.py`: release 1's "done when" tests.
+- `test_gate.py`: release 1's "done when" tests, and that `kit pr` titles a new PR from the first line of its summary or else its first commit, keeps that title on a rerun, refuses a branch with no commits with or without `--summary` or `--title` and leaves no commit behind, and makes its changelog and overview commits as the Agent even when the clone's git config and the GIT_AUTHOR/GIT_COMMITTER env name someone else.
 
 - `test_help.py`: the help-text rule.
 
@@ -62,15 +68,15 @@ Run them with `python3 -m unittest discover -s tests`. Most tests drive the real
 
 - `test_layout.py`: the ported layout cases.
 
-- `test_marks.py`: scripted marks: the 13 habits and old 14-line lists, "not used", each mark rule, the "consider a row" hints, the comment check, and the Runner writing its lines back and keeping the sign-off box current.
+- `test_marks.py`: scripted marks: the 13 habits and old 14-line lists, "not used", each mark rule, the "consider a row" hints, the comment check, the Runner writing its lines back and keeping the sign-off box current, and the review round count in the box and the Peer review mark.
 
 - `test_merge_gate.py`: the To fix merge gate (Owner items, trusted blockers, the Owner's tick override, an Owner comment after approval still holds the merge).
 
-- `test_osusers.py`: fails if any module asks the machine for OS users directly.
+- `test_osusers.py`: fails if any module asks the machine for OS users directly (`import pwd`, `from pwd import ...`, `os.geteuid`, `from os import geteuid`), and checks that a fake file owned by someone else or writable by others is refused; a broken record (null, a number, a text or negative uid, an empty home) or a file of the wrong shape is a plain error for every lookup; `harness.fake_os_users` writes it mode 600 whatever the umask.
 
 - `test_overview_notes.py`: overview notes: two PRs that both change the code and the overview both merge with no new push, a PR without a note fails, a stale note fails until the author confirms again, a branch holding a fresh note passes the local quick-check and keeps its note, a note for a missing area fails, a legacy fresh fingerprint line still passes, `kit overview migrate` moves a conflicting legacy branch onto notes writes no note for an area the branch never confirmed and saves text edits it cannot fold, the Runner checks the layout of area text the PR changed; the bullet layout check (including this repo's own area files) and the fold step, in and outside git, against the real tree hash; round-trip property cases for fingerprint values, note names and a repeated fold.
 
-- `test_pinned_kit.py`: the scheduled jobs (but the sweep and the audit) and the dashboard service run with the kit main pins, up or down, with no install; a checksum mismatch refuses (the dashboard keeps serving its own kit); the dashboard exits 75 on a new pin and its service restarts on any exit; several repos where some hand over and some fail; the install line run for real (fresh folder, checksum before and after; generated kit.lock values never run as shell); a hand-over to a kit built from the commit before this change; the pin watcher survives an error; every command's line (and every kind of option) rebuilt from its parsed args parses back the same; the sweep and the audit never follow a pin; a changed cached judge is written again, and many writers at once never leave a partial one.
+- `test_pinned_kit.py`: the scheduled jobs (but the sweep and the audit) and the dashboard service run with the kit main pins, up or down, with no install; a checksum mismatch refuses (the dashboard keeps serving its own kit); the dashboard exits 75 on a new pin and its service restarts on any exit; several repos where some hand over and some fail; the install line run for real (fresh folder, checksum before and after; generated kit.lock values never run as shell); a kit without the certified-pin rule (built from this checkout with the capability taken out, so no git history is needed) is never handed over to; the pin watcher survives an error; every command's line (and every kind of option) rebuilt from its parsed args parses back the same; the sweep and the audit never follow a pin; a changed cached judge is written again, and many writers at once never leave a partial one.
 
 - `test_pr_body_login.py`: the PR body shows plain marks the preflight check still reads, and the Agent's login comes from its own token.
 

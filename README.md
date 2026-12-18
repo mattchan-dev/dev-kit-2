@@ -8,6 +8,8 @@ One gate between coding agents and `main`: agents open PRs from their fork, a Ru
 
 Review loop: the Runner keeps one To fix comment per PR with failed checks, reviewer findings and the Owner's own PR comments. The agent waits for it with `kit pr --watch`, fixes and pushes, or answers an item with `kit answer`; `kit watch` starts a new agent session when none is waiting. After `option review-rounds` rounds (12 here) the loop stops waking the agent and hands the PR to the Owner. The Owner's items and a trusted reviewer's blockers hold the merge until the Owner ticks them.
 
+`kit check` on an agent's machine reuses a check's pass on exactly the same code; `kit check --no-cache` or `cache=no` on a check row runs it fresh, and the Runner always runs every check.
+
 New here, or not an engineer? Start with [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md), a plain-language tour with worked examples.
 
 Install in a project: `python3 kit.pyz install --dry-run`, then without `--dry-run`. `python3 kit.pyz --help` lists every command. Where things stand: [docs/STATUS.md](docs/STATUS.md). GitHub org and Gatekeeper App setup: [docs/setup/github-app.md](docs/setup/github-app.md). Doors and peer review: [docs/setup/doors-and-review.md](docs/setup/doors-and-review.md). Scheduled runs, stats and auto-merge: [docs/setup/automation.md](docs/setup/automation.md).
@@ -32,15 +34,36 @@ kit dashboard --remote you@thinkpad --via-tailscale                             
 
 ## How it fits together
 
+The code layout (src, tests, scripts and how kit.pyz is built) is in `docs/overview/`. A PR goes through this loop:
+
 ```mermaid
-flowchart LR
-    scripts[scripts: build kit.pyz] --> pyz[kit.pyz + kit.lock in each project]
-    src[src/kit] --> scripts
-    tests[tests: sandbox with fake GitHub] --> src
-    pyz -->|kit.lock pin, checksum-checked| pinned[pinned kit: poll, nightly, release run, maintenance, dashboard]
-    pyz -.->|an admin installs a release| launcher[launcher /usr/local/lib/kit/kit.pyz: sweep, audit]
-    launcher -->|hands over| pinned
-    pinned --> gate[gate, per PR: build the merge, fold notes, full check, marks, review, To fix, sign, merge]
+flowchart TD
+    agent[Agent: kit pr] --> build[Runner: build the merge]
+    build --> check[Runner: full check and review]
+    check --> tofix[To fix list]
+    tofix -- items open --> agent
+    tofix -- round limit reached --> owner
+    tofix -- nothing open --> owner[Owner: ticks and approval]
+    owner --> merge[Gatekeeper: sign and merge to main]
 ```
 
-On a Runner host, `/usr/local/lib/kit/kit.pyz` is a launcher. The poll, nightly, release run, maintenance and dashboard hand over to the kit each project's `kit.lock` pins, so a new release needs no install there. The sweep and the audit run the launcher itself, and `kit host check` says when to update it ([docs/setup/automation.md](docs/setup/automation.md)).
+A release is its own small path, after the merge:
+
+```mermaid
+flowchart TD
+    door[Agent: kit door release-tag] --> yes[Owner: yes in the door issue]
+    yes --> again[Agent: kit door release-tag again]
+    again --> tag[Gatekeeper: tag release-N]
+    tag --> pyz[kit.pyz published, projects pin it in kit.lock]
+```
+
+On a Runner host the kit runs like this:
+
+```mermaid
+flowchart LR
+    pyz[kit.pyz + kit.lock in each project] -->|certified pin, checksum-checked| pinned[pinned kit: poll, nightly, release run, maintenance, dashboard]
+    pyz -.->|an admin installs the release named in kit.lock| launcher[launcher: sweep, audit]
+    launcher -->|hands over| pinned
+```
+
+On a Runner host, `/usr/local/lib/kit/kit.pyz` is a launcher. The poll, nightly, release run, maintenance and dashboard hand over to the kit each project's `kit.lock` pins on the newest commit the gate let through, so a new release needs no install there. A kit from before that rule is not handed over to. The sweep and the audit run the launcher itself, and `kit host check` says when to update it ([docs/setup/automation.md](docs/setup/automation.md)).

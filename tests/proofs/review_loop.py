@@ -55,7 +55,7 @@ def main() -> int:
         box = gh.find_comment("org/app", number, preflight.SIGN_OFF_MARKER)["body"]
         log += ["== sign-off box", box]
         ok = ("Delete app/main.py" not in watch.stdout and "Round limit reached" in watch.stdout
-              and "review loop stopped after 2 rounds" in box)
+              and "review loop stopped after 2 rounds" in box and "Peer review: 2 rounds" in box)
         log.append("RESULT: %s" % ("works" if ok else "FAILS"))
     finally:
         sb.cleanup()

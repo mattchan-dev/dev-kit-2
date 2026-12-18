@@ -67,6 +67,7 @@ class Evidence:
         self.named: List[str] = []
         self.reviewer_rows = 0
         self.reviews: Optional[List[Dict[str, Any]]] = None
+        self.review_round: Optional[int] = None
         self.one_way_rows = 0
         self.doors: Optional[List[Tuple[str, bool]]] = None
         self.fix_proof_row = False
@@ -86,7 +87,7 @@ def from_git(root: str, base: str, head: str, main_settings: Settings) -> Eviden
     evidence.plans = sorted(p for p in changed if p.startswith("docs/plans/") and p.endswith(".md")
                             and gitutil.show(head, p, cwd=root) is not None)
     added = nocomments.added_lines(root, base, head)
-    evidence.prose_added = prose_rules(root, head, added)
+    evidence.prose_added = prose_rules(root, head, added, changed)
     evidence.lines_removed, evidence.files_with_removals = removals(root, base, head)
     evidence.rule_rows_added = new_rule_rows(gitutil.show(base, "kit-settings", cwd=root), gitutil.show(head, "kit-settings", cwd=root))
     evidence.comments_on = nocomments.is_on(main_settings)
@@ -149,15 +150,20 @@ def row_hints(e: Evidence) -> Dict[str, str]:
     return found
 
 
-def prose_rules(root: str, head: str, added: Dict[str, Any]) -> List[str]:
+HABIT_SOURCE = "src/kit/preflight.py"
+
+
+def prose_rules(root: str, head: str, added: Dict[str, Any], changed: Optional[List[str]] = None) -> List[str]:
     """Lines this change adds to the written rules, outside kit-managed blocks. A PREFLIGHT.md that is exactly the
-    kit's own text is kit-managed, not new prose."""
+    kit's own text is kit-managed, not new prose, except in the change that also edits the habits' source: that is
+    where the kit's own rules are written, so their new lines count."""
     found = []
+    writes_habits = HABIT_SOURCE in (changed or [])
     for path in PROSE_FILES:
         if path not in added:
             continue
         text = gitutil.show(head, path, cwd=root) or ""
-        if path == "PREFLIGHT.md" and text == preflight.preflight_md():
+        if path == "PREFLIGHT.md" and text == preflight.preflight_md() and not writes_habits:
             continue
         managed = managed_lines(text)
         for number, line in enumerate(text.splitlines(), 1):
@@ -253,9 +259,12 @@ def proof_line(e: Evidence) -> Optional[Mark]:
     """Applied only on passing proofs with evidence. When main has feature rows the kit decides every case, so an
     agent cannot mark it applied over a failed or missing proof. Without feature rows it is the agent's line."""
     features = [p for p in e.proofs or [] if p.get("kind") == "feature"]
+    ran = [str(p.get("feature")) for p in features]
+    not_run = [n for n in e.named if n not in ran]
     if features and all(p.get("ok") for p in features) and e.evidence_posted:
-        names = list(dict.fromkeys(list(e.named) + [str(p.get("feature")) for p in features]))
-        return "applied", KIT + "%s passed on this commit; the evidence is on the PR" % preflight.feature_reason(names)
+        if not_run:
+            return "skipped", KIT + "%s did not run on this commit" % preflight.feature_reason(not_run)
+        return "applied", KIT + "%s passed on this commit; the evidence is on the PR" % preflight.feature_reason(ran)
     if not e.feature_rows:
         return None
     if e.proofs is None:
@@ -269,6 +278,13 @@ def proof_line(e: Evidence) -> Optional[Mark]:
 
 
 def review_mark(e: Evidence) -> Mark:
+    state, reason = review_verdict(e)
+    if e.review_round and state == "applied":
+        return state, reason + "; " + preflight.rounds_text(e.review_round)
+    return state, reason
+
+
+def review_verdict(e: Evidence) -> Mark:
     if not e.reviewer_rows:
         return "skipped", KIT + "main's kit-settings has no reviewer rows"
     if e.reviews is None:
@@ -363,8 +379,14 @@ def compute(e: Evidence) -> Dict[str, Mark]:
 
 
 def hints(e: Evidence) -> List[str]:
-    """Facts that help with two judgment habits; the agent still writes those lines."""
+    """Facts and prompts that help with the judgment lines; the agent still writes those lines."""
     found = []
+    if not e.plans:
+        found.append("Plan and design first: this PR adds no plan in docs/plans/; write one line on the design and why no "
+                     "plan was needed")
+    if e.prose_added:
+        found.append("Keep written rules thin: this PR adds or rewrites %d prose rule line%s; say why each one cannot be a check" % (
+            len(e.prose_added), "" if len(e.prose_added) == 1 else "s"))
     if e.lines_removed:
         found.append("Clean up old patterns: this PR removes %d line%s in %d file%s" % (
             e.lines_removed, "" if e.lines_removed == 1 else "s", e.files_with_removals, "" if e.files_with_removals == 1 else "s"))

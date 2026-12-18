@@ -12,31 +12,21 @@ import re
 from typing import Callable, Dict, List, Optional, Tuple
 
 HABITS = [
-    ("Plan and design first", "make the mistake impossible in code or structure first. A new feature, data or API change, a "
-                              "one-way door, or anything the Owner asks to plan starts with a short plan in "
-                              "`docs/plans/<name>.md`. The kit marks it applied when the PR adds a plan; otherwise write one "
-                              "line on the design and why no plan was needed."),
-    ("Every correction becomes a check", "a fix that could recur is covered by a test, lint or rule. A small change to an "
-                                         "existing test counts the same as a new one. With a `fix-proof` row the Runner "
-                                         "marks it applied when a changed test fails on main and passes on the PR."),
-    ("Feature proof with evidence", "\"done\" means shown working like a user would use it (screenshots, logs, video). The kit "
-                                    "marks it applied when the proofs passed on this commit and the evidence is on the PR."),
-    ("Peer review (fresh session)", "a session that did not write the change reviews it. The Runner marks it from the review "
-                                    "that ran on this commit."),
-    ("One-way doors", "an irreversible decision (a one-way `door` row) needs the Owner's yes. The kit lists the yes ids, or "
-                      "says no one-way door was used. Prefer archive to delete."),
-    ("No comments", "clear code; the lint message carries the \"why\". With `option no-comments on` the kit's comment check "
-                    "sets the mark."),
+    ("Plan and design first", "make the mistake impossible in code or structure; a new feature, data or API change, "
+                              "one-way door or anything the Owner asks to plan starts with a plan in `docs/plans/`."),
+    ("Every correction becomes a check", "a fix that could recur is covered by a test, lint or rule; a small change to an existing test "
+                                         "counts the same as a new one."),
+    ("Feature proof with evidence", "\"done\" means shown working like a user would use it (screenshots, logs, video)."),
+    ("Peer review (fresh session)", "a session that did not write the change reviews it."),
+    ("One-way doors", "an irreversible decision needs the Owner's yes; prefer archive to delete."),
+    ("No comments", "clear code; the lint message carries the \"why\"."),
     ("Clean up old patterns", "agents copy what they see; delete dead code."),
-    ("Property tests where useful", "generate inputs where examples miss cases. The kit marks it applied when a `property` row "
-                                    "ran on this commit. Add one when a change adds a parser, serializer or encoder."),
-    ("Formal model for hard state machines", "model-check what tests cannot cover. Propose one when a change adds a state "
+    ("Property tests where useful", "generate inputs where examples miss cases."),
+    ("Formal model for hard state machines", "model-check what tests cannot cover; propose one when a change adds a state "
                                              "machine with more than a few states."),
-    ("Reusable verify driver", "one script that drives the product like a user. The kit marks it applied when the `feature` "
-                               "rows ran on this commit. Add a `verify` row when the project reaches its third feature proof."),
+    ("Reusable verify driver", "one script that drives the product like a user."),
     ("Ban what is easy to misuse", "a lint with a clear message beats advice."),
-    ("Keep written rules thin", "if a rule can be a check, make it one. The kit marks it applied when the PR adds no prose rules "
-                                "to AGENTS.md, CLAUDE.md or PREFLIGHT.md; otherwise say why each one cannot be a check."),
+    ("Keep written rules thin", "if a rule can be a check, make it one."),
     ("Script the chore", "if a step is too tedious for a human to do by hand every time, it is too tedious for an agent too: "
                          "make it a command, a generated file or a check."),
 ]
@@ -56,11 +46,8 @@ CHECKBOX = re.compile(r"^\s*[-*]\s*\[(?P<mark>[ xX])\]\s*(?P<text>.+?)\s*$")
 
 def preflight_md() -> str:
     lines = ["# Preflight: good habits", "",
-             "Kit-managed and owner-only. Every PR marks each habit. The kit sets every mark it can prove from evidence "
-             "(`kit marks`); the agent writes only the judgment lines. A mark is **applied**, **not used** (a fact the kit "
-             "states; it is not a skip), **skipped** with a reason, or **waived** (the Owner approves). Only skipped and "
-             "waived marks go to the Owner's sign-off box. `kit pr` writes the list; the preflight check fails if one is "
-             "missing.", ""]
+             "Kit-managed and owner-only. Every PR marks each habit **applied**, **not used**, **skipped** with a reason, "
+             "or **waived**; the kit sets the marks it can prove and `kit marks` says why.", ""]
     for number, (name, text) in enumerate(HABITS, 1):
         lines.append("%d. **%s:** %s" % (number, name, text))
     return "\n".join(lines) + "\n"
@@ -209,10 +196,16 @@ def sign_off_items(body: str, habits: List[str], owner_files: List[str], todo_it
     return items
 
 
-def render_sign_off(items: List[Tuple[str, ...]], ticked: Optional[Dict[str, bool]] = None, not_ready: str = "") -> str:
+def rounds_text(count: int) -> str:
+    return "%d round%s" % (count, "" if count == 1 else "s")
+
+
+def render_sign_off(items: List[Tuple[str, ...]], ticked: Optional[Dict[str, bool]] = None, not_ready: str = "",
+                    review_round: Optional[int] = None) -> str:
     """items are (kind, text) or (kind, text, note); a note shows after the line and is not part of what is ticked.
     not_ready says why the box is not complete (the full check stopped before it listed owner-only files and to-do
-    items), so an empty box never reads as "nothing to sign off" when nothing was checked."""
+    items), so an empty box never reads as "nothing to sign off" when nothing was checked. review_round shows as a plain
+    line, never a tick box, so a new round never resets the Owner's ticks."""
     ticked = ticked or {}
     if not_ready:
         intro = ("Sign-off box not ready: %s. Owner-only files and to-do items are listed once the full check runs."
@@ -222,6 +215,8 @@ def render_sign_off(items: List[Tuple[str, ...]], ticked: Optional[Dict[str, boo
     else:
         intro = "Nothing to sign off: no skipped or waived habits, no owner-only files, no to-do items."
     lines = [SIGN_OFF_MARKER, "### Sign-off box", "", intro, ""]
+    if review_round:
+        lines += ["Peer review: %s" % rounds_text(review_round), ""]
     for item in items:
         text, note = item[1], (item[2] if len(item) > 2 else "")
         lines.append("- [%s] %s%s" % ("x" if ticked.get(text) else " ", text, (NOTE_SEP + "_" + note + "_") if note else ""))

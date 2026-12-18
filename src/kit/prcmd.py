@@ -50,10 +50,16 @@ def session_line(explicit: str = "") -> str:
     return "session: unknown (pass --session tool:id so a reviewer can prove it is a fresh session)"
 
 
-def commit_paths(root: str, paths: List[str], message: str) -> None:
+def agent_identity(gh: github.GitHub) -> Dict[str, str]:
+    """kit pr acts as the Agent, so its own commits name the Agent, whatever git identity this clone has."""
+    email = "%s@users.noreply.github.com" % gh.login
+    return {"GIT_AUTHOR_NAME": gh.login, "GIT_AUTHOR_EMAIL": email, "GIT_COMMITTER_NAME": gh.login, "GIT_COMMITTER_EMAIL": email}
+
+
+def commit_paths(root: str, paths: List[str], message: str, identity: Dict[str, str]) -> None:
     gitutil.run(["add", "--"] + paths, cwd=root)
     if gitutil.run(["diff", "--cached", "--quiet"], cwd=root, check=False).returncode != 0:
-        gitutil.run(["commit", "-q", "-m", message], cwd=root)
+        gitutil.run(["commit", "-q", "-m", message], cwd=root, env=identity)
 
 
 def fork_repo(root: str, gh: github.GitHub, repo: str) -> str:
@@ -170,9 +176,14 @@ def run(root: str, settings: Settings, summary: str = "", title: str = "", sessi
     base = gitutil.rev("%s/%s" % (upstream, targets[0]), cwd=root) or gitutil.rev(targets[0], cwd=root)
     if not base:
         raise errors.KitError("cannot find %s to compare with; fetch it first" % targets[0])
+    if gitutil.out(["rev-list", "--count", "%s..HEAD" % base], cwd=root).strip() == "0":
+        raise errors.KitError("no commits on %s ahead of %s; commit your change first" % (branch, targets[0]))
+    repo = detect_repo(root, settings)
+    gh = gh or github.for_role("agent")
+    identity = agent_identity(gh)
     if summary and not changelog_cmd.branch_has_changelog(root, base):
         path = changelog_cmd.changelog_add(root, summary)
-        commit_paths(root, [path], "Add changelog entry")
+        commit_paths(root, [path], "Add changelog entry", identity)
     edited = set(gitutil.changed_paths(base, "HEAD", cwd=root))
     if kit_made:
         extra = sorted(p for p in edited if p not in (kit_made_paths or []) and not p.startswith(generate.CHANGELOG_DIR + "/"))
@@ -183,7 +194,7 @@ def run(root: str, settings: Settings, summary: str = "", title: str = "", sessi
     for area in generate.overview_areas(root):
         if area["file"] in edited:
             path = overview.confirm(root, area["name"])
-            commit_paths(root, [path], "Confirm overview for %s" % area["name"])
+            commit_paths(root, [path], "Confirm overview for %s" % area["name"], identity)
     known = [p.name for p in proofs.all_proofs(settings)]
     unknown = [n for n in features or [] if n not in known]
     if unknown:
@@ -199,11 +210,9 @@ def run(root: str, settings: Settings, summary: str = "", title: str = "", sessi
     if found:
         raise errors.KitError(secretguard.report(found))
     plans = sorted(p for p in gitutil.changed_paths(base, "HEAD", cwd=root) if p.startswith("docs/plans/") and p.endswith(".md"))
-    repo = detect_repo(root, settings)
-    gh = gh or github.for_role("agent")
+    title = title or summary.strip().split("\n")[0] or gitutil.out(["log", "--reverse", "--format=%s", "%s..HEAD" % base], cwd=root).split("\n")[0]
     if push:
         gitutil.run(["push", "-q", "-u", "origin", "HEAD:refs/heads/%s" % branch], cwd=root, env=gh.git_env())
-    title = title or gitutil.out(["log", "-1", "--format=%s"], cwd=root)
     habits = preflight.habits_from(gitutil.show(base, "PREFLIGHT.md", cwd=root))
     head = "%s:%s" % (gh.login, branch)
     existing = gh.find_pr(repo, head)

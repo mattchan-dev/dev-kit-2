@@ -87,23 +87,28 @@ def current_branch(cwd: Optional[str] = None) -> str:
     return out(["rev-parse", "--abbrev-ref", "HEAD"], cwd=cwd)
 
 
+def working_tree_hash(root: str) -> str:
+    """Tree hash of the working tree as it is now (tracked and untracked, minus ignored), via a private temporary index
+    so the real index is never touched and parallel runs in one repo cannot collide."""
+    folder = tempfile.mkdtemp(prefix="kit-index-", dir=out(["rev-parse", "--absolute-git-dir"], cwd=root))
+    env = {"GIT_INDEX_FILE": os.path.join(folder, "index")}
+    try:
+        if rev("HEAD", cwd=root):
+            run(["read-tree", "HEAD"], cwd=root, env=env)
+        run(["add", "-A", "."], cwd=root, env=env)
+        return out(["write-tree"], cwd=root, env=env)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def path_hashes_now(root: str, paths: List[str]) -> Dict[str, str]:
     """git's hash of each path as the folder is now (tracked and untracked, minus ignored; "absent" when missing),
     without touching the real index. A folder outside any git repository (a scratch copy) is hashed in a throwaway
     object store."""
     inside = run(["rev-parse", "--show-toplevel"], cwd=root, check=False)
     if inside.returncode == 0 and os.path.realpath(inside.stdout.strip()) == os.path.realpath(root):
-        index = os.path.join(out(["rev-parse", "--absolute-git-dir"], cwd=root), "kit-overview-index")
-        env = {"GIT_INDEX_FILE": index}
-        try:
-            if rev("HEAD", cwd=root):
-                run(["read-tree", "HEAD"], cwd=root, env=env)
-            run(["add", "-A", "."], cwd=root, env=env)
-            tree = out(["write-tree"], cwd=root, env=env)
-            return {path: path_hash(tree, path, cwd=root) or "absent" for path in paths}
-        finally:
-            if os.path.exists(index):
-                os.unlink(index)
+        tree = working_tree_hash(root)
+        return {path: path_hash(tree, path, cwd=root) or "absent" for path in paths}
     scratch = tempfile.mkdtemp(prefix="kit-tree-hash-")
     try:
         env = {"GIT_DIR": scratch, "GIT_WORK_TREE": root}

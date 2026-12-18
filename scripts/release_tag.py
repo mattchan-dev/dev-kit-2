@@ -63,10 +63,12 @@ def run_tests() -> None:
 
 
 def build_twice(tag: str) -> str:
+    """Both builds use the Python 3.9 the tests ran on, so the published kit.pyz comes from the release interpreter."""
+    python = python39()
     sums = []
     with tempfile.TemporaryDirectory(prefix="kit-release-") as folder:
         for name in ("a", "b"):
-            out = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "build_pyz.py"), "--version", tag,
+            out = subprocess.run([python, os.path.join(ROOT, "scripts", "build_pyz.py"), "--version", tag,
                                   "--out", os.path.join(folder, name, "kit.pyz")], capture_output=True, text=True, check=True)
             sums.append(out.stdout.strip())
     if sums[0] != sums[1]:
