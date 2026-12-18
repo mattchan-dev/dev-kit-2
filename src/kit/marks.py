@@ -110,12 +110,20 @@ def from_git(root: str, base: str, head: str, main_settings: Settings) -> Eviden
     return evidence
 
 
+def is_test_path(path: str) -> bool:
+    """Test files hold parser names as fixture text, so they never hint a row."""
+    parts = path.split("/")
+    name = parts[-1]
+    return any(p in ("test", "tests", "__tests__", "spec") for p in parts[:-1]) or name.startswith("test_") or \
+        bool(re.search(r"(_test|\.test|\.spec)\.[A-Za-z]+$", name))
+
+
 def row_triggers(root: str, head: str, added: Dict[str, Any]) -> Tuple[List[str], List[str]]:
     """Names on added code lines that suggest a habit row: parse/serialize/encode/decode functions (a property row) and
-    state lists or State classes (a formal model). A hint for the author and the reviewer, never a mark."""
+    state lists or State classes (a formal model), outside test files. A hint for the author and the reviewer, never a mark."""
     parsers, machines = [], []
     for path in sorted(added):
-        if path.endswith(".md") or path == "kit-settings" or path in generate.GENERATED_FILES:
+        if path.endswith(".md") or path == "kit-settings" or path in generate.GENERATED_FILES or is_test_path(path):
             continue
         lines = (gitutil.show(head, path, cwd=root) or "").splitlines()
         for number in sorted(added[path]):

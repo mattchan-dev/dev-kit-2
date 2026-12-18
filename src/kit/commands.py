@@ -245,7 +245,7 @@ def cmd_host_switch(args) -> int:
          [opt("--summary", default="", help="one line for users; becomes the changelog entry"), opt("--title", default=""),
           opt("--session", default="", help="tool:id of the session that wrote this (detected for Claude and Codex)"),
           opt("--mark", action="append", default=[], help='a preflight mark, e.g. "Design first: applied" (repeatable)'),
-          opt("--watch", action="store_true", help="then wait for the Runner's results on this commit and print the To fix list"),
+          opt("--watch", action="store_true", help="then wait for the Runner's results on this commit and print the To fix list (exit 0 nothing open, 3 items open, 4 the round limit stopped the loop)"),
           opt("--watch-timeout", type=float, default=3600.0, help="seconds to wait with --watch (exit 2 when it runs out)"),
           opt("--watch-interval", type=float, default=30.0, help=argparse.SUPPRESS),
           opt("--feature", action="append", default=[], help="a feature this PR fixes or adds (repeatable): kit pr test-drives it, "

@@ -168,6 +168,11 @@ class RowHintTest(unittest.TestCase):
                 handle.write("function encodeRow(r) { return r }\nconst JOB_STATES = ['a', 'b']\n")
             with open(os.path.join(root, "notes.md"), "w") as handle:
                 handle.write("def parse_in_docs\n")
+            os.makedirs(os.path.join(root, "tests"))
+            with open(os.path.join(root, "tests", "test_x.py"), "w") as handle:
+                handle.write('FIXTURE = "def parse_in_a_test(x):"\n')
+            with open(os.path.join(root, "app.test.js"), "w") as handle:
+                handle.write("function decodeFixture(r) { return r }\n")
             git(["add", "-A"], root)
             git(["commit", "-q", "-m", "change"], root)
             found = marks.from_git(root, "HEAD~1", "HEAD", marks.Settings([], []))
