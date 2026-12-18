@@ -1,4 +1,5 @@
-"""The PR body shows plain ✅/⬜ marks (never checkboxes) that the preflight check still reads, and the Agent's login comes from its own token."""
+"""The PR body shows plain ✅/⬜ marks (never checkboxes) that the preflight check still reads, and the Agent's login comes from its own token and is the user it pushes as."""
+import base64
 import os
 import time
 import unittest
@@ -80,6 +81,21 @@ class AgentLoginTest(unittest.TestCase):
         gh, first, _, calls = self.agent({"KIT_AGENT_GITHUB_TOKEN": "tok-3"}, {"agent-login": "named-agent"})
         self.assertEqual(first, "named-agent")
         self.assertEqual(calls, [])
+
+
+class PushAuthTest(unittest.TestCase):
+    def push_user(self, gh):
+        header = gh.git_env()["GIT_CONFIG_VALUE_0"]
+        self.assertTrue(header.startswith("AUTHORIZATION: basic "))
+        return base64.b64decode(header.split(" ", 2)[2]).decode()
+
+    def test_the_agent_pushes_under_its_own_login_so_github_allows_workflow_files(self):
+        gh = github.RealGitHub(lambda: ("agent-tok", time.time() + 3600), "the-agent")
+        self.assertEqual(self.push_user(gh), "the-agent:agent-tok")
+
+    def test_the_gatekeeper_app_pushes_as_x_access_token(self):
+        gh = github.RealGitHub(lambda: ("app-tok", time.time() + 3600), "kit-gatekeeper" + github.APP_SUFFIX)
+        self.assertEqual(self.push_user(gh), "x-access-token:app-tok")
 
 
 if __name__ == "__main__":

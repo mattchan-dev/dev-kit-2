@@ -1,0 +1,41 @@
+# Owner-only. Publishes kit.pyz for a release-N tag: scripts/publish_release.py runs the tests, builds it twice,
+# checks it against the kit.pyz the Owner said yes to at the release door, and attaches it to the GitHub release.
+# Started by hand for an existing tag ("Run workflow"), it also publishes a tag that did not come through the door.
+name: kit release
+on:
+  push:
+    tags: ["release-*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to publish, e.g. release-7"
+        required: true
+permissions:
+  contents: write
+  issues: read
+concurrency:
+  group: kit-release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      MANUAL: ${{ github.event_name == 'workflow_dispatch' }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - run: echo "$TAG" | grep -Eq '^release-[1-9][0-9]*$' || { echo "$TAG is not a release-N tag"; exit 1; }
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          fetch-depth: 0
+      - name: Python 3.9 (uv; setup-python has no 3.9 for this Ubuntu)
+        uses: astral-sh/setup-uv@v6
+      - run: uv python install 3.9 && echo "$(dirname "$(uv python find 3.9)")" >> "$GITHUB_PATH"
+      - run: python3 --version | grep -q "^Python 3\.9\."
+      - name: Publish kit.pyz
+        run: |
+          if [ "$MANUAL" = true ]; then manual=--manual; else manual=; fi
+          python3 scripts/publish_release.py --tag "$TAG" $manual

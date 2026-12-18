@@ -1,0 +1,192 @@
+"""Publish on tag "done when": the kit release workflow's script publishes kit.pyz and kit.pyz.sha256 for a release-N
+tag only when its build matches the kit.pyz the Owner said yes to at the release door (or the Owner started the run
+by hand for a tag with no door record), and never replaces a kit.pyz that is already published."""
+import hashlib
+import importlib.util
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+import harness
+
+from kit import doors, errors
+
+SPEC = importlib.util.spec_from_file_location("publish_release", os.path.join(harness.ROOT, "scripts", "publish_release.py"))
+publish_release = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(publish_release)
+
+TAG = "release-9"
+REPO = "org/app"
+GATEKEEPER = "kit-gatekeeper[bot]"
+SETTINGS = "role owner github=owner\nrole agent github=agent\nrole gatekeeper app=kit-gatekeeper can-write=main\n"
+
+
+def read(path):
+    with open(path, "rb") as handle:
+        return handle.read()
+
+
+def git(root, *args):
+    return subprocess.run(["git"] + list(args), cwd=root, capture_output=True, text=True, check=True).stdout.strip()
+
+
+class FakeIssue:
+    def __init__(self):
+        self.comments, self.editors = [], {}
+
+    def say(self, author, body, edited_by=None):
+        comment = {"id": len(self.comments) + 1, "author": author, "body": body, "edited": bool(edited_by)}
+        self.comments.append(comment)
+        self.editors[comment["id"]] = [{"editor": author}] + ([{"editor": edited_by}] if edited_by else [])
+        return comment["id"]
+
+    def door_tagged(self, commit, checksum, tag=TAG, requester="agent", gatekeeper=GATEKEEPER, edited_by=None):
+        request = self.say(requester, doors.tag_request_text(tag, commit, checksum), edited_by)
+        self.say(gatekeeper, doors.tag_result_text({"request": request, "used": request - 1, "ok": True, "tag": tag,
+                                                    "commit": commit, "why": ""}))
+
+    def find_issue(self, repo, title, authors=None):
+        return 7 if repo == REPO and title == doors.ISSUE_TITLE else None
+
+    def list_comments(self, repo, number):
+        return [dict(c) for c in self.comments]
+
+    def comment_revisions(self, repo, comment_id):
+        return self.editors[comment_id]
+
+
+class FakeReleases:
+    def __init__(self, published=None):
+        self.published, self.calls = dict(published or {}), []
+
+    def assets(self, tag):
+        return None if tag not in self.published else sorted(self.published[tag])
+
+    def published_checksum(self, tag):
+        return "sha256:" + hashlib.sha256(self.published[tag]["kit.pyz"]).hexdigest()
+
+    def create(self, tag, files, notes):
+        self.calls.append(("create", tag, [os.path.basename(f) for f in files], notes))
+        self.published[tag] = {os.path.basename(f): read(f) for f in files}
+
+    def upload(self, tag, files):
+        self.calls.append(("upload", tag, [os.path.basename(f) for f in files]))
+        for f in files:
+            self.published[tag][os.path.basename(f)] = read(f)
+
+
+class PublishReleaseTest(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="kit-publish-test-")
+        self.addCleanup(shutil.rmtree, self.root, True)
+        shutil.copytree(os.path.join(harness.ROOT, "src", "kit"), os.path.join(self.root, "src", "kit"),
+                        ignore=shutil.ignore_patterns("__pycache__"))
+        os.makedirs(os.path.join(self.root, "scripts"))
+        shutil.copy(os.path.join(harness.ROOT, "scripts", "build_pyz.py"), os.path.join(self.root, "scripts"))
+        with open(os.path.join(self.root, "kit-settings"), "w", encoding="utf-8") as handle:
+            handle.write(SETTINGS)
+        git(self.root, "init", "-q")
+        git(self.root, "add", "-A")
+        git(self.root, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "kit")
+        git(self.root, "tag", TAG)
+        self.commit = git(self.root, "rev-parse", "HEAD")
+        self.out = os.path.join(self.root, "dist")
+        os.makedirs(self.out)
+        self.built = subprocess.run([sys.executable, os.path.join(self.root, "scripts", "build_pyz.py"), "--version", TAG,
+                                     "--out", os.path.join(self.root, "expected.pyz")],
+                                    capture_output=True, text=True, check=True).stdout.strip()
+        self.issue, self.releases, self.said, self.tested = FakeIssue(), FakeReleases(), [], []
+
+    def publish(self, manual=False, tag=TAG):
+        return publish_release.publish(self.root, tag, manual, self.issue, REPO, self.releases, self.out,
+                                       lambda: self.tested.append(True), sys.executable, self.said.append)
+
+    def refused(self, needle, **kwargs):
+        with self.assertRaises(errors.KitError) as caught:
+            self.publish(**kwargs)
+        self.assertIn(needle, str(caught.exception))
+        self.assertEqual([c for c in self.releases.calls if c[0] == "create"], [])
+
+    def test_a_door_tag_whose_build_matches_the_yes_is_published_with_its_checksum_file(self):
+        self.issue.door_tagged(self.commit, self.built)
+        self.assertEqual(self.publish(), self.built)
+        self.assertEqual(self.tested, [True])
+        (kind, tag, names, notes), = self.releases.calls
+        self.assertEqual((kind, tag, names), ("create", TAG, ["kit.pyz", "kit.pyz.sha256"]))
+        self.assertIn("kit upgrade --to %s --source https://github.com/%s/releases/download" % (TAG, REPO), notes)
+        files = self.releases.published[TAG]
+        self.assertEqual("sha256:" + hashlib.sha256(files["kit.pyz"]).hexdigest(), self.built)
+        self.assertEqual(files["kit.pyz.sha256"].decode(), "%s  kit.pyz\n" % self.built.split(":", 1)[1])
+
+    def test_a_build_that_differs_from_the_yes_is_refused(self):
+        self.issue.door_tagged(self.commit, "sha256:" + "0" * 64)
+        self.refused("the Owner said yes to sha256:" + "0" * 64)
+        self.assertEqual(self.releases.calls, [])
+
+    def test_a_tag_with_no_door_record_is_published_only_from_a_manual_run(self):
+        self.refused("starts the kit release workflow by hand")
+        self.assertEqual(self.publish(manual=True), self.built)
+        self.assertEqual(self.releases.calls[0][:3], ("create", TAG, ["kit.pyz", "kit.pyz.sha256"]))
+        self.assertTrue(any("started by hand" in line for line in self.said), self.said)
+
+    def test_door_records_that_were_edited_by_someone_else_or_not_from_the_gatekeeper_do_not_count(self):
+        self.issue.door_tagged(self.commit, self.built, edited_by="mallory")
+        self.issue.door_tagged(self.commit, self.built, gatekeeper="mallory")
+        self.issue.door_tagged(self.commit, self.built, requester="mallory")
+        self.refused("no record that the Gatekeeper made %s" % TAG)
+
+    def test_a_door_record_for_another_commit_is_refused(self):
+        self.issue.door_tagged("c" * 40, self.built)
+        self.refused("but the tag points at %s" % self.commit[:12], manual=True)
+
+    def test_an_already_published_kit_pyz_is_never_replaced(self):
+        self.issue.door_tagged(self.commit, self.built)
+        self.releases = FakeReleases({TAG: {"kit.pyz": b"other bytes"}})
+        self.refused("a published kit.pyz is never replaced")
+        self.assertEqual(self.releases.calls, [])
+        self.assertEqual(self.releases.published[TAG], {"kit.pyz": b"other bytes"})
+
+    def test_a_rerun_with_the_same_kit_pyz_only_adds_what_is_missing(self):
+        self.issue.door_tagged(self.commit, self.built)
+        self.releases = FakeReleases({TAG: {"kit.pyz": read(os.path.join(self.root, "expected.pyz"))}})
+        self.assertEqual(self.publish(), self.built)
+        self.assertEqual(self.releases.calls, [("upload", TAG, ["kit.pyz.sha256"])])
+        self.publish()
+        self.assertEqual(len(self.releases.calls), 1)
+
+    def test_a_release_made_by_hand_without_files_gets_both(self):
+        self.issue.door_tagged(self.commit, self.built)
+        self.releases = FakeReleases({TAG: {}})
+        self.publish()
+        self.assertEqual(self.releases.calls, [("upload", TAG, ["kit.pyz", "kit.pyz.sha256"])])
+
+    def test_only_release_n_tags_at_head_are_published(self):
+        self.refused("is not a release-N tag", tag="v1.0", manual=True)
+        git(self.root, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "later")
+        self.refused("HEAD is not the commit of %s" % TAG, manual=True)
+        self.assertEqual(self.tested, [])
+
+
+class GhReleasesTest(unittest.TestCase):
+    def test_gh_creates_a_release_on_the_existing_tag_and_never_clobbers(self):
+        with tempfile.TemporaryDirectory() as folder:
+            log, fake = os.path.join(folder, "gh.log"), os.path.join(folder, "gh")
+            with open(fake, "w", encoding="utf-8") as handle:
+                handle.write('#!/bin/sh\necho "$@" >> %s\n[ "$2" = view ] && exit 1\nexit 0\n' % log)
+            os.chmod(fake, 0o755)
+            releases = publish_release.GhReleases(fake)
+            self.assertIsNone(releases.assets(TAG))
+            releases.create(TAG, ["a/kit.pyz", "a/kit.pyz.sha256"], "notes")
+            releases.upload(TAG, ["a/kit.pyz.sha256"])
+            lines = read(log).decode().splitlines()
+        self.assertEqual(lines[0], "release view %s --json assets" % TAG)
+        self.assertEqual(lines[1], "release create %s a/kit.pyz a/kit.pyz.sha256 --verify-tag --title %s --notes notes" % (TAG, TAG))
+        self.assertEqual(lines[2], "release upload %s a/kit.pyz.sha256" % TAG)
+        self.assertNotIn("--clobber", "\n".join(lines))
+
+
+if __name__ == "__main__":
+    unittest.main()
