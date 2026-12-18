@@ -60,6 +60,21 @@ class HabitListTest(unittest.TestCase):
         self.assertEqual(preflight.habits_from(text), NEW_HABITS)
         self.assertIn("**not used**", text)
 
+    def test_the_kits_own_preflight_text_counts_as_prose_only_where_its_source_changes(self):
+        root = tempfile.mkdtemp(prefix="kit-prose-")
+        try:
+            git(["init", "-q", "-b", "main"], root)
+            with open(os.path.join(root, "PREFLIGHT.md"), "w") as handle:
+                handle.write(preflight.preflight_md())
+            git(["add", "-A"], root)
+            git(["commit", "-q", "-m", "x"], root)
+            added = {"PREFLIGHT.md": {1, 2, 3}}
+            self.assertEqual(marks.prose_rules(root, "HEAD", added, ["PREFLIGHT.md"]), [])
+            found = marks.prose_rules(root, "HEAD", added, ["PREFLIGHT.md", marks.HABIT_SOURCE])
+            self.assertTrue(found and all(f.startswith("PREFLIGHT.md:") for f in found))
+        finally:
+            subprocess.run(["rm", "-rf", root])
+
     def test_replace_section_keeps_what_follows(self):
         body = "summary\n\n## Preflight\n\n- old line\n\n## Notes\n\nkeep me\n"
         new = preflight.replace_section(body, "## Preflight\n\n- new line")
@@ -150,6 +165,15 @@ class RowHintTest(unittest.TestCase):
         covered = marks.row_hints(evidence(parsers_added=["decode"], property_rows=1, feature_rows_after=4, verify_rows_after=1))
         self.assertEqual(covered, {})
 
+    def test_no_plan_or_new_prose_rules_prompt_the_agent_for_its_reason(self):
+        lines = marks.hints(evidence(prose_added=["AGENTS.md: always run the linter", "CLAUDE.md: never push on Friday"]))
+        self.assertIn("Plan and design first: this PR adds no plan in docs/plans/; write one line on the design and why no "
+                      "plan was needed", lines)
+        self.assertIn("Keep written rules thin: this PR adds or rewrites 2 prose rule lines; say why each one cannot be a check", lines)
+        quiet = " ".join(marks.hints(evidence(plans=["docs/plans/x.md"])))
+        self.assertNotIn("Plan and design first", quiet)
+        self.assertNotIn("Keep written rules thin", quiet)
+
     def test_hints_name_the_habit_for_kit_marks_and_kit_pr(self):
         lines = marks.hints(evidence(parsers_added=["serialize_row"]))
         self.assertIn("Property tests where useful: consider a property row: this PR adds serialize_row", lines)
@@ -181,11 +205,14 @@ class RowHintTest(unittest.TestCase):
         finally:
             subprocess.run(["rm", "-rf", root])
 
-    def test_the_habits_and_agents_block_say_when_to_add_a_row(self):
-        text = dict(preflight.HABITS)
-        self.assertIn("parser, serializer or encoder", text["Property tests where useful"])
-        self.assertIn("state machine with more than a few states", text["Formal model for hard state machines"])
-        self.assertIn("third feature proof", text["Reusable verify driver"])
+    def test_preflight_md_is_one_line_per_habit_and_the_agents_block_says_who_adds_rows(self):
+        text = preflight.preflight_md()
+        habit_lines = [l for l in text.splitlines() if l[:1].isdigit()]
+        self.assertEqual(len(habit_lines), len(preflight.HABITS))
+        for number, (line, (name, _)) in enumerate(zip(habit_lines, preflight.HABITS), 1):
+            self.assertTrue(line.startswith("%d. **%s:** " % (number, name)), line)
+            self.assertLessEqual(len(line), 200, "one short line per habit: %s" % name)
+        self.assertNotIn("The kit marks it applied", text)
         self.assertIn("add the row in your PR; the Owner approves it", generate.agents_section())
 
 
@@ -251,6 +278,24 @@ class ReviewFixesTest(unittest.TestCase):
         self.assertIn("- my own note about the rollout", out)
         self.assertNotIn("_Clean up old patterns_", out)
 
+    def test_a_named_feature_that_did_not_run_is_never_reported_as_passed(self):
+        e = marks.Evidence()
+        e.feature_rows = 2
+        e.proofs = [{"feature": "greets the user", "kind": "feature", "ok": True}]
+        e.evidence_posted = True
+        e.named = ["greets the user"]
+        status, reason = marks.proof_mark(e)
+        self.assertEqual(status, "applied")
+        self.assertIn('feature "greets the user" passed on this commit', reason)
+        e.named = ["greets the user", "pays the bill"]
+        status, reason = marks.proof_mark(e)
+        self.assertEqual(status, "skipped")
+        self.assertIn('feature "pays the bill" did not run on this commit', reason)
+        self.assertNotIn("passed", reason)
+        self.assertIn('(named: feature "greets the user", feature "pays the bill")', reason)
+        self.assertEqual(preflight.named_features("- %s: %s: %s" % (preflight.FEATURE_PROOF, status, reason)),
+                         ["pays the bill", "greets the user"])
+
     def test_an_old_target_list_gets_every_old_name_and_no_not_used(self):
         old = ["Design first", "Every correction becomes a check", "Doors", "Property tests where useful", "Plan first"]
         decided = {preflight.norm("Plan first"): ("applied", "kit: plan docs/plans/x.md"),
@@ -282,6 +327,35 @@ class ReviewFixesTest(unittest.TestCase):
                 self.assertEqual(parsed[habit], (status, " ".join(reason.split())), body)
             again = preflight.replace_section(body, preflight.template(NEW_HABITS, decided))
             self.assertEqual(again, body)
+
+
+class ReviewRoundsTest(unittest.TestCase):
+    ITEMS = [("skip", "Script the chore: skipped: none")]
+
+    def test_the_box_shows_the_rounds_as_a_plain_line_under_the_intro(self):
+        box = preflight.render_sign_off(self.ITEMS, {}, "", 3)
+        lines = box.splitlines()
+        self.assertEqual(lines[lines.index("Peer review: 3 rounds") - 2][:6], "Owner:")
+        self.assertNotIn("of 12", box)
+        self.assertEqual(list(preflight.checkbox_lines(box)), ["Script the chore: skipped: none"])
+        self.assertIn("Peer review: 1 round\n", preflight.render_sign_off(self.ITEMS, {}, "", 1))
+        self.assertNotIn("Peer review:", preflight.render_sign_off(self.ITEMS, {}))
+
+    def test_an_owner_tick_survives_the_count_going_up(self):
+        first = preflight.render_sign_off(self.ITEMS, {}, "", 1)
+        ticked = first.replace("- [ ] Script", "- [x] Script")
+        keep = preflight.owner_ticks([{"editor": "bot", "body": first}, {"editor": "owner", "body": ticked}], "owner")
+        second = preflight.render_sign_off(self.ITEMS, keep, "", 2)
+        revisions = [{"editor": "bot", "body": first}, {"editor": "owner", "body": ticked}, {"editor": "bot", "body": second}]
+        self.assertIn("Peer review: 2 rounds", second)
+        self.assertEqual(preflight.owner_ticks(revisions, "owner"), {"Script the chore: skipped: none": True})
+
+    def test_only_a_review_that_ran_carries_the_rounds(self):
+        done = [{"tool": "claude", "verdict": "approve", "counts": True}]
+        self.assertTrue(marks.review_mark(evidence(reviewer_rows=1, reviews=done, review_round=2))[1].endswith("; 2 rounds"))
+        self.assertNotIn("round", marks.review_mark(evidence(reviewer_rows=1, review_round=1))[1], "a pending review ran no round")
+        self.assertEqual(marks.review_mark(evidence(review_round=4)), ("skipped", "kit: main's kit-settings has no reviewer rows"),
+                         "a skip is a sign-off line keyed by its text, so a count there would clear the Owner's tick")
 
 
 class CommentCheckTest(unittest.TestCase):
@@ -384,6 +458,7 @@ class RunnerMarksTest(unittest.TestCase):
         result = sb.poll()
         self.assertEqual(result["checked"], [{"pr": number, "ok": True}], result)
         self.assertNotIn("Formal model", self.box(number), "not used stays out of the sign-off box")
+        self.assertNotIn("Peer review:", self.box(number), "no reviewer rows, so no review rounds to show")
 
         gh = sb.fake("agent")
         typed_over = self.body(number).replace("Formal model for hard state machines: not used", "Formal model for hard state machines: applied")

@@ -1,10 +1,13 @@
 """The Gatekeeper side: the runner's poll loop, the supervisor that runs the full check, kit merge and auto-revert.
 
-Who judges: the kit.pyz named by kit.lock on the target branch's current tip, checked against its checksum. The
+Who judges: the kit.pyz named by kit.lock on the target branch's newest commit the gate let through (pinchain.py),
+checked against its checksum. The
 checker, supervisor, signer and kit-settings all come from that pinned kit and the target branch, never from the PR.
 """
+import ast
 import contextlib
 import fcntl
+import io
 import json
 import os
 import re
@@ -16,13 +19,13 @@ import sys
 import tempfile
 import threading
 import time
+import zipfile
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from kit import VERSION, automation, certs, hosts, checks, errors, fixproof, generate, github, gitutil, host as hostmod, lockfile, marks, prcmd, preflight, proofs, queues, review, runas, secretguard, doors, tofix
+from kit import VERSION, automation, certs, hosts, checks, errors, fixproof, generate, github, gitutil, host as hostmod, lockfile, marks, pinchain, prcmd, preflight, proofs, queues, review, runas, secretguard, doors, tofix
 from kit.settings import Settings, load_text
 
 STATUS_MARKER = "<!-- kit:status -->"
-OVERRIDE = re.compile(r"^owner-override:\s*\S", re.M)
 PRIORITY_LABEL = "kit:priority"
 STATUS_REF = "refs/kit/status"
 
@@ -95,6 +98,16 @@ class Workspace:
         if text is None:
             raise errors.KitError("%s has no kit-settings on %s; install the kit first" % (self.repo, self.target))
         return load_text(text)
+
+    def pin_commit(self) -> str:
+        """The commit whose kit.lock this host follows: the newest the gate let through (pinchain.followed_commit).
+        Says so when newer commits on the target are not followed."""
+        commit, skipped = pinchain.followed_commit(self.git_dir, self.tip(), self.target, self.state_path("pin.json"),
+                                                   lambda sha: self.gh.push_actor(self.repo, sha))
+        if skipped and not WAS_HANDED_OVER:
+            print("%s: %d newer commit(s) on %s have no pass certificate or Owner override (newest %s); following the kit "
+                  "pinned at %s" % (self.repo, len(skipped), self.target, skipped[-1][:10], commit[:10]), flush=True)
+        return commit
 
     def host_keys(self, treeish: str) -> Dict[str, str]:
         return lockfile.host_keys(lockfile.parse(self.show(treeish, "kit.lock")))
@@ -220,35 +233,135 @@ def release_tags(ws: Workspace, settings: Settings, tip: str) -> List[Dict[str, 
     return [{"tag": d["tag"], "commit": d["commit"][:12], "created": d["ok"], "why": d["why"]} for d in decisions]
 
 
-def resolve_judge(ws: Workspace) -> Optional[str]:
-    """None when this kit is the judge; else the path of the pinned kit.pyz to hand over to."""
-    tip = ws.tip()
-    lock = lockfile.parse(ws.show(tip, "kit.lock"))
+def pinned_kit(git_dir: str, commit: str, state_dir: str, where: str) -> Tuple[Dict[str, str], bytes]:
+    """kit.lock at commit (the followed commit, Workspace.pin_commit, never simply the tip) and the kit.pyz it pins (from
+    commit, else the host's release cache), checksum-checked; where names the repo and branch in errors."""
+    lock = lockfile.parse(gitutil.show(commit, "kit.lock", cwd=git_dir))
     if not lock.get("checksum"):
-        raise errors.KitError("%s has no kit.lock with a checksum on %s; nothing can judge it yet" % (ws.repo, ws.target))
-    data = gitutil.show_bytes(tip, "kit.pyz", cwd=ws.git_dir)
+        raise errors.KitError("%s has no kit.lock with a checksum; nothing can judge it yet" % where)
+    data = gitutil.show_bytes(commit, "kit.pyz", cwd=git_dir)
     if data is None:
-        cached = os.path.join(ws.host.state_dir(), "releases", lock.get("version", "?"), "kit.pyz")
+        cached = os.path.join(state_dir, "releases", lock.get("version", "?"), "kit.pyz")
         if os.path.isfile(cached):
             with open(cached, "rb") as handle:
                 data = handle.read()
     if data is None:
-        raise errors.KitError("kit.pyz for %s is neither on %s nor in the host's release cache" % (lock.get("version"), ws.target))
+        raise errors.KitError("kit.pyz for %s is neither on %s nor in the host's release cache" % (lock.get("version"), where))
     if lockfile.checksum(data) != lock["checksum"]:
-        raise errors.KitError("kit.pyz on %s does not match the checksum in kit.lock; refusing to judge with it" % ws.target)
+        raise errors.KitError("kit.pyz on %s does not match the checksum in kit.lock; refusing to run it" % where)
+    return lock, data
+
+
+def running_checksum() -> Optional[str]:
     mine = running_pyz()
-    if mine:
-        with open(mine, "rb") as handle:
-            if lockfile.checksum(handle.read()) == lock["checksum"]:
-                return None
-    folder = os.path.join(ws.host.state_dir(), "judges")
+    if not mine:
+        return None
+    with open(mine, "rb") as handle:
+        return lockfile.checksum(handle.read())
+
+
+HANDED_OVER = "KIT_HANDED_OVER_BY_LAUNCHER"
+WAS_HANDED_OVER = os.environ.pop(HANDED_OVER, "") == "1"
+"""Read and removed when this module is first imported, before any other code can see the flag or pass it to a child
+process; keep it at module level (docs/plans/follow-certified-pin.md)."""
+FOLLOWS_ONLY_CERTIFIED_PINS = "follows-only-certified-pins"
+
+
+def follows_only_certified_pins(data: bytes) -> bool:
+    """Whether a kit.pyz declares this rule in kit.CAPABILITIES (kit/__init__.py): an older kit's poll and jobs read kit.lock at the tip,
+    so handing over to one would hand on to a pin that skipped the gate."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            module = ast.parse(archive.read("kit/__init__.py"))
+    except (zipfile.BadZipFile, KeyError, SyntaxError, ValueError):
+        return False
+    for node in module.body:
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "CAPABILITIES" for t in node.targets):
+            try:
+                return FOLLOWS_ONLY_CERTIFIED_PINS in ast.literal_eval(node.value)
+            except (ValueError, TypeError):
+                return False
+    return False
+
+
+def judge_path(lock: Dict[str, str], data: bytes, state_dir: str) -> Optional[str]:
+    """None when the running kit is the pinned one, when it was itself handed over to (one hand-over at most), or when
+    the pinned kit predates following only certified pins (this kit then runs, and says so); else the pinned kit's path
+    in the host's judges cache."""
+    if running_checksum() == lock["checksum"]:
+        return None
+    if WAS_HANDED_OVER:
+        print("this kit (%s) was handed over to, and would hand over again to %s; the launcher and this kit disagree on "
+              "the pin, so this kit runs instead" % (VERSION, lock.get("version", "?")), file=sys.stderr, flush=True)
+        return None
+    if not follows_only_certified_pins(data):
+        print("the kit main pins (%s) predates following only a kit the gate let through, and would follow kit.lock at "
+              "main's tip; running with kit %s instead" % (lock.get("version", "?"), VERSION), file=sys.stderr, flush=True)
+        return None
+    folder = os.path.join(state_dir, "judges")
     os.makedirs(folder, exist_ok=True)
     path = os.path.join(folder, lock["checksum"].split(":", 1)[1] + ".pyz")
-    if not os.path.isfile(path):
-        with open(path + ".tmp", "wb") as handle:
-            handle.write(data)
-        os.replace(path + ".tmp", path)
+    if os.path.isfile(path):
+        with open(path, "rb") as handle:
+            cached_ok = lockfile.checksum(handle.read()) == lock["checksum"]
+    else:
+        cached_ok = False
+    if not cached_ok:
+        descriptor, temporary = tempfile.mkstemp(dir=folder, suffix=".tmp")
+        with os.fdopen(descriptor, "wb") as out:
+            out.write(data)
+        os.chmod(temporary, 0o644)
+        os.replace(temporary, path)
     return path
+
+
+def resolve_judge(ws: Workspace) -> Optional[str]:
+    """None when this kit is the judge; else the path of the pinned kit.pyz to hand over to."""
+    lock, data = pinned_kit(ws.git_dir, ws.pin_commit(), ws.host.state_dir(), "%s %s" % (ws.repo, ws.target))
+    return judge_path(lock, data, ws.host.state_dir())
+
+
+def pinned_for_repo(host: hostmod.Host, row) -> Optional[Tuple[Dict[str, str], bytes]]:
+    """kit.lock and the kit it pins on one host repo's target branch, from the state clone the poll keeps fetched (no
+    network), at the newest commit the gate let through (an Owner override counts once a job with GitHub access has
+    followed it); None before the first poll."""
+    target = row.opts.get("target", "main")
+    root = os.path.join(host.state_dir(), slug(row.name))
+    repo_dir = os.path.join(root, "repo")
+    tip = gitutil.rev("refs/remotes/origin/%s" % target, cwd=repo_dir) if os.path.isdir(repo_dir) else None
+    if not tip:
+        return None
+    commit, _ = pinchain.followed_commit(repo_dir, tip, target, os.path.join(root, "pin.json"))
+    return pinned_kit(repo_dir, commit, host.state_dir(), "%s %s" % (row.name, target))
+
+
+def pinned_for_host(host: hostmod.Host) -> Optional[Tuple[Dict[str, str], bytes]]:
+    """The pin the host-wide dashboard service follows: the first host repo's that can be run (jobs follow each repo's
+    own); when none can, the first repo's error."""
+    first_error = None
+    for row in host.repos():
+        try:
+            pinned = pinned_for_repo(host, row)
+        except errors.KitError as exc:
+            first_error = first_error or exc
+            continue
+        if pinned:
+            return pinned
+    if first_error:
+        raise first_error
+    return None
+
+
+def run_pinned(ws: Workspace, argv: List[str]) -> Optional[int]:
+    """Scheduled jobs run with the kit main pins, as the poll does: None when that is this kit (the pinned kit, run by a
+    hand-over, finds its own checksum pinned, so it never hands over again); else the exit code of argv run by the pinned
+    kit. A pinned kit.pyz that fails its checksum refuses."""
+    lock, data = pinned_kit(ws.git_dir, ws.pin_commit(), ws.host.state_dir(), "%s %s" % (ws.repo, ws.target))
+    judge = judge_path(lock, data, ws.host.state_dir())
+    if not judge:
+        return None
+    print("%s: kit %s hands over to %s, the kit %s pins" % (ws.repo, VERSION, lock.get("version", "?"), ws.target), flush=True)
+    return subprocess.run([sys.executable, judge] + argv, env=dict(os.environ, **{HANDED_OVER: "1"})).returncode
 
 
 class Candidate:
@@ -527,6 +640,7 @@ def refresh_marks(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], rev
     found.fix_proof = record.get("fix_proof")
     found.evidence_posted = bool((record.get("evidence") or {}).get("commit"))
     found.reviews = review.current(reviews, head, base) if record.get("ok") else None
+    found.review_round = review_round(ws, pr) if found.reviews else None
     if found.one_way_rows:
         found.doors = marks.door_requests(ws.gh, ws.repo, settings, ws.git_dir, base, head)
     habits = preflight.habits_from(ws.show(base, "PREFLIGHT.md"))
@@ -571,11 +685,15 @@ def to_fix_state(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], revi
     items = tofix.collect(record, reviews, comments, gh.reviews(ws.repo, number), owner, settings.role_login("agent"))
     existing = gh.find_comment(ws.repo, number, tofix.MARKER, gh.login)
     ticks = tofix.owner_ticks(gh.comment_revisions(ws.repo, existing["id"]), owner) if existing and existing["author"] == gh.login else {}
-    heads = ws.load_state().get("rounds", {}).get(str(number), [])
-    round_number = heads.index(pr["head_sha"]) + 1 if pr["head_sha"] in heads else max(1, len(heads))
+    round_number = review_round(ws, pr)
     limit = tofix.rounds_limit(settings)
     stopped = round_number >= limit and bool(tofix.open_for_agent(items, ticks))
     return {"items": items, "ticks": ticks, "round": round_number, "limit": limit, "stopped": stopped}
+
+
+def review_round(ws: Workspace, pr: Dict[str, Any]) -> int:
+    heads = ws.load_state().get("rounds", {}).get(str(pr["number"]), [])
+    return heads.index(pr["head_sha"]) + 1 if pr["head_sha"] in heads else max(1, len(heads))
 
 
 def post_to_fix(ws: Workspace, pr: Dict[str, Any], state: Dict[str, Any]) -> None:
@@ -625,7 +743,8 @@ def post_comments(gh: github.GitHub, repo: str, pr: Dict[str, Any], record: Dict
 
 
 def post_sign_off(gh: github.GitHub, repo: str, pr: Dict[str, Any], record: Dict[str, Any], owner: str,
-                  reviews: Optional[List[Dict[str, Any]]] = None, extra: Optional[List[tuple]] = None) -> None:
+                  reviews: Optional[List[Dict[str, Any]]] = None, extra: Optional[List[tuple]] = None, *,
+                  review_round: Optional[int] = None) -> None:
     """Post or refresh the sign-off box. Only the Owner's own ticks are kept; any other tick is cleared again."""
     items = sign_off_items(record, reviews or [], pr.get("body") or "", extra)
     comment = gh.find_comment(repo, pr["number"], preflight.SIGN_OFF_MARKER, gh.login)
@@ -633,7 +752,12 @@ def post_sign_off(gh: github.GitHub, repo: str, pr: Dict[str, Any], record: Dict
     if comment:
         keep = preflight.owner_ticks(gh.comment_revisions(repo, comment["id"]), owner)
     not_ready = "" if "sign_off" in record else check_failed_early(record)
-    gh.upsert_comment(repo, pr["number"], preflight.SIGN_OFF_MARKER, preflight.render_sign_off(items, keep, not_ready))
+    gh.upsert_comment(repo, pr["number"], preflight.SIGN_OFF_MARKER, preflight.render_sign_off(items, keep, not_ready, review_round))
+
+
+def needs_update(record: Dict[str, Any]) -> bool:
+    """The full check stopped because the PR does not merge onto main: the author must merge main in, nothing else failed."""
+    return [r.get("name") for r in record.get("results") or [] if not r.get("ok")] == ["merge"]
 
 
 def check_failed_early(record: Dict[str, Any]) -> str:
@@ -716,17 +840,11 @@ def merge(ws: Workspace, number: int, settings: Settings, record: Optional[Dict[
     return commit
 
 
-def baseline(ws: Workspace, tip: str) -> Optional[str]:
-    """The commit where kit.lock first landed on the target's first-parent line; history before it predates the kit."""
-    found = gitutil.out(["log", "--first-parent", "--format=%H", "--diff-filter=A", tip, "--", "kit.lock"], cwd=ws.git_dir).split()
-    return found[-1] if found else None
-
-
 def auto_revert(ws: Workspace, settings: Settings, state: Dict[str, Any]) -> List[str]:
     """Every commit on the target's first-parent line since the kit landed needs a pass certificate. Returns actions taken."""
     gh = ws.gh
     tip = ws.tip()
-    start = baseline(ws, tip)
+    start = pinchain.first_kit_commit(ws.git_dir, tip)
     if not start:
         return []
     keys = ws.host_keys(tip)
@@ -743,7 +861,7 @@ def auto_revert(ws: Workspace, settings: Settings, state: Dict[str, Any]) -> Lis
         if ok:
             continue
         message = gitutil.out(["log", "-1", "--format=%B", commit], cwd=ws.git_dir)
-        if OVERRIDE.search(message) and owner and gh.push_actor(ws.repo, commit) == owner:
+        if pinchain.OVERRIDE.search(message) and owner and gh.push_actor(ws.repo, commit) == owner:
             gh.open_issue(ws.repo, "owner-override commit on %s: %s" % (ws.target, commit[:10]),
                           "Commit %s was pushed straight to %s by the Owner with an `owner-override:` line. It is reported, not "
                           "reverted, and counts against auto-merge.\n\n%s" % (commit, ws.target, secretguard.scrub(message)))
@@ -820,7 +938,9 @@ def poll_argv(repo: str, merge_ready: bool, only_pr: Optional[int] = None) -> Li
 
 def hand_over(judge: str, repo: str, merge_ready: bool, only_pr: Optional[int]) -> Dict[str, Any]:
     """Run this repo's poll with the pinned kit as a child, so `--all` goes on to the next repo afterwards."""
-    proc = subprocess.run([sys.executable, judge] + poll_argv(repo, merge_ready, only_pr), stdout=subprocess.PIPE, text=True)
+    proc = subprocess.run([sys.executable, judge] + poll_argv(repo, merge_ready, only_pr), stdout=subprocess.PIPE, text=True,
+                          env=dict(os.environ, **{HANDED_OVER: "1"}))
+    sys.stdout.write("".join(line for line in proc.stdout.splitlines(True) if not line.startswith("{")))
     summary = last_json_line(proc.stdout) or {"repo": repo, "error": "the pinned kit's poll printed no summary"}
     if proc.returncode:
         summary.setdefault("error", "the pinned kit's poll exited with %d" % proc.returncode)
@@ -943,7 +1063,10 @@ def check_pr(ws: Workspace, host: hostmod.Host, number: int, merge_ready: bool) 
             ws.update_state(lambda state: state.setdefault("verdicts", {}).__setitem__(key, fresh))
             count_round(ws, pr)
             post_comments(gh, repo, pr, record, ws)
-            summary["checked"].append({"pr": number, "ok": record["ok"]})
+            checked = {"pr": number, "ok": record["ok"]}
+            if needs_update(record):
+                checked["needs_update"] = True
+            summary["checked"].append(checked)
         reviews: List[Dict[str, Any]] = []
         if record.get("ok") and review.reviewers(settings):
             runner_fn, isolated = reviewer_setup(host, gh)
@@ -951,7 +1074,8 @@ def check_pr(ws: Workspace, host: hostmod.Host, number: int, merge_ready: bool) 
         refresh_marks(ws, pr, record, reviews, settings)
         fix = to_fix_state(ws, pr, record, reviews, settings)
         post_to_fix(ws, pr, fix)
-        post_sign_off(gh, repo, pr, record, settings.role_login("owner"), reviews, tofix.loop_sign_off(fix))
+        post_sign_off(gh, repo, pr, record, settings.role_login("owner"), reviews, tofix.loop_sign_off(fix),
+                      review_round=fix["round"] if review.reviewers(settings) else None)
         summary["prs"] = [pr_view(pr, record, reviews)]
         if record.get("ok") and merge_ready:
             try:
@@ -967,6 +1091,7 @@ def pr_view(pr: Dict[str, Any], record: Dict[str, Any], reviews: List[Dict[str, 
     """One PR's line in the dashboard's repo view."""
     return {"pr": pr["number"], "title": pr.get("title", ""), "ok": bool(record.get("ok")), "certificate": record.get("certificate", ""),
             "failing": [r["name"] for r in record.get("results", []) if not r.get("ok") and not r.get("advisory")],
+            "needs_update": needs_update(record),
             "flaky": [p["feature"] for p in record.get("proofs") or [] if p.get("retried") and p.get("ok")],
             "sign_off": [text + (" (%s)" % note if note else "") for _, text, note in sign_off_items(record, reviews, pr.get("body") or "")],
             "reviews": ["%s: %s" % (r["tool"], r.get("verdict") or "none") for r in review.current(reviews, pr["head_sha"], record.get("base"))]}

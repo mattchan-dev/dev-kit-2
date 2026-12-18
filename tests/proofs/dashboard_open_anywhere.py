@@ -49,11 +49,11 @@ class Proof:
         if not ok:
             self.failures.append(label)
 
-    def kit(self, where: str, env: dict, args: list, split: bool = False):
+    def kit(self, where: str, env: dict, args: list):
         proc = subprocess.run([sys.executable, "-m", "kit"] + args, cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
-                              stdout=subprocess.PIPE, stderr=subprocess.PIPE if split else subprocess.STDOUT, text=True, timeout=120)
-        shown = proc.stdout if not split else "stdout:\n%sstderr:\n%s" % (proc.stdout, proc.stderr)
-        self.transcript.append("%s$ kit %s\n%s(exit %d)\n" % (where, " ".join(args), shown, proc.returncode))
+                              capture_output=True, text=True, timeout=120)
+        self.transcript.append("%s$ kit %s\nstdout:\n%sstderr:\n%s(exit %d)\n" % (where, " ".join(args), proc.stdout, proc.stderr,
+                                                                                  proc.returncode))
         return proc
 
     def opened(self) -> list:
@@ -90,7 +90,7 @@ def main() -> int:
         mac = dict(base, **fakes)
         mac["KIT_DASHBOARD_DIR"] = os.path.join(work, "mac-dashboard")
 
-        got = proof.kit("thinkpad ", thinkpad, ["dashboard", "--print-url", "--port", str(port)], split=True)
+        got = proof.kit("thinkpad ", thinkpad, ["dashboard", "--print-url", "--port", str(port)])
         proof.expect("--print-url reads the service's address with sudo and prints only it",
                      got.returncode == 0 and got.stdout == served_url + "\n" and "sudo" in got.stderr, got.stdout.strip())
         got = proof.kit("thinkpad ", thinkpad, ["dashboard", "--port", str(port)])
@@ -102,18 +102,19 @@ def main() -> int:
         got = proof.kit("mac ", mac, ["dashboard", "--remote", TARGET, "--port", str(port), "--local-port", str(local)])
         proof.expect("--remote opens the ThinkPad dashboard through a tunnel on the Mac",
                      got.returncode == 0 and got.stdout.endswith("  %s\n" % tunnel_url) and proof.opened()[-1] == tunnel_url
-                     and "[sudo] password" in got.stdout, got.stdout.splitlines()[-1:])
+                     and "[sudo] password" in got.stderr and "Started a tunnel" in got.stderr, got.stdout.splitlines()[-1:])
         page = urllib.request.build_opener(urllib.request.ProxyHandler({})).open(tunnel_url, timeout=10).read().decode()
         proof.expect("the tunnel serves the real dashboard", "#0d1117" in page and "id=repos" in page, "%d bytes" % len(page))
-        got = proof.kit("mac ", mac, ["dashboard", "--remote", TARGET, "--port", str(port), "--local-port", str(local), "--print-url"],
-                        split=True)
+        got = proof.kit("mac ", mac, ["dashboard", "--remote", TARGET, "--port", str(port), "--local-port", str(local), "--print-url"])
         proof.expect("a second --remote reuses the tunnel",
                      got.returncode == 0 and got.stdout == tunnel_url + "\n" and "Reusing the tunnel" in got.stderr
                      and len([c for c in remote_fakes.calls(work) if c[0] == "ssh" and "-L" in c]) == 1, got.stderr.strip().splitlines()[-1:])
 
         got = proof.kit("mac ", mac, ["dashboard", "--remote", TARGET, "--port", str(port), "--via-tailscale"])
         proof.expect("--via-tailscale says how to set up tailscale serve",
-                     got.returncode == 1 and "tailscale serve --bg %d" % port in got.stdout, got.stdout.splitlines()[-3:])
+                     got.returncode == 1 and "tailscale serve --bg %d" % port in got.stderr
+                     and got.stdout.endswith("  https://%s/?token=%s\n" % (remote_fakes.TAILNET_NAME, token)),
+                     got.stderr.splitlines()[-1:] + got.stdout.splitlines()[-1:])
         remote["FAKE_TAILSCALE_SERVE"] = str(port)
         mac["FAKE_REMOTE_ENV"] = json.dumps(remote)
         tailnet_url = "https://%s/?token=%s" % (remote_fakes.TAILNET_NAME, token)

@@ -14,6 +14,7 @@ target   main        check=full-check  approver=owner  signing-role=gatekeeper
 # level  full-check   checks=quick-check,@all,proofs             queue=heavy     trigger=runner
 
 # project checks: wrap the existing tests (`suite=` limits the quick check to changes in that suite's folders)
+# `kit check` on an agent's machine reuses a pass on the exact same files; add `cache=no` to a check that reads git-ignored files or packages installed outside the repo
 {checks}
 # suites own folders, so only the right tests run
 {suites}

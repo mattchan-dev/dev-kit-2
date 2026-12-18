@@ -2,6 +2,13 @@
 
 Newest first. Each PR adds a file in `changelog.d/` with `kit changelog add`; the runner folds them in here.
 
+## 2026-12-18
+
+- Raise the review loop limit from 3 to 12 rounds
+- New docs/HOW_IT_WORKS.md: a plain-language tour of the kit, with software and hardware examples
+- PREFLIGHT.md is one line per habit; the kit's marks and hints say how each mark is set, including the design line when there is no plan and why a new prose rule cannot be a check
+- Show how many review rounds ran in the sign-off box
+
 ## 2026-12-17
 
 - The Runner no longer posts a new sign-off box on every poll when another comment quotes the box's tag
@@ -10,6 +17,15 @@ Newest first. Each PR adds a file in `changelog.d/` with `kit changelog add`; th
 - A PR runs and shows only the feature proofs it touches or names as fixed or added (kit pr --feature); the nightly and release runs still drive every feature
 - Owner-only changes now need 1 trusted reviewer tool by default (was 2); set `option owner-only-review-tools 2` to keep the old rule
 - Scheduled runs now update the body of their already-open PR through the same step that opens every kit PR, so its preflight list stays complete
+- Upgrade the kit from release-5 to release-6
+- Scheduled jobs (except the sweep and the audit) and the dashboard service run with the kit main pins in kit.lock (checksum-checked), so a new release or a rollback needs no install on the host; kit host check warns when the launcher is old
+- Dashboard: a PR that does not merge onto main shows as needing an update from main, not failed; a standby host says it is not the active Runner and how old its data is
+- Dashboard: a standby host says its repo data is old and from when, and the last poll shows checked and merged as counts
+- Fix the dashboard open anywhere proof on Linux Runner hosts: don't rely on stdout/stderr order
+- kit pr titles a new PR from its summary, and its changelog and fingerprint commits always name the Agent
+- kit refuses a KIT_FAKE_OS_USERS file it does not own or others can write, and a broken fake user (missing or bad uid, gid or home) is a plain error
+- Runner hosts follow kit.lock only from the newest main commit the gate let through (a certified merge or an Owner override), and never hand over to a kit from before this rule; a pin pushed past the gate is ignored and the job log says so
+- The dashboard's host card shows which Runner host last polled and how long ago, red past five poll intervals with what to check; each repo row shows its own poll age
 
 ## 2026-12-16
 
@@ -21,6 +37,8 @@ Newest first. Each PR adds a file in `changelog.d/` with `kit changelog add`; th
 - The kit now sets every preflight mark it can prove from evidence (kit marks), with 13 habits, a "not used" status, a comment check and a sign-off box that follows the PR body
 - The Runner now holds the merge while the Owner's own To fix items are open, or a trusted reviewer's blocker is not ticked by the Owner
 - The Runner now proves "Every correction becomes a check": with a fix-proof row it runs the PR's changed tests on main and on the PR
+- Dashboard answers at once while slow host checks (simctl) refresh in the background
+- Dashboard log tails never start with a cut-off line; kit dashboard --help says how --serve and --no-open differ
 
 ## 2026-12-11
 
@@ -33,6 +51,7 @@ Newest first. Each PR adds a file in `changelog.d/` with `kit changelog add`; th
 - Add read-only Claude peer reviewer row to kit-settings (trusted=no, advisory until tested)
 - Dashboard: Open PRs and Logs side by side with a draggable divider, full-height panes, 150-line logs, and kit dashboard opens your browser (--no-open to skip)
 - PRs the kit opens itself (upgrade, rollback, revert, scheduled runs) now always carry a complete preflight list
+- kit check reuses a project check's pass when nothing it depends on changed (same files, settings, kit, Python, tool variables and tools), so checking the same code twice skips the second run; any edit runs every check again; --no-cache, KIT_NO_CACHE=1 or cache=no on a check row run fresh; the Runner, CI and failures never use or fill the cache. Existing projects whose checks depend on git-ignored files (packages in .venv or node_modules) should add cache=no to those check rows, and so should checks that use packages installed outside the repo (pip install --user, global npm, Homebrew), since the cache does not see those installs
 
 ## 2026-12-10
 

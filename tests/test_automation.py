@@ -12,7 +12,7 @@ from unittest import mock
 from harness import SandboxTest, git
 from test_doors_review import FAKE_REVIEWER
 
-from kit import automation, errors, preflight, runner
+from kit import automation, dashboard, errors, preflight, runner
 from kit.settings import load_text
 
 FEATURES = ('feature "greets the user"  proof="python3 app/main.py | grep -q hello"  required=yes\n'
@@ -172,6 +172,11 @@ class AutoMergeTest(SandboxTest):
         status = json.loads(git(["show", "refs/kit/status:status.json"], sb.base))
         self.assertEqual(status["stats"]["merges"], 5, "4 seeded + 1 real")
         self.assertTrue(status["auto_merge"]["on"])
+        section = dashboard.repo_section(status, now=status["updated"] + 30)
+        self.assertIn("<div class=ok>Runner %s last polled 30s ago</div>" % status["last_poll"]["host"],
+                      dashboard.runner_line([status], status["updated"] + 30))
+        self.assertIn("<span class=ok>polled 30s ago</span>", section)
+        self.assertIn("last poll: checked 1 PR: 1 passed &middot; merged 0 PRs", section)
         view = os.path.join(sb.dir, "view.html")
         git(["fetch", "-q", "upstream"], sb.agent)
         sb.kit_run(["dashboard", "--repo-view", view], sb.agent, "agent")
@@ -335,9 +340,10 @@ class RepoIsolationTest(unittest.TestCase):
 
         with mock.patch.object(autocmd.hostmod, "load"), mock.patch.object(autocmd.github, "for_role"), \
                 mock.patch.object(commands, "host_repos", return_value=["org/broken", "org/app"]), \
-                mock.patch.object(autocmd, "Workspace", side_effect=workspace), \
-                mock.patch.object(friendly, "report", return_value=1) as reported:
-            code = autocmd._each_repo(mock.Mock(), lambda ws, settings, user: done.append(ws.repo))
+                mock.patch.object(autocmd.runner, "Workspace", side_effect=workspace), \
+                mock.patch.object(autocmd.runner, "run_pinned", return_value=None), \
+                mock.patch.object(friendly, "report", return_value=1) as reported, mock.patch("sys.stdout"):
+            code = autocmd.each_repo(mock.Mock(), lambda ws, settings, user: done.append(ws.repo), "runner nightly")
         self.assertEqual((code, done), (1, ["org/app"]))
         self.assertIn("org/broken", reported.call_args[0][1])
 

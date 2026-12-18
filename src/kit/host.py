@@ -19,6 +19,7 @@ from typing import Dict, List
 from kit.settings import Row, parse_rows
 
 DEFAULT_PATHS = ["/etc/kit/host", "~/.config/kit/host"]
+DEFAULT_USERS = {"runner": "kit-runner", "gatekeeper": "kit-gatekeeper", "reviewer": "kit-reviewer"}
 
 
 def config_path() -> str:
@@ -43,7 +44,7 @@ class Host:
         return {}
 
     def users(self) -> Dict[str, str]:
-        found = {"runner": "kit-runner", "gatekeeper": "kit-gatekeeper", "reviewer": "kit-reviewer"}
+        found = dict(DEFAULT_USERS)
         found.update(self.row("users"))
         return found
 

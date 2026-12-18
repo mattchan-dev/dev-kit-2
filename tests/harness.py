@@ -51,10 +51,17 @@ def fake_os_users(folder: str, users: Optional[Dict[str, str]] = None, admin: bo
     whichever real users exist there. Merge it into a subprocess env, or into os.environ with mock.patch.dict."""
     homes = users if users is not None else {name: os.path.join(folder, "home", name) for name in KIT_USERS.values()}
     path = os.path.join(folder, "fake-os-users.json")
-    with open(path, "w") as handle:
-        json.dump({"admin": admin, "users": {name: {"uid": 60000 + i, "gid": 60000 + i, "home": home}
-                                             for i, (name, home) in enumerate(sorted(homes.items()))}}, handle)
+    write_owner_only(path, json.dumps({"admin": admin, "users": {name: {"uid": 60000 + i, "gid": 60000 + i, "home": home}
+                                                                 for i, (name, home) in enumerate(sorted(homes.items()))}}))
     return {"KIT_FAKE_OS_USERS": path}
+
+
+def write_owner_only(path: str, text: str) -> None:
+    """Mode 0600 whatever the umask: kit refuses a KIT_FAKE_OS_USERS file that others can write."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.fchmod(fd, 0o600)
+    with os.fdopen(fd, "w") as handle:
+        handle.write(text)
 
 
 def pyz(version: str = "release-1") -> str:

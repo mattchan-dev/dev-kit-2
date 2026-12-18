@@ -6,9 +6,10 @@ import os
 import sys
 from typing import List, Optional
 
-from kit import (VERSION, audit as auditmod, changelog_cmd, checks, errors, generate, github, gitutil, guard, host as hostmod,
-                 hosts, hostsetup, install as installmod, lockfile, marks, osusers, overview, prcmd, preflight, queues, runner,
-                 secretguard, signer, tofix, upgrade as upgrademod, watch)
+from kit import (VERSION, audit as auditmod, changelog_cmd, checkcache, checks, errors, generate, github, gitutil, guard, host as hostmod,
+                 friendly, hosts, hostsetup, install as installmod, lockfile, marks, osusers, overview, prcmd, preflight, queues,
+                 runner, secretguard, signer, tofix, upgrade as upgrademod, watch)
+from kit import cli, launcher
 from kit.cli import command, opt
 from kit.settings import load
 
@@ -57,6 +58,7 @@ def role_now() -> str:
           opt("--pr-body", help="file with the PR description, for the preflight check"),
           opt("--all", action="store_true", help="rules and secrets over every file, not only changed ones"),
           opt("--json", help="also write the results as JSON to this file"),
+          opt("--no-cache", action="store_true", help="run every check fresh, even one that passed on this exact tree"),
           opt("--in-queue", action="store_true", help=argparse.SUPPRESS)])
 def cmd_check(args) -> int:
     root = repo_root()
@@ -81,8 +83,12 @@ def cmd_check(args) -> int:
     body = open(args.pr_body, encoding="utf-8").read() if args.pr_body else None
     ctx = checks.Context(root, settings, base=base, pr_body=body, role=role, working=True, all_files=args.all,
                          preflight_text=open(os.path.join(root, "PREFLIGHT.md")).read() if os.path.isfile(os.path.join(root, "PREFLIGHT.md")) else None)
+    cache_off = checkcache.disabled_reason(role, args.no_cache)
+    use_cache = not cache_off and args.level not in ("full-check", "nightly")
+    if cache_off and args.level not in ("full-check", "nightly"):
+        print("check cache off: %s" % cache_off)
     with queues.slot(queue, "kit check --level %s" % args.level, args.level):
-        results = checks.run_level(args.level, ctx)
+        results = checks.run_level(args.level, ctx, use_cache=use_cache)
     print(checks.render(args.level, results))
     if args.json:
         with open(args.json, "w") as handle:
@@ -124,24 +130,6 @@ def cmd_runner_poll(args) -> int:
     for repo in host_repos(args):
         summary = runner.poll(repo, host, judged=args.judged, merge_ready=not args.no_merge, only_pr=args.pr)
         print(json.dumps(summary, sort_keys=True))
-    return 0
-
-
-@command("runner sweep", "Auto-revert sweep: every commit on main needs a pass certificate; others get a revert PR",
-         "kit runner sweep --repo my-org/my-app", [opt("--repo"), opt("--all", action="store_true")], runnable_example=False)
-def cmd_runner_sweep(args) -> int:
-    host = hostmod.load()
-    for repo in host_repos(args):
-        gh = github.for_role("gatekeeper", host.github())
-        ws = runner.Workspace(repo, gh, host)
-        ws.fetch()
-        registry, _ = hosts.load(ws.git_dir, env=gh.git_env())
-        if registry.get("active") not in (None, host.name()):
-            print("%s: standby host; the active host (%s) sweeps" % (repo, registry.get("active")))
-            continue
-        settings = ws.settings_at(ws.tip())
-        actions = ws.update_state(lambda state: runner.auto_revert(ws, settings, state))
-        print("%s: %s" % (repo, "; ".join(actions) or "every commit has a pass certificate"))
     return 0
 
 
@@ -218,6 +206,8 @@ def cmd_host_check(args) -> int:
     problems = hostsetup.separation_problems(host.users(), secrets)
     if any("sudo rule missing" in line for line in problems) and getpass.getuser() != host.users()["gatekeeper"] and not osusers.is_admin():
         raise errors.NeedsUser("host check tests the other users through the gatekeeper's sudo rule", host.users()["gatekeeper"])
+    for line in launcher.warnings(host, friendly.INSTALLED_PYZ):
+        print("WARN " + line)
     for line in problems:
         print("FAIL " + line)
     print("PASS: the runner user can read none of the keys or the reviewer's logins, and the reviewer user none of the "
@@ -446,8 +436,8 @@ def cmd_queue(args) -> int:
 
 @command("dashboard", "Open the read-only live dashboard in your browser (token-protected); serves it first when nothing is serving yet", "kit dashboard --port 8765",
          [opt("--port", type=int, default=8765), opt("--bind", default="127.0.0.1", help="address to listen on (default: this machine only; 0.0.0.0 serves the LAN)"),
-          opt("--serve", action="store_true", help="only serve, never open a browser (what the background service runs)"),
-          opt("--no-open", action="store_true", help="never open a browser; print the address instead (for scripts and tests)"),
+          opt("--serve", action="store_true", help="serve in this process and never open a browser; fails if the port is already taken, even by a running dashboard (what the background service runs)"),
+          opt("--no-open", action="store_true", help="like plain `kit dashboard` (serve, or use the dashboard already running) but print the address instead of opening a browser (for scripts and tests)"),
           opt("--repo-view", metavar="FILE", help="write this repo's view (from refs/kit/status) to FILE as HTML and exit"),
           opt("--print-url", action="store_true", help="print only the address with its token (no browser); uses sudo if the service owns it"),
           opt("--remote", metavar="SSH_TARGET", help="open another machine's dashboard (e.g. you@thinkpad) through an ssh tunnel"),
@@ -477,7 +467,12 @@ def cmd_dashboard(args) -> int:
         raise errors.KitError("no dashboard is running on port %d. Start it with `kit dashboard`" % args.port)
     if not args.serve and dashboard.port_in_use(args.port):
         return dashboard.open_running(args.port, opener, print_url=args.print_url)
-    dashboard.serve(args.port, args.bind, None if args.serve else lambda url: dashboard.show_url(url, opener(url)))
+    pin_at_start = None
+    if args.serve:
+        pin_at_start = dashboard.hand_over_to_pinned(cli.argv_of("dashboard", args))
+    if dashboard.serve(args.port, args.bind, None if args.serve else lambda url: dashboard.show_url(url, opener(url)), watch=args.serve,
+                       pin_at_start=pin_at_start):
+        return dashboard.PIN_CHANGED_EXIT
     return 0
 
 
