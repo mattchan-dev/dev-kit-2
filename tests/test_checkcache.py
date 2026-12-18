@@ -66,6 +66,18 @@ class KeyTest(unittest.TestCase):
             with mock.patch.object(checkcache.osusers, "name_of", return_value=name):
                 self.assertIn("Runner host", checkcache.disabled_reason("agent", env={}), name)
 
+    def test_users_the_host_config_renames_never_use_the_cache(self):
+        with tempfile.TemporaryDirectory() as folder:
+            config = os.path.join(folder, "host")
+            with open(config, "w") as handle:
+                handle.write("users runner=build-bot gatekeeper=merge-bot reviewer=review-bot\n")
+            with mock.patch.dict(os.environ, {"KIT_HOST_CONFIG": config}):
+                for name in ("build-bot", "merge-bot", "review-bot", "kit-runner"):
+                    with mock.patch.object(checkcache.osusers, "name_of", return_value=name):
+                        self.assertIn("Runner host", checkcache.disabled_reason("agent", env={}), name)
+                with mock.patch.object(checkcache.osusers, "name_of", return_value="matt"):
+                    self.assertEqual(checkcache.disabled_reason("agent", env={}), "")
+
     def test_a_row_can_opt_out(self):
         self.assertTrue(checkcache.cacheable(row()))
         self.assertFalse(checkcache.cacheable(row(cache="no")))

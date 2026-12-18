@@ -18,7 +18,7 @@ import tempfile
 import time
 from typing import Dict, List, Optional
 
-from kit import VERSION, gitutil, osusers
+from kit import VERSION, errors, gitutil, host as hostmod, osusers
 from kit.settings import Row
 
 FORMAT = 1
@@ -45,7 +45,11 @@ def disabled_reason(role: str, no_cache: bool = False, env: Optional[Dict[str, s
 
 def _service_user() -> str:
     name = osusers.name_of(os.getuid())
-    return name if name in ("kit-runner", "kit-gatekeeper", "kit-reviewer") else ""
+    try:
+        configured = set(hostmod.load().users().values())
+    except errors.KitError:
+        configured = set()
+    return name if name in configured | set(hostmod.DEFAULT_USERS.values()) else ""
 
 
 def cache_dir() -> str:

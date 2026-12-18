@@ -18,7 +18,7 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 
 - `kit/changelog_cmd.py`: `kit changelog add`.
 
-- `kit/checkcache.py`: `kit check` on an agent's machine reuses a project check's pass on the exact same working tree, kit, tools, tool variables and settings (git-ignored files are not part of the key); never for the Runner, CI or failures.
+- `kit/checkcache.py`: `kit check` on an agent's machine reuses a project check's pass on the exact same working tree, kit, tools, tool variables and settings (git-ignored files are not part of the key); never for the Runner, CI, failures or the host's configured Runner users.
 
 - `kit/checks.py`: check levels instant / quick check / full check and the built-in checks; the overview check also runs `overview.layout_problems` on the area files a PR changes.
 
