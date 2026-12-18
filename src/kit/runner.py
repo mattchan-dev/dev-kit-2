@@ -1,6 +1,7 @@
 """The Gatekeeper side: the runner's poll loop, the supervisor that runs the full check, kit merge and auto-revert.
 
-Who judges: the kit.pyz named by kit.lock on the target branch's current tip, checked against its checksum. The
+Who judges: the kit.pyz named by kit.lock on the target branch's newest commit the gate let through (pinchain.py),
+checked against its checksum. The
 checker, supervisor, signer and kit-settings all come from that pinned kit and the target branch, never from the PR.
 """
 import contextlib
@@ -18,11 +19,11 @@ import threading
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from kit import VERSION, automation, certs, hosts, checks, errors, generate, github, gitutil, host as hostmod, lockfile, preflight, proofs, queues, review, runas, secretguard, doors
+from kit import VERSION, automation, certs, hosts, checks, errors, generate, github, gitutil, host as hostmod, lockfile, pinchain, preflight, proofs, queues, review, runas, secretguard, doors
 from kit.settings import Settings, load_text
 
 STATUS_MARKER = "<!-- kit:status -->"
-OVERRIDE = re.compile(r"^owner-override:\s*\S", re.M)
+OVERRIDE = pinchain.OVERRIDE
 PRIORITY_LABEL = "kit:priority"
 STATUS_REF = "refs/kit/status"
 
@@ -73,6 +74,16 @@ class Workspace:
         if text is None:
             raise errors.KitError("%s has no kit-settings on %s; install the kit first" % (self.repo, self.target))
         return load_text(text)
+
+    def pin_commit(self) -> str:
+        """The commit whose kit.lock this host follows: the newest the gate let through (pinchain.followed_commit).
+        Says so when newer commits on the target are not followed."""
+        commit, skipped = pinchain.followed_commit(self.git_dir, self.tip(), self.target, self.state_path("pin.json"),
+                                                   self.load_state().get("reported", []), lambda sha: self.gh.push_actor(self.repo, sha))
+        if skipped:
+            print("%s: %d newer commit(s) on %s have no pass certificate or Owner override (newest %s); following the kit "
+                  "pinned at %s" % (self.repo, len(skipped), self.target, skipped[-1][:10], commit[:10]), flush=True)
+        return commit
 
     def host_keys(self, treeish: str) -> Dict[str, str]:
         return lockfile.host_keys(lockfile.parse(self.show(treeish, "kit.lock")))
@@ -209,17 +220,27 @@ def judge_path(lock: Dict[str, str], data: bytes, state_dir: str) -> Optional[st
 
 def resolve_judge(ws: Workspace) -> Optional[str]:
     """None when this kit is the judge; else the path of the pinned kit.pyz to hand over to."""
-    lock, data = pinned_kit(ws.git_dir, ws.tip(), ws.host.state_dir(), "%s %s" % (ws.repo, ws.target))
+    lock, data = pinned_kit(ws.git_dir, ws.pin_commit(), ws.host.state_dir(), "%s %s" % (ws.repo, ws.target))
     return judge_path(lock, data, ws.host.state_dir())
 
 
 def pinned_for_repo(host: hostmod.Host, row) -> Optional[Tuple[Dict[str, str], bytes]]:
     """kit.lock and the kit it pins on one host repo's target branch, from the state clone the poll keeps fetched (no
-    network); None before the first poll."""
+    network), at the newest commit the gate let through (overrides count once the sweep recorded them, or once a job
+    with GitHub access followed them); None before the first poll."""
     target = row.opts.get("target", "main")
-    repo_dir = os.path.join(host.state_dir(), slug(row.name), "repo")
+    root = os.path.join(host.state_dir(), slug(row.name))
+    repo_dir = os.path.join(root, "repo")
     tip = gitutil.rev("refs/remotes/origin/%s" % target, cwd=repo_dir) if os.path.isdir(repo_dir) else None
-    return pinned_kit(repo_dir, tip, host.state_dir(), "%s %s" % (row.name, target)) if tip else None
+    if not tip:
+        return None
+    try:
+        with open(os.path.join(root, "state.json")) as handle:
+            recorded = json.load(handle).get("reported", [])
+    except (OSError, ValueError):
+        recorded = []
+    commit, _ = pinchain.followed_commit(repo_dir, tip, target, os.path.join(root, "pin.json"), recorded)
+    return pinned_kit(repo_dir, commit, host.state_dir(), "%s %s" % (row.name, target))
 
 
 def pinned_for_host(host: hostmod.Host) -> Optional[Tuple[Dict[str, str], bytes]]:
@@ -243,7 +264,7 @@ def run_pinned(ws: Workspace, argv: List[str]) -> Optional[int]:
     """Scheduled jobs run with the kit main pins, as the poll does: None when that is this kit (the pinned kit, run by a
     hand-over, finds its own checksum pinned, so it never hands over again); else the exit code of argv run by the pinned
     kit. A pinned kit.pyz that fails its checksum refuses."""
-    lock, data = pinned_kit(ws.git_dir, ws.tip(), ws.host.state_dir(), "%s %s" % (ws.repo, ws.target))
+    lock, data = pinned_kit(ws.git_dir, ws.pin_commit(), ws.host.state_dir(), "%s %s" % (ws.repo, ws.target))
     judge = judge_path(lock, data, ws.host.state_dir())
     if not judge:
         return None
@@ -622,8 +643,7 @@ def merge(ws: Workspace, number: int, settings: Settings, record: Optional[Dict[
 
 def baseline(ws: Workspace, tip: str) -> Optional[str]:
     """The commit where kit.lock first landed on the target's first-parent line; history before it predates the kit."""
-    found = gitutil.out(["log", "--first-parent", "--format=%H", "--diff-filter=A", tip, "--", "kit.lock"], cwd=ws.git_dir).split()
-    return found[-1] if found else None
+    return pinchain.first_kit_commit(ws.git_dir, tip)
 
 
 def auto_revert(ws: Workspace, settings: Settings, state: Dict[str, Any]) -> List[str]:

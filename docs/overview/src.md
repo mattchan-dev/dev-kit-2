@@ -56,6 +56,8 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 
 - `kit/overview.py`: code-overview freshness: `kit overview confirm` writes a per-branch note in docs/overview.d/; an area is fresh when a note or (older PRs) its own fingerprint line matches the PR head; the bullet layout check; `kit overview migrate` moves a branch made before notes onto them.
 
+- `kit/pinchain.py`: which commit's `kit.lock` a host follows: the newest on main the gate let through (the merge a pass certificate names, with keys and Owner from the previous followed commit, or an Owner override), cached per repo.
+
 - `kit/prcmd.py`: `kit pr` (`--feature` test-drives a feature the PR fixes or adds and names it in the Feature proof mark); writes this branch's overview note for each area whose text it edited.
 
 - `kit/preflight.py`: habit marks, sign-off box.

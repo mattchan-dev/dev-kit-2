@@ -22,6 +22,8 @@ Run them with `python3 -m unittest discover -s tests`. Most tests drive the real
 
 - `test_automation.py`: release 4's "done when" (scheduled runs merge nothing; auto-merge conditions, opt-in, outsider door lines ignored, the merge gate) and the repo view, plus the state.json lock (no lost updates).
 
+- `test_certified_pin.py`: hosts follow only a kit the gate let through: an uncertified matching kit.pyz/kit.lock pair is not followed (and the log says so), a certified pin change and an Owner override are, a certified merge on an uncertified pin does not adopt it, a swapped host key cannot vouch, the followed commit is cached.
+
 - `test_comment_upsert.py`: checks that an Agent comment quoting the sign-off tag gets no new box per poll, the box matching rules against a stubbed real GitHub, and the dedupe script's selection.
 
 - `test_dashboard.py`: renders the dashboard cards and the split layout, checks the 150-line log tails (reading only the last 32 KB of a big log) and that `--no-open` never starts a browser (a fake `BROWSER` script leaves a marker), and drives a live one.
