@@ -11,7 +11,7 @@ Picture a workshop with a quality inspector at the door. (The table [below](#pla
 - **AI assistants do the work.** They write the changes.
 - **One person decides what goes out.** We call them the **Owner**.
 - **Nothing goes straight in.** Every change starts as a proposal, called a **pull request** (or PR).
-- **An inspector checks every proposal.** A separate computer, the **Runner**, tests it, collects proof that it works, asks for a second opinion, and lists anything that's wrong.
+- **An inspector checks every proposal.** A separate computer, the **Runner**, tests it, collects proof that it works, asks a fresh AI (the **Reviewer**) for a second opinion, and lists anything that's wrong.
 - **The assistant fixes what was found,** and the inspector checks again.
 - **The Owner gives the final yes.** They only need to look at the proof and at the few things that need a human decision.
 - **Only one door lets changes in.** A locked-down robot account, the **Gatekeeper**, adds the approved change to the official version. Nothing else can.
@@ -108,7 +108,7 @@ Some actions cost money or can't be taken back: publishing a release, a paid ser
 
 ## The settings file
 
-Everything the Runner checks is listed in one file, `kit-settings`, and only the Owner can change it. Each line says what kind of check it is, gives it a name and says which command to run. If the command finishes without an error, the check passes.
+Everything the Runner checks is listed in one file, `kit-settings`, and only the Owner can change it. Each line says what kind of check it is and gives it a name. Most lines also name a command to run: if the command finishes without an error, the check passes. A few are simple rules instead, like the `also-update` line in example 4.
 
 ```
 check    tests        run="cd tests && python3 -m unittest discover -s ."
