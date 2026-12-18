@@ -5,14 +5,15 @@ Starting at the commit where kit.lock landed, each later commit becomes the foll
 - certified: it is the merge commit a pass certificate names (signed by a host key in the followed commit's kit.lock;
   a certificate is keyed by tree, and another commit with the same tree, such as the commit a certified revert PR
   undoes back to, does not count), and its pin
-  (kit.lock and kit.pyz) is the followed commit's pin, or a pin its PR itself changed (the PR head's pin differs from
-  the base it merged into). So a certified merge on top of an uncertified commit, or of a branch cut from one, never
+  (kit.lock and kit.pyz) is the followed commit's pin, or differs from the pin of the base the certificate names, so the
+  merge's own diff, which the check reviewed, changed it. So a certified merge on top of an uncertified commit never
   adopts that commit's pin; or
 - an Owner override: an `owner-override:` commit the Owner pushed, by GitHub's push record, with the Owner named in
   the followed commit's kit-settings (not the sweep's list of reported overrides, which names the Owner from the tip).
 Keys and the Owner always come from the followed commit, so an uncertified commit cannot add a key or an Owner that
 would then vouch for the next one. The result, and the commits after it already found not followed, are cached, so
-later runs check only new commits.
+later runs check only new commits; an override whose pusher GitHub cannot say is left out of the cache and checked
+again.
 """
 import json
 import os
@@ -82,32 +83,42 @@ def followed_commit(git_dir: str, tip: str, target: str, cache_path: str,
         return tip, []
     commits = gitutil.out(["rev-list", "--first-parent", "--reverse", "%s..%s" % ((skipped or [followed])[-1], tip)],
                           cwd=git_dir).split()
+    settled = None
     for commit in commits:
-        if _vouched(git_dir, commit, followed, target, push_actor):
+        vouched = _vouched(git_dir, commit, followed, target, push_actor)
+        if vouched is None and settled is None:
+            settled = (followed, list(skipped))
+            print("%s: GitHub has no push record for the Owner override %s; it is checked again next run" % (target, commit[:10]),
+                  flush=True)
+        if vouched:
             followed, skipped = commit, []
         else:
             skipped.append(commit)
     if push_actor is not None:
-        _save(cache_path, target, followed, skipped)
+        _save(cache_path, target, *(settled or (followed, skipped)))
     return followed, skipped
 
 
 def _vouched(git_dir: str, commit: str, followed: str, target: str,
-             push_actor: Optional[Callable[[str], Optional[str]]]) -> bool:
+             push_actor: Optional[Callable[[str], Optional[str]]]) -> Optional[bool]:
+    """True or False; None for an Owner override whose pusher GitHub cannot say (not cached, so checked again)."""
     message = gitutil.out(["log", "-1", "--format=%B", commit], cwd=git_dir)
+    unknown = False
     if OVERRIDE.search(message):
         owner = owner_at(git_dir, followed)
-        if owner and push_actor is not None and push_actor(commit) == owner:
+        actor = push_actor(commit) if owner and push_actor is not None else ""
+        if actor == owner and owner:
             return True
+        unknown = actor is None
     keys = lockfile.host_keys(lockfile.parse(gitutil.show(followed, "kit.lock", cwd=git_dir)))
     tree = gitutil.out(["rev-parse", commit + "^{tree}"], cwd=git_dir)
     ok, _, cert = certs.verify_tree(git_dir, tree, keys, target)
     if not ok or (cert or {}).get("candidate_commit") != commit:
-        return False
+        return None if unknown else False
     pin = pin_of(git_dir, commit)
     if pin == pin_of(git_dir, followed):
         return True
-    pr_head, base = str((cert or {}).get("pr_head") or ""), str((cert or {}).get("base") or "")
-    if not (pr_head and base and gitutil.rev(pr_head, cwd=git_dir) and gitutil.rev(base, cwd=git_dir)):
-        return False
-    return pin == pin_of(git_dir, pr_head) and pin != pin_of(git_dir, base)
+    base = str((cert or {}).get("base") or "")
+    if base and gitutil.rev(base, cwd=git_dir) and pin != pin_of(git_dir, base):
+        return True
+    return None if unknown else False

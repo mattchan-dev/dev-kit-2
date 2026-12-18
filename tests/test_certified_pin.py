@@ -1,6 +1,7 @@
 """Runner hosts follow only a kit the gate let through: the kit.lock of the newest commit on main that has a pass
 certificate (or is an Owner override), never one from a commit that skipped the gate, even with a matching kit.pyz."""
 import os
+import random
 import shutil
 import subprocess
 import tempfile
@@ -95,6 +96,33 @@ class FollowCertifiedPinTest(SandboxTest):
         followed, skipped = pinchain.followed_commit(repo_dir, tip, "main", os.path.join(sb.dir, "fresh-pin.json"))
         self.assertEqual(skipped, [first, tip], "checked afresh, with the revert's certificate already there")
 
+    def test_the_poll_never_reaches_an_uncertified_pin_through_an_older_pinned_kit(self):
+        from test_pinned_kit import kit_before_this_change, pin
+        sb = self.sb
+        pin(sb, "release-5", kit_path=kit_before_this_change())
+        commit = push_pin(sb, "release-2", "kit-gatekeeper[bot]", "Pin release-2")
+        proc = sb.kit_run(["runner", "poll", "--repo", "org/app"], sb.dir, "kit-gatekeeper[bot]", check=False)
+        self.assertNotIn("hands over", proc.stdout + proc.stderr)
+        self.assertIn("1 newer commit(s) on main have no pass certificate or Owner override (newest %s)" % commit[:10], proc.stdout)
+        self.assertIn("the kit main pins (release-5) predates following only a kit the gate let through", proc.stderr)
+
+    def test_an_override_github_has_no_push_record_for_is_checked_again_not_cached(self):
+        sb = self.sb
+        sb.poll()
+        commit = push_pin(sb, "release-2", "owner", "owner-override: pin release-2")
+        repo_dir = os.path.join(sb.dir, "hosts", "wsl-a", "state", "org_app", "repo")
+        git(["fetch", "-q", "origin"], repo_dir, env={"KIT_FAKE_PUSHER": "owner"})
+        cache = os.path.join(sb.dir, "pin.json")
+        parent = git(["rev-parse", commit + "^"], repo_dir).strip()
+        self.assertEqual(pinchain.followed_commit(repo_dir, commit, "main", cache, lambda sha: None), (parent, [commit]))
+        self.assertEqual(pinchain.followed_commit(repo_dir, commit, "main", cache, lambda sha: "someone"), (parent, [commit]))
+        self.assertEqual(pinchain.followed_commit(repo_dir, commit, "main", cache, lambda sha: "owner"), (parent, [commit]),
+                         "a pusher GitHub named is settled and cached")
+        os.remove(cache)
+        pinchain.followed_commit(repo_dir, commit, "main", cache, lambda sha: None)
+        self.assertEqual(pinchain.followed_commit(repo_dir, commit, "main", cache, lambda sha: "owner"), (commit, []),
+                         "an unknown pusher is checked again once GitHub has the record")
+
     def test_a_certified_pin_change_is_followed(self):
         sb = self.sb
         certified_pr(sb, "Pin release-2", {}, "release-2")
@@ -131,8 +159,8 @@ class FollowCertifiedPinTest(SandboxTest):
         self.assertEqual(lock["version"], "release-1")
 
 
-class KeyChainTest(unittest.TestCase):
-    """Keys come from the followed commit: an uncertified commit that swaps a host key cannot vouch for the next one."""
+class PlainRepoTest(unittest.TestCase):
+    """A plain git repo with real ssh host keys, for histories built commit by commit."""
 
     def setUp(self):
         self.dir = tempfile.mkdtemp()
@@ -163,6 +191,10 @@ class KeyChainTest(unittest.TestCase):
         data = certs.new("org/app", "main", parent, 1, parent, commit, tree, "release-1", "sha256:x", [], host="h")
         certs.sign_and_store(self.repo, self.keys[signer][0], data)
 
+
+class KeyChainTest(PlainRepoTest):
+    """Keys come from the followed commit: an uncertified commit that swaps a host key cannot vouch for the next one."""
+
     def test_a_swapped_key_cannot_vouch_and_the_real_key_still_can(self):
         start = self.commit({"kit.lock": self.lock("runner"), "kit.pyz": "kit"}, "install the kit")
         good = self.commit({"app.py": "A = 1\n"}, "certified change")
@@ -173,6 +205,44 @@ class KeyChainTest(unittest.TestCase):
         cache = os.path.join(self.dir, "pin.json")
         self.assertEqual(pinchain.followed_commit(self.repo, forged, "main", cache, lambda sha: None), (good, [swap, forged]))
         self.assertEqual(pinchain.followed_commit(self.repo, start, "main", os.path.join(self.dir, "fresh.json")), (start, []))
+
+
+class GeneratedHistoryTest(PlainRepoTest):
+    """Random first-parent histories of certified and uncertified commits, pin changes and certified reverts: the pin
+    followed is always the first pin or one a certified commit's own diff introduced, and a certified pin change at the
+    tip is always followed."""
+
+    def test_the_followed_pin_was_always_introduced_by_a_vouched_commit(self):
+        for seed in range(6):
+            randomness = random.Random(seed)
+            repo = self.repo = os.path.join(self.dir, "repo-%d" % seed)
+            git(["init", "-q", "-b", "main", repo], self.dir)
+            lock = self.lock("runner")
+            start = self.commit({"kit.lock": lock, "kit.pyz": "kit 0"}, "install the kit")
+            allowed, history = {"kit 0"}, [start]
+            for step in range(8):
+                kind = randomness.choice(["change", "pin", "revert"])
+                certified = randomness.random() < 0.5
+                if kind == "revert" and len(history) > 1:
+                    git(["-c", "user.name=t", "-c", "user.email=t@t", "revert", "--no-edit", "HEAD"], repo)
+                    commit = git(["rev-parse", "HEAD"], repo).strip()
+                elif kind == "pin":
+                    commit = self.commit({"kit.pyz": "kit %d-%d" % (seed, step)}, "pin %d" % step)
+                else:
+                    commit = self.commit({"app.py": "A = %d\n" % step}, "change %d" % step)
+                parent_kit = git(["show", commit + "^:kit.pyz"], repo)
+                kit_now = git(["show", commit + ":kit.pyz"], repo)
+                if certified:
+                    self.certify(commit, "runner")
+                    if kit_now != parent_kit:
+                        allowed.add(kit_now)
+                history.append(commit)
+                followed, skipped = pinchain.followed_commit(repo, commit, "main", os.path.join(self.dir, "fresh-%d-%d.json" % (seed, step)))
+                followed_kit = git(["show", followed + ":kit.pyz"], repo)
+                self.assertIn(followed_kit, allowed, (seed, step, kind, certified))
+                self.assertEqual(history[:len(history) - len(skipped)][-1], followed)
+                if certified and kit_now != parent_kit:
+                    self.assertEqual((followed, skipped), (commit, []), (seed, step, "a certified pin change at the tip"))
 
 
 class ChainTest(SandboxTest):

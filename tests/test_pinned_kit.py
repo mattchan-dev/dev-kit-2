@@ -4,6 +4,7 @@ does), so a host needs no install when the pin moves, up or down. The root-owned
 `kit host check` warns when it is not the pinned kit."""
 import argparse
 import atexit
+import io
 import json
 import os
 import random
@@ -16,6 +17,7 @@ import tempfile
 import time
 import unittest
 import urllib.request
+import zipfile
 from typing import Dict
 from unittest import mock
 
@@ -61,6 +63,15 @@ def pin(sb: Sandbox, version: str, lock_version: str = "", kit_path: str = "", s
     git(["add", "kit.pyz", "kit.lock"], sb.owner)
     git(["commit", "-qm", "owner-override: pin %s" % version], sb.owner)
     git(["push", "-q", "origin", "HEAD:main"], sb.owner, env={"KIT_FAKE_PUSHER": "owner"})
+
+
+def kit_archive(payload: bytes) -> bytes:
+    """A kit.pyz stand-in that has the certified-pin rule (kit/pinchain.py), so a host would hand over to it."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_STORED) as archive:
+        archive.writestr("kit/pinchain.py", "")
+        archive.writestr("payload", payload)
+    return buffer.getvalue()
 
 
 def job(sb: Sandbox, args, kit=None, check=True) -> subprocess.CompletedProcess:
@@ -310,8 +321,22 @@ class DashboardFallbackTest(unittest.TestCase):
 
 
 class JudgeCacheTest(unittest.TestCase):
+    def test_a_kit_without_the_certified_pin_rule_is_never_handed_over_to(self):
+        with tempfile.TemporaryDirectory() as state, mock.patch.object(runner, "running_checksum", return_value="sha256:other"), \
+                mock.patch("sys.stderr") as err:
+            for data in (b"not a zip", self._older_archive()):
+                self.assertIsNone(runner.judge_path({"checksum": lockfile.checksum(data), "version": "release-5"}, data, state))
+        self.assertIn("(release-5) predates following only a kit the gate let through", "".join(c.args[0] for c in err.write.call_args_list))
+
+    @staticmethod
+    def _older_archive() -> bytes:
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr("kit/runner.py", "")
+        return buffer.getvalue()
+
     def test_a_cached_judge_that_was_changed_is_written_again(self):
-        data = b"the pinned kit"
+        data = kit_archive(b"the pinned kit")
         lock = {"checksum": lockfile.checksum(data)}
         state = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, state, True)
@@ -327,7 +352,7 @@ class JudgeCacheTest(unittest.TestCase):
 class JudgeCacheWritersTest(unittest.TestCase):
     def test_many_writers_at_once_never_leave_a_partial_judge(self):
         import threading
-        data = os.urandom(4 << 20)
+        data = kit_archive(os.urandom(4 << 20))
         lock = {"checksum": lockfile.checksum(data)}
         state = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, state, True)
@@ -439,13 +464,14 @@ class PinnedKitJobsTest(SandboxTest):
         self.assertIn("org/app: kit release-2 hands over to release-1, the kit main pins", out)
         self.assertIn("org/app: kit release-1\n", out)
 
-    def test_a_hand_over_to_a_kit_older_than_this_change_runs_the_job_there(self):
+    def test_a_kit_older_than_following_certified_pins_is_not_handed_over_to(self):
         sb = self.sb
         pin(sb, "release-5", kit_path=kit_before_this_change())
         proc = job(sb, ["runner", "maintenance"])
-        self.assertIn("org/app: kit release-1 hands over to release-5, the kit main pins", proc.stdout)
+        self.assertNotIn("hands over", proc.stdout)
+        self.assertIn("the kit main pins (release-5) predates following only a kit the gate let through", proc.stderr)
+        self.assertIn("org/app: kit release-1\n", proc.stdout)
         self.assertIn("org/app: no maintenance bot due", proc.stdout)
-        self.assertNotIn("org/app: kit release-5", proc.stdout, "the older kit has no hand-over and no version line")
 
     def test_the_pinned_kit_runs_its_job_itself(self):
         out = job(self.sb, ["runner", "maintenance"]).stdout

@@ -6,6 +6,7 @@ checker, supervisor, signer and kit-settings all come from that pinned kit and t
 """
 import contextlib
 import fcntl
+import io
 import json
 import os
 import re
@@ -17,6 +18,7 @@ import sys
 import tempfile
 import threading
 import time
+import zipfile
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from kit import VERSION, automation, certs, hosts, checks, errors, fixproof, generate, github, gitutil, host as hostmod, lockfile, marks, pinchain, prcmd, preflight, proofs, queues, review, runas, secretguard, doors, tofix
@@ -233,9 +235,24 @@ def running_checksum() -> Optional[str]:
         return lockfile.checksum(handle.read())
 
 
+def follows_only_certified_pins(data: bytes) -> bool:
+    """Whether a kit.pyz has this rule (kit/pinchain.py): an older kit's poll and jobs read kit.lock at the tip, so
+    handing over to one would hand on to a pin that skipped the gate."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            return "kit/pinchain.py" in archive.namelist()
+    except zipfile.BadZipFile:
+        return False
+
+
 def judge_path(lock: Dict[str, str], data: bytes, state_dir: str) -> Optional[str]:
-    """None when the running kit is the pinned one; else the pinned kit's path in the host's judges cache."""
+    """None when the running kit is the pinned one, or when the pinned kit predates following only certified pins (this
+    kit then runs, and says so); else the pinned kit's path in the host's judges cache."""
     if running_checksum() == lock["checksum"]:
+        return None
+    if not follows_only_certified_pins(data):
+        print("the kit main pins (%s) predates following only a kit the gate let through, and would follow kit.lock at "
+              "main's tip; running with kit %s instead" % (lock.get("version", "?"), VERSION), file=sys.stderr, flush=True)
         return None
     folder = os.path.join(state_dir, "judges")
     os.makedirs(folder, exist_ok=True)
