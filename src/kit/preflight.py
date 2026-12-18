@@ -195,6 +195,10 @@ def kit_made(habits: List[str], reason: str) -> Dict[str, Tuple[str, str]]:
     return decided
 
 
+def on_sign_off_box(mark: Tuple[str, str]) -> bool:
+    return mark[0] in ("skipped", "waived") and not mark[1].startswith(PENDING_PREFIX)
+
+
 def sign_off_items(body: str, habits: List[str], owner_files: List[str], todo_items: List[str]) -> List[Tuple[str, str]]:
     """(kind, text) for every line the Owner must clear: skipped (`skip`) and waived (`waiver`) habits, owner-only files,
     new to-do items. All of them stay with the Owner; a reviewer's agreement is only a note (runner.sign_off_items)."""
@@ -202,17 +206,23 @@ def sign_off_items(body: str, habits: List[str], owner_files: List[str], todo_it
     items = []
     for habit in unique_habits(habits):
         mark = marks.get(norm(habit))
-        if mark and mark[0] in ("skipped", "waived") and not mark[1].startswith(PENDING_PREFIX):
+        if mark and on_sign_off_box(mark):
             items.append(("skip" if mark[0] == "skipped" else "waiver", "%s: %s: %s" % (habit, mark[0], " ".join(mark[1].split()))))
     items += [("owner-file", "owner-only file changed: %s" % path) for path in owner_files]
     items += [("todo", "to-do item: %s" % text) for text in todo_items]
     return items
 
 
-def render_sign_off(items: List[Tuple[str, ...]], ticked: Optional[Dict[str, bool]] = None, not_ready: str = "") -> str:
+def rounds_text(count: int) -> str:
+    return "%d round%s" % (count, "" if count == 1 else "s")
+
+
+def render_sign_off(items: List[Tuple[str, ...]], ticked: Optional[Dict[str, bool]] = None, not_ready: str = "",
+                    review_round: Optional[int] = None) -> str:
     """items are (kind, text) or (kind, text, note); a note shows after the line and is not part of what is ticked.
     not_ready says why the box is not complete (the full check stopped before it listed owner-only files and to-do
-    items), so an empty box never reads as "nothing to sign off" when nothing was checked."""
+    items), so an empty box never reads as "nothing to sign off" when nothing was checked. review_round shows as a plain
+    line, never a tick box, so a new round never resets the Owner's ticks."""
     ticked = ticked or {}
     if not_ready:
         intro = ("Sign-off box not ready: %s. Owner-only files and to-do items are listed once the full check runs."
@@ -222,6 +232,8 @@ def render_sign_off(items: List[Tuple[str, ...]], ticked: Optional[Dict[str, boo
     else:
         intro = "Nothing to sign off: no skipped or waived habits, no owner-only files, no to-do items."
     lines = [SIGN_OFF_MARKER, "### Sign-off box", "", intro, ""]
+    if review_round:
+        lines += ["Peer review: %s" % rounds_text(review_round), ""]
     for item in items:
         text, note = item[1], (item[2] if len(item) > 2 else "")
         lines.append("- [%s] %s%s" % ("x" if ticked.get(text) else " ", text, (NOTE_SEP + "_" + note + "_") if note else ""))

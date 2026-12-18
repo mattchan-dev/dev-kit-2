@@ -67,6 +67,7 @@ class Evidence:
         self.named: List[str] = []
         self.reviewer_rows = 0
         self.reviews: Optional[List[Dict[str, Any]]] = None
+        self.review_round: Optional[int] = None
         self.one_way_rows = 0
         self.doors: Optional[List[Tuple[str, bool]]] = None
         self.fix_proof_row = False
@@ -269,6 +270,13 @@ def proof_line(e: Evidence) -> Optional[Mark]:
 
 
 def review_mark(e: Evidence) -> Mark:
+    mark = review_verdict(e)
+    if e.review_round and not preflight.on_sign_off_box(mark):
+        return mark[0], mark[1] + "; " + preflight.rounds_text(e.review_round)
+    return mark
+
+
+def review_verdict(e: Evidence) -> Mark:
     if not e.reviewer_rows:
         return "skipped", KIT + "main's kit-settings has no reviewer rows"
     if e.reviews is None:
