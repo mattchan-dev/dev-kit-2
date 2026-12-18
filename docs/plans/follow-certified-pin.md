@@ -20,7 +20,7 @@ Why each rule:
 ## Limits
 
 - The dashboard and `kit host check` have no GitHub access, so an Owner override counts for them once a job has followed it (the cache).
-- The protection starts once the launcher, and the kit main pins, have this change: a kit from before it reads `kit.lock` at main's tip, so a host does not hand over to one (it runs the launcher's kit instead and says so), and a rollback below this change keeps jobs on the launcher.
+- The protection starts once the launcher, and the kit main pins, have this change: a kit from before it reads `kit.lock` at main's tip, so a host does not hand over to one (it runs the launcher's kit instead and says so), and a rollback below this change keeps jobs on the launcher. `kit host check` prints no install line for such a kit either, since as the launcher it would follow the tip again.
 - A commit found not followed stays so: a certificate made later for the same tree (a revert PR) never vouches for it anyway, and a push record GitHub named does not change. An override GitHub has no push record for is left out of the cache and checked again each run, and the job log says so.
 - A pin change is adopted when the certified merge's pin differs from the pin of the base its certificate names, so a PR head that came from a fork and was never fetched on this host does not matter.
 - A first walk (a new or standby host, or a deleted `pin.json`) depends on data that may be gone: GitHub keeps push records for a limited time, so an old Owner-override pin change may no longer be verified, and a certificate is stored per tree, so a later certified revert to the same tree can replace the certificate of the commit it restores. The host then follows an older pin until the next certified pin change. Seeding a new host's cache from the active host is filed in the backlog ("seed a new Runner host's certified-pin cache from the active host").
@@ -46,4 +46,7 @@ Why each rule:
 - the poll does not hand over through an older pinned kit to an uncertified pin, and a job stays on the launcher;
 - generated histories (certified and uncertified commits, pin changes, certified reverts): the followed pin was always introduced by a vouched commit, and a certified pin change at the tip is followed;
 - a rewritten target keeps the host on the followed commit until the Owner deletes the cache, and a cached commit that is gone fails closed;
-- the dashboard and host check read the commit a job followed (an Owner override they cannot see themselves).
+- the dashboard and host check read the commit a job followed (an Owner override they cannot see themselves);
+- host check prints no install line for a pinned kit from before this rule.
+
+On this repo's real main (f58994856a), a walk with no cache and no GitHub access follows the tip (release-6) with nothing skipped: the two merges from before the gate are skipped, and the next certified merge, which kept the pin, picks the walk up again (the walk is in the PR comments).

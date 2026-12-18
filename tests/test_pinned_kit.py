@@ -440,14 +440,14 @@ class LauncherPinsDisagreeTest(unittest.TestCase):
         host = mock.Mock(repos=lambda: rows, state_dir=lambda: tempfile.gettempdir())
         source = "https://github.com/org/kit/releases/download"
         launcher_checksum = lockfile.checksum(b"launcher")
-        pins = {"org/a": ({"version": "release-6", "checksum": "sha256:" + "6" * 64, "source": source}, b""),
-                "org/b": ({"version": "release-7", "checksum": "sha256:" + "7" * 64, "source": source}, b"")}
+        pins = {"org/a": ({"version": "release-6", "checksum": "sha256:" + "6" * 64, "source": source}, kit_archive(b"")),
+                "org/b": ({"version": "release-7", "checksum": "sha256:" + "7" * 64, "source": source}, kit_archive(b""))}
         with mock.patch.object(runner, "pinned_for_repo", side_effect=lambda h, row: pins[row.name]):
             out = launcher.warnings(host, installed)
             self.assertEqual(len(out), 1)
             self.assertIn("they disagree (org/a pins release-6, org/b pins release-7)", out[0])
             self.assertNotIn("sudo install", out[0])
-            pins["org/b"] = ({"version": "release-5", "checksum": launcher_checksum, "source": source}, b"")
+            pins["org/b"] = ({"version": "release-5", "checksum": launcher_checksum, "source": source}, kit_archive(b""))
             out = launcher.warnings(host, installed)
             self.assertIn("they disagree (org/a pins release-6, org/b pins release-5)", out[0])
             self.assertNotIn("sudo install", out[0], "a repo that pins the launcher's kit still disagrees")
@@ -455,8 +455,13 @@ class LauncherPinsDisagreeTest(unittest.TestCase):
             out = launcher.warnings(host, installed)
             self.assertIn("(org/a pins release-6, org/b pins release-6)", out[0])
             self.assertIn("sudo install", out[0])
+            older = {row: (pins[row][0], JudgeCacheTest._older_archive()) for row in pins}
+            with mock.patch.object(runner, "pinned_for_repo", side_effect=lambda h, row: older[row.name]):
+                out = launcher.warnings(host, installed)
+            self.assertIn("predates following only a kit the gate let through", out[0])
+            self.assertNotIn("sudo install", out[0], "a launcher from before the rule would follow the tip again")
             for row in pins:
-                pins[row] = (dict(pins[row][0], source=""), b"")
+                pins[row] = (dict(pins[row][0], source=""), kit_archive(b""))
             out = launcher.warnings(host, installed)
             self.assertIn("kit.lock names no source, or a version or checksum that is not plain, so no install line is printed", out[0])
             self.assertNotIn("<release folder>", out[0])

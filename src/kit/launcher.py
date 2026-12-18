@@ -76,7 +76,7 @@ def warnings(host: hostmod.Host, installed: str) -> List[str]:
         if pinned:
             every_pin.append((row.name, pinned[0]))
             if pinned[0]["checksum"] != mine:
-                differ.append((row.name, pinned[0]))
+                differ.append((row.name, pinned[0], pinned[1]))
     if not differ:
         return out
     pins = ", ".join("%s pins %s" % (name, lock.get("version", "?")) for name, lock in every_pin)
@@ -86,7 +86,11 @@ def warnings(host: hostmod.Host, installed: str) -> List[str]:
                       "for every repo. Pick the release you trust and install it from its release page; no install line is "
                       "printed."
                       % (installed, pins)]
-    name, lock = differ[0]
+    name, lock, data = differ[0]
+    if not runner.follows_only_certified_pins(data):
+        return out + ["%s is not %s (%s), but that kit predates following only a kit the gate let through: as the launcher it "
+                      "would follow kit.lock at main's tip, so no install line is printed. Jobs run this launcher meanwhile."
+                      % (installed, lock.get("version", "?"), pins)]
     line = install_command(lock, installed)
     if not line:
         return out + ["%s is not %s (%s). The nightly, release run, maintenance and dashboard hand over to the pinned kit, but "
