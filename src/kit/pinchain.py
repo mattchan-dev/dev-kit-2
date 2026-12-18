@@ -10,7 +10,8 @@ Starting at the commit where kit.lock landed, each later commit becomes the foll
   reviewed, changed it. So a certified merge on top of an uncertified commit never adopts anything that commit put in
   the pin: not its kit.pyz behind a host-key change, nor its kit.pyz behind a new checksum line; or
 - an Owner override: an `owner-override:` commit the Owner pushed, by GitHub's push record, with the Owner named in
-  the followed commit's kit-settings (not the sweep's list of reported overrides, which names the Owner from the tip).
+  the followed commit's kit-settings (not the sweep's list of reported overrides, which names the Owner from the tip),
+  under the same field rule, with its parent as the base: an override pushed on top of a sneaked pair does not adopt it.
 Keys and the Owner always come from the followed commit, so an uncertified commit cannot add a key or an Owner that
 would then vouch for the next one. The result, and the commits after it already found not followed, are cached, so
 later runs check only new commits; an override whose pusher GitHub cannot say is left out of the cache and checked
@@ -131,20 +132,29 @@ def _vouched(git_dir: str, commit: str, followed: str, target: str,
     unknown = False
     if OVERRIDE.search(message):
         owner = owner_at(git_dir, followed)
+        if not owner:
+            print("%s: kit-settings at the followed commit %s names no Owner (or does not parse), so the Owner override %s is "
+                  "not followed" % (target, followed[:10], commit[:10]), flush=True)
         actor = push_actor(commit) if owner and push_actor is not None else ""
         if actor == owner and owner:
-            return True
+            return _made_by_its_own_diff(git_dir, commit, followed, commit + "^")
         unknown = actor is None
     keys = lockfile.host_keys(lockfile.parse(gitutil.show(followed, "kit.lock", cwd=git_dir)))
     tree = gitutil.out(["rev-parse", commit + "^{tree}"], cwd=git_dir)
     ok, _, cert = certs.verify_tree(git_dir, tree, keys, target)
     if not ok or (cert or {}).get("candidate_commit") != commit:
         return None if unknown else False
+    if _made_by_its_own_diff(git_dir, commit, followed, str((cert or {}).get("base") or "")):
+        return True
+    return None if unknown else False
+
+
+def _made_by_its_own_diff(git_dir: str, commit: str, followed: str, base: str) -> bool:
+    """Whether commit's pin is the followed commit's, or each field that differs from it was changed by commit's own diff
+    from base (the certificate's base, or the parent for an Owner override): what an uncertified commit before it put
+    in the pin is never adopted."""
     pin = pin_of(git_dir, commit)
     changed = changed_fields(pin_of(git_dir, followed), pin)
     if not changed:
         return True
-    base = str((cert or {}).get("base") or "")
-    if base and gitutil.rev(base, cwd=git_dir) and set(changed) <= set(changed_fields(pin_of(git_dir, base), pin)):
-        return True
-    return None if unknown else False
+    return bool(base and gitutil.rev(base, cwd=git_dir)) and set(changed) <= set(changed_fields(pin_of(git_dir, base), pin))

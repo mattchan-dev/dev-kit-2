@@ -8,7 +8,7 @@ After #38 the poll, nightly, release run, maintenance and dashboard follow `kit.
 
 1. A new module, `kit/pinchain.py`, picks the commit whose `kit.lock` a host follows. It walks main's first-parent line from the commit where `kit.lock` landed. A commit becomes the followed commit when it is:
    - the merge commit a pass certificate names, signed by a host key in the **followed** commit's `kit.lock`, and its pin (`kit.lock` and `kit.pyz`) is either the followed commit's pin or one its own PR changed (the PR head's pin differs from the base it merged into); or
-   - an `owner-override:` commit the Owner pushed, by GitHub's push record, the Owner as named in the followed commit's `kit-settings`. Not the sweep's list of reported overrides: the sweep reads the Owner from the tip, which an uncertified commit can change.
+   - an `owner-override:` commit the Owner pushed, by GitHub's push record, the Owner as named in the followed commit's `kit-settings`, under the same field rule with its parent as the base, so an override pushed on top of a sneaked pair does not adopt it. When the followed commit's `kit-settings` names no Owner, the job log says the override is not followed. Not the sweep's list of reported overrides: the sweep reads the Owner from the tip, which an uncertified commit can change.
 2. The poll, nightly, release run, maintenance, dashboard and `kit host check` all use it (`Workspace.pin_commit`, `runner.pinned_for_repo`). When newer commits are not followed, the job log says how many, the newest one, and which commit's kit it follows.
 3. Jobs cache the followed commit and the commits after it already found not followed (`pin.json` in the repo's host state), so later runs check only new commits. The dashboard and `kit host check` read that cache and never write it.
 
@@ -36,7 +36,8 @@ Why each rule:
 - an uncertified commit with a matching `kit.pyz` and `kit.lock`, pushed by the Gatekeeper App, by the Owner without an override line, or with an override line by someone else, is not followed by the jobs or the poll, and the log says so;
 - a certified PR that changes the pin is followed;
 - an Owner override pin is followed;
-- a certified merge on top of an uncertified pin does not adopt it, neither behind a host-key change nor behind a checksum line, and a sneaked host key does not ride in on an unrelated certified merge;
+- a certified merge or an Owner override on top of an uncertified pin does not adopt it, neither behind a host-key change nor behind a checksum line, and a sneaked host key does not ride in on an unrelated certified merge;
+- a kit that was handed over to never hands over again (one hand-over at most);
 - the dashboard follows the same commit;
 - a swapped host key cannot vouch for a forged certificate;
 - an override that the sweep reports after an uncertified commit made someone else the Owner is not followed;

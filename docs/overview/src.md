@@ -10,7 +10,7 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 
 - `kit/audit.py`: the permission audit.
 
-- `kit/autocmd.py`: `kit runner nightly/release-run/maintenance/sweep` and `kit stats`; one per-repo loop; each repo's nightly, release run and maintenance run with the kit its main pins, the sweep always with the installed launcher.
+- `kit/autocmd.py`: `kit runner nightly/release-run/maintenance/sweep` and `kit stats`; one per-repo loop; each repo's nightly, release run and maintenance run with the kit its main pins on the newest commit the gate let through, the sweep always with the installed launcher.
 
 - `kit/automation.py`: stats, the opt-in auto-merge and its five conditions, door slips from trusted authors only (release 4).
 
@@ -84,7 +84,7 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 
 - `kit/runas.py`: runs the full check as the runner user; `runas.shared_dir` makes folders under /tmp that the runner and reviewer users can read.
 
-- `kit/runner.py`: the gate: hand-over to the kit `kit.lock` pins (poll, nightly, release run, maintenance, dashboard; not the sweep or the audit; checksum-checked), poll, release tags after the Owner's yes for the release-tag door, supervise the full check as the runner user via `runas.py`, sign with `signer.py`, store `certs.py`, merge, auto-revert.
+- `kit/runner.py`: the gate: hand-over to the kit `kit.lock` pins on the newest commit the gate let through (one hand-over at most; poll, nightly, release run, maintenance, dashboard; not the sweep or the audit; checksum-checked), poll, release tags after the Owner's yes for the release-tag door, supervise the full check as the runner user via `runas.py`, sign with `signer.py`, store `certs.py`, merge, auto-revert.
 
 - `kit/scheduled.py`: nightly run, release run, maintenance bots; each opens a PR or a report and merges nothing (release 4).
 

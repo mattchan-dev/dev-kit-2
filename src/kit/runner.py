@@ -82,7 +82,7 @@ class Workspace:
         Says so when newer commits on the target are not followed."""
         commit, skipped = pinchain.followed_commit(self.git_dir, self.tip(), self.target, self.state_path("pin.json"),
                                                    lambda sha: self.gh.push_actor(self.repo, sha))
-        if skipped and not os.environ.get(SKIPPED_COMMITS_LOGGED):
+        if skipped and not os.environ.get(HANDED_OVER):
             print("%s: %d newer commit(s) on %s have no pass certificate or Owner override (newest %s); following the kit "
                   "pinned at %s" % (self.repo, len(skipped), self.target, skipped[-1][:10], commit[:10]), flush=True)
         return commit
@@ -235,7 +235,7 @@ def running_checksum() -> Optional[str]:
         return lockfile.checksum(handle.read())
 
 
-SKIPPED_COMMITS_LOGGED = "KIT_SKIPPED_COMMITS_LOGGED_BY_LAUNCHER"
+HANDED_OVER = "KIT_HANDED_OVER_BY_LAUNCHER"
 FOLLOWS_ONLY_CERTIFIED_PINS = "follows-only-certified-pins"
 
 
@@ -257,9 +257,14 @@ def follows_only_certified_pins(data: bytes) -> bool:
 
 
 def judge_path(lock: Dict[str, str], data: bytes, state_dir: str) -> Optional[str]:
-    """None when the running kit is the pinned one, or when the pinned kit predates following only certified pins (this
-    kit then runs, and says so); else the pinned kit's path in the host's judges cache."""
+    """None when the running kit is the pinned one, when it was itself handed over to (one hand-over at most), or when
+    the pinned kit predates following only certified pins (this kit then runs, and says so); else the pinned kit's path
+    in the host's judges cache."""
     if running_checksum() == lock["checksum"]:
+        return None
+    if os.environ.get(HANDED_OVER):
+        print("this kit (%s) was handed over to, and would hand over again to %s; the launcher and this kit disagree on "
+              "the pin, so this kit runs instead" % (VERSION, lock.get("version", "?")), file=sys.stderr, flush=True)
         return None
     if not follows_only_certified_pins(data):
         print("the kit main pins (%s) predates following only a kit the gate let through, and would follow kit.lock at "
@@ -328,7 +333,7 @@ def run_pinned(ws: Workspace, argv: List[str]) -> Optional[int]:
     if not judge:
         return None
     print("%s: kit %s hands over to %s, the kit %s pins" % (ws.repo, VERSION, lock.get("version", "?"), ws.target), flush=True)
-    return subprocess.run([sys.executable, judge] + argv, env=dict(os.environ, **{SKIPPED_COMMITS_LOGGED: "1"})).returncode
+    return subprocess.run([sys.executable, judge] + argv, env=dict(os.environ, **{HANDED_OVER: "1"})).returncode
 
 
 class Candidate:
@@ -874,6 +879,7 @@ def poll(repo: str, host: hostmod.Host, gh: Optional[github.GitHub] = None, judg
         if judge:
             argv = [sys.executable, judge, "runner", "poll", "--repo", repo, "--judged"] + ([] if merge_ready else ["--no-merge"])
             sys.stdout.flush()
+            os.environ[HANDED_OVER] = "1"
             os.execv(sys.executable, argv)
     tip = ws.tip()
     settings = ws.settings_at(tip)
