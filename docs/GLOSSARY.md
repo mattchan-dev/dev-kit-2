@@ -2,6 +2,7 @@
 
 The users' own words for features, alphabetical. Feature proofs are named with these words.
 
+- **check cache**: `kit check` on an agent's machine skips a project check (like the test suite) that already passed on exactly the same code, so a re-run takes about a second instead of minutes; any edit runs it again, and the Runner, CI and failures never use the cache.
 - **dashboard open anywhere**: `kit dashboard` always prints its full address with the token, reads it with sudo when the background service owns it, prints only the address with `--print-url`, and opens another machine's dashboard from the Mac with `--remote` (ssh tunnel) or `--remote --via-tailscale`.
 - **dashboard split layout**: the dashboard shows Open PRs and Logs side by side with a divider you can drag (30% to 75%, double-click for 60%), remembers where you left it, and stacks the two on narrow screens.
 - **fix proof**: a test the PR changed fails on main and passes on the PR, which shows the correction is caught by a check.
