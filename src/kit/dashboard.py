@@ -119,6 +119,9 @@ _HEALTH_LOCK = threading.Lock()
 def refresh_health() -> None:
     try:
         value = health()
+    except Exception as exc:
+        value = {"error": "%s: %s" % (type(exc).__name__, exc)}
+    try:
         with _HEALTH_LOCK:
             _HEALTH["value"] = value
     finally:
@@ -334,6 +337,9 @@ def host_body(data: Dict[str, Any], token: str) -> str:
     if data.get("health") is None:
         return "<h2>Host health</h2><div class=dim>checking&hellip;</div>" + hosts_part(data, token)
     health_data = data["health"]
+    if health_data.get("error"):
+        return ("<h2>Host health</h2><div class=bad>the health lookup failed: %s (it tries again in 15 s)</div>"
+                % esc(health_data["error"])) + hosts_part(data, token)
     out = ["<h2>Host health</h2>"]
     load, cpus = health_data.get("load"), health_data.get("cpus") or 1
     if load:

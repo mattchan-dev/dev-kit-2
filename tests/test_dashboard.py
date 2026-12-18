@@ -250,6 +250,19 @@ class RenderTest(unittest.TestCase):
         self.assertNotIn("Simulators", card)
         self.assertNotIn("checking", dashboard.host_body(DATA, "tok"))
 
+    def test_a_failed_health_lookup_shows_its_error_instead_of_checking(self):
+        def broken_health():
+            raise OSError("no /proc")
+
+        with mock.patch.dict(dashboard._HEALTH, {"at": 0.0, "value": None, "running": False}), \
+                mock.patch.object(dashboard, "health", broken_health):
+            dashboard.refresh_health()
+            found = dashboard.latest_health(15)
+        self.assertEqual(found, {"error": "OSError: no /proc"})
+        card = dashboard.host_body(dict(DATA, health=found), "tok")
+        self.assertIn("the health lookup failed: OSError: no /proc", card)
+        self.assertNotIn("checking", card)
+
     def test_health_is_looked_up_in_the_background_and_answers_at_once(self):
         release, calls = threading.Event(), []
 

@@ -30,6 +30,8 @@ kit dashboard --remote you@thinkpad --via-tailscale                             
 
 ## How it fits together
 
+The code layout (src, tests, scripts and how kit.pyz is built) is in `docs/overview/`. A PR goes through this loop:
+
 ```mermaid
 flowchart LR
     agent[Agent: kit pr] --> build[Runner: build the merge, fold changelog and overview notes]
@@ -45,6 +47,7 @@ A release is its own small path, after the merge:
 ```mermaid
 flowchart LR
     door[Agent: kit door release-tag on main] --> yes[Owner: yes in the door issue]
-    yes --> tag[Gatekeeper: tag release-N on its next poll]
+    yes --> again[Agent: kit door release-tag again: runs release_tag.py, posts the tag request]
+    again --> tag[Gatekeeper: tag release-N on its next poll]
     tag --> pyz[kit.pyz published from the tag; projects pin it in kit.lock]
 ```

@@ -8,7 +8,7 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 
 - `kit/appcmd.py`: `kit app create` by GitHub's App manifest flow, and `kit host set-app` (release 2).
 
-- `kit/audit.py`: the permission audit; an app allowed by a `role writer` row counts as ok only while a Restrict updates rule on each target branch stops its pushes and merges (a pull request rule alone does not) and only the Gatekeeper App and admins may skip it.
+- `kit/audit.py`: the permission audit.
 
 - `kit/autocmd.py`: `kit runner nightly/release-run/maintenance` and `kit stats` (release 4).
 
@@ -24,7 +24,7 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 
 - `kit/commands.py`: every `kit` command.
 
-- `kit/dashboard.py`: dark page that polls `/status.json`: a strip of queue and host cards over side-by-side Open PRs and Logs panes with a draggable splitter. The host card says which Runner host last polled and how long ago (red past five poll intervals, with what to check; warnings for a poll from a host that is not the active one and for a poll time ahead of this clock); each repo row shows its own poll age and the last poll's checked and merged PRs as counts, a PR that does not merge onto main counted and shown as needing an update from main rather than failed; on a standby host each repo says the host is not the active Runner, how old its data is and names the active host. Both read `updated` and `last_poll.host` from refs/kit/status. Host health (`xcrun simctl`, swap) is looked up in a background thread when `--serve` starts and refreshed every 15 s, so `/status.json` answers at once and the card says checking until the first lookup finishes; log tails read only the last 32 KB of each file and never show the partial line that cut leaves; `kit dashboard` opens it in the browser, serving it first when needed; `--no-open` prints the address instead; it always prints the address, reading the service's bookmark with sudo when needed; `--print-url` prints only the address; `--remote` opens another machine's dashboard over an ssh tunnel or the tailnet; the service runs `--serve`. The release 4 repo view lives here too.
+- `kit/dashboard.py`: dark page that polls `/status.json`: a strip of queue and host cards over side-by-side Open PRs and Logs panes with a draggable splitter. The host card says which Runner host last polled and how long ago (red past five poll intervals, with what to check; warnings for a poll from a host that is not the active one and for a poll time ahead of this clock); each repo row shows its own poll age and the last poll's checked and merged PRs as counts, a PR that does not merge onto main counted and shown as needing an update from main rather than failed; on a standby host each repo says the host is not the active Runner, how old its data is and names the active host. Both read `updated` and `last_poll.host` from refs/kit/status. Host health (`xcrun simctl`, swap) is looked up in a background thread when `--serve` starts and refreshed every 15 s (a failed lookup shows its error on the card), so `/status.json` answers at once and the card says checking until the first lookup finishes; log tails read only the last 32 KB of each file and never show the partial line that cut leaves; `kit dashboard` opens it in the browser, serving it first when needed; `--no-open` prints the address instead; it always prints the address, reading the service's bookmark with sudo when needed; `--print-url` prints only the address; `--remote` opens another machine's dashboard over an ssh tunnel or the tailnet; the service runs `--serve`. The release 4 repo view lives here too.
 
 - `kit/doors.py`: door rows, one-way or two-way (old word ask-first), with their locked command; the Owner's yes read from the "kit: door requests" issue; which release-tag requests the Gatekeeper may honour (release 3).
 
@@ -34,7 +34,7 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 
 - `kit/generate.py`: generated files: changelog, backlog index, overview pointers, status line, AGENTS.md block; `fold_overview_notes` turns the docs/overview.d/ notes into each area's `fingerprint:` and `last-confirmed:` lines and deletes them, only when the Runner builds the merge (`fold_notes=True`); local runs keep a branch's notes.
 
-- `kit/github.py`: real GitHub and a fake one for tests that sees everyone's comments like GitHub does; a kit box is the newest comment by the kit's own login whose body starts with its tag, so a comment quoting the tag is never taken for it; `main_guard` reads whether a Restrict updates rule on a branch stops pushes and merges and who may skip it.
+- `kit/github.py`: real GitHub and a fake one for tests that sees everyone's comments like GitHub does; a kit box is the newest comment by the kit's own login whose body starts with its tag, so a comment quoting the tag is never taken for it.
 
 - `kit/gitutil.py`: thin git wrappers; `path_hashes_now` hashes paths as the folder is now, also outside git (a scratch copy).
 
@@ -52,7 +52,7 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 
 - `kit/lockfile.py`: `kit.lock`: kit checksum and each host's public key.
 
-- `kit/marks.py`: `kit marks`: every mark the kit proves from evidence (an applied Feature proof mark names each feature it proves, so the Runner keeps running the ones the author named); `kit pr` previews it, the Runner writes it into the PR body; it also hints "consider a ... row" when the diff shows a habit's trigger and no row covers it.
+- `kit/marks.py`: `kit marks`: every mark the kit proves from evidence (an applied Feature proof mark names each feature it proves, so the Runner keeps running the ones the author named); `kit pr` previews it, the Runner writes it into the PR body; it also hints "consider a ... row" when the diff shows a habit's trigger and no row covers it, asks for the design line when the PR adds no plan, and asks why each new prose rule cannot be a check.
 
 - `kit/nocomments.py`: the comment check (tool pragmas are not comments).
 

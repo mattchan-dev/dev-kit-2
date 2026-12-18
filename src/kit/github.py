@@ -20,8 +20,6 @@ from typing import Any, Dict, Iterator, List, Optional
 from kit import errors
 
 APP_SUFFIX = "[bot]"
-RESTRICT_UPDATES = "update"
-ADMIN_ROLE_ID = 5
 
 
 class GitHub:
@@ -68,12 +66,6 @@ class GitHub:
         raise NotImplementedError
 
     def write_identities(self, repo: str) -> List[Dict[str, str]]:
-        raise NotImplementedError
-
-    def main_guard(self, repo: str, branch: str, app_login: str) -> Dict[str, Any]:
-        """Whether a Restrict updates rule on branch stops every push and PR merge ("blocked"; a pull request rule alone
-        lets a writer merge its own PR) and who may skip it ("bypass": "app:<login>", "role:admin", "org-admin", or
-        "<type>:<id>"). bypass is None when the caller cannot read the bypass list."""
         raise NotImplementedError
 
     def push_actor(self, repo: str, sha: str) -> Optional[str]:
@@ -448,37 +440,6 @@ class RealGitHub(GitHub):
             if app.get("permissions", {}).get("contents") == "write":
                 found.append({"kind": "app", "name": app["app_slug"] + APP_SUFFIX, "permission": "write"})
         return found
-
-    def main_guard(self, repo: str, branch: str, app_login: str) -> Dict[str, Any]:
-        rules = self._pages("/repos/%s/rules/branches/%s" % (repo, branch))
-        ids = sorted({r.get("ruleset_id") for r in rules if r.get("type") == RESTRICT_UPDATES and r.get("ruleset_id")})
-        if not ids:
-            return {"blocked": False, "bypass": []}
-        app_id = None
-        if app_login:
-            try:
-                app_id = self._call("GET", "/apps/%s" % app_login.replace(APP_SUFFIX, "")).get("id")
-            except errors.KitError:
-                app_id = None
-        bypass: List[str] = []
-        for ruleset_id in ids:
-            try:
-                ruleset = self._call("GET", "/repos/%s/rulesets/%d" % (repo, ruleset_id))
-            except errors.KitError:
-                return {"blocked": True, "bypass": None}
-            if "bypass_actors" not in ruleset:
-                return {"blocked": True, "bypass": None}
-            for actor in ruleset["bypass_actors"]:
-                kind, number = actor.get("actor_type"), actor.get("actor_id")
-                if kind == "Integration" and app_id is not None and number == app_id:
-                    bypass.append("app:" + app_login)
-                elif kind == "RepositoryRole" and number == ADMIN_ROLE_ID:
-                    bypass.append("role:admin")
-                elif kind == "OrganizationAdmin":
-                    bypass.append("org-admin")
-                else:
-                    bypass.append("%s:%s" % (kind, number))
-        return {"blocked": True, "bypass": sorted(set(bypass))}
 
     def push_actor(self, repo: str, sha: str) -> Optional[str]:
         for activity in self._call("GET", "/repos/%s/activity?activity_type=push&per_page=100" % repo):

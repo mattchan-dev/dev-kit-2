@@ -101,7 +101,7 @@ This writes `github app-id=... installation-id=... app-key=... app-slug=kit-gate
 sudo -u kit-gatekeeper -H python3 /usr/local/lib/kit/kit.pyz host check
 ```
 
-It must say PASS: the runner user cannot read the signing key or the App key. Then run the first permission audit (`kit audit`). It should list exactly the Owner and the Gatekeeper App as writers. To keep another app that needs write access (for example a coding assistant's GitHub App), the Owner adds a `role writer app=<slug>` row to kit-settings. The audit then marks that app ok, but only while a **Restrict updates** rule on each target branch stops its pushes and merges, and only the Gatekeeper App and admins may skip that rule. A pull request rule alone is not enough: the app could open a PR and merge it itself. Add the rule in **Settings > Rules > Rulesets > protect-main > Restrict updates**, with the bypass list from step 4. The App needs Administration: Read-only (step 3) for the audit to see who may skip the rules; without it, the allowed app is flagged. Never give it write on Administration.
+It must say PASS: the runner user cannot read the signing key or the App key. Then run the first permission audit (`kit audit`). It should list exactly the Owner and the Gatekeeper App as writers.
 
 ## Merging as the org admin before the gate is on
 

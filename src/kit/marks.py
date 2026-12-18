@@ -371,8 +371,14 @@ def compute(e: Evidence) -> Dict[str, Mark]:
 
 
 def hints(e: Evidence) -> List[str]:
-    """Facts that help with two judgment habits; the agent still writes those lines."""
+    """Facts and prompts that help with the judgment lines; the agent still writes those lines."""
     found = []
+    if not e.plans:
+        found.append("Plan and design first: this PR adds no plan in docs/plans/; write one line on the design and why no "
+                     "plan was needed")
+    if e.prose_added:
+        found.append("Keep written rules thin: this PR adds %d prose rule line%s; say why each one cannot be a check" % (
+            len(e.prose_added), "" if len(e.prose_added) == 1 else "s"))
     if e.lines_removed:
         found.append("Clean up old patterns: this PR removes %d line%s in %d file%s" % (
             e.lines_removed, "" if e.lines_removed == 1 else "s", e.files_with_removals, "" if e.files_with_removals == 1 else "s"))

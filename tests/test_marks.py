@@ -165,6 +165,15 @@ class RowHintTest(unittest.TestCase):
         covered = marks.row_hints(evidence(parsers_added=["decode"], property_rows=1, feature_rows_after=4, verify_rows_after=1))
         self.assertEqual(covered, {})
 
+    def test_no_plan_or_new_prose_rules_prompt_the_agent_for_its_reason(self):
+        lines = marks.hints(evidence(prose_added=["AGENTS.md: always run the linter", "CLAUDE.md: never push on Friday"]))
+        self.assertIn("Plan and design first: this PR adds no plan in docs/plans/; write one line on the design and why no "
+                      "plan was needed", lines)
+        self.assertIn("Keep written rules thin: this PR adds 2 prose rule lines; say why each one cannot be a check", lines)
+        quiet = " ".join(marks.hints(evidence(plans=["docs/plans/x.md"])))
+        self.assertNotIn("Plan and design first", quiet)
+        self.assertNotIn("Keep written rules thin", quiet)
+
     def test_hints_name_the_habit_for_kit_marks_and_kit_pr(self):
         lines = marks.hints(evidence(parsers_added=["serialize_row"]))
         self.assertIn("Property tests where useful: consider a property row: this PR adds serialize_row", lines)
