@@ -60,6 +60,21 @@ class HabitListTest(unittest.TestCase):
         self.assertEqual(preflight.habits_from(text), NEW_HABITS)
         self.assertIn("**not used**", text)
 
+    def test_the_kits_own_preflight_text_counts_as_prose_only_where_its_source_changes(self):
+        root = tempfile.mkdtemp(prefix="kit-prose-")
+        try:
+            git(["init", "-q", "-b", "main"], root)
+            with open(os.path.join(root, "PREFLIGHT.md"), "w") as handle:
+                handle.write(preflight.preflight_md())
+            git(["add", "-A"], root)
+            git(["commit", "-q", "-m", "x"], root)
+            added = {"PREFLIGHT.md": {1, 2, 3}}
+            self.assertEqual(marks.prose_rules(root, "HEAD", added, ["PREFLIGHT.md"]), [])
+            found = marks.prose_rules(root, "HEAD", added, ["PREFLIGHT.md", marks.HABIT_SOURCE])
+            self.assertTrue(found and all(f.startswith("PREFLIGHT.md:") for f in found))
+        finally:
+            subprocess.run(["rm", "-rf", root])
+
     def test_replace_section_keeps_what_follows(self):
         body = "summary\n\n## Preflight\n\n- old line\n\n## Notes\n\nkeep me\n"
         new = preflight.replace_section(body, "## Preflight\n\n- new line")

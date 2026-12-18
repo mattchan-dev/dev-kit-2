@@ -86,7 +86,7 @@ def from_git(root: str, base: str, head: str, main_settings: Settings) -> Eviden
     evidence.plans = sorted(p for p in changed if p.startswith("docs/plans/") and p.endswith(".md")
                             and gitutil.show(head, p, cwd=root) is not None)
     added = nocomments.added_lines(root, base, head)
-    evidence.prose_added = prose_rules(root, head, added)
+    evidence.prose_added = prose_rules(root, head, added, changed)
     evidence.lines_removed, evidence.files_with_removals = removals(root, base, head)
     evidence.rule_rows_added = new_rule_rows(gitutil.show(base, "kit-settings", cwd=root), gitutil.show(head, "kit-settings", cwd=root))
     evidence.comments_on = nocomments.is_on(main_settings)
@@ -149,15 +149,20 @@ def row_hints(e: Evidence) -> Dict[str, str]:
     return found
 
 
-def prose_rules(root: str, head: str, added: Dict[str, Any]) -> List[str]:
+HABIT_SOURCE = "src/kit/preflight.py"
+
+
+def prose_rules(root: str, head: str, added: Dict[str, Any], changed: Optional[List[str]] = None) -> List[str]:
     """Lines this change adds to the written rules, outside kit-managed blocks. A PREFLIGHT.md that is exactly the
-    kit's own text is kit-managed, not new prose."""
+    kit's own text is kit-managed, not new prose, except in the change that also edits the habits' source: that is
+    where the kit's own rules are written, so their new lines count."""
     found = []
+    writes_habits = HABIT_SOURCE in (changed or [])
     for path in PROSE_FILES:
         if path not in added:
             continue
         text = gitutil.show(head, path, cwd=root) or ""
-        if path == "PREFLIGHT.md" and text == preflight.preflight_md():
+        if path == "PREFLIGHT.md" and text == preflight.preflight_md() and not writes_habits:
             continue
         managed = managed_lines(text)
         for number, line in enumerate(text.splitlines(), 1):
