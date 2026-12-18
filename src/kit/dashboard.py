@@ -121,12 +121,8 @@ def refresh_health() -> None:
         value = health()
     except Exception as exc:
         value = {"error": "%s: %s" % (type(exc).__name__, exc)}
-    try:
-        with _HEALTH_LOCK:
-            _HEALTH["value"] = value
-    finally:
-        with _HEALTH_LOCK:
-            _HEALTH.update(at=time.time(), running=False)
+    with _HEALTH_LOCK:
+        _HEALTH.update(value=value, at=time.time(), running=False)
 
 
 def latest_health(seconds: float = 15) -> Optional[Dict[str, Any]]:
@@ -533,7 +529,7 @@ def repo_view_html(repo: Dict[str, Any], name: str = "") -> str:
         if not isinstance(pr, dict):
             continue
         verdict = ("ok", "passed, certified") if pr.get("certificate") else ("warn", "passed") if pr.get("ok") else \
-            ("warn", "needs update from main") if pr.get("needs_update") is True else ("bad", "failed")
+            ("warn", "needs update from main") if pr.get("needs_update") else ("bad", "failed")
         parts.append("<tr><td>#%s <a href='https://github.com/%s/pull/%s' target=_blank rel=noreferrer>%s</a></td>"
                      "<td><span class='pill %s'>%s</span></td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
                          esc(pr.get("pr", "?")), esc(name), esc(pr.get("pr", "")), esc(pr.get("title", "")), verdict[0], verdict[1],

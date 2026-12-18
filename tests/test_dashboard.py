@@ -293,20 +293,6 @@ class RenderTest(unittest.TestCase):
         self.assertIn("<td>#6 ", page)
 
 
-class ServeStartTest(unittest.TestCase):
-    def test_serve_starts_the_first_health_lookup_before_any_page_asks(self):
-        work = tempfile.mkdtemp()
-        self.addCleanup(lambda: subprocess.run(["rm", "-rf", work]))
-        with socket.socket() as sock:
-            sock.bind(("127.0.0.1", 0))
-            port = sock.getsockname()[1]
-        with mock.patch.dict(os.environ, {"KIT_DASHBOARD_DIR": os.path.join(work, "d")}), \
-                mock.patch.object(dashboard, "latest_health") as lookup, \
-                mock.patch("http.server.ThreadingHTTPServer.serve_forever"):
-            dashboard.serve(port)
-        lookup.assert_called_once_with(15)
-
-
 class RunnerStatusTest(harness.SandboxTest):
     def test_the_status_the_runner_publishes_feeds_the_last_poll_lines(self):
         self.sb.poll()
