@@ -287,7 +287,7 @@ def cmd_answer(args) -> int:
         if not reason:
             raise errors.KitError("say why it can wait: kit answer <id> \"defer: <reason>\"")
         path = changelog_cmd.backlog_add(root, reason[:80], "Deferred from PR #%d, To fix item %s: %s" % (number, args.id, reason))
-        prcmd.commit_paths(root, [path], "Backlog: %s" % reason[:60])
+        prcmd.commit_paths(root, [path], "Backlog: %s" % reason[:60], prcmd.agent_identity(gh))
         text = "defer: %s (backlog item %s)" % (reason, path)
         print("added %s and committed it; push it with `kit pr`" % path)
     gh.add_comment(repo, number, "kit answer %s: %s" % (args.id, text))

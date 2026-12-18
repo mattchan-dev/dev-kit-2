@@ -11,6 +11,7 @@ Run them with `python3 -m unittest discover -s tests`. Most tests drive the real
 - `layout_cases.py`: the ported iOS layout cases used by `test_layout.py`.
 
 - `proofs/agent_wakes.py`: the `agent wakes on To fix` feature proof: on a sandbox, an Owner comment on a checked head makes `kit watch` start a stand-in agent in a worktree of the PR's branch with the PR and its To fix list; a rerun starts nothing, a second comment starts a new session, another host's fresh claim holds it back.
+
 - `proofs/check_cache.py`: the `check cache` feature proof: on a sandbox with a 4-second project check, times a cold `kit check`, a re-run on the same code (reuses the pass), a 1-line edit (runs fresh), the edit undone (reuses the pass) and `--no-cache`. It gives kit a fake OS users file, so the Runner's own users, which never use the cache, get the same result.
 
 - `proofs/dashboard_open_anywhere.py`: the `dashboard open anywhere` feature proof, using the fakes in `proofs/remote_fakes.py`.
