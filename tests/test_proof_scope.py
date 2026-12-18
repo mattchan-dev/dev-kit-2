@@ -96,6 +96,7 @@ class NamedFeatureTest(unittest.TestCase):
         self.assertEqual(preflight.named_features(body), ["sign in", "pays the bill"])
         self.assertEqual(preflight.named_features("- " + preflight.feature_mark(["a b"])), ["a b"])
         self.assertEqual(preflight.named_features('- Feature proof with evidence: skipped: feature "x" is not mine\n'), [])
+        self.assertEqual(preflight.named_features('- Feature proof with evidence: skipped: pending: the Runner runs it (named: feature "x")\n'), ["x"])
         self.assertEqual(preflight.named_features("- Feature proof with evidence: applied: screenshots\n"), [])
 
     def test_an_applied_mark_that_names_nothing_fails_only_when_no_row_or_proof_is_touched(self):
@@ -215,17 +216,16 @@ class ProofScopeTest(SandboxTest):
         self.assertIn('the PR names feature "greet the user" in its Feature proof mark, but kit-settings has no feature', status)
         self.assertIn('"greets the user"', status)
 
-    def test_an_applied_feature_proof_that_names_nothing_fails_preflight(self):
+    def test_an_agent_cannot_mark_the_feature_proof_applied_without_the_kit(self):
         sb = self.sb
         sb.branch("vague")
         sb.commit({"app/util.py": "X = 2\n"}, "Helper")
         marks = ["%s: applied: screenshots" % h if h == preflight.FEATURE_PROOF else "%s: applied" % h
                  for h, _ in preflight.HABITS if not h.startswith("Peer review")]
         number = sb.open_pr("Helper", marks=marks)
-        self.assertEqual(sb.poll()["checked"], [{"pr": number, "ok": False}])
-        status = comment(sb, number, "<!-- kit:status -->")
-        self.assertIn("FAIL **preflight**", status)
-        self.assertIn('applied but names no feature', status)
+        body = sb.fake("x").get_pr("org/app", number)["body"]
+        self.assertNotIn("Feature proof with evidence: applied", body, "main has feature rows, so the kit writes this line, not the agent")
+        self.assertEqual(preflight.unnamed_feature_proof("- %s: applied: screenshots\n" % preflight.FEATURE_PROOF, {}) != [], True)
 
     def test_a_new_row_named_in_the_mark_does_not_turn_the_pr_red(self):
         sb = self.sb
@@ -255,7 +255,8 @@ class ProofScopeTest(SandboxTest):
         out = sb.kit_run(["pr", "--summary", "About text", "--session", "test:s", "--feature", "shows the about page"], sb.agent, "agent").stdout
         number = int(out.split("PR #")[1].split()[0])
         body = sb.fake("x").get_pr("org/app", number)["body"]
-        self.assertIn('Feature proof with evidence: applied: feature "shows the about page"', body)
+        self.assertIn('Feature proof with evidence: applied: kit: feature "shows the about page" passed on this commit', body)
+        self.assertEqual(preflight.named_features(body), ["shows the about page"])
         self.assertIn('feature "shows the about page": works', body)
         bad = sb.kit_run(["pr", "--summary", "About text", "--feature", "about page"], sb.agent, "agent", check=False)
         self.assertNotEqual(bad.returncode, 0)

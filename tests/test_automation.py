@@ -56,6 +56,7 @@ class ScheduledRunsTest(SandboxTest):
         if nightly["pr"]:
             pr = gh.get_pr("org/app", nightly["pr"])
             self.assertEqual(pr["title"], "Nightly: flaky list in STATUS")
+            self.assertEqual(preflight.check_body(pr["body"], [h for h, _ in preflight.HABITS]), [])
         release = self.gk("runner", "release-run")
         self.assertEqual(release["broken"], ["shows the about page"])
         issue = [i for i in read_state(sb)["issues"] if i["number"] == release["report"]][0]

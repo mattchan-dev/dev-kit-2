@@ -8,11 +8,19 @@ Newest first. Each PR adds a file in `changelog.d/` with `kit changelog add`; th
 - Overview fingerprints are written by the Runner at merge time, so open PRs stop conflicting
 - Upgrade the kit to release-5: overview fingerprints at merge time and the sign-off box fix
 - A PR runs and shows only the feature proofs it touches or names as fixed or added (kit pr --feature); the nightly and release runs still drive every feature
+- Owner-only changes now need 1 trusted reviewer tool by default (was 2); set `option owner-only-review-tools 2` to keep the old rule
+- Scheduled runs now update the body of their already-open PR through the same step that opens every kit PR, so its preflight list stays complete
 
 ## 2026-12-16
 
 - Ask the machine about OS users in one place, so tests pass the same on every host
 - kit dashboard prints its address and can open the ThinkPad dashboard from the Mac
+- Every problem goes back to the agent: the Runner keeps a To fix list per PR (failed checks, tagged reviewer findings, the Owner's comments), kit pr --watch wakes the agent, kit answer replies, and the loop stops after 3 rounds
+- kit pr posts the author's test-drive evidence on the PR
+- One-way release-tag door: Gatekeeper tags main after the Owner's yes; ask-first renamed two-way
+- The kit now sets every preflight mark it can prove from evidence (kit marks), with 13 habits, a "not used" status, a comment check and a sign-off box that follows the PR body
+- The Runner now holds the merge while the Owner's own To fix items are open, or a trusted reviewer's blocker is not ticked by the Owner
+- The Runner now proves "Every correction becomes a check": with a fix-proof row it runs the PR's changed tests on main and on the PR
 
 ## 2026-12-11
 
@@ -24,6 +32,7 @@ Newest first. Each PR adds a file in `changelog.d/` with `kit changelog add`; th
 - Add the ThinkPad Runner host's signing key
 - Add read-only Claude peer reviewer row to kit-settings (trusted=no, advisory until tested)
 - Dashboard: Open PRs and Logs side by side with a draggable divider, full-height panes, 150-line logs, and kit dashboard opens your browser (--no-open to skip)
+- PRs the kit opens itself (upgrade, rollback, revert, scheduled runs) now always carry a complete preflight list
 
 ## 2026-12-10
 

@@ -7,8 +7,8 @@ import sys
 from typing import List, Optional
 
 from kit import (VERSION, audit as auditmod, changelog_cmd, checks, errors, generate, github, gitutil, guard, host as hostmod,
-                 hosts, hostsetup, install as installmod, lockfile, osusers, overview, prcmd, queues, runner, secretguard, signer,
-                 upgrade as upgrademod)
+                 hosts, hostsetup, install as installmod, lockfile, marks, osusers, overview, prcmd, preflight, queues, runner,
+                 secretguard, signer, tofix, upgrade as upgrademod, watch)
 from kit.cli import command, opt
 from kit.settings import load
 
@@ -245,6 +245,9 @@ def cmd_host_switch(args) -> int:
          [opt("--summary", default="", help="one line for users; becomes the changelog entry"), opt("--title", default=""),
           opt("--session", default="", help="tool:id of the session that wrote this (detected for Claude and Codex)"),
           opt("--mark", action="append", default=[], help='a preflight mark, e.g. "Design first: applied" (repeatable)'),
+          opt("--watch", action="store_true", help="then wait for the Runner's results on this commit and print the To fix list (exit 0 nothing open, 3 items open, 4 the round limit stopped the loop)"),
+          opt("--watch-timeout", type=float, default=3600.0, help="seconds to wait with --watch (exit 2 when it runs out)"),
+          opt("--watch-interval", type=float, default=30.0, help=argparse.SUPPRESS),
           opt("--feature", action="append", default=[], help="a feature this PR fixes or adds (repeatable): kit pr test-drives it, "
               "names it in the Feature proof mark, and the Runner runs its proof"),
           opt("--no-push", action="store_true", help=argparse.SUPPRESS)], runnable_example=False)
@@ -253,8 +256,70 @@ def cmd_pr(args) -> int:
     result = prcmd.run(root, settings_here(root), args.summary, args.title, args.session, push=not args.no_push, marks=args.mark,
                          features=args.feature)
     print("%s PR #%d in %s" % ("updated" if result["updated"] else "opened", result["number"], result["repo"]))
+    if result["evidence"]:
+        print(result["evidence"])
     for line in result["unmarked"]:
         print("  to do: " + line)
+    if not args.watch:
+        return 0
+    head = gitutil.rev("HEAD", cwd=root)
+    print("waiting for the Runner's results on %s (up to %ds)..." % (head[:10], args.watch_timeout), flush=True)
+    found = watch.wait(github.for_role("agent"), result["repo"], result["number"], head, watch.state_dir(root),
+                       args.watch_timeout, args.watch_interval, gatekeeper=watch.gatekeeper_login(settings_here(root)))
+    print(found["body"] if found["ready"] else "no results for %s yet; run `kit pr --watch` again later" % head[:10])
+    return watch.exit_code(found)
+
+
+@command("answer", "Answer one item of your PR's To fix list (\"fixed in <sha>\" or \"won't fix: reason\")",
+         "kit answer 1a2b3c4d \"won't fix: the old name is part of the public API\"",
+         [opt("id", help="the item's id from the To fix list"), opt("text", help="your answer"),
+          opt("--pr", type=int, help="the PR number (default: this branch's PR)")], runnable_example=False)
+def cmd_answer(args) -> int:
+    root = repo_root()
+    settings = settings_here(root)
+    repo = prcmd.detect_repo(root, settings)
+    gh = github.for_role("agent")
+    number = args.pr
+    if not number:
+        found = gh.find_pr(repo, "%s:%s" % (gh.login, gitutil.current_branch(root)))
+        if not found:
+            raise errors.KitError("no open PR for this branch; pass --pr <number>")
+        number = found["number"]
+    if not tofix.ANSWER.match("kit answer %s: %s" % (args.id, " ".join(args.text.split()))):
+        raise errors.KitError("%r is not an item id; copy the 8-character id from the To fix list" % args.id)
+    gh.add_comment(repo, number, "kit answer %s: %s" % (args.id, " ".join(args.text.split())))
+    print("answered %s on PR #%d; the Runner shows it in the To fix list on its next poll" % (args.id, number))
+    return 0
+
+
+@command("watch", "Start an agent session for each of your PRs whose To fix list waits on you (for a schedule)",
+         "kit watch --agent-command \"claude -p\"",
+         [opt("--agent-command", required=True, help="a shell command that starts an agent session; it reads the To fix list on stdin")],
+         runnable_example=False)
+def cmd_watch(args) -> int:
+    root = repo_root()
+    settings = settings_here(root)
+    repo = prcmd.detect_repo(root, settings)
+    started = watch.sweep(github.for_role("agent"), repo, watch.state_dir(root), args.agent_command, root,
+                          gatekeeper=watch.gatekeeper_login(settings))
+    print("started a session for PR %s" % ", ".join("#%d" % n for n in started) if started else "nothing waits on the agent")
+    return 0
+
+
+@command("marks", "Show the preflight marks the kit proves from evidence for this branch (kit pr writes them; the Runner rewrites them)",
+         "kit marks", [opt("--base", help="compare with this ref (default: upstream/main, then origin/main)")])
+def cmd_marks(args) -> int:
+    root = repo_root()
+    settings = settings_here(root)
+    target = settings.targets()[0]
+    base = args.base or default_base(root, target) or gitutil.rev("HEAD", cwd=root)
+    try:
+        gh, repo = github.for_role("agent"), prcmd.detect_repo(root, settings)
+    except errors.KitError:
+        gh, repo = None, ""
+    found = prcmd.preview(root, base, gh, repo)
+    habits = preflight.habits_from(gitutil.show(base, "PREFLIGHT.md", cwd=root))
+    print(marks.render(habits, marks.compute(found), marks.hints(found)))
     return 0
 
 
@@ -308,7 +373,8 @@ def cmd_upgrade(args) -> int:
     version, branch, summary = upgrademod.prepare(root, args.to, args.source)
     print("%s on branch %s" % (summary, branch))
     if not args.no_pr:
-        result = prcmd.run(root, settings_here(root), args.summary or summary, summary, marks=args.mark)
+        result = prcmd.run(root, settings_here(root), args.summary or summary, summary, marks=args.mark,
+                           kit_made=upgrademod.PREFLIGHT_REASON, kit_made_paths=upgrademod.PREFLIGHT_PATHS)
         print("opened PR #%d" % result["number"])
     return 0
 

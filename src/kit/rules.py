@@ -4,6 +4,7 @@ Every rule names its scope (`in=`, or `when=` for also-update). Patterns are exa
 A violation listed in the migration to-do list (`kit-todo`) is reported but does not fail; any other one fails.
 """
 import fnmatch
+import re
 import subprocess
 from typing import Dict, Iterable, List, Optional, Set
 
@@ -15,6 +16,9 @@ NO_SKIP_MARKERS = [
     "eslint-disable", "test.skip", "it.skip", "describe.skip", "xit(", "xdescribe(", "@pytest.mark.skip",
     "pytest.skip(", "unittest.skip", "noqa", "@ts-ignore", "@ts-nocheck", "XCTSkip", "t.Skip(",
 ]
+TOOL_PRAGMA = re.compile(r"^(?:#\s*(?:noqa\b|type:\s*ignore\b|pragma:|pylint:\s*disable|mypy:|fmt:\s*(?:off|on|skip)\b|shellcheck\s+disable=|"
+                         r"rubocop:(?:disable|enable))|//(?:go:|line\s|nolint\b|\s*(?:eslint-|@ts-(?:expect-error|ignore|nocheck)|"
+                         r"swiftlint:|prettier-ignore|istanbul\s+ignore|NOLINT))|/\*\s*(?:eslint|istanbul|prettier-ignore|@ts-))")
 NEVER_SCANNED = {"kit-settings", "kit-todo", "kit.lock", "kit.pyz"}
 BROAD_SCOPES = {"", ".", "./", "*", "**", "**/*", "/"}
 

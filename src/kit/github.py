@@ -85,6 +85,14 @@ class GitHub:
     def add_comment(self, repo: str, number: int, body: str) -> int:
         raise NotImplementedError
 
+    def list_tags(self, repo: str, prefix: str) -> List[str]:
+        """Names of the repo's tags that start with prefix."""
+        raise NotImplementedError
+
+    def create_tag(self, repo: str, name: str, sha: str) -> None:
+        """Create tag `name` at sha; fails if the tag exists."""
+        raise NotImplementedError
+
     def clone_url(self, repo: str) -> str:
         raise NotImplementedError
 
@@ -202,9 +210,10 @@ class FakeGitHub(GitHub):
         with _locked_state(self.path) as state:
             return [dict(r) for r in state["reviews"] if r["repo"] == repo and r["number"] == number]
 
-    def add_review(self, repo: str, number: int, state_name: str, commit_id: str) -> None:
+    def add_review(self, repo: str, number: int, state_name: str, commit_id: str, body: str = "") -> None:
         with _locked_state(self.path) as state:
-            state["reviews"].append({"repo": repo, "number": number, "user": self.login, "state": state_name, "commit_id": commit_id})
+            state["reviews"].append({"repo": repo, "number": number, "user": self.login, "state": state_name, "commit_id": commit_id,
+                                     "body": body, "id": len(state["reviews"]) + 1, "submitted_at": time.time()})
 
     def find_comment(self, repo: str, number: int, marker: str, author: Optional[str] = None) -> Optional[Dict[str, Any]]:
         with _locked_state(self.path) as state:
@@ -294,6 +303,17 @@ class FakeGitHub(GitHub):
                                       "created_at": time.time(), "revisions": [{"editor": self.login, "body": body}]})
             return comment_id
 
+    def list_tags(self, repo: str, prefix: str) -> List[str]:
+        proc = subprocess.run(["git", "for-each-ref", "--format=%(refname:strip=2)", "refs/tags/" + prefix + "*"],
+                              cwd=self.clone_url(repo), capture_output=True, text=True, check=True)
+        return proc.stdout.split()
+
+    def create_tag(self, repo: str, name: str, sha: str) -> None:
+        proc = subprocess.run(["git", "update-ref", "refs/tags/" + name, sha, "0" * 40], cwd=self.clone_url(repo),
+                              capture_output=True, text=True)
+        if proc.returncode != 0:
+            raise errors.KitError("GitHub refused to create tag %s: %s" % (name, proc.stderr.strip()))
+
 
 class RealGitHub(GitHub):
     """REST/GraphQL client. Tokens are held in memory only and never printed."""
@@ -360,7 +380,10 @@ class RealGitHub(GitHub):
         return self._pr(self._call("GET", "/repos/%s/pulls/%d" % (repo, number)))
 
     def find_pr(self, repo: str, head_ref: str) -> Optional[Dict[str, Any]]:
-        found = self._call("GET", "/repos/%s/pulls?state=open&head=%s" % (repo, urllib.parse.quote(head_ref)))
+        owner, _, branch = head_ref.rpartition(":")
+        head = "%s:%s" % (owner or repo.split("/")[0], branch)
+        found = self._call("GET", "/repos/%s/pulls?state=open&head=%s" % (repo, urllib.parse.quote(head)))
+        found = [pr for pr in found or [] if (pr.get("head") or {}).get("ref") == branch]
         return self._pr(found[0]) if found else None
 
     def create_pr(self, repo: str, head: str, base: str, title: str, body: str) -> int:
@@ -371,7 +394,8 @@ class RealGitHub(GitHub):
         self._call("PATCH", "/repos/%s/pulls/%d" % (repo, number), data)
 
     def reviews(self, repo: str, number: int) -> List[Dict[str, Any]]:
-        return [{"user": r["user"]["login"], "state": r["state"], "commit_id": r["commit_id"]}
+        return [{"id": r["id"], "user": r["user"]["login"], "state": r["state"], "commit_id": r["commit_id"], "body": r.get("body") or "",
+                 "submitted_at": calendar.timegm(time.strptime(r["submitted_at"], "%Y-%m-%dT%H:%M:%SZ")) if r.get("submitted_at") else 0.0}
                 for r in self._pages("/repos/%s/pulls/%d/reviews" % (repo, number))]
 
     def find_comment(self, repo: str, number: int, marker: str, author: Optional[str] = None) -> Optional[Dict[str, Any]]:
@@ -443,6 +467,13 @@ class RealGitHub(GitHub):
 
     def add_comment(self, repo: str, number: int, body: str) -> int:
         return self._call("POST", "/repos/%s/issues/%d/comments" % (repo, number), {"body": body})["id"]
+
+    def list_tags(self, repo: str, prefix: str) -> List[str]:
+        refs = self._call("GET", "/repos/%s/git/matching-refs/tags/%s" % (repo, urllib.parse.quote(prefix))) or []
+        return [r["ref"][len("refs/tags/"):] for r in refs]
+
+    def create_tag(self, repo: str, name: str, sha: str) -> None:
+        self._call("POST", "/repos/%s/git/refs" % repo, {"ref": "refs/tags/" + name, "sha": sha})
 
     def clone_url(self, repo: str) -> str:
         return "https://github.com/%s.git" % repo
@@ -521,3 +552,7 @@ def for_role(role: str, host: Optional[Dict[str, str]] = None) -> GitHub:
 def blob_url(repo: str, commit: str, path: str) -> str:
     """A link GitHub renders for people who can read the repo (pictures show inline in a PR comment)."""
     return "https://github.com/%s/blob/%s/%s?raw=true" % (repo, commit, "/".join(p for p in path.split("/") if p))
+
+
+def tree_url(repo: str, commit: str) -> str:
+    return "https://github.com/%s/tree/%s" % (repo, commit)
