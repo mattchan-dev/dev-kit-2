@@ -195,10 +195,6 @@ def kit_made(habits: List[str], reason: str) -> Dict[str, Tuple[str, str]]:
     return decided
 
 
-def on_sign_off_box(mark: Tuple[str, str]) -> bool:
-    return mark[0] in ("skipped", "waived") and not mark[1].startswith(PENDING_PREFIX)
-
-
 def sign_off_items(body: str, habits: List[str], owner_files: List[str], todo_items: List[str]) -> List[Tuple[str, str]]:
     """(kind, text) for every line the Owner must clear: skipped (`skip`) and waived (`waiver`) habits, owner-only files,
     new to-do items. All of them stay with the Owner; a reviewer's agreement is only a note (runner.sign_off_items)."""
@@ -206,7 +202,7 @@ def sign_off_items(body: str, habits: List[str], owner_files: List[str], todo_it
     items = []
     for habit in unique_habits(habits):
         mark = marks.get(norm(habit))
-        if mark and on_sign_off_box(mark):
+        if mark and mark[0] in ("skipped", "waived") and not mark[1].startswith(PENDING_PREFIX):
             items.append(("skip" if mark[0] == "skipped" else "waiver", "%s: %s: %s" % (habit, mark[0], " ".join(mark[1].split()))))
     items += [("owner-file", "owner-only file changed: %s" % path) for path in owner_files]
     items += [("todo", "to-do item: %s" % text) for text in todo_items]

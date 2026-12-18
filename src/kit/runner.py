@@ -499,7 +499,7 @@ def refresh_marks(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], rev
     found.fix_proof = record.get("fix_proof")
     found.evidence_posted = bool((record.get("evidence") or {}).get("commit"))
     found.reviews = review.current(reviews, head, base) if record.get("ok") else None
-    found.review_round = review_round(ws, pr)
+    found.review_round = review_round(ws, pr) if found.reviews else None
     if found.one_way_rows:
         found.doors = marks.door_requests(ws.gh, ws.repo, settings, ws.git_dir, base, head)
     habits = preflight.habits_from(ws.show(base, "PREFLIGHT.md"))
@@ -602,8 +602,8 @@ def post_comments(gh: github.GitHub, repo: str, pr: Dict[str, Any], record: Dict
 
 
 def post_sign_off(gh: github.GitHub, repo: str, pr: Dict[str, Any], record: Dict[str, Any], owner: str,
-                  reviews: Optional[List[Dict[str, Any]]] = None, extra: Optional[List[tuple]] = None,
-                  review_round: Optional[int] = None) -> None:
+                  reviews: Optional[List[Dict[str, Any]]] = None, extra: Optional[List[tuple]] = None, *,
+                  review_round: Optional[int]) -> None:
     """Post or refresh the sign-off box. Only the Owner's own ticks are kept; any other tick is cleared again."""
     items = sign_off_items(record, reviews or [], pr.get("body") or "", extra)
     comment = gh.find_comment(repo, pr["number"], preflight.SIGN_OFF_MARKER, gh.login)
@@ -831,7 +831,8 @@ def poll(repo: str, host: hostmod.Host, gh: Optional[github.GitHub] = None, judg
             refresh_marks(ws, pr, record, reviews, settings)
             fix = to_fix_state(ws, pr, record, reviews, settings)
             post_to_fix(ws, pr, fix)
-            post_sign_off(gh, repo, pr, record, owner, reviews, tofix.loop_sign_off(fix), fix["round"])
+            post_sign_off(gh, repo, pr, record, owner, reviews, tofix.loop_sign_off(fix),
+                          review_round=fix["round"] if review.reviewers(settings) else None)
             summary.setdefault("prs", []).append(pr_view(pr, record, reviews))
             if record.get("ok") and merge_ready:
                 try:

@@ -270,10 +270,10 @@ def proof_line(e: Evidence) -> Optional[Mark]:
 
 
 def review_mark(e: Evidence) -> Mark:
-    mark = review_verdict(e)
-    if e.review_round and not preflight.on_sign_off_box(mark):
-        return mark[0], mark[1] + "; " + preflight.rounds_text(e.review_round)
-    return mark
+    state, reason = review_verdict(e)
+    if e.review_round and state == "applied":
+        return state, reason + "; " + preflight.rounds_text(e.review_round)
+    return state, reason
 
 
 def review_verdict(e: Evidence) -> Mark:
