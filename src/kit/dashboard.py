@@ -6,7 +6,6 @@ saw (from refs/kit/status in each repo's gatekeeper workspace). It has one contr
 per registered Runner host that runs `kit host switch <name>` (a POST that needs the same token).
 """
 import codecs
-import contextlib
 import errno
 import hmac
 import html
@@ -693,9 +692,6 @@ def hand_over_to_pinned(argv: List[str]) -> Optional[str]:
     if not pinned:
         return None
     try:
-        with contextlib.suppress(OSError):
-            if runner.running_checksum() == pinned[0].get("checksum"):
-                forget_hand_over_later(host.state_dir())
         judge = runner.judge_path(pinned[0], pinned[1], host.state_dir())
         if judge and not handed_over_just_now(host.state_dir(), pinned[0].get("checksum", "")):
             print("dashboard: kit %s hands over to %s, the kit main pins" % (VERSION, pinned[0].get("version", "?")), file=sys.stderr, flush=True)
@@ -730,17 +726,6 @@ def handed_over_just_now(state_dir: str, checksum: str) -> bool:
     except OSError:
         pass
     return False
-
-
-def forget_hand_over_later(state_dir: str) -> None:
-    """The pinned kit, once it has served past the retry window, clears the hand-over record, so a deliberate restart
-    later (an admin, `kit host setup`) hands over again."""
-    def forget() -> None:
-        with contextlib.suppress(OSError):
-            os.remove(os.path.join(state_dir, "dashboard-hand-over.json"))
-    timer = threading.Timer(HAND_OVER_RETRY_SECONDS, forget)
-    timer.daemon = True
-    timer.start()
 
 
 def current_pin() -> Dict[str, str]:

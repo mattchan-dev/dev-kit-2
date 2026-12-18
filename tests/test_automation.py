@@ -337,7 +337,7 @@ class RepoIsolationTest(unittest.TestCase):
                 mock.patch.object(commands, "host_repos", return_value=["org/broken", "org/app"]), \
                 mock.patch.object(autocmd.runner, "Workspace", side_effect=workspace), \
                 mock.patch.object(autocmd.runner, "run_pinned", return_value=None), \
-                mock.patch.object(friendly, "report", return_value=1) as reported:
+                mock.patch.object(friendly, "report", return_value=1) as reported, mock.patch("sys.stdout"):
             code = autocmd.each_repo(mock.Mock(), lambda ws, settings, user: done.append(ws.repo), "runner nightly")
         self.assertEqual((code, done), (1, ["org/app"]))
         self.assertIn("org/broken", reported.call_args[0][1])
