@@ -45,11 +45,12 @@ flowchart LR
     pr --> runner[Runner tests it and a reviewer reads it]
     runner -->|problems| tofix[To fix list]
     tofix --> agent
+    tofix -.->|after 3 rounds| signoff
     runner -->|all clear| signoff[Owner checks the proof and says yes]
     signoff --> gate[Gatekeeper adds it to the official version]
 ```
 
-1. **The Owner asks for something.** For example: "the hug should let go if someone squeezes too hard." If it's something new, the agent first writes a short plan so the idea can be questioned before any work starts.
+1. **The Owner asks for something.** For example, for a hugging robot: "the hug should let go if someone squeezes too hard" (see example 2). If it's something new, the agent first writes a short plan so the idea can be questioned before any work starts.
 2. **The agent works on its own copy.** It never touches the official version. It runs quick checks as it goes.
 3. **The agent shows it working.** Each **feature** has a small script, called a **proof**, that uses it the way a person would and saves what happened: screenshots, logs or a chart. That saved material is the **evidence**.
 4. **The agent sends in the proposal.** One command fills in the description, a log entry and a checklist of good habits (the **preflight** list, see [PREFLIGHT.md](../PREFLIGHT.md)), and attaches the evidence.
@@ -72,7 +73,7 @@ Some actions cost money or can't be taken back: publishing a release, a paid ser
 | running every test and proof on each proposal | asking for the work |
 | posting the evidence (pictures, logs) | looking at the evidence |
 | ticking every habit it can confirm | deciding on the habits that were skipped |
-| the second-opinion review | ticking their own To fix items |
+| the second-opinion review | ticking their own To fix items and a trusted reviewer's blockers |
 | keeping the To fix list and nudging the agent | saying yes to add the change |
 | stamping, adding, nightly tests, proposing to undo bad changes | saying yes to each risky action |
 
