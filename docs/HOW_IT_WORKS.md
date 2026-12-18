@@ -40,7 +40,7 @@ flowchart LR
 
 ### Risky actions: doors
 
-Some actions cost money or cannot be undone: publishing a release, a paid service call, ordering parts. Each is listed as a **door**, and the agent can only run it by name through the kit. The first time, the kit posts a request in an issue called "kit: door requests" and stops. It runs only after the Owner answers `kit door yes <id>` there.
+Some actions cost money or cannot be undone: publishing a release, a paid service call, ordering parts. Each is listed as a **door**, and the agent can only run it by name through the kit. Whenever a door needs a yes, the kit posts a request in an issue called "kit: door requests" and stops. It runs only after the Owner answers `kit door yes <id>` there.
 
 - A **one-way door** cannot be undone, so the Owner says yes every single time.
 - A **two-way door** can be undone, so the Owner may say yes to it for a day or until a date.
@@ -128,7 +128,7 @@ door         send-print  two-way  run="python3 scripts/send_print.py cad/out/pod
 - The print check runs the printer's slicer and fails if the print would take too long; the time and grams go on the PR.
 - The proof posts pictures of the part from several angles.
 - The **also-update** rule means a change to the model must also update the written spec, so whoever builds the outer shell is never working from old numbers.
-- Whether the part really fits and feels right still needs a test print, and the kit cannot judge that. A passing render proof does not prove fit, so the agent marks the Feature proof habit as skipped with the reason "needs a test print". That puts it in the Owner's sign-off box, and the Owner ticks it only after printing the part.
+- Whether the part really fits and feels right still needs a test print, and the kit cannot judge that: a passing render proof says nothing about fit. The Owner holds it with a comment on the PR such as "test print done?". Every Owner comment becomes an item on the To fix list that blocks the merge until the Owner ticks it, so the change cannot land before the part has been printed.
 
 ## What the kit cannot do
 
