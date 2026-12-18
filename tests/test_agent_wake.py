@@ -197,7 +197,7 @@ class CommandAndScheduleTest(unittest.TestCase):
         self.assertIn("Bash(make:*)", line)
         self.assertNotIn("dangerously", line)
         self.assertIn("kit pr --summary", line)
-        self.assertIn("Do not fix a NOTE now", line)
+        self.assertIn("also fix each small NOTE", line)
         self.assertIn("kit backlog add", line)
 
     def test_a_list_with_only_notes_wakes_nobody(self):
@@ -256,7 +256,7 @@ class EvidenceTest(unittest.TestCase):
 
 class NotesTest(unittest.TestCase):
     def test_unanswered_notes_become_backlog_tickets_and_logged_ones_do_not(self):
-        items = [item("aaaaaaaa", tag="note"), item("bbbbbbbb", tag="note", answer="logged: docs/backlog/new-x.md"),
+        items = [item("aaaaaaaa", tag="note"), item("bbbbbbbb", tag="note", answer="logged: docs/backlog/new-x.md"), item("dddddddd", tag="note", answer="fixed in abc1234"),
                  item("cccccccc", tag="should-fix")]
         notes = tofix.unlogged_notes(items, 5)
         self.assertEqual([n["id"] for n in notes], ["aaaaaaaa"])

@@ -22,8 +22,8 @@ alone does not clear it. Any item the Owner ticks is overridden. Once every trus
 reviewer's "changes" verdict no longer holds the merge either.
 
 Notes never wake the agent or keep the loop going: only checks, blockers, should-fix and Owner items are owed, so a
-review with only notes ends the loop. Notes need no fix. An agent session that runs for other items files them with
-`kit backlog add` and answers `logged: <path>`; at merge the Runner keeps every note left unanswered, and the nightly
+review with only notes ends the loop. An agent session that pushes for other items anyway also fixes the small notes
+(`fixed in <sha>`) and files the rest with `kit backlog add` (`logged: <path>`); at merge the Runner keeps every note left unanswered, and the nightly
 run opens one Gatekeeper PR that adds them to the backlog for a later PR (`unlogged_notes`, `note_backlog_files`).
 
 Rounds: each new head the Runner checks is a round. After `option review-rounds` rounds (default 3) the loop stops:

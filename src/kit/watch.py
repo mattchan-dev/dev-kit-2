@@ -47,9 +47,9 @@ CLAUDE_PROMPT = (
     "to merge, so settle every item. A BLOCKER must be fixed, or answered with `kit answer <id> \"defer: <reason>\"` (it "
     "files a backlog item) or `kit answer <id> \"won't fix: <reason>\"` with a reason the reviewer will accept; until the "
     "reviewer accepts it or the Owner ticks it, it still blocks the merge. A rejected answer means fix it or give a "
-    "better reason. Fix a SHOULD-FIX by default, or defer or decline it with a reason. Do not fix a NOTE now: add each "
-    "one to the backlog with `kit backlog add \"<the note>\"`, commit it, and answer `kit answer <id> \"logged: <path>\"`, "
-    "so a later PR can pick it up. Fix the Owner's items. Then run `kit check` and push with `kit pr --summary \"<one line>\"`. Do not run `kit pr --watch`: "
+    "better reason. Fix a SHOULD-FIX by default, or defer or decline it with a reason. You are pushing anyway, so also fix each small NOTE "
+    "and answer `kit answer <id> \"fixed in <sha>\"`; file any NOTE you do not fix with `kit backlog add \"<the note>\"`, "
+    "commit it, and answer `kit answer <id> \"logged: <path>\"`, so a later PR can pick it up. Fix the Owner's items. Then run `kit check` and push with `kit pr --summary \"<one line>\"`. Do not run `kit pr --watch`: "
     "when the Runner posts new results, a new session starts. Stop when every open item is fixed or answered.")
 
 
