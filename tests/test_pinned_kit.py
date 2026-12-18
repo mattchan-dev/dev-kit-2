@@ -100,6 +100,39 @@ class ArgvTest(unittest.TestCase):
                 rebuilt = cli.argv_of("probe", args)
                 self.assertEqual(vars(parser.parse_args(rebuilt[1:])), vars(args), rebuilt)
 
+    def test_generated_arguments_of_every_kind_parse_back_the_same_or_fail_loudly(self):
+        from kit import cli
+        options = [cli.opt("-p", "--port", type=int, default=8000), cli.opt("--no-color", dest="color", action="store_false"),
+                   cli.opt("-v", "--verbose", action="count", default=0), cli.opt("--mode", action="store_const", const="fast"),
+                   cli.opt("--tag", action="append"), cli.opt("--summary"), cli.opt("--pair", nargs=2), cli.opt("files", nargs="*")]
+        pieces = ["a", "-x", "--y", "=", "a b", "", "-", "--", "x=y", "-1", "--port=1", " "]
+        rand = random.Random(3)
+
+        def text():
+            return "".join(rand.choice(pieces) for _ in range(rand.randint(1, 3)))
+
+        with mock.patch.dict(cli.COMMANDS, {"probe": cli.Command("probe", "s", "kit probe", options, None, False)}):
+            parser = cli.COMMANDS["probe"].parser()
+            refused = 0
+            for _ in range(300):
+                args = parser.parse_args([])
+                args.port = rand.choice([8000, rand.randint(-5, 70000)])
+                args.color = rand.random() < 0.5
+                args.verbose = rand.randint(0, 3)
+                args.mode = rand.choice([None, "fast"])
+                args.tag = rand.choice([None, [text() for _ in range(rand.randint(1, 3))]])
+                args.summary = rand.choice([None, text()])
+                args.pair = rand.choice([None, [text(), text()]])
+                args.files = [text() for _ in range(rand.randint(0, 3))]
+                try:
+                    rebuilt = cli.argv_of("probe", args)
+                except errors.KitError:
+                    refused += 1
+                    self.assertTrue(any(v.startswith("-") for v in args.pair), vars(args))
+                    continue
+                self.assertEqual(vars(parser.parse_args(rebuilt[1:])), vars(args), rebuilt)
+            self.assertLess(refused, 200)
+
     def test_a_dash_value_that_cannot_be_passed_on_fails_loudly(self):
         from kit import cli
         with mock.patch.dict(cli.COMMANDS, {"probe": cli.Command("probe", "s", "kit probe", [cli.opt("--pair", nargs=2)], None, False)}):
