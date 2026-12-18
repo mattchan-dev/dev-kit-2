@@ -344,7 +344,7 @@ class DoorRequestTest(unittest.TestCase):
 
     def test_one_way_requests_on_the_prs_commits_and_the_owners_yes(self):
         comments = [self.request("a" * 12, "one-way", "1" * 40), self.request("b" * 12, "one-way", "2" * 40),
-                    self.request("c" * 12, "ask-first", "1" * 40), self.request("d" * 12, "one-way", "1" * 40, author="stranger"),
+                    self.request("c" * 12, "two-way", "1" * 40), self.request("d" * 12, "one-way", "1" * 40, author="stranger"),
                     {"author": "owner", "body": "kit door yes " + "a" * 12},
                     {"author": "stranger", "body": "kit door yes " + "b" * 12}]
         self.assertEqual(doors.one_way_requests(comments, "owner", ["agent"], ["1" * 40]), [("a" * 12, True)])
