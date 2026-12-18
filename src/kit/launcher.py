@@ -9,8 +9,8 @@ from kit import errors, gitutil, host as hostmod, lockfile, runner
 
 SHA256_CHECK = "python3 -c 'import hashlib,sys; sys.exit(hashlib.sha256(open(sys.argv[1],\"rb\").read()).hexdigest() != sys.argv[2])'"
 
-PLAIN_VERSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*$")
-SHA256_HEX = re.compile(r"[0-9a-f]{64}$")
+PLAIN_VERSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+SHA256_HEX = re.compile(r"[0-9a-f]{64}")
 
 
 def install_command(lock: Dict[str, str], installed: str) -> str:
@@ -21,7 +21,7 @@ def install_command(lock: Dict[str, str], installed: str) -> str:
     the admin's commands."""
     raw_version = lock.get("version", "")
     raw_sha = lock.get("checksum", "").split(":", 1)[-1]
-    if not PLAIN_VERSION.match(raw_version) or not SHA256_HEX.match(raw_sha):
+    if not PLAIN_VERSION.fullmatch(raw_version) or not SHA256_HEX.fullmatch(raw_sha):
         return ""
     version = shlex.quote(raw_version)
     source = lock.get("source", "").rstrip("/")
@@ -45,8 +45,8 @@ def install_command(lock: Dict[str, str], installed: str) -> str:
 
 def warnings(host: hostmod.Host, installed: str) -> List[str]:
     """One warning per repo whose pinned kit is not the launcher, or cannot be read or run. The install line is printed
-    only when every repo pins the same kit: the launcher runs the sweep and the audit for all of them, including the
-    repos that pin the launcher's own kit."""
+    only when every repo's pin is known and the same kit: the launcher runs the sweep and the audit for all of them,
+    including the repos that pin the launcher's own kit."""
     if not os.path.isfile(installed):
         return []
     try:
@@ -54,8 +54,9 @@ def warnings(host: hostmod.Host, installed: str) -> List[str]:
             mine = lockfile.checksum(handle.read())
     except OSError:
         return []
-    out, differ, every_pin = [], [], []
+    out, differ, every_pin, unknown = [], [], [], []
     for row in host.repos():
+        unknown.append(row.name)
         repo_dir = os.path.join(host.state_dir(), runner.slug(row.name), "repo")
         if os.path.isdir(repo_dir) and not os.access(repo_dir, os.R_OK | os.X_OK):
             out.append("cannot read %s's state clone (%s) as this user; run `kit host check` as the gatekeeper user to compare "
@@ -73,6 +74,7 @@ def warnings(host: hostmod.Host, installed: str) -> List[str]:
             out.append("git could not read %s's state clone (%s) as this user (git refuses a clone another user owns); run "
                        "`kit host check` as the gatekeeper user to compare the launcher with its pinned kit" % (row.name, repo_dir))
             continue
+        unknown.pop()
         if pinned:
             every_pin.append((row.name, pinned[0]))
             if pinned[0]["checksum"] != mine:
@@ -87,6 +89,10 @@ def warnings(host: hostmod.Host, installed: str) -> List[str]:
                       "printed."
                       % (installed, pins)]
     name, lock, data = differ[0]
+    if unknown:
+        return out + ["%s is not %s (%s). The nightly, release run, maintenance and dashboard hand over to the pinned kit, but "
+                      "the sweep and the audit still run this old launcher for every repo, and what %s pins is not known "
+                      "(above), so no install line is printed." % (installed, lock.get("version", "?"), pins, ", ".join(unknown))]
     if not runner.follows_only_certified_pins(data):
         return out + ["%s is not %s (%s), but that kit predates following only a kit the gate let through: as the launcher it "
                       "would follow kit.lock at main's tip, so no install line is printed. Jobs run this launcher meanwhile."

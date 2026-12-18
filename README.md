@@ -35,7 +35,7 @@ flowchart LR
     scripts[scripts: build kit.pyz] --> pyz[kit.pyz + kit.lock in each project]
     src[src/kit] --> scripts
     tests[tests: sandbox with fake GitHub] --> src
-    pyz -->|pinned kit| runner[Runner host: merge, full check, review, sign; jobs and dashboard]
+    pyz -->|pinned kit| runner[Runner host: merge, full check, review, sign; other jobs and the dashboard]
     pyz -.->|kit.lock source: an admin installs it| launcher[launcher: sweep, audit]
     launcher -->|follows the pin the gate let through| runner
 ```

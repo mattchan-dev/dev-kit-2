@@ -219,7 +219,8 @@ class InstallCommandTest(unittest.TestCase):
 
     def test_a_version_or_checksum_that_is_not_plain_gets_no_install_line(self):
         for bad in ({"version": "--output=/home/admin/.bashrc"}, {"version": "-O"}, {"version": ""}, {"version": "../x"},
-                    {"checksum": "sha256:--help"}, {"checksum": "sha256:" + "A" * 64}):
+                    {"checksum": "sha256:--help"}, {"checksum": "sha256:" + "A" * 64},
+                    {"version": "release-5\n"}, {"checksum": "sha256:" + "a" * 64 + "\n"}):
             for source in (self.lock["source"], "https://x.example/rel", "https://github.com/org/kit/releases/download"):
                 self.assertEqual(launcher.install_command(dict(self.lock, source=source, **bad), self.target), "", (bad, source))
 
@@ -470,58 +471,86 @@ class JudgeCacheWritersTest(unittest.TestCase):
 
 
 class LauncherPinsDisagreeTest(unittest.TestCase):
-    def test_no_install_line_when_repos_pin_different_kits(self):
+    SOURCE = "https://github.com/org/kit/releases/download"
+
+    def setUp(self):
         folder = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, folder, True)
-        installed = os.path.join(folder, "kit.pyz")
-        with open(installed, "wb") as handle:
+        self.installed = os.path.join(folder, "kit.pyz")
+        with open(self.installed, "wb") as handle:
             handle.write(b"launcher")
-        rows = [mock.Mock(), mock.Mock()]
-        rows[0].name, rows[1].name = "org/a", "org/b"
-        host = mock.Mock(repos=lambda: rows, state_dir=lambda: tempfile.gettempdir())
-        source = "https://github.com/org/kit/releases/download"
-        launcher_checksum = lockfile.checksum(b"launcher")
-        pins = {"org/a": ({"version": "release-6", "checksum": "sha256:" + "6" * 64, "source": source}, kit_archive(b"")),
-                "org/b": ({"version": "release-7", "checksum": "sha256:" + "7" * 64, "source": source}, kit_archive(b""))}
-        with mock.patch.object(runner, "pinned_for_repo", side_effect=lambda h, row: pins[row.name]):
-            out = launcher.warnings(host, installed)
-            self.assertEqual(len(out), 1)
-            self.assertIn("they disagree (org/a pins release-6, org/b pins release-7)", out[0])
-            self.assertNotIn("sudo install", out[0])
-            pins["org/b"] = ({"version": "release-5", "checksum": launcher_checksum, "source": source}, kit_archive(b""))
-            out = launcher.warnings(host, installed)
-            self.assertIn("they disagree (org/a pins release-6, org/b pins release-5)", out[0])
-            self.assertNotIn("sudo install", out[0], "a repo that pins the launcher's kit still disagrees")
-            pins["org/b"] = pins["org/a"]
-            out = launcher.warnings(host, installed)
-            self.assertIn("(org/a pins release-6, org/b pins release-6)", out[0])
-            self.assertIn("sudo install", out[0])
-            older = {row: (pins[row][0], JudgeCacheTest._older_archive()) for row in pins}
-            with mock.patch.object(runner, "pinned_for_repo", side_effect=lambda h, row: older[row.name]):
-                out = launcher.warnings(host, installed)
-            self.assertIn("predates following only a kit the gate let through", out[0])
-            self.assertNotIn("sudo install", out[0], "a launcher from before the rule would follow the tip again")
-            for row in pins:
-                pins[row] = (dict(pins[row][0], source=""), kit_archive(b""))
-            out = launcher.warnings(host, installed)
-            self.assertIn("kit.lock names no source, or a version or checksum that is not plain, so no install line is printed", out[0])
-            self.assertNotIn("<release folder>", out[0])
-        with mock.patch.object(runner, "pinned_for_repo", side_effect=PermissionError("denied")):
-            out = launcher.warnings(host, installed)
+        self.rows = [mock.Mock(), mock.Mock()]
+        self.rows[0].name, self.rows[1].name = "org/a", "org/b"
+        self.host = mock.Mock(repos=lambda: self.rows, state_dir=lambda: tempfile.gettempdir())
+
+    def pin(self, version, checksum, source=SOURCE, data=None):
+        return {"version": version, "checksum": checksum, "source": source}, kit_archive(b"") if data is None else data
+
+    def warnings_for(self, pins):
+        def pinned(_host, row):
+            if isinstance(pins[row.name], Exception):
+                raise pins[row.name]
+            return pins[row.name]
+        with mock.patch.object(runner, "pinned_for_repo", side_effect=pinned):
+            return launcher.warnings(self.host, self.installed)
+
+    def test_repos_that_pin_different_kits_get_no_install_line(self):
+        out = self.warnings_for({"org/a": self.pin("release-6", "sha256:" + "6" * 64), "org/b": self.pin("release-7", "sha256:" + "7" * 64)})
+        self.assertEqual(len(out), 1)
+        self.assertIn("they disagree (org/a pins release-6, org/b pins release-7)", out[0])
+        self.assertNotIn("sudo install", out[0])
+
+    def test_a_repo_that_pins_the_launchers_own_kit_still_disagrees(self):
+        out = self.warnings_for({"org/a": self.pin("release-6", "sha256:" + "6" * 64),
+                                 "org/b": self.pin("release-5", lockfile.checksum(b"launcher"))})
+        self.assertIn("they disagree (org/a pins release-6, org/b pins release-5)", out[0])
+        self.assertNotIn("sudo install", out[0])
+
+    def test_repos_that_agree_get_the_install_line(self):
+        same = self.pin("release-6", "sha256:" + "6" * 64)
+        out = self.warnings_for({"org/a": same, "org/b": same})
+        self.assertIn("(org/a pins release-6, org/b pins release-6)", out[0])
+        self.assertIn("sudo install", out[0])
+
+    def test_a_kit_from_before_the_rule_gets_no_install_line(self):
+        older = self.pin("release-6", "sha256:" + "6" * 64, data=JudgeCacheTest._older_archive())
+        out = self.warnings_for({"org/a": older, "org/b": older})
+        self.assertIn("predates following only a kit the gate let through", out[0])
+        self.assertNotIn("sudo install", out[0], "a launcher from before the rule would follow the tip again")
+
+    def test_a_pin_without_a_source_gets_no_install_line(self):
+        same = self.pin("release-6", "sha256:" + "6" * 64, source="")
+        out = self.warnings_for({"org/a": same, "org/b": same})
+        self.assertIn("kit.lock names no source, or a version or checksum that is not plain, so no install line is printed", out[0])
+        self.assertNotIn("<release folder>", out[0])
+
+    def test_a_repo_whose_pin_is_unknown_withholds_the_install_line(self):
+        out = self.warnings_for({"org/a": self.pin("release-6", "sha256:" + "6" * 64), "org/b": PermissionError("denied")})
+        self.assertEqual(len(out), 2)
+        self.assertIn("cannot read the kit org/b pins: denied", out[0])
+        self.assertIn("what org/b pins is not known (above), so no install line is printed", out[1])
+        self.assertNotIn("sudo install", out[1])
+
+    def test_unreadable_pins_are_warnings(self):
+        out = self.warnings_for({"org/a": PermissionError("denied"), "org/b": PermissionError("denied")})
         self.assertEqual(len(out), 2)
         self.assertIn("cannot read the kit org/a pins: denied", out[0])
+
+    def test_a_clone_git_refuses_is_a_warning(self):
         with tempfile.TemporaryDirectory() as state:
             os.makedirs(os.path.join(state, "org_a", "repo"))
-            host = mock.Mock(repos=lambda: rows[:1], state_dir=lambda: state)
+            host = mock.Mock(repos=lambda: self.rows[:1], state_dir=lambda: state)
             with mock.patch.object(runner, "pinned_for_repo", return_value=None), mock.patch.object(runner, "slug", return_value="org_a"):
-                out = launcher.warnings(host, installed)
+                out = launcher.warnings(host, self.installed)
         self.assertEqual(len(out), 1)
         self.assertIn("git could not read org/a's state clone", out[0])
+
+    def test_a_clone_git_can_read_that_is_not_fetched_yet_is_not_a_warning(self):
         with tempfile.TemporaryDirectory() as state:
             git(["init", "-q", os.path.join(state, "org_a", "repo")], state)
-            host = mock.Mock(repos=lambda: rows[:1], state_dir=lambda: state)
+            host = mock.Mock(repos=lambda: self.rows[:1], state_dir=lambda: state)
             with mock.patch.object(runner, "pinned_for_repo", return_value=None), mock.patch.object(runner, "slug", return_value="org_a"):
-                self.assertEqual(launcher.warnings(host, installed), [], "a clone git can read, not fetched yet, is not a warning")
+                self.assertEqual(launcher.warnings(host, self.installed), [])
 
 
 class FirstRepoTest(unittest.TestCase):
