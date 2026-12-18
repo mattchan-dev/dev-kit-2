@@ -97,9 +97,9 @@ class FollowCertifiedPinTest(SandboxTest):
         self.assertEqual(skipped, [first, tip], "checked afresh, with the revert's certificate already there")
 
     def test_the_poll_never_reaches_an_uncertified_pin_through_an_older_pinned_kit(self):
-        from test_pinned_kit import kit_before_this_change, pin
+        from test_pinned_kit import kit_without_the_certified_pin_rule, pin
         sb = self.sb
-        pin(sb, "release-5", kit_path=kit_before_this_change())
+        pin(sb, "release-5", kit_path=kit_without_the_certified_pin_rule())
         commit = push_pin(sb, "release-2", "kit-gatekeeper[bot]", "Pin release-2")
         proc = sb.kit_run(["runner", "poll", "--repo", "org/app"], sb.dir, "kit-gatekeeper[bot]", check=False)
         self.assertNotIn("hands over", proc.stdout + proc.stderr)

@@ -28,29 +28,31 @@ from kit import errors, host as hostmod, hostsetup, launcher, lockfile, runner
 JOBS = [[a for a in args if a != "--all"] for name, args, schedule in hostsetup.JOBS
         if schedule != "always" and name not in ("poll", "sweep", "audit")]
 JOBS.append(["runner", "release-run"])
-BEFORE_THIS_CHANGE = "01a746a757"
+_OLDER: Dict[str, str] = {}
 
 
-_BEFORE: Dict[str, str] = {}
-
-
-def kit_before_this_change() -> str:
-    """kit.pyz built from the commit this change started from (it has no hand-over), whatever the repo pins later. It
-    is built afresh in a private folder in each test run."""
-    if "pyz" not in _BEFORE:
+def kit_without_the_certified_pin_rule() -> str:
+    """A runnable kit.pyz built afresh from this checkout's source with the follows-only-certified-pins capability taken
+    out, as every kit from before that rule is; it needs no git history, so it builds on a shallow clone."""
+    if "pyz" not in _OLDER:
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        archive = subprocess.run(["git", "-C", root, "archive", BEFORE_THIS_CHANGE, "src", "scripts"], capture_output=True)
-        if archive.returncode:
-            raise AssertionError("this test needs the full history (commit %s); fetch it, or clone without --depth: %s"
-                                 % (BEFORE_THIS_CHANGE, archive.stderr.decode().strip()))
         folder = tempfile.mkdtemp()
         atexit.register(shutil.rmtree, folder, True)
-        subprocess.run(["tar", "-x", "-C", folder], input=archive.stdout, check=True)
+        for part in ("src", "scripts"):
+            shutil.copytree(os.path.join(root, part), os.path.join(folder, part), ignore=shutil.ignore_patterns("__pycache__"))
+        init = os.path.join(folder, "src", "kit", "__init__.py")
+        with open(init) as handle:
+            text = handle.read()
+        marker = 'CAPABILITIES = ("follows-only-certified-pins",)'
+        if marker not in text:
+            raise AssertionError("src/kit/__init__.py no longer declares %s" % marker)
+        with open(init, "w") as handle:
+            handle.write(text.replace(marker, "CAPABILITIES = ()"))
         out = os.path.join(folder, "kit.pyz")
         subprocess.run([sys.executable, os.path.join(folder, "scripts", "build_pyz.py"), "--version", "release-5", "--out", out],
                        check=True, capture_output=True)
-        _BEFORE["pyz"] = out
-    return _BEFORE["pyz"]
+        _OLDER["pyz"] = out
+    return _OLDER["pyz"]
 
 
 def pin(sb: Sandbox, version: str, lock_version: str = "", kit_path: str = "", source: str = "") -> None:
@@ -614,7 +616,7 @@ class PinnedKitJobsTest(SandboxTest):
 
     def test_a_kit_older_than_following_certified_pins_is_not_handed_over_to(self):
         sb = self.sb
-        pin(sb, "release-5", kit_path=kit_before_this_change())
+        pin(sb, "release-5", kit_path=kit_without_the_certified_pin_rule())
         proc = job(sb, ["runner", "maintenance"])
         self.assertNotIn("hands over", proc.stdout)
         self.assertIn("the kit main pins (release-5) predates following only a kit the gate let through", proc.stderr)
