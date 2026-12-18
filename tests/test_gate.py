@@ -6,7 +6,7 @@ import subprocess
 import sys
 import unittest
 
-from harness import Sandbox, SandboxTest, git, pyz, require_sudo_nobody
+from harness import DEFAULT_MARKS, Sandbox, SandboxTest, git, pyz, require_sudo_nobody
 
 from kit import preflight
 
@@ -268,7 +268,7 @@ class UpgradeTest(unittest.TestCase):
                     shutil.copy(src, os.path.join(releases, version, name))
             git(["fetch", "-q", "upstream"], sb.agent)
             git(["checkout", "-q", "-B", "work", "upstream/main"], sb.agent)
-            marks = ["%s: applied" % h for h, _ in preflight.HABITS if not h.startswith("Peer review")]
+            marks = [DEFAULT_MARKS.get(h, "%s: applied" % h) for h, _ in preflight.HABITS if not h.startswith("Peer review")]
             args = ["upgrade", "--to", "release-1", "--source", releases]
             for mark in marks:
                 args += ["--mark", mark]

@@ -37,7 +37,7 @@ def main() -> int:
     try:
         sb.branch("about-page")
         sb.commit({"app/about.txt": "about\n"}, "About page")
-        drive_args = ["test-drive"]
+        drive_args = ["test-drive", "--all"]
         drive = sb.kit_run(drive_args, sb.agent, "agent", check=False)
         pr_args = ["pr", "--summary", "About page", "--session", "proof:pr-evidence"]
         opened = sb.kit_run(pr_args, sb.agent, "agent", check=False)

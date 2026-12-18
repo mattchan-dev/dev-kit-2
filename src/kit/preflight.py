@@ -94,6 +94,37 @@ def parse_marks(body: str) -> Dict[str, Tuple[str, str]]:
     return marks
 
 
+FEATURE_PROOF = "Feature proof with evidence"
+NAMED_FEATURE = re.compile(r'feature "([^"]+)"')
+
+
+def named_features(body: str) -> List[str]:
+    """The features an applied Feature proof mark names as fixed or added: `applied: feature "sign in", feature "x"`. The
+    kit's own line ("kit: " or "pending: ") keeps the names in any status, so a skip the kit wrote still names them."""
+    mark = parse_marks(body).get(norm(FEATURE_PROOF))
+    if not mark or not (mark[0] == "applied" or mark[1].startswith(("kit: ", PENDING_PREFIX))):
+        return []
+    return list(dict.fromkeys(NAMED_FEATURE.findall(mark[1])))
+
+
+def feature_reason(names: List[str]) -> str:
+    return ", ".join('feature "%s"' % n for n in names)
+
+
+def feature_mark(names: List[str]) -> str:
+    return "%s: applied: %s" % (FEATURE_PROOF, feature_reason(names))
+
+
+def unnamed_feature_proof(body: str, touched: Dict[str, str]) -> List[str]:
+    """An applied Feature proof mark must say which feature it proves, unless the PR adds or changes a feature row or proof."""
+    mark = parse_marks(body).get(norm(FEATURE_PROOF))
+    if mark and mark[0] == "applied" and not named_features(body) and not touched:
+        return ['preflight: `%s` is applied but names no feature, and this PR adds or changes no feature row or proof. '
+                'Name the feature it fixes or adds with `kit pr --feature "name"` (it becomes `applied: feature "name"`), '
+                'or mark it skipped with a reason' % FEATURE_PROOF]
+    return []
+
+
 def check_body(body: str, habits: List[str]) -> List[str]:
     """Problems with the preflight list: missing habits, and skips or waivers without a reason."""
     marks = parse_marks(body)
@@ -117,10 +148,16 @@ def unique_habits(habits: List[str]) -> List[str]:
 
 
 def template(habits: List[str], decided: Dict[str, Tuple[str, str]]) -> str:
+    """The preflight list for habits as the target's PREFLIGHT.md names them. A target still on the old list (Plan first
+    and Design first apart) is judged by a kit that knows neither merged names nor "not used", so every old name gets its
+    line and a "not used" fact is written as a skip that says so."""
     lines = [SECTION, ""]
-    for habit in unique_habits(habits):
+    legacy = len(unique_habits(habits)) != len(habits)
+    for habit in habits if legacy else unique_habits(habits):
         status, reason = decided.get(norm(habit), ("", ""))
         reason = " ".join(reason.split())
+        if legacy and status == NOT_USED:
+            status, reason = "skipped", (reason + " (not used)").strip()
         if status:
             mark = {"applied": APPLIED_MARK, NOT_USED: NOT_USED_MARK}.get(status, OPEN_MARK)
             lines.append("- %s %s: %s%s" % (mark, habit, status, (": " + reason) if reason else ""))

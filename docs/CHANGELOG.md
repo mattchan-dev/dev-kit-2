@@ -7,6 +7,7 @@ Newest first. Each PR adds a file in `changelog.d/` with `kit changelog add`; th
 - The Runner no longer posts a new sign-off box on every poll when another comment quotes the box's tag
 - Overview fingerprints are written by the Runner at merge time, so open PRs stop conflicting
 - Upgrade the kit to release-5: overview fingerprints at merge time and the sign-off box fix
+- A PR runs and shows only the feature proofs it touches or names as fixed or added (kit pr --feature); the nightly and release runs still drive every feature
 
 ## 2026-12-16
 

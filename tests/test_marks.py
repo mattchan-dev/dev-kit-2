@@ -168,6 +168,11 @@ class RowHintTest(unittest.TestCase):
                 handle.write("function encodeRow(r) { return r }\nconst JOB_STATES = ['a', 'b']\n")
             with open(os.path.join(root, "notes.md"), "w") as handle:
                 handle.write("def parse_in_docs\n")
+            os.makedirs(os.path.join(root, "tests"))
+            with open(os.path.join(root, "tests", "test_x.py"), "w") as handle:
+                handle.write('FIXTURE = "def parse_in_a_test(x):"\n')
+            with open(os.path.join(root, "app.test.js"), "w") as handle:
+                handle.write("function decodeFixture(r) { return r }\n")
             git(["add", "-A"], root)
             git(["commit", "-q", "-m", "change"], root)
             found = marks.from_git(root, "HEAD~1", "HEAD", marks.Settings([], []))
@@ -245,6 +250,22 @@ class ReviewFixesTest(unittest.TestCase):
         out = preflight.replace_section(body, "## Preflight\n\n- Script the chore: skipped: x")
         self.assertIn("- my own note about the rollout", out)
         self.assertNotIn("_Clean up old patterns_", out)
+
+    def test_an_old_target_list_gets_every_old_name_and_no_not_used(self):
+        old = ["Design first", "Every correction becomes a check", "Doors", "Property tests where useful", "Plan first"]
+        decided = {preflight.norm("Plan first"): ("applied", "kit: plan docs/plans/x.md"),
+                   preflight.norm("Doors"): (preflight.NOT_USED, "kit: main has no one-way door rows"),
+                   preflight.norm("Every correction becomes a check"): ("applied", "a test")}
+        text = preflight.template(old, decided)
+        self.assertIn("Design first: applied: kit: plan docs/plans/x.md", text)
+        self.assertIn("Plan first: applied: kit: plan docs/plans/x.md", text)
+        self.assertIn("Doors: skipped: kit: main has no one-way door rows (not used)", text)
+        self.assertNotIn(": not used", text)
+        problems = preflight.check_body(text, old)
+        self.assertEqual([p for p in problems if "Property tests" not in p], [])
+        new = preflight.template(["Plan and design first", "One-way doors"], decided)
+        self.assertIn("One-way doors: not used: kit: main has no one-way door rows", new)
+        self.assertEqual(new.count("Plan and design first"), 1)
 
     def test_marks_round_trip_through_the_template_for_random_inputs(self):
         rng = random.Random(1216)

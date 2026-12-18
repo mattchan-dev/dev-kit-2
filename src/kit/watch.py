@@ -2,8 +2,8 @@
 
 `kit pr --watch` opens or updates the PR, then waits until the Runner posts the To fix list for this commit (after the
 full check, the marks and the peer review) and prints it. Exit 0: nothing open for the agent; 3: items to fix or
-answer; 2: still waiting when the time ran out. While it waits it keeps a heartbeat file, so the scheduled watcher
-knows this session is alive.
+answer; 2: still waiting when the time ran out; 4: the round limit stopped the loop and the Owner decides. While it
+waits it keeps a heartbeat file, so the scheduled watcher knows this session is alive.
 
 `kit watch --agent-command "<cmd>"` is for a schedule (cron or launchd) on the agent's machine. For each open PR the
 Agent wrote whose To fix list is for the PR's current head and has items open for the agent, with no live

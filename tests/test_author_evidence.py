@@ -38,7 +38,7 @@ class AuthorEvidenceTest(SandboxTest):
         sb = self.sb
         sb.branch(branch)
         sb.commit({"app/about.txt": "about\n"}, "About page")
-        sb.kit_run(["test-drive"], sb.agent, "agent")
+        sb.kit_run(["test-drive", "--all"], sb.agent, "agent")
         return sb.open_pr("About page")
 
     def fork_ref(self, number: int) -> str:
@@ -125,7 +125,7 @@ class AuthorEvidenceTest(SandboxTest):
         evidence = os.path.join(sb.agent, proofs.EVIDENCE_DIR)
         sb.write(evidence, "greets-the-user/old-run.png", "old")
         sb.write(evidence, "removed-proof/old.log", "old")
-        sb.kit_run(["test-drive"], sb.agent, "agent")
+        sb.kit_run(["test-drive", "--all"], sb.agent, "agent")
         self.assertFalse(os.path.exists(os.path.join(evidence, "greets-the-user", "old-run.png")))
         number = sb.open_pr("About page")
         published = git(["ls-tree", "-r", "--name-only", self.fork_ref(number)], sb.fork).split()

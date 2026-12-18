@@ -64,6 +64,7 @@ class Evidence:
         self.property_rows = 0
         self.proofs: Optional[List[Dict[str, Any]]] = None
         self.evidence_posted = False
+        self.named: List[str] = []
         self.reviewer_rows = 0
         self.reviews: Optional[List[Dict[str, Any]]] = None
         self.one_way_rows = 0
@@ -109,12 +110,20 @@ def from_git(root: str, base: str, head: str, main_settings: Settings) -> Eviden
     return evidence
 
 
+def is_test_path(path: str) -> bool:
+    """Test files hold parser names as fixture text, so they never hint a row."""
+    parts = path.split("/")
+    name = parts[-1]
+    return any(p in ("test", "tests", "__tests__", "spec") for p in parts[:-1]) or name.startswith("test_") or \
+        bool(re.search(r"(_test|\.test|\.spec)\.[A-Za-z]+$", name))
+
+
 def row_triggers(root: str, head: str, added: Dict[str, Any]) -> Tuple[List[str], List[str]]:
     """Names on added code lines that suggest a habit row: parse/serialize/encode/decode functions (a property row) and
-    state lists or State classes (a formal model). A hint for the author and the reviewer, never a mark."""
+    state lists or State classes (a formal model), outside test files. A hint for the author and the reviewer, never a mark."""
     parsers, machines = [], []
     for path in sorted(added):
-        if path.endswith(".md") or path == "kit-settings" or path in generate.GENERATED_FILES:
+        if path.endswith(".md") or path == "kit-settings" or path in generate.GENERATED_FILES or is_test_path(path):
             continue
         lines = (gitutil.show(head, path, cwd=root) or "").splitlines()
         for number in sorted(added[path]):
@@ -233,12 +242,20 @@ def untested(e: Evidence) -> Mark:
 
 
 def proof_mark(e: Evidence) -> Optional[Mark]:
+    """proof_line with the features the author named kept in every line the kit writes, so the Runner keeps running them."""
+    mark = proof_line(e)
+    if mark is None or mark[0] == "applied" or not e.named:
+        return mark
+    return mark[0], "%s (named: %s)" % (mark[1], preflight.feature_reason(e.named))
+
+
+def proof_line(e: Evidence) -> Optional[Mark]:
     """Applied only on passing proofs with evidence. When main has feature rows the kit decides every case, so an
     agent cannot mark it applied over a failed or missing proof. Without feature rows it is the agent's line."""
     features = [p for p in e.proofs or [] if p.get("kind") == "feature"]
     if features and all(p.get("ok") for p in features) and e.evidence_posted:
-        return "applied", KIT + "%d feature proof%s passed on this commit; the evidence is on the PR" % (
-            len(features), "" if len(features) == 1 else "s")
+        names = list(dict.fromkeys(list(e.named) + [str(p.get("feature")) for p in features]))
+        return "applied", KIT + "%s passed on this commit; the evidence is on the PR" % preflight.feature_reason(names)
     if not e.feature_rows:
         return None
     if e.proofs is None:

@@ -194,15 +194,6 @@ def checklist(habits: List[str], marks: List[str]) -> Tuple[str, List[str]]:
     return text, preflight.check_body(text, habits)
 
 
-def mark_tampered(gh, repo: str, comments: List[dict]) -> List[dict]:
-    """Flag comments that someone other than their author edited (their text is not the author's own any more)."""
-    for comment in comments:
-        if comment.get("edited"):
-            editors = {r.get("editor") for r in gh.comment_revisions(repo, comment["id"])}
-            comment["tampered"] = bool(editors - {comment["author"]})
-    return comments
-
-
 def release_numbers(tags: Iterable[str]) -> List[int]:
     return sorted(int(m.group("n")) for m in (RELEASE_TAG.match(t) for t in tags) if m)
 

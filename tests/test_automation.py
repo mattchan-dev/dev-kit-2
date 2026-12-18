@@ -111,6 +111,8 @@ class AutoMergeTest(SandboxTest):
             handle.write(FAKE_REVIEWER)
         self.extra_settings = ('option   auto-merge  on\noption   auto-merge-min-prs  5\n'
                                'reviewer  test  run="sh %s"  session=json:session_id  trusted=yes\n' % self.tool)
+        self.extra_settings += 'feature "saves a note"  proof="true"\n'
+        self.extra_files = {"docs/GLOSSARY.md": "# Glossary\n\n- **saves a note**: keeps what the user typed.\n"}
         super().setUp()
         seed_streak(self.sb, 4)
         self.sb.kit_run(["peer-review", "--test", "test", "--repo", "org/app"], self.sb.dir, "kit-gatekeeper[bot]")
@@ -120,9 +122,12 @@ class AutoMergeTest(SandboxTest):
         super().tearDown()
 
     def pr(self, name, files):
+        """Each PR fixes the one feature and names it, so no habit is skipped and nothing waits for the Owner."""
         self.sb.branch(name)
         self.sb.commit(files, "Change " + name)
-        return self.sb.open_pr("Change " + name)
+        marks = ['%s: applied: feature "saves a note"' % h if h == preflight.FEATURE_PROOF else "%s: applied" % h
+                 for h, _ in preflight.HABITS if not h.startswith("Peer review")]
+        return self.sb.open_pr("Change " + name, marks=marks)
 
     def test_auto_merge_turns_on_only_when_all_four_conditions_hold(self):
         sb = self.sb

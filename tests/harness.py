@@ -104,6 +104,9 @@ def git(args: List[str], cwd: str, env: Optional[Dict[str, str]] = None, check: 
     return proc.stdout.strip()
 
 
+DEFAULT_MARKS = {preflight.FEATURE_PROOF: "%s: skipped: no feature in this test PR" % preflight.FEATURE_PROOF}
+
+
 class Sandbox:
     def __init__(self, runner_user: Optional[str] = None, host_name: str = "wsl-a", version: str = "release-1",
                  extra_settings: str = "", extra_files: Optional[Dict[str, str]] = None):
@@ -232,7 +235,8 @@ class Sandbox:
                     self.kit_run(["overview", "confirm", area, "--no-change", "test change"], self.agent, "agent")
                     git(["add", "-A"], self.agent)
                     git(["commit", "-qm", "confirm overview"], self.agent)
-        marks = marks if marks is not None else ["%s: applied" % h for h, _ in preflight.HABITS if not h.startswith("Peer review")]
+        marks = marks if marks is not None else [DEFAULT_MARKS.get(h, "%s: applied" % h) for h, _ in preflight.HABITS
+                                                 if not h.startswith("Peer review")]
         args = ["pr", "--summary", summary, "--session", "test:session-1"]
         for mark in marks:
             args += ["--mark", mark]
