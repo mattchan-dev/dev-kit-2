@@ -79,7 +79,7 @@ class Workspace:
         """The commit whose kit.lock this host follows: the newest the gate let through (pinchain.followed_commit).
         Says so when newer commits on the target are not followed."""
         commit, skipped = pinchain.followed_commit(self.git_dir, self.tip(), self.target, self.state_path("pin.json"),
-                                                   self.load_state().get("reported", []), lambda sha: self.gh.push_actor(self.repo, sha))
+                                                   lambda sha: self.gh.push_actor(self.repo, sha))
         if skipped:
             print("%s: %d newer commit(s) on %s have no pass certificate or Owner override (newest %s); following the kit "
                   "pinned at %s" % (self.repo, len(skipped), self.target, skipped[-1][:10], commit[:10]), flush=True)
@@ -262,20 +262,15 @@ def resolve_judge(ws: Workspace) -> Optional[str]:
 
 def pinned_for_repo(host: hostmod.Host, row) -> Optional[Tuple[Dict[str, str], bytes]]:
     """kit.lock and the kit it pins on one host repo's target branch, from the state clone the poll keeps fetched (no
-    network), at the newest commit the gate let through (overrides count once the sweep recorded them, or once a job
-    with GitHub access followed them); None before the first poll."""
+    network), at the newest commit the gate let through (an Owner override counts once a job with GitHub access has
+    followed it); None before the first poll."""
     target = row.opts.get("target", "main")
     root = os.path.join(host.state_dir(), slug(row.name))
     repo_dir = os.path.join(root, "repo")
     tip = gitutil.rev("refs/remotes/origin/%s" % target, cwd=repo_dir) if os.path.isdir(repo_dir) else None
     if not tip:
         return None
-    try:
-        with open(os.path.join(root, "state.json")) as handle:
-            recorded = json.load(handle).get("reported", [])
-    except (OSError, ValueError):
-        recorded = []
-    commit, _ = pinchain.followed_commit(repo_dir, tip, target, os.path.join(root, "pin.json"), recorded)
+    commit, _ = pinchain.followed_commit(repo_dir, tip, target, os.path.join(root, "pin.json"))
     return pinned_kit(repo_dir, commit, host.state_dir(), "%s %s" % (row.name, target))
 
 

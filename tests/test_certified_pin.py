@@ -57,6 +57,44 @@ class FollowCertifiedPinTest(SandboxTest):
             self.assertNotIn("hands over", sb.kit_run(["runner", "poll", "--repo", "org/app"], sb.dir, "kit-gatekeeper[bot]",
                                                       check=False).stdout)
 
+    def test_an_override_the_sweep_reports_after_a_sneaked_owner_change_is_not_followed(self):
+        sb = self.sb
+        git(["pull", "-q", "origin", "main"], sb.owner, env={"KIT_FAKE_PUSHER": "owner"})
+        settings = os.path.join(sb.owner, "kit-settings")
+        with open(settings) as handle:
+            text = handle.read()
+        sb.write(sb.owner, "kit-settings", text.replace("github=owner", "github=kit-gatekeeper[bot]", 1))
+        git(["commit", "-qam", "Make the App the Owner"], sb.owner)
+        git(["push", "-q", "origin", "HEAD:main"], sb.owner, env={"KIT_FAKE_PUSHER": "kit-gatekeeper[bot]"})
+        push_pin(sb, "release-2", "kit-gatekeeper[bot]", "owner-override: pin release-2")
+        sweep = job(sb, ["runner", "sweep"], check=False).stdout
+        self.assertIn("reported", sweep, "the sweep, reading the Owner at the tip, reports the override instead of reverting it")
+        sb.kit_run(["runner", "poll", "--repo", "org/app"], sb.dir, "kit-gatekeeper[bot]", check=False)
+        out = job(sb, ["runner", "maintenance"], check=False).stdout
+        self.assertNotIn("hands over to release-2", out)
+        self.assertIn("org/app: 2 newer commit(s) on main have no pass certificate or Owner override", out)
+
+    def test_a_certified_revert_does_not_vouch_for_the_commit_whose_tree_it_restores(self):
+        sb = self.sb
+        git(["pull", "-q", "origin", "main"], sb.owner, env={"KIT_FAKE_PUSHER": "owner"})
+        sb.write(sb.owner, "later.txt", "later\n")
+        git(["add", "later.txt"], sb.owner)
+        git(["commit", "-qm", "A change past the gate that keeps the pin"], sb.owner)
+        git(["push", "-q", "origin", "HEAD:main"], sb.owner, env={"KIT_FAKE_PUSHER": "kit-gatekeeper[bot]"})
+        first = git(["rev-parse", "HEAD"], sb.owner).strip()
+        push_pin(sb, "release-2", "kit-gatekeeper[bot]", "Pin release-2")
+        job(sb, ["runner", "sweep"], check=False)
+        result = sb.poll(check=False)
+        repo_dir = os.path.join(sb.dir, "hosts", "wsl-a", "state", "org_app", "repo")
+        tree = git(["rev-parse", first + "^{tree}"], repo_dir).strip()
+        self.assertIsNotNone(certs.load(repo_dir, tree), ("the revert PR of the second push is certified, with the first's tree", result))
+        out = job(sb, ["runner", "maintenance"], check=False).stdout
+        self.assertNotIn("hands over", out)
+        self.assertIn("org/app: 2 newer commit(s) on main have no pass certificate or Owner override", out)
+        tip = git(["rev-parse", "refs/remotes/origin/main"], repo_dir).strip()
+        followed, skipped = pinchain.followed_commit(repo_dir, tip, "main", os.path.join(sb.dir, "fresh-pin.json"))
+        self.assertEqual(skipped, [first, tip], "checked afresh, with the revert's certificate already there")
+
     def test_a_certified_pin_change_is_followed(self):
         sb = self.sb
         certified_pr(sb, "Pin release-2", {}, "release-2")
@@ -133,24 +171,29 @@ class KeyChainTest(unittest.TestCase):
         forged = self.commit({"app.py": "A = 2\n"}, "forged certificate")
         self.certify(forged, "attacker")
         cache = os.path.join(self.dir, "pin.json")
-        self.assertEqual(pinchain.followed_commit(self.repo, forged, "main", cache), (good, [swap, forged]))
-        self.assertNotEqual(start, good)
+        self.assertEqual(pinchain.followed_commit(self.repo, forged, "main", cache, lambda sha: None), (good, [swap, forged]))
+        self.assertEqual(pinchain.followed_commit(self.repo, start, "main", os.path.join(self.dir, "fresh.json")), (start, []))
 
 
 class ChainTest(SandboxTest):
-    def test_the_followed_commit_is_cached_and_later_runs_start_from_it(self):
+    def test_the_followed_commit_and_its_skipped_tail_are_cached_by_jobs_only(self):
+        from unittest import mock
         sb = self.sb
         sb.poll()
+        push_pin(sb, "release-2", "kit-gatekeeper[bot]", "Pin release-2")
+        sb.poll(check=False)
         repo_dir = os.path.join(sb.dir, "hosts", "wsl-a", "state", "org_app", "repo")
         cache = os.path.join(sb.dir, "pin.json")
         tip = git(["rev-parse", "refs/remotes/origin/main"], repo_dir).strip()
-        self.assertEqual(pinchain.followed_commit(repo_dir, tip, "main", cache), (tip, []))
-        with open(cache) as handle:
-            self.assertIn(tip, handle.read())
-        self.assertEqual(pinchain.followed_commit(repo_dir, tip, "main", cache), (tip, []))
+        parent = git(["rev-parse", tip + "^"], repo_dir).strip()
+        self.assertEqual(pinchain.followed_commit(repo_dir, tip, "main", cache), (parent, [tip]))
+        self.assertFalse(os.path.exists(cache), "a reader without GitHub access does not write the cache")
+        self.assertEqual(pinchain.followed_commit(repo_dir, tip, "main", cache, lambda sha: None), (parent, [tip]))
+        with mock.patch.object(pinchain, "_vouched", side_effect=AssertionError("checked again")):
+            self.assertEqual(pinchain.followed_commit(repo_dir, tip, "main", cache, lambda sha: None), (parent, [tip]))
         with open(cache, "w") as handle:
-            handle.write('{"target": "main", "commit": "0000000000000000000000000000000000000000"}')
-        self.assertEqual(pinchain.followed_commit(repo_dir, tip, "main", cache), (tip, []), "a bad cache starts over")
+            handle.write('{"target": "main", "commit": "0000000000000000000000000000000000000000", "skipped": []}')
+        self.assertEqual(pinchain.followed_commit(repo_dir, tip, "main", cache), (parent, [tip]), "a bad cache starts over")
 
 
 if __name__ == "__main__":
