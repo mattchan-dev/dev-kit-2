@@ -591,7 +591,8 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
     try:
         diff = gitutil.run(["diff", "%s...%s" % (base, pr["head_sha"])], cwd=ws.git_dir).stdout
         evidence = render_evidence(ws, record) if record.get("proofs") else "No feature proofs ran.\n"
-        review.write_packet(packet, diff, rules_text(ws, base), evidence, pr.get("body") or "", history)
+        review.write_packet(packet, diff, rules_text(ws, base), evidence, pr.get("body") or "",
+                            history + agent_answers(ws, pr["number"], settings.role_login("agent")))
         tested = review.load_tested(ws.host.state_dir())
         for row in rows:
             if row.name in finished:
@@ -607,6 +608,18 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
         shutil.rmtree(packet, ignore_errors=True)
     ws.gh.upsert_comment(ws.repo, pr["number"], review.MARKER, review.render(results, pr["head_sha"]))
     return results
+
+
+def agent_answers(ws: Workspace, number: int, agent: str) -> str:
+    """Every `kit answer` line the Agent posted on the PR, for the reviewer: an answer posted right before a push is
+    not in the To fix list yet when the new head is reviewed."""
+    if not agent:
+        return ""
+    lines = []
+    for comment in doors.mark_tampered(ws.gh, ws.repo, ws.gh.list_comments(ws.repo, number)):
+        if comment.get("author") == agent and not comment.get("tampered"):
+            lines += ["- `%s`: %s" % (m.group("id"), tofix.short(m.group("text"))) for m in tofix.ANSWER.finditer(comment.get("body") or "")]
+    return ("\n\n### The author's answers posted on the PR (latest last)\n\n" + "\n".join(lines) + "\n") if lines else ""
 
 
 def answers_key(history: str, head: str) -> str:

@@ -267,6 +267,16 @@ class NotesTest(unittest.TestCase):
         self.assertIn("Reviewer note on PR #5", text)
 
 
+class SummaryTest(unittest.TestCase):
+    def test_an_update_without_a_summary_keeps_the_prs_first_line(self):
+        from kit import prcmd
+        body = prcmd.build_body("First commit subject", "", "session: test:s", [], [], "Wake the agent on new items\n\nsession: test:s\n")
+        self.assertTrue(body.startswith("Wake the agent on new items\n"), body)
+        body = prcmd.build_body("First commit subject", "New summary", "session: test:s", [], [], "Old\n")
+        self.assertTrue(body.startswith("New summary\n"))
+        self.assertTrue(prcmd.build_body("First commit subject", "", "session: test:s", [], [], "").startswith("First commit subject\n"))
+
+
 class RetestTest(unittest.TestCase):
     def test_a_new_tool_version_is_tested_again_and_said(self):
         folder = tempfile.mkdtemp(prefix="kit-retest-")
@@ -323,6 +333,8 @@ class AgreementSandboxTest(ReviewBase):
         sb.poll()
         body = self.to_fix(number)
         self.assertIn("_reviewer accepted (", body)
+        packet_history = runner.agent_answers(types.SimpleNamespace(gh=sb.fake("x"), repo="org/app"), number, "agent")
+        self.assertIn("won't fix: the name is part of the public API", packet_history, "the reviewer sees the answers")
         self.assertIn("Round 2 of", body, "the re-review of the same head after the answers is a round")
         self.assertEqual(tofix.open_count(body), 0)
         sb.approve(number)
