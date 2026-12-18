@@ -1,8 +1,8 @@
 # tests
 
 covers: tests/
-fingerprint: tests/=837870935710c68cf902ed1bd664be7da4e849c4
-last-confirmed: combine-marks-review-release
+fingerprint: tests/=1fcbb6c614d1cda4b01fe744cd21c3453906cfbb
+last-confirmed: feat-jobs-use-pinned-kit
 
 Run them with `python3 -m unittest discover -s tests`. Most tests drive the real kit.pyz in a sandbox; small unit cases (such as `LayoutTest`, `FoldTest` and `NotesPropertyTest` in `test_overview_notes.py`) import `kit` directly.
 
@@ -35,6 +35,8 @@ Run them with `python3 -m unittest discover -s tests`. Most tests drive the real
 - `test_author_evidence.py`: `kit pr` publishes the author's test-drive evidence (ref on the fork, one comment, text excerpts, stale and failed-push cases, unsafe files kept out).
 
 - `test_automation.py`: release 4's "done when" (scheduled runs merge nothing; auto-merge conditions, opt-in, outsider door lines ignored, the merge gate) and the repo view, plus the state.json lock (no lost updates).
+
+- `test_certified_pin.py`: hosts follow only a kit the gate let through: an uncertified matching kit.pyz/kit.lock pair is not followed (and the log says so), a certified pin change and an Owner override are, a certified merge on an uncertified pin does not adopt it, a swapped host key cannot vouch, the followed commit is cached.
 
 - `test_comment_upsert.py`: checks that an Agent comment quoting the sign-off tag gets no new box per poll, the box matching rules against a stubbed real GitHub, and the dedupe script's selection.
 
@@ -69,6 +71,8 @@ Run them with `python3 -m unittest discover -s tests`. Most tests drive the real
 - `test_osusers.py`: fails if any module asks the machine for OS users directly (`import pwd`, `from pwd import ...`, `os.geteuid`, `from os import geteuid`), and checks that a fake file owned by someone else or writable by others is refused; a broken record (null, a number, a text or negative uid, an empty home) or a file of the wrong shape is a plain error for every lookup; `harness.fake_os_users` writes it mode 600 whatever the umask.
 
 - `test_overview_notes.py`: overview notes: two PRs that both change the code and the overview both merge with no new push, a PR without a note fails, a stale note fails until the author confirms again, a branch holding a fresh note passes the local quick-check and keeps its note, a note for a missing area fails, a legacy fresh fingerprint line still passes, `kit overview migrate` moves a conflicting legacy branch onto notes writes no note for an area the branch never confirmed and saves text edits it cannot fold, the Runner checks the layout of area text the PR changed; the bullet layout check (including this repo's own area files) and the fold step, in and outside git, against the real tree hash; round-trip property cases for fingerprint values, note names and a repeated fold.
+
+- `test_pinned_kit.py`: the scheduled jobs (but the sweep and the audit) and the dashboard service run with the kit main pins, up or down, with no install; a checksum mismatch refuses (the dashboard keeps serving its own kit); the dashboard exits 75 on a new pin and its service restarts on any exit; several repos where some hand over and some fail; the install line run for real (fresh folder, checksum before and after; generated kit.lock values never run as shell); a kit without the certified-pin rule (built from this checkout with the capability taken out, so no git history is needed) is never handed over to; the pin watcher survives an error; every command's line (and every kind of option) rebuilt from its parsed args parses back the same; the sweep and the audit never follow a pin; a changed cached judge is written again, and many writers at once never leave a partial one.
 
 - `test_pr_body_login.py`: the PR body shows plain marks the preflight check still reads, and the Agent's login comes from its own token.
 

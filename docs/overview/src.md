@@ -1,8 +1,8 @@
 # src
 
 covers: src/
-fingerprint: src/=b3ee0e09589eabda0598d3a7b3bda50366c6295b
-last-confirmed: combine-marks-review-release
+fingerprint: src/=fa3e7f1488e833777c9053208e4503472636e64d
+last-confirmed: feat-jobs-use-pinned-kit
 
 The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9+, standard library only).
 
@@ -10,7 +10,7 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 
 - `kit/audit.py`: the permission audit.
 
-- `kit/autocmd.py`: `kit runner nightly/release-run/maintenance` and `kit stats` (release 4).
+- `kit/autocmd.py`: `kit runner nightly/release-run/maintenance/sweep` and `kit stats`; one per-repo loop; each repo's nightly, release run and maintenance run with the kit its main pins on the newest commit the gate let through, the sweep always with the installed launcher.
 
 - `kit/automation.py`: stats, the opt-in auto-merge and its five conditions, door slips from trusted authors only (release 4).
 
@@ -20,11 +20,11 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 
 - `kit/checks.py`: check levels instant / quick check / full check and the built-in checks; the overview check also runs `overview.layout_problems` on the area files a PR changes.
 
-- `kit/cli.py`: entry: command registry, help from each command's own definition; no command ever shows a traceback.
+- `kit/cli.py`: entry: command registry, help from each command's own definition (and `argv_of`, a command line rebuilt from parsed args for a hand-over); no command ever shows a traceback.
 
 - `kit/commands.py`: every `kit` command.
 
-- `kit/dashboard.py`: dark page that polls `/status.json`: a strip of queue and host cards over side-by-side Open PRs and Logs panes with a draggable splitter. The host card says which Runner host last polled and how long ago (red past five poll intervals, with what to check; warnings for a poll from a host that is not the active one and for a poll time ahead of this clock); each repo row shows its own poll age and the last poll's checked and merged PRs as counts, a PR that does not merge onto main counted and shown as needing an update from main rather than failed; on a standby host each repo says the host is not the active Runner, how old its data is and names the active host. Both read `updated` and `last_poll.host` from refs/kit/status. Host health (`xcrun simctl`, swap) is looked up in a background thread when `--serve` starts and refreshed every 15 s (a failed lookup shows its error on the card), so `/status.json` answers at once and the card says checking until the first lookup finishes; log tails read only the last 32 KB of each file and never show the partial line that cut leaves; `kit dashboard` opens it in the browser, serving it first when needed; `--no-open` prints the address instead; it always prints the address, reading the service's bookmark with sudo when needed; `--print-url` prints only the address; `--remote` opens another machine's dashboard over an ssh tunnel or the tailnet; the service runs `--serve`. The release 4 repo view lives here too.
+- `kit/dashboard.py`: dark page that polls `/status.json` (it shows its kit version; the service starts in the pinned kit and stops when the pin changes so its service manager restarts it): a strip of queue and host cards over side-by-side Open PRs and Logs panes with a draggable splitter. The host card says which Runner host last polled and how long ago (red past five poll intervals, with what to check; warnings for a poll from a host that is not the active one and for a poll time ahead of this clock); each repo row shows its own poll age and the last poll's checked and merged PRs as counts, a PR that does not merge onto main counted and shown as needing an update from main rather than failed; on a standby host each repo says the host is not the active Runner, how old its data is and names the active host. Both read `updated` and `last_poll.host` from refs/kit/status. Host health (`xcrun simctl`, swap) is looked up in a background thread when `--serve` starts and refreshed every 15 s (a failed lookup shows its error on the card), so `/status.json` answers at once and the card says checking until the first lookup finishes; log tails read only the last 32 KB of each file and never show the partial line that cut leaves; `kit dashboard` opens it in the browser, serving it first when needed; `--no-open` prints the address instead; it always prints the address, reading the service's bookmark with sudo when needed; `--print-url` prints only the address; `--remote` opens another machine's dashboard over an ssh tunnel or the tailnet; the service runs `--serve`. The release 4 repo view lives here too.
 
 - `kit/doors.py`: door rows, one-way or two-way (old word ask-first), with their locked command; the Owner's yes read from the "kit: door requests" issue; which release-tag requests the Gatekeeper may honour (release 3).
 
@@ -48,6 +48,8 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 
 - `kit/install.py`: `kit install` (with `templates.py`).
 
+- `kit/launcher.py`: the installed launcher: `kit host check`'s warning when it is not the kit the repos pin, and the checked install line an admin runs (none when the repos disagree).
+
 - `kit/layout.py`: iOS layout rules, ported from 1.x (release 2).
 
 - `kit/lockfile.py`: `kit.lock`: kit checksum and each host's public key.
@@ -59,6 +61,8 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 - `kit/osusers.py`: the only place that looks up OS users, their homes and admin rights; `KIT_FAKE_OS_USERS` replaces the machine's answers in kit's own tests, and kit refuses that file unless the user running kit owns it and nobody else can write it; every fake user record is checked when the file is read and needs a whole-number uid and gid and a home.
 
 - `kit/overview.py`: code-overview freshness: `kit overview confirm` writes a per-branch note in docs/overview.d/; an area is fresh when a note or (older PRs) its own fingerprint line matches the PR head; the bullet layout check; `kit overview migrate` moves a branch made before notes onto them.
+
+- `kit/pinchain.py`: which commit's `kit.lock` a host follows: the newest on main the gate let through (the merge a pass certificate names, with keys and Owner from the previous followed commit, or an Owner override), cached per repo.
 
 - `kit/prcmd.py`: `kit pr` (`--feature` test-drives a feature the PR fixes or adds and names it in the Feature proof mark); refuses a branch with no commits before making any commit, titles a new PR from the first line of `--summary` or else its first commit, and its own changelog and overview commits name the Agent; writes this branch's overview note for each area whose text it edited; `open_or_update` is the one step that opens every PR the kit makes, refusing an incomplete preflight list, and a PR the kit opens for itself (`kit upgrade`) may change only kit.pyz and kit.lock; after a fresh `kit test-drive` it pushes the author's evidence ref to the fork and keeps one `kit:author-evidence` comment.
 
@@ -80,7 +84,7 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 
 - `kit/runas.py`: runs the full check as the runner user; `runas.shared_dir` makes folders under /tmp that the runner and reviewer users can read.
 
-- `kit/runner.py`: the gate: poll, release tags after the Owner's yes for the release-tag door, supervise the full check as the runner user via `runas.py`, sign with `signer.py`, store `certs.py`, merge, auto-revert.
+- `kit/runner.py`: the gate: hand-over to the kit `kit.lock` pins on the newest commit the gate let through (one hand-over at most; poll, nightly, release run, maintenance, dashboard; not the sweep or the audit; checksum-checked), poll, release tags after the Owner's yes for the release-tag door, supervise the full check as the runner user via `runas.py`, sign with `signer.py`, store `certs.py`, merge, auto-revert.
 
 - `kit/scheduled.py`: nightly run, release run, maintenance bots; each opens a PR or a report and merges nothing (release 4).
 

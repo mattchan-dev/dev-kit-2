@@ -11,6 +11,7 @@ Newest first. Each PR adds a file in `changelog.d/` with `kit changelog add`; th
 - Owner-only changes now need 1 trusted reviewer tool by default (was 2); set `option owner-only-review-tools 2` to keep the old rule
 - Scheduled runs now update the body of their already-open PR through the same step that opens every kit PR, so its preflight list stays complete
 - Upgrade the kit from release-5 to release-6
+- Scheduled jobs (except the sweep and the audit) and the dashboard service run with the kit main pins in kit.lock (checksum-checked), so a new release or a rollback needs no install on the host; kit host check warns when the launcher is old
 
 ## 2026-12-16
 
