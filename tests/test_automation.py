@@ -12,7 +12,7 @@ from unittest import mock
 from harness import SandboxTest, git
 from test_doors_review import FAKE_REVIEWER
 
-from kit import automation, errors, runner
+from kit import automation, errors, preflight, runner
 from kit.settings import load_text
 
 FEATURES = ('feature "greets the user"  proof="python3 app/main.py | grep -q hello"  required=yes\n'
@@ -56,6 +56,7 @@ class ScheduledRunsTest(SandboxTest):
         if nightly["pr"]:
             pr = gh.get_pr("org/app", nightly["pr"])
             self.assertEqual(pr["title"], "Nightly: flaky list in STATUS")
+            self.assertEqual(preflight.check_body(pr["body"], [h for h, _ in preflight.HABITS]), [])
         release = self.gk("runner", "release-run")
         self.assertEqual(release["broken"], ["shows the about page"])
         issue = [i for i in read_state(sb)["issues"] if i["number"] == release["report"]][0]
@@ -110,6 +111,8 @@ class AutoMergeTest(SandboxTest):
             handle.write(FAKE_REVIEWER)
         self.extra_settings = ('option   auto-merge  on\noption   auto-merge-min-prs  5\n'
                                'reviewer  test  run="sh %s"  session=json:session_id  trusted=yes\n' % self.tool)
+        self.extra_settings += 'feature "saves a note"  proof="true"\n'
+        self.extra_files = {"docs/GLOSSARY.md": "# Glossary\n\n- **saves a note**: keeps what the user typed.\n"}
         super().setUp()
         seed_streak(self.sb, 4)
         self.sb.kit_run(["peer-review", "--test", "test", "--repo", "org/app"], self.sb.dir, "kit-gatekeeper[bot]")
@@ -119,9 +122,12 @@ class AutoMergeTest(SandboxTest):
         super().tearDown()
 
     def pr(self, name, files):
+        """Each PR fixes the one feature and names it, so no habit is skipped and nothing waits for the Owner."""
         self.sb.branch(name)
         self.sb.commit(files, "Change " + name)
-        return self.sb.open_pr("Change " + name)
+        marks = ['%s: applied: feature "saves a note"' % h if h == preflight.FEATURE_PROOF else "%s: applied" % h
+                 for h, _ in preflight.HABITS if not h.startswith("Peer review")]
+        return self.sb.open_pr("Change " + name, marks=marks)
 
     def test_auto_merge_turns_on_only_when_all_four_conditions_hold(self):
         sb = self.sb
@@ -329,9 +335,10 @@ class RepoIsolationTest(unittest.TestCase):
 
         with mock.patch.object(autocmd.hostmod, "load"), mock.patch.object(autocmd.github, "for_role"), \
                 mock.patch.object(commands, "host_repos", return_value=["org/broken", "org/app"]), \
-                mock.patch.object(autocmd, "Workspace", side_effect=workspace), \
-                mock.patch.object(friendly, "report", return_value=1) as reported:
-            code = autocmd._each_repo(mock.Mock(), lambda ws, settings, user: done.append(ws.repo))
+                mock.patch.object(autocmd.runner, "Workspace", side_effect=workspace), \
+                mock.patch.object(autocmd.runner, "run_pinned", return_value=None), \
+                mock.patch.object(friendly, "report", return_value=1) as reported, mock.patch("sys.stdout"):
+            code = autocmd.each_repo(mock.Mock(), lambda ws, settings, user: done.append(ws.repo), "runner nightly")
         self.assertEqual((code, done), (1, ["org/app"]))
         self.assertIn("org/broken", reported.call_args[0][1])
 

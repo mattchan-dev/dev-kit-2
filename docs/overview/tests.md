@@ -1,7 +1,89 @@
 # tests
 
 covers: tests/
-fingerprint: tests/=ad4441bd9a9a12e1d847599f430d6b5d0a5bd21b
-last-confirmed: no overview change (added the check cache tests)
+fingerprint: tests/=1fcbb6c614d1cda4b01fe744cd21c3453906cfbb
+last-confirmed: feat-jobs-use-pinned-kit
 
-`python3 -m unittest discover -s tests`. `harness.py` builds a sandbox per test: a fake GitHub (bare repos with a pre-receive hook that plays the ruleset and write access), the Owner's and the Agent's clones, and one or two Runner host configs with their own signing keys. `test_gate.py` holds release 1's "done when" tests, `test_hosts.py` the two-host switch, `test_help.py` the help-text rule, `test_install.py` installing on an existing repo, `test_rules.py` small rule cases, `test_proofs.py` release 2's "done when" (planted bug in a required feature) and the proof rules, `test_layout.py` the ported layout cases, `test_hostsetup.py` host setup, `test_app.py` the App manifest flow against a fake GitHub, `test_doors_review.py` release 3's "done when" (doors, authoring-session review rejected, hung reviewer, skip agreement) and `test_review_hardening.py` its unit cases (yes rules, verdict parser, trust, process-group timeout, both-way host check, Agent token, /tmp drop folders, launchd log path), and `test_automation.py` release 4's "done when" (scheduled runs merge nothing; auto-merge conditions, opt-in, outsider door lines ignored, the merge gate) and the repo view, plus the state.json lock (no lost updates). `test_dashboard.py` renders the dashboard cards and the split layout, checks the 150-line log tails (reading only the last 32 KB of a big log) and that `--no-open` never starts a browser (a fake `BROWSER` script leaves a marker), and drives a live one. `proofs/dashboard_split.py` is the `dashboard split layout` feature proof: it serves the dashboard with `--no-open` and drives it in headless Chrome (over `--remote-debugging-pipe`, standard library only) at 1440 and 800 px, saving screenshots to `KIT_EVIDENCE_DIR`; it needs Chrome on the machine that runs it and adds `--no-sandbox` as root. `test_errors.py` runs every command where it cannot work (no repo, unreadable host config, another user's files, a taken dashboard port) and fails on any Python traceback; it also covers the error layer (scrubbed messages, last-error.log, a kit bug's trace on a non-terminal stderr, the gatekeeper-only retry hint). The sandbox host config names users no real account has and the sandbox's kit gets none of the outer run's `KIT_*` variables, so the suite gives the same result when the Runner's own user runs it; a test that needs OS users or admin rights takes them from `harness.fake_os_users` (only those users exist, admin only when asked), so it passes the same on the Mac, the ThinkPad, CI and cloud sessions, and `test_osusers.py` fails if any module asks the machine directly; tests that need `sudo -n -u nobody` fail on GitHub Actions and are reported as skipped where that user has no sudo (`require_sudo_nobody`).
+Run them with `python3 -m unittest discover -s tests`. Most tests drive the real kit.pyz in a sandbox; small unit cases (such as `LayoutTest`, `FoldTest` and `NotesPropertyTest` in `test_overview_notes.py`) import `kit` directly.
+
+- `harness.py`: builds a sandbox per test: a fake GitHub (bare repos with a pre-receive hook that plays the ruleset and write access), the Owner's and the Agent's clones, and one or two Runner host configs with their own signing keys. The sandbox host config names users no real account has and the sandbox's kit gets none of the outer run's `KIT_*` variables, so the suite gives the same result when the Runner's own user runs it; a test that needs OS users or admin rights takes them from `harness.fake_os_users` (only those users exist, admin only when asked), so it passes the same on the Mac, the ThinkPad, CI and cloud sessions; tests that need `sudo -n -u nobody` fail on GitHub Actions and are reported as skipped where that user has no sudo (`require_sudo_nobody`).
+
+- `layout_cases.py`: the ported iOS layout cases used by `test_layout.py`.
+
+- `proofs/dashboard_open_anywhere.py`: the `dashboard open anywhere` feature proof, using the fakes in `proofs/remote_fakes.py`.
+
+- `proofs/dashboard_split.py`: the `dashboard split layout` feature proof: it serves the dashboard with `--no-open` and drives it in headless Chrome (over `--remote-debugging-pipe`, standard library only) at 1440 and 800 px, saving screenshots to `KIT_EVIDENCE_DIR`; it needs Chrome on the machine that runs it and adds `--no-sandbox` as root.
+
+- `proofs/fix_proof.py`: the `fix proof` feature proof: a PR fixes a bug and changes the test that catches it; the Runner runs that test on main and on the PR and writes the habit 2 mark.
+
+- `proofs/merge_gate.py`: the `merge gate` feature proof: a trusted reviewer raises a blocker, the Owner approves and the Runner still holds the merge until the Owner ticks it.
+
+- `proofs/overview_merges_cleanly.py`: the `overview merges cleanly` feature proof: runs the two-PR scenario of `test_overview_notes.py` on a sandbox and saves the Runner's poll log, status comments and the resulting fingerprint lines to `KIT_EVIDENCE_DIR`.
+
+- `proofs/pr_evidence.py`: the `kit pr posts evidence` feature proof: runs `kit test-drive` and `kit pr` against the fake GitHub and keeps the output, the comment, the PR body and the evidence ref as text.
+
+- `proofs/release_door.py`: the `release-door` feature proof: in a scratch repo with a fake GitHub, release-N is tagged only after the Owner's yes, and only once per yes.
+
+- `proofs/remote_fakes.py`: fake ssh, sudo, tailscale and browser for `test_dashboard_remote.py` and the `dashboard open anywhere` proof.
+
+- `proofs/review_loop.py`: the `review loop` feature proof: a reviewer blocker and an Owner comment reach the agent (a stranger's comment is ignored), the agent answers with `kit answer`, `kit pr --watch` wakes, and the round limit stops the loop.
+
+- `proofs/scripted_marks.py`: the `scripted marks` feature proof: the kit sets the marks it can prove, the agent types over one, and the Runner writes it back and keeps the sign-off box in step.
+
+- `test_app.py`: the App manifest flow against a fake GitHub.
+
+- `test_author_evidence.py`: `kit pr` publishes the author's test-drive evidence (ref on the fork, one comment, text excerpts, stale and failed-push cases, unsafe files kept out).
+
+- `test_automation.py`: release 4's "done when" (scheduled runs merge nothing; auto-merge conditions, opt-in, outsider door lines ignored, the merge gate) and the repo view, plus the state.json lock (no lost updates).
+
+- `test_comment_upsert.py`: checks that an Agent comment quoting the sign-off tag gets no new box per poll, the box matching rules against a stubbed real GitHub, and the dedupe script's selection.
+
+- `test_dashboard.py`: renders the dashboard cards and the split layout, checks the 150-line log tails (reading only the last 32 KB of a big log) and that `--no-open` never starts a browser (a fake `BROWSER` script leaves a marker), and drives a live one.
+
+- `test_dashboard_remote.py`: covers the sudo fallback, `--print-url`, `--remote` and `--via-tailscale` with the fakes in `proofs/remote_fakes.py`.
+
+- `test_doors_review.py`: release 3's "done when" (doors, authoring-session review rejected, hung reviewer, skip agreement).
+
+- `test_errors.py`: runs every command where it cannot work (no repo, unreadable host config, another user's files, a taken dashboard port) and fails on any Python traceback; it also covers the error layer (scrubbed messages, last-error.log, a kit bug's trace on a non-terminal stderr, the gatekeeper-only retry hint).
+
+- `test_fix_proof.py`: the fix proof (a changed test that fails on main and passes on the PR; helpers go on main with the tests; a proof error never blocks the certificate).
+
+- `test_gate.py`: release 1's "done when" tests.
+
+- `test_help.py`: the help-text rule.
+
+- `test_hosts.py`: the two-host switch.
+
+- `test_hostsetup.py`: host setup.
+
+- `test_install.py`: installing on an existing repo.
+
+- `test_kit_made_prs.py`: every PR the kit opens (upgrade, revert, scheduled run) has a complete preflight list and goes through `prcmd.open_or_update`, and `kit upgrade` refuses a branch that changes more than kit.pyz and kit.lock.
+
+- `test_layout.py`: the ported layout cases.
+
+- `test_marks.py`: scripted marks: the 13 habits and old 14-line lists, "not used", each mark rule, the "consider a row" hints, the comment check, and the Runner writing its lines back and keeping the sign-off box current.
+
+- `test_merge_gate.py`: the To fix merge gate (Owner items, trusted blockers, the Owner's tick override, an Owner comment after approval still holds the merge).
+
+- `test_osusers.py`: fails if any module asks the machine for OS users directly.
+
+- `test_overview_notes.py`: overview notes: two PRs that both change the code and the overview both merge with no new push, a PR without a note fails, a stale note fails until the author confirms again, a branch holding a fresh note passes the local quick-check and keeps its note, a note for a missing area fails, a legacy fresh fingerprint line still passes, `kit overview migrate` moves a conflicting legacy branch onto notes writes no note for an area the branch never confirmed and saves text edits it cannot fold, the Runner checks the layout of area text the PR changed; the bullet layout check (including this repo's own area files) and the fold step, in and outside git, against the real tree hash; round-trip property cases for fingerprint values, note names and a repeated fold.
+
+- `test_pinned_kit.py`: the scheduled jobs (but the sweep and the audit) and the dashboard service run with the kit main pins, up or down, with no install; a checksum mismatch refuses (the dashboard keeps serving its own kit); the dashboard exits 75 on a new pin and its service restarts on any exit; several repos where some hand over and some fail; the install line run for real (fresh folder, checksum before and after; generated kit.lock values never run as shell); a hand-over to a kit built from the commit before this change; the pin watcher survives an error; every command's line (and every kind of option) rebuilt from its parsed args parses back the same; the sweep and the audit never follow a pin; a changed cached judge is written again, and many writers at once never leave a partial one.
+
+- `test_pr_body_login.py`: the PR body shows plain marks the preflight check still reads, and the Agent's login comes from its own token.
+
+- `test_proof_safety.py`: release 2 review fixes: multi-line secrets scrubbed whole, safe evidence files only, capped proof history, a failed evidence push keeps the verdict.
+
+- `test_proof_scope.py`: which proofs a PR runs: only touched features (path spellings, `-m` modules, helpers beside a proof, property rows, round-trip cases over path spellings); an untouched required feature is skipped on the PR and caught by the nightly run; a named feature runs, an unknown name fails, an applied mark naming nothing fails preflight, `kit pr --feature`, a row main changed after the branch point, scheduled runs counted once per commit; new rows named, not run; `kit test-drive --all`; the release run drives every feature and counts toward graduation.
+
+- `test_proofs.py`: release 2's "done when" (planted bug in a required feature) and the proof rules.
+
+- `test_release_door.py`: the release door's "done when" (two-way rename, which tag requests the Gatekeeper honours).
+
+- `test_review_hardening.py`: release 3's unit cases (yes rules, verdict parser, trust, process-group timeout, both-way host check, Agent token, /tmp drop folders, launchd log path).
+
+- `test_review_loop.py`: the review loop (findings, Owner comments only, answers, ticks, `kit pr --watch` reading only the Gatekeeper's list, the scheduled watcher, the round limit).
+
+- `test_rules.py`: small rule cases.

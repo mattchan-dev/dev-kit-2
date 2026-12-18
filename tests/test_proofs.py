@@ -29,6 +29,11 @@ FILES = {"tests/proofs/greet.sh": GREET, "tests/proofs/about.sh": ABOUT, "tests/
          "docs/GLOSSARY.md": GLOSSARY}
 
 
+def touch(*proofs):
+    """Files that change these proof scripts, so a PR touches their features (a PR runs only the features it touches)."""
+    return {"tests/proofs/%s" % name: FILES["tests/proofs/%s" % name] + "true\n" for name in proofs}
+
+
 def comment(sb, number, marker):
     found = sb.fake("x").find_comment("org/app", number, marker)
     return found["body"] if found else ""
@@ -38,10 +43,10 @@ class ProofGateTest(SandboxTest):
     extra_settings = FEATURES + "option   proof-min-runs  1\n"
     extra_files = FILES
 
-    def test_planted_bug_in_a_required_feature_turns_the_pr_red_and_shows_in_the_evidence(self):
+    def test_planted_bug_in_a_required_feature_the_pr_touches_turns_the_pr_red_and_shows_in_the_evidence(self):
         sb = self.sb
         sb.branch("bug")
-        sb.commit({"app/main.py": "print('helo')\n"}, "Tidy the greeting")
+        sb.commit(dict(touch("greet.sh"), **{"app/main.py": "print('helo')\n"}), "Tidy the greeting")
         number = sb.open_pr("Tidy the greeting")
         result = sb.poll()
         self.assertEqual(result["checked"], [{"pr": number, "ok": False}], result)
@@ -59,7 +64,7 @@ class ProofGateTest(SandboxTest):
     def test_advisory_failure_is_a_note_and_a_flaky_pass_is_flagged(self):
         sb = self.sb
         sb.branch("fine")
-        sb.commit({"app/util.py": "X = 1\n"}, "Add a helper")
+        sb.commit(dict(touch("greet.sh", "about.sh", "flaky.sh"), **{"app/util.py": "X = 1\n"}), "Add a helper")
         number = sb.open_pr("Add a helper")
         result = sb.poll()
         self.assertEqual(result["checked"], [{"pr": number, "ok": True}], result)
@@ -72,14 +77,14 @@ class ProofGateTest(SandboxTest):
     def test_a_proof_with_enough_green_runs_becomes_required(self):
         sb = self.sb
         sb.branch("about")
-        sb.commit({"app/about.txt": "about us\n"}, "Add the about page")
+        sb.commit(dict(touch("about.sh"), **{"app/about.txt": "about us\n"}), "Add the about page")
         first = sb.open_pr("Add the about page")
         self.assertEqual(sb.poll()["checked"], [{"pr": first, "ok": True}])
         sb.approve(first)
         self.assertIn(first, sb.poll()["merged"])
         sb.branch("drop-about")
         git(["rm", "-q", "app/about.txt"], sb.agent)
-        git(["commit", "-qm", "Drop the about page"], sb.agent)
+        sb.commit({"tests/proofs/about.sh": FILES["tests/proofs/about.sh"] + "true\ntrue\n"}, "Drop the about page")
         second = sb.open_pr("Drop the about page")
         self.assertEqual(sb.poll()["checked"], [{"pr": second, "ok": False}], "one green run on main (proof-min-runs 1) makes it required")
         self.assertIn("**shows the about page** (required): **FAILS**", comment(sb, second, "<!-- kit:evidence -->"))
@@ -96,7 +101,7 @@ class AgentSideTest(SandboxTest):
         sb = self.sb
         sb.branch("drive")
         sb.commit({"app/about.txt": "about\n"}, "About page")
-        out = sb.kit_run(["test-drive", "--seed", "7"], sb.agent, "agent", check=False)
+        out = sb.kit_run(["test-drive", "--all", "--seed", "7"], sb.agent, "agent", check=False)
         self.assertEqual(out.returncode, 0, "only advisory proofs fail: " + out.stdout)
         self.assertIn("seed 7; reproduce with `kit test-drive --feature 'main runs for any seed' --seed 7`", out.stdout)
         self.assertTrue(os.path.isfile(os.path.join(sb.agent, ".kit/evidence/greets-the-user/screen.png")))
@@ -112,7 +117,7 @@ class AgentSideTest(SandboxTest):
         sb = self.sb
         sb.branch("stale")
         sb.commit({"app/about.txt": "about\n"}, "About page")
-        sb.kit_run(["test-drive"], sb.agent, "agent", check=False)
+        sb.kit_run(["test-drive", "--all"], sb.agent, "agent", check=False)
         sb.commit({"app/main.py": "print('hello')\nprint('more')\n"}, "More output")
         number = sb.open_pr("About page")
         body = sb.fake("agent").get_pr("org/app", number)["body"]
@@ -181,7 +186,7 @@ class RunnerUserEvidenceTest(SandboxTest):
     def test_runner_users_evidence_is_published(self):
         sb = self.sb
         sb.branch("ok")
-        sb.commit({"app/y.py": "Y = 1\n"}, "y")
+        sb.commit(dict(touch("greet.sh"), **{"app/y.py": "Y = 1\n"}), "y")
         number = sb.open_pr("y")
         self.assertEqual(sb.poll()["checked"], [{"pr": number, "ok": True}])
         ref_commit = git(["rev-parse", "refs/kit/evidence/pr-%d" % number], sb.base)

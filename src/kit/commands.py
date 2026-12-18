@@ -7,8 +7,9 @@ import sys
 from typing import List, Optional
 
 from kit import (VERSION, audit as auditmod, changelog_cmd, checkcache, checks, errors, generate, github, gitutil, guard, host as hostmod,
-                 hosts, hostsetup, install as installmod, lockfile, osusers, overview, prcmd, queues, runner, secretguard, signer,
-                 upgrade as upgrademod)
+                 friendly, hosts, hostsetup, install as installmod, lockfile, marks, osusers, overview, prcmd, preflight, queues,
+                 runner, secretguard, signer, tofix, upgrade as upgrademod, watch)
+from kit import cli, launcher
 from kit.cli import command, opt
 from kit.settings import load
 
@@ -128,24 +129,6 @@ def cmd_runner_poll(args) -> int:
     return 0
 
 
-@command("runner sweep", "Auto-revert sweep: every commit on main needs a pass certificate; others get a revert PR",
-         "kit runner sweep --repo my-org/my-app", [opt("--repo"), opt("--all", action="store_true")], runnable_example=False)
-def cmd_runner_sweep(args) -> int:
-    host = hostmod.load()
-    for repo in host_repos(args):
-        gh = github.for_role("gatekeeper", host.github())
-        ws = runner.Workspace(repo, gh, host)
-        ws.fetch()
-        registry, _ = hosts.load(ws.git_dir, env=gh.git_env())
-        if registry.get("active") not in (None, host.name()):
-            print("%s: standby host; the active host (%s) sweeps" % (repo, registry.get("active")))
-            continue
-        settings = ws.settings_at(ws.tip())
-        actions = ws.update_state(lambda state: runner.auto_revert(ws, settings, state))
-        print("%s: %s" % (repo, "; ".join(actions) or "every commit has a pass certificate"))
-    return 0
-
-
 @command("install", "Put the kit in a new or existing repo on a branch (old kit removed, docs, rules to-do list, hot-file scan)",
          "kit install --dry-run",
          [opt("--dry-run", action="store_true", help="print what it would do; write nothing"),
@@ -219,6 +202,8 @@ def cmd_host_check(args) -> int:
     problems = hostsetup.separation_problems(host.users(), secrets)
     if any("sudo rule missing" in line for line in problems) and getpass.getuser() != host.users()["gatekeeper"] and not osusers.is_admin():
         raise errors.NeedsUser("host check tests the other users through the gatekeeper's sudo rule", host.users()["gatekeeper"])
+    for line in launcher.warnings(host, friendly.INSTALLED_PYZ):
+        print("WARN " + line)
     for line in problems:
         print("FAIL " + line)
     print("PASS: the runner user can read none of the keys or the reviewer's logins, and the reviewer user none of the "
@@ -247,13 +232,81 @@ def cmd_host_switch(args) -> int:
          [opt("--summary", default="", help="one line for users; becomes the changelog entry"), opt("--title", default=""),
           opt("--session", default="", help="tool:id of the session that wrote this (detected for Claude and Codex)"),
           opt("--mark", action="append", default=[], help='a preflight mark, e.g. "Design first: applied" (repeatable)'),
+          opt("--watch", action="store_true", help="then wait for the Runner's results on this commit and print the To fix list (exit 0 nothing open, 3 items open, 4 the round limit stopped the loop)"),
+          opt("--watch-timeout", type=float, default=3600.0, help="seconds to wait with --watch (exit 2 when it runs out)"),
+          opt("--watch-interval", type=float, default=30.0, help=argparse.SUPPRESS),
+          opt("--feature", action="append", default=[], help="a feature this PR fixes or adds (repeatable): kit pr test-drives it, "
+              "names it in the Feature proof mark, and the Runner runs its proof"),
           opt("--no-push", action="store_true", help=argparse.SUPPRESS)], runnable_example=False)
 def cmd_pr(args) -> int:
     root = repo_root()
-    result = prcmd.run(root, settings_here(root), args.summary, args.title, args.session, push=not args.no_push, marks=args.mark)
+    result = prcmd.run(root, settings_here(root), args.summary, args.title, args.session, push=not args.no_push, marks=args.mark,
+                         features=args.feature)
     print("%s PR #%d in %s" % ("updated" if result["updated"] else "opened", result["number"], result["repo"]))
+    if result["evidence"]:
+        print(result["evidence"])
     for line in result["unmarked"]:
         print("  to do: " + line)
+    if not args.watch:
+        return 0
+    head = gitutil.rev("HEAD", cwd=root)
+    print("waiting for the Runner's results on %s (up to %ds)..." % (head[:10], args.watch_timeout), flush=True)
+    found = watch.wait(github.for_role("agent"), result["repo"], result["number"], head, watch.state_dir(root),
+                       args.watch_timeout, args.watch_interval, gatekeeper=watch.gatekeeper_login(settings_here(root)))
+    print(found["body"] if found["ready"] else "no results for %s yet; run `kit pr --watch` again later" % head[:10])
+    return watch.exit_code(found)
+
+
+@command("answer", "Answer one item of your PR's To fix list (\"fixed in <sha>\" or \"won't fix: reason\")",
+         "kit answer 1a2b3c4d \"won't fix: the old name is part of the public API\"",
+         [opt("id", help="the item's id from the To fix list"), opt("text", help="your answer"),
+          opt("--pr", type=int, help="the PR number (default: this branch's PR)")], runnable_example=False)
+def cmd_answer(args) -> int:
+    root = repo_root()
+    settings = settings_here(root)
+    repo = prcmd.detect_repo(root, settings)
+    gh = github.for_role("agent")
+    number = args.pr
+    if not number:
+        found = gh.find_pr(repo, "%s:%s" % (gh.login, gitutil.current_branch(root)))
+        if not found:
+            raise errors.KitError("no open PR for this branch; pass --pr <number>")
+        number = found["number"]
+    if not tofix.ANSWER.match("kit answer %s: %s" % (args.id, " ".join(args.text.split()))):
+        raise errors.KitError("%r is not an item id; copy the 8-character id from the To fix list" % args.id)
+    gh.add_comment(repo, number, "kit answer %s: %s" % (args.id, " ".join(args.text.split())))
+    print("answered %s on PR #%d; the Runner shows it in the To fix list on its next poll" % (args.id, number))
+    return 0
+
+
+@command("watch", "Start an agent session for each of your PRs whose To fix list waits on you (for a schedule)",
+         "kit watch --agent-command \"claude -p\"",
+         [opt("--agent-command", required=True, help="a shell command that starts an agent session; it reads the To fix list on stdin")],
+         runnable_example=False)
+def cmd_watch(args) -> int:
+    root = repo_root()
+    settings = settings_here(root)
+    repo = prcmd.detect_repo(root, settings)
+    started = watch.sweep(github.for_role("agent"), repo, watch.state_dir(root), args.agent_command, root,
+                          gatekeeper=watch.gatekeeper_login(settings))
+    print("started a session for PR %s" % ", ".join("#%d" % n for n in started) if started else "nothing waits on the agent")
+    return 0
+
+
+@command("marks", "Show the preflight marks the kit proves from evidence for this branch (kit pr writes them; the Runner rewrites them)",
+         "kit marks", [opt("--base", help="compare with this ref (default: upstream/main, then origin/main)")])
+def cmd_marks(args) -> int:
+    root = repo_root()
+    settings = settings_here(root)
+    target = settings.targets()[0]
+    base = args.base or default_base(root, target) or gitutil.rev("HEAD", cwd=root)
+    try:
+        gh, repo = github.for_role("agent"), prcmd.detect_repo(root, settings)
+    except errors.KitError:
+        gh, repo = None, ""
+    found = prcmd.preview(root, base, gh, repo)
+    habits = preflight.habits_from(gitutil.show(base, "PREFLIGHT.md", cwd=root))
+    print(marks.render(habits, marks.compute(found), marks.hints(found)))
     return 0
 
 
@@ -307,12 +360,13 @@ def cmd_upgrade(args) -> int:
     version, branch, summary = upgrademod.prepare(root, args.to, args.source)
     print("%s on branch %s" % (summary, branch))
     if not args.no_pr:
-        result = prcmd.run(root, settings_here(root), args.summary or summary, summary, marks=args.mark)
+        result = prcmd.run(root, settings_here(root), args.summary or summary, summary, marks=args.mark,
+                           kit_made=upgrademod.PREFLIGHT_REASON, kit_made_paths=upgrademod.PREFLIGHT_PATHS)
         print("opened PR #%d" % result["number"])
     return 0
 
 
-@command("overview confirm", "Refresh a code-overview area's fingerprint after you updated it (or with --no-change and a reason)",
+@command("overview confirm", "Confirm a code-overview area after you updated it (or with --no-change and a reason): writes this branch's note in docs/overview.d/",
          "kit overview confirm kit-core --no-change \"renamed a helper only\"", [opt("area"), opt("--no-change", default="")],
          runnable_example=False)
 def cmd_overview_confirm(args) -> int:
@@ -321,6 +375,22 @@ def cmd_overview_confirm(args) -> int:
     except FileNotFoundError as exc:
         raise errors.KitError(str(exc))
     return 0
+
+
+@command("overview migrate", "Move a branch made before overview notes onto them: merge the target, keep its fingerprint lines, "
+         "fold your text edits into its layout where git can, write the notes and commit",
+         "kit overview migrate", [], runnable_example=False)
+def cmd_overview_migrate(args) -> int:
+    root = repo_root()
+    settings = settings_here(root)
+    upstream = prcmd.upstream_remote(root)
+    target = settings.targets()[0]
+    if gitutil.current_branch(root) in (target, "HEAD"):
+        raise errors.KitError("check out the branch to migrate first; you are on %s" % gitutil.current_branch(root))
+    gitutil.run(["fetch", "-q", upstream, target], cwd=root)
+    report = overview.migrate(root, "%s/%s" % (upstream, target))
+    print("\n".join(report) or "nothing to migrate")
+    return 1 if any(line.startswith(("COULD NOT FOLD", "NOT CONFIRMED")) for line in report) else 0
 
 
 @command("secrets scan", "Secret guard: find secrets in the staged diff, a push, or every file (a push with one is a hard block)",
@@ -364,7 +434,13 @@ def cmd_queue(args) -> int:
          [opt("--port", type=int, default=8765), opt("--bind", default="127.0.0.1", help="address to listen on (default: this machine only; 0.0.0.0 serves the LAN)"),
           opt("--serve", action="store_true", help="only serve, never open a browser (what the background service runs)"),
           opt("--no-open", action="store_true", help="never open a browser; print the address instead (for scripts and tests)"),
-          opt("--repo-view", metavar="FILE", help="write this repo's view (from refs/kit/status) to FILE as HTML and exit")],
+          opt("--repo-view", metavar="FILE", help="write this repo's view (from refs/kit/status) to FILE as HTML and exit"),
+          opt("--print-url", action="store_true", help="print only the address with its token (no browser); uses sudo if the service owns it"),
+          opt("--remote", metavar="SSH_TARGET", help="open another machine's dashboard (e.g. you@thinkpad) through an ssh tunnel"),
+          opt("--local-port", type=int, default=8766, help="this machine's end of the --remote tunnel (default 8766)"),
+          opt("--remote-kit", help="the kit command on the --remote machine (default: kit, then \"python3 /usr/local/lib/kit/kit.pyz\")"),
+          opt("--via-tailscale", action="store_true", help="with --remote: use the tailnet https address instead of a tunnel"),
+          opt("--tailscale-host", help="with --via-tailscale: the tailnet name (default: read from `tailscale status` there)")],
          runnable_example=False)
 def cmd_dashboard(args) -> int:
     import webbrowser
@@ -378,14 +454,25 @@ def cmd_dashboard(args) -> int:
         print(args.repo_view)
         return 0
     opener = (lambda url: False) if args.no_open else webbrowser.open
+    if args.remote:
+        return dashboard.open_remote(args.remote, args.port, args.local_port, args.remote_kit, args.via_tailscale,
+                                     args.tailscale_host, args.print_url, opener)
+    if args.via_tailscale or args.tailscale_host:
+        raise errors.KitError("--via-tailscale and --tailscale-host go with --remote <ssh target>")
+    if args.print_url and not dashboard.port_in_use(args.port):
+        raise errors.KitError("no dashboard is running on port %d. Start it with `kit dashboard`" % args.port)
     if not args.serve and dashboard.port_in_use(args.port):
-        return dashboard.open_running(args.port, opener)
-    dashboard.serve(args.port, args.bind, None if args.serve else lambda url: print(
-        "Opened the dashboard in your browser." if opener(url) else "Open it in a browser on this machine:\n  " + url, flush=True))
+        return dashboard.open_running(args.port, opener, print_url=args.print_url)
+    pin_at_start = None
+    if args.serve:
+        pin_at_start = dashboard.hand_over_to_pinned(cli.argv_of("dashboard", args))
+    if dashboard.serve(args.port, args.bind, None if args.serve else lambda url: dashboard.show_url(url, opener(url)), watch=args.serve,
+                       pin_at_start=pin_at_start):
+        return dashboard.PIN_CHANGED_EXIT
     return 0
 
 
-@command("generate", "Write the generated files (changelog, backlog index, overview pointers, status line) the way the runner does",
+@command("generate", "Write the generated files (changelog, backlog index, overview pointers, status line) the way the runner does; overview notes stay",
          "kit generate --dry-run", [opt("--dry-run", action="store_true", help="list what would change, in a scratch copy")])
 def cmd_generate(args) -> int:
     root = repo_root()

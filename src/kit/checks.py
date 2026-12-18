@@ -1,7 +1,7 @@
 """Check levels and the checks they run. A level is a row in kit-settings: a set of checks, a queue, and who may trigger it.
 
-Built-in checks only read files and never run project code: settings, secrets, rules, overview, docs, commits,
-preflight. Project checks are `check` rows with `run=`; they run in the level's queue, as whatever user the caller
+Built-in checks only read files and never run project code: settings, secrets, rules, comments, overview, docs,
+commits, preflight. Project checks are `check` rows with `run=`; they run in the level's queue, as whatever user the caller
 chooses (the runner user under the Gatekeeper's supervisor).
 """
 import os
@@ -11,12 +11,12 @@ import subprocess
 import time
 from typing import Callable, Dict, List, Optional, Set
 
-from kit import checkcache, doors, errors, generate, gitutil, overview, preflight, proofs, queues, review, rules, secretguard
+from kit import checkcache, doors, errors, fixproof, generate, gitutil, nocomments, overview, preflight, proofs, queues, review, rules, secretguard
 from kit.settings import Row, Settings, parse_rows
 
-BUILTIN = ("settings", "secrets", "rules", "overview", "docs", "commits", "preflight", "proofs")
+BUILTIN = ("settings", "secrets", "rules", "comments", "overview", "docs", "commits", "preflight", "proofs")
 DEFAULT_LEVELS = [
-    Row("level", ["instant"], {"checks": "settings,secrets,rules", "queue": "express", "trigger": "any"}, 0, "default"),
+    Row("level", ["instant"], {"checks": "settings,secrets,rules,comments", "queue": "express", "trigger": "any"}, 0, "default"),
     Row("level", ["quick-check"], {"checks": "instant,overview,docs,commits,preflight,@standard", "queue": "standard", "trigger": "any"}, 0, "default"),
     Row("level", ["full-check"], {"checks": "quick-check,@all,proofs", "queue": "heavy", "trigger": "runner"}, 0, "default"),
     Row("level", ["nightly"], {"checks": "full-check", "queue": "heavy", "trigger": "scheduler"}, 0, "default"),
@@ -36,7 +36,7 @@ class Context:
                  fingerprint_treeish: Optional[str] = None, edit_head: Optional[str] = None,
                  proof_runner: Optional[proofs.Runner] = None, evidence_root: Optional[str] = None,
                  history: Optional[List[Dict[str, object]]] = None, only: Optional[List[str]] = None,
-                 seed: Optional[int] = None):
+                 seed: Optional[int] = None, touched: Optional[Dict[str, str]] = None):
         self.root = root
         self.settings = settings
         self.base = base
@@ -53,6 +53,13 @@ class Context:
         self.history = history or []
         self.only = only
         self.seed = seed
+        self.touched = touched
+        self.unknown_named: List[str] = []
+        if touched is not None:
+            named, self.unknown_named = proofs.named_in_pr(pr_body, [p.name for p in proofs.all_proofs(settings)] + list(touched))
+            self.touched = dict(named, **touched)
+            if only is None:
+                self.only = sorted(self.touched)
         self._changed: Optional[Set[str]] = None
 
     def changed(self) -> Set[str]:
@@ -136,8 +143,9 @@ def run_builtin(name: str, ctx: Context) -> Result:
     lines: List[str] = []
     advisory = False
     if name == "settings":
-        lines += ["warning: " + w for w in ctx.settings.warnings]
-        found = proofs.problems(ctx.settings, ctx.root) + doors.settings_problems(ctx.settings) + review.settings_problems(ctx.settings)
+        lines += ["warning: " + w for w in ctx.settings.warnings + doors.settings_notes(ctx.settings)]
+        found = (proofs.problems(ctx.settings, ctx.root) + doors.settings_problems(ctx.settings) + review.settings_problems(ctx.settings)
+                 + fixproof.settings_problems(ctx.settings))
         lines += found
         ok = not found
     elif name == "proofs":
@@ -147,7 +155,17 @@ def run_builtin(name: str, ctx: Context) -> Result:
             dirty = bool([p for p in gitutil.working_changes(ctx.root) if not p.startswith(".kit/")])
             proofs.save_summary(ctx.evidence_root, results, gitutil.rev("HEAD", cwd=ctx.root) or "", dirty)
         failed = proofs.failed_required(results, runner_side=ctx.role == "runner")
-        return Result(name, not failed, proofs.verdict_lines(results) or ["no feature proofs yet (`feature` rows)"],
+        lines = proofs.verdict_lines(results)
+        every = proofs.all_proofs(ctx.settings)
+        if ctx.unknown_named:
+            lines += ['the PR names feature "%s" in its Feature proof mark, but kit-settings has no feature or property by that name. '
+                      'Valid names: %s' % (n, ", ".join('"%s"' % p.name for p in every) or "none") for n in ctx.unknown_named]
+        if ctx.touched is not None and every:
+            lines += proofs.scope_lines(ctx.touched, [r["feature"] for r in results], {p.name: p.kind for p in every})
+            if ctx.role == "agent":
+                lines += ['%s "%s": its command names no file in the repo, so a PR runs it only when its row changes or the PR names it'
+                          % (p.kind, p.name) for p in every if not proofs.proof_files(p.command) and p.name not in ctx.touched]
+        return Result(name, not failed and not ctx.unknown_named, lines or ["no feature proofs yet (`feature` rows)"],
                       False, time.time() - started, "heavy", results)
     elif name == "secrets":
         values = secretguard.local_values(ctx.root) if ctx.role == "agent" else {}
@@ -174,8 +192,25 @@ def run_builtin(name: str, ctx: Context) -> Result:
         ok = not new
         lines += [v.text() for v in new]
         lines += ["to-do (listed in kit-todo, fix before the deadline): " + v.text() for v in tolerated]
+    elif name == "comments":
+        ok = True
+        if not nocomments.is_on(ctx.settings):
+            lines.append("off: `option %s on` in kit-settings turns it on" % nocomments.OPTION)
+        elif ctx.base:
+            lines += nocomments.find(ctx.root, ctx.base, None if ctx.working else ctx.edit_head)
+            ok = not lines
     elif name == "overview":
         problems = overview.stale_areas(ctx.root, ctx.changed(), ctx.fingerprint_treeish)
+        if ctx.base:
+            authored = set(gitutil.changed_paths(ctx.base, ctx.edit_head, cwd=ctx.root))
+            authored.update(gitutil.working_changes(cwd=ctx.root) if ctx.working else [])
+        else:
+            authored = set(ctx.changed())
+        for path in sorted(authored):
+            full = os.path.join(ctx.root, path)
+            if os.path.dirname(path) == generate.OVERVIEW_DIR and path.endswith(".md") and os.path.isfile(full):
+                with open(full, encoding="utf-8") as handle:
+                    problems += overview.layout_problems(path, handle.read())
         ok = not problems
         lines += problems
     elif name == "docs":
@@ -217,6 +252,9 @@ def run_builtin(name: str, ctx: Context) -> Result:
             lines.append("no PR body yet; the preflight list is checked when `kit pr` opens the PR")
         else:
             problems = preflight.check_body(ctx.pr_body, preflight.habits_from(ctx.preflight_text))
+            if ctx.touched is not None:
+                problems += preflight.unnamed_feature_proof(ctx.pr_body, {n: w for n, w in ctx.touched.items()
+                                                                           if w != proofs.NAMED_WHY})
             ok = not problems
             lines += problems
     else:

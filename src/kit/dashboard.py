@@ -5,6 +5,7 @@ to the 2.0 queues: holders and waiters of every queue, queue log tails, host hea
 saw (from refs/kit/status in each repo's gatekeeper workspace). It has one control, at the Owner's request: a button
 per registered Runner host that runs `kit host switch <name>` (a POST that needs the same token).
 """
+import codecs
 import errno
 import hmac
 import html
@@ -18,14 +19,15 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 import webbrowser
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from kit import errors, friendly, host as hostmod, queues, secretguard
+from kit import VERSION, errors, friendly, host as hostmod, queues, runner, secretguard
 
 TAIL_LINES = 150
 TAIL_BYTES = 32768
@@ -167,7 +169,7 @@ def repo_status(host: hostmod.Host) -> List[Dict[str, Any]]:
 
 def snapshot() -> Dict[str, Any]:
     host = hostmod.load()
-    return {"time": time.time(), "queues": queue_view(queues.queue_dir()), "logs": log_tails(),
+    return {"time": time.time(), "kit_version": VERSION, "queues": queue_view(queues.queue_dir()), "logs": log_tails(),
             "health": cached("health", 15, health), "repos": cached("repos", 5, lambda: repo_status(host)),
             "hosts": cached("hosts", 5, lambda: registered_hosts(host))}
 
@@ -365,8 +367,8 @@ def render_html(data: Dict[str, Any], token: str = "") -> str:
     grid = "<div class=strip>%s</div><div class=panes>%s</div>" % (strip, panes)
     return ("<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
             "<noscript><meta http-equiv=refresh content=5></noscript><title>kit dashboard</title><style>%s</style></head><body>"
-            "<header><h1>kit dashboard</h1><span><span id=age class=dim></span> <span id=badge class=dim>connecting&hellip;</span> "
-            "<span id=toast></span></span></header>%s<script>%s</script></body></html>" % (CSS, grid, SCRIPT))
+            "<header><h1>kit dashboard <span class=dim>kit %s</span></h1><span><span id=age class=dim></span> <span id=badge class=dim>connecting&hellip;</span> "
+            "<span id=toast></span></span></header>%s<script>%s</script></body></html>" % (CSS, _esc(VERSION), grid, SCRIPT))
 
 
 def repo_view_page(repo: Dict[str, Any]) -> str:
@@ -499,13 +501,9 @@ def service_url_file() -> str:
     return os.path.join(home, ".config", "kit-dashboard", "url.txt")
 
 
-def usable_url(path: str, port: int) -> Optional[str]:
-    """The bookmark in path as a local address, when this user may read it and the dashboard accepts its token."""
-    try:
-        with open(path, encoding="utf-8") as handle:
-            found = re.search(r"token=([A-Za-z0-9_-]+)", handle.read())
-    except OSError:
-        return None
+def checked_url(text: str, port: int) -> Optional[str]:
+    """The token in text as a local address, when the dashboard on this port accepts it."""
+    found = re.search(r"token=([A-Za-z0-9_-]+)", text)
     if not found:
         return None
     url = local_url(port, found.group(1))
@@ -516,26 +514,263 @@ def usable_url(path: str, port: int) -> Optional[str]:
     return url
 
 
-def open_running(port: int, opener: Callable[[str], bool] = webbrowser.open) -> int:
-    """`kit dashboard` when one already serves on this port: open it, or say exactly how this user can."""
-    if not is_dashboard(port):
-        raise errors.KitError("port %d is used by something that is not the kit dashboard. Pick another with --port <number>" % port)
+def usable_url(path: str, port: int) -> Optional[str]:
+    """The bookmark in path as a local address, when this user may read it and the dashboard accepts its token."""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            return checked_url(handle.read(), port)
+    except OSError:
+        return None
+
+
+def url_with_sudo(port: int) -> Optional[str]:
+    """Read the background service's bookmark as the gatekeeper user; sudo may ask for this user's password."""
+    gatekeeper, path = friendly.kit_users()["gatekeeper"], service_url_file()
+    if not shutil.which("sudo"):
+        return None
+    print("The dashboard runs as %s. Reading its address with sudo (it may ask for your password)." % gatekeeper, file=sys.stderr, flush=True)
+    proc = subprocess.run(["sudo", "-u", gatekeeper, "cat", path], stdout=subprocess.PIPE, text=True)
+    return checked_url(proc.stdout, port) if proc.returncode == 0 else None
+
+
+def find_url(port: int) -> Optional[str]:
+    """The address with its token of the dashboard on this port: this user's bookmark, the service's, then sudo."""
     for path in (os.path.join(config_dir(), "url.txt"), service_url_file()):
         url = usable_url(path, port)
         if url:
-            if opener(url):
-                print("The dashboard is already running. Opened it in your browser.")
-            else:
-                print("The dashboard is already running. Open it in a browser on this machine:\n  " + url)
-            return 0
-    path = service_url_file()
+            return url
+    return url_with_sudo(port)
+
+
+def show_url(url: str, opened: bool, already: bool = False) -> None:
+    start = "The dashboard is already running. " if already else ""
+    print(start + ("Opened it in your browser. Its address:" if opened else "Open it in a browser on this machine:"))
+    print("  " + url, flush=True)
+
+
+def open_running(port: int, opener: Callable[[str], bool] = webbrowser.open, print_url: bool = False) -> int:
+    """`kit dashboard` when one already serves on this port: print its address and open it."""
+    if not is_dashboard(port):
+        raise errors.KitError("port %d is used by something that is not the kit dashboard. Pick another with --port <number>" % port)
+    url = find_url(port)
+    if not url and print_url:
+        raise errors.KitError("could not read the dashboard's address. Run `sudo cat %s` to see it" % service_url_file())
+    if print_url:
+        print(url)
+        return 0
+    if url:
+        show_url(url, opener(url), already=True)
+        return 0
     gatekeeper = friendly.kit_users()["gatekeeper"]
     opener_cmd = "open" if sys.platform == "darwin" else "xdg-open"
-    print("Dashboard is already running under %s. Open it with:\n  %s \"$(sudo cat %s)\"" % (gatekeeper, opener_cmd, path))
+    print("Dashboard is already running under %s. Open it with:\n  %s \"$(sudo cat %s)\"" % (gatekeeper, opener_cmd, service_url_file()))
     return 0
 
 
-def serve(port: int, bind: str = "127.0.0.1", on_ready: Optional[Callable[[str], None]] = None) -> None:
+REMOTE_KIT_FALLBACK = "python3 /usr/local/lib/kit/kit.pyz"
+URL_LINE = re.compile(r"https?://\S+token=[A-Za-z0-9_-]+")
+
+
+def run_on_terminal(command: List[str]) -> Tuple[int, Optional[str]]:
+    """Run an `ssh -t` command: everything it prints reaches this terminal (so a sudo prompt shows) except the
+    dashboard address, which is kept. Returns (exit code, address or None)."""
+    proc = subprocess.Popen(command, stdout=subprocess.PIPE)
+    decoder = codecs.getincrementaldecoder("utf-8")("replace")
+    pending, found = "", None
+    while True:
+        raw = os.read(proc.stdout.fileno(), 4096)
+        if not raw:
+            break
+        chunk = decoder.decode(raw).replace("\r", "")
+        pending += chunk
+        *lines, pending = pending.split("\n")
+        for line in lines:
+            match = URL_LINE.search(line)
+            if match:
+                found = match.group(0)
+            elif line:
+                print(line, file=sys.stderr, flush=True)
+        if pending and not ("http".startswith(pending) or pending.startswith("http")):
+            sys.stderr.write(pending)
+            sys.stderr.flush()
+            pending = ""
+    match = URL_LINE.search(pending)
+    found = match.group(0) if match else found
+    return proc.wait(), found
+
+
+def remote_url(target: str, port: int, remote_kit: Optional[str]) -> str:
+    """The remote dashboard's address with its token, from `kit dashboard --print-url` run there over ssh -t."""
+    for kit_command in [remote_kit] if remote_kit else ["kit", REMOTE_KIT_FALLBACK]:
+        code, url = run_on_terminal(["ssh", "-t", "--", target, "%s dashboard --print-url --port %d" % (kit_command, port)])
+        if code == 0 and url:
+            return url
+        if code != 127 or remote_kit:
+            break
+    raise errors.KitError("could not get the dashboard address from %s. Check that `kit dashboard` works there, or name the kit "
+                          "command with --remote-kit \"%s\"" % (target, REMOTE_KIT_FALLBACK))
+
+
+def remote_text(target: str, command: str) -> Optional[str]:
+    proc = subprocess.run(["ssh", "--", target, command], capture_output=True, text=True)
+    return proc.stdout.replace("\r", "") if proc.returncode == 0 else None
+
+
+def tunnel(target: str, local_port: int, remote_port: int, token: str) -> str:
+    """A local address for the remote dashboard: reuses a tunnel already on local_port, else starts one in the background."""
+    url = local_url(local_port, token)
+    if is_dashboard(local_port):
+        if checked_url(url, local_port):
+            print("Reusing the tunnel already on port %d." % local_port, file=sys.stderr)
+            return url
+        raise errors.KitError("port %d serves another dashboard. Pick another with --local-port <number>" % local_port)
+    if port_in_use(local_port):
+        raise errors.KitError("port %d is taken (an old tunnel to a dashboard that stopped?). Stop it with "
+                              "`pkill -f \"ssh -f -N .*-L %d:\"` or pick another --local-port" % (local_port, local_port))
+    proc = subprocess.run(["ssh", "-f", "-N", "-o", "ExitOnForwardFailure=yes", "-L",
+                           "%d:127.0.0.1:%d" % (local_port, remote_port), "--", target])
+    for _ in range(50 if proc.returncode == 0 else 0):
+        if checked_url(url, local_port):
+            print("Started a tunnel to %s on port %d. Stop it with: pkill -f \"ssh -f -N .*-L %d:\"" % (target, local_port, local_port),
+                  file=sys.stderr)
+            return url
+        time.sleep(0.1)
+    raise errors.KitError("the ssh tunnel to %s on port %d did not start. Try `ssh %s` by hand" % (target, local_port, target))
+
+
+def tailscale_url(target: str, port: int, token: str, name: Optional[str]) -> Tuple[str, Optional[str]]:
+    """The tailnet https address of the remote dashboard, and a hint when `tailscale serve` does not forward its port."""
+    if not name:
+        status = remote_text(target, "tailscale status --json")
+        try:
+            name = json.loads(status or "")["Self"]["DNSName"].rstrip(".")
+        except (ValueError, KeyError, TypeError):
+            raise errors.KitError("could not read the tailnet name of %s. Pass it with --tailscale-host <name>" % target)
+    serving = remote_text(target, "tailscale serve status --json") or ""
+    hint = None
+    if not re.search(r"(127\.0\.0\.1|localhost):%d\b" % port, serving):
+        hint = "tailscale serve does not forward port %d on %s yet. On that machine run: tailscale serve --bg %d" % (port, target, port)
+    return "https://%s/?token=%s" % (name, token), hint
+
+
+def open_remote(target: str, port: int, local_port: int, remote_kit: Optional[str], via_tailscale: bool,
+                tailscale_host: Optional[str], print_url: bool, opener: Callable[[str], bool] = webbrowser.open) -> int:
+    """`kit dashboard --remote <ssh target>`: the dashboard of another machine, through an ssh tunnel or the tailnet."""
+    found = remote_url(target, port, remote_kit)
+    remote_port = urllib.parse.urlparse(found).port or port
+    token = re.search(r"token=([A-Za-z0-9_-]+)", found).group(1)
+    hint = None
+    if via_tailscale:
+        url, hint = tailscale_url(target, remote_port, token, tailscale_host)
+    else:
+        url = tunnel(target, local_port, remote_port, token)
+    if hint:
+        print(hint, file=sys.stderr)
+    if print_url:
+        print(url)
+        return 1 if hint else 0
+    show_url(url, False if hint else opener(url))
+    return 1 if hint else 0
+
+
+PIN_CHECK_SECONDS = 60
+PIN_CHANGED_EXIT = 75
+
+
+def hand_over_to_pinned(argv: List[str]) -> Optional[str]:
+    """The background service starts in the kit main pins, so a new pin in kit.lock needs no install on the host. A
+    pinned kit that fails its checksum is not run; the dashboard is read-only, so it serves with this kit and says so.
+    Returns the pin's checksum this decision was made on, for the pin watcher to compare with (None: no pin)."""
+    if not runner.running_pyz():
+        return None
+    try:
+        host = hostmod.load()
+        pinned = runner.pinned_for_host(host)
+    except Exception as exc:
+        print("dashboard: %s; serving with kit %s" % (exc, VERSION), file=sys.stderr, flush=True)
+        return None
+    if not pinned:
+        return None
+    try:
+        judge = runner.judge_path(pinned[0], pinned[1], host.state_dir())
+        if judge and not handed_over_just_now(host.state_dir(), pinned[0].get("checksum", "")):
+            print("dashboard: kit %s hands over to %s, the kit main pins" % (VERSION, pinned[0].get("version", "?")), file=sys.stderr, flush=True)
+            os.execv(sys.executable, [sys.executable, judge] + argv)
+    except (errors.KitError, OSError) as exc:
+        print("dashboard: %s; serving with kit %s" % (exc, VERSION), file=sys.stderr, flush=True)
+    return pinned[0].get("checksum")
+
+
+HAND_OVER_RETRY_SECONDS = 120
+
+
+def handed_over_just_now(state_dir: str, checksum: str) -> bool:
+    """True when this service handed over to the same pinned kit moments ago and is starting again, so that kit exited
+    soon after starting (a crash, or an option it does not know); the launcher then serves until the pin changes,
+    instead of handing over in a loop. Otherwise records this hand-over and returns False."""
+    record = os.path.join(state_dir, "dashboard-hand-over.json")
+    try:
+        with open(record) as handle:
+            last = json.load(handle)
+        if last.get("checksum") == checksum and 0 <= time.time() - float(last.get("at", 0)) < HAND_OVER_RETRY_SECONDS:
+            print("dashboard: the kit main pins exited within %ds of the last hand-over; serving with kit %s until the pin "
+                  "changes" % (HAND_OVER_RETRY_SECONDS, VERSION), file=sys.stderr, flush=True)
+            return True
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
+    try:
+        descriptor, temporary = tempfile.mkstemp(dir=state_dir, suffix=".tmp")
+        with os.fdopen(descriptor, "w") as handle:
+            json.dump({"checksum": checksum, "at": time.time()}, handle)
+        os.replace(temporary, record)
+    except OSError:
+        pass
+    return False
+
+
+def current_pin() -> Dict[str, str]:
+    """kit.lock's values for the pin the dashboard follows; empty when there is none it could run."""
+    try:
+        pinned = runner.pinned_for_host(hostmod.load())
+    except (errors.KitError, OSError):
+        return {}
+    return pinned[0] if pinned else {}
+
+
+def watch_pin(server: http.server.HTTPServer, every: float, changed: threading.Event, started: Optional[str] = None) -> None:
+    """Stop serving when main pins another kit than the one pinned at start (and set changed): the service (launchd
+    KeepAlive, systemd Restart=always) starts the launcher again, which hands over to the new pin. Comparing with the
+    pin at start, not the running kit, keeps a dashboard whose hand-over failed from restarting every minute. started is
+    the pin the hand-over decided on, so a pin that moves between the hand-over and here is still seen as a change."""
+    if not runner.running_pyz():
+        return
+    if not started:
+        try:
+            started = current_pin().get("checksum") or runner.running_checksum()
+        except Exception as exc:
+            print("dashboard: pin check failed (%s); following the running kit" % exc, file=sys.stderr, flush=True)
+            started = runner.running_checksum()
+
+    def loop() -> None:
+        while True:
+            time.sleep(every)
+            try:
+                pin = current_pin()
+            except Exception as exc:
+                print("dashboard: pin check failed (%s); trying again in %ds" % (exc, every), file=sys.stderr, flush=True)
+                continue
+            if pin and pin["checksum"] != started:
+                print("dashboard: main now pins %s; stopping so the service restarts in it" % pin.get("version", "?"),
+                      file=sys.stderr, flush=True)
+                changed.set()
+                server.shutdown()
+                return
+    threading.Thread(target=loop, daemon=True).start()
+
+
+def serve(port: int, bind: str = "127.0.0.1", on_ready: Optional[Callable[[str], None]] = None, watch: bool = False,
+          pin_at_start: Optional[str] = None) -> bool:
+    """Serve until stopped; True when it stopped because main pins another kit (with watch)."""
     try:  # bind first: a taken port must not rewrite the token or the bookmark of the dashboard already running
         server = http.server.ThreadingHTTPServer((bind, port), http.server.BaseHTTPRequestHandler)
     except OSError as exc:
@@ -550,4 +785,8 @@ def serve(port: int, bind: str = "127.0.0.1", on_ready: Optional[Callable[[str],
     print("dashboard on port %d; the bookmark with its token is in %s/url.txt" % (port, config_dir()), file=sys.stderr, flush=True)
     if on_ready:
         on_ready(url)
+    changed = threading.Event()
+    if watch:
+        watch_pin(server, float(os.environ.get("KIT_PIN_CHECK_SECONDS") or PIN_CHECK_SECONDS), changed, pin_at_start)
     server.serve_forever()
+    return changed.is_set()

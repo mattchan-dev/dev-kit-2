@@ -97,6 +97,9 @@ def git(args: List[str], cwd: str, env: Optional[Dict[str, str]] = None, check: 
     return proc.stdout.strip()
 
 
+DEFAULT_MARKS = {preflight.FEATURE_PROOF: "%s: skipped: no feature in this test PR" % preflight.FEATURE_PROOF}
+
+
 class Sandbox:
     def __init__(self, runner_user: Optional[str] = None, host_name: str = "wsl-a", version: str = "release-1",
                  extra_settings: str = "", extra_files: Optional[Dict[str, str]] = None):
@@ -155,7 +158,7 @@ class Sandbox:
         # Nothing from the outer run leaks in: a kit that runs these tests (the Runner sets KIT_ROLE and more) must not
         # change what the sandboxed kit does.
         env = {k: v for k, v in os.environ.items() if not k.startswith("KIT_")}
-        for key in ("CI", "GITHUB_ACTIONS", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"):
+        for key in ("CI", "GITHUB_ACTIONS", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "PYTHONDONTWRITEBYTECODE"):
             env.pop(key, None)
         env.update(KIT_GITHUB_FAKE=self.state, KIT_GITHUB_ACTOR=actor, KIT_QUEUE_DIR=os.path.join(self.dir, "queues"),
                    KIT_QUEUE_LOG_DIR=os.path.join(self.dir, "queue-logs"), KIT_FAKE_PUSHER=actor, KIT_TODAY="2026-12-10",
@@ -223,8 +226,10 @@ class Sandbox:
             for area in ("app", "tests"):
                 if any(p.startswith(area + "/") for p in changed):
                     self.kit_run(["overview", "confirm", area, "--no-change", "test change"], self.agent, "agent")
-                    git(["commit", "-qam", "confirm overview"], self.agent)
-        marks = marks if marks is not None else ["%s: applied" % h for h, _ in preflight.HABITS if not h.startswith("Peer review")]
+                    git(["add", "-A"], self.agent)
+                    git(["commit", "-qm", "confirm overview"], self.agent)
+        marks = marks if marks is not None else [DEFAULT_MARKS.get(h, "%s: applied" % h) for h, _ in preflight.HABITS
+                                                 if not h.startswith("Peer review")]
         args = ["pr", "--summary", summary, "--session", "test:session-1"]
         for mark in marks:
             args += ["--mark", mark]

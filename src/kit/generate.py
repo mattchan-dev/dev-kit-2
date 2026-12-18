@@ -4,6 +4,8 @@ Generation reads only the tree, so the same tree always gives the same result. A
 - docs/CHANGELOG.md, folded from changelog.d/ entry files, then rolled when it grows too big;
 - docs/BACKLOG.md, an index over one file per ticket in docs/backlog/ (new tickets get their number here);
 - docs/CODE_OVERVIEW.md, pointers to one file per code area in docs/overview/;
+- the `fingerprint:` and `last-confirmed:` lines of each area file, folded from the per-branch notes in
+  docs/overview.d/ that `kit overview confirm` writes (so open PRs never edit the same line);
 - the compliance line at the top of docs/STATUS.md and the badge in README.md (from the to-do list, kit-todo);
 - the kit-managed section of AGENTS.md.
 """
@@ -11,7 +13,7 @@ import os
 import re
 from typing import Dict, List, Optional, Tuple
 
-from kit import VERSION, roller
+from kit import VERSION, gitutil, roller
 from kit.settings import Settings, parse_rows
 
 CHANGELOG = "docs/CHANGELOG.md"
@@ -22,6 +24,7 @@ BACKLOG_DIR = "docs/backlog"
 BACKLOG_ARCHIVE = "docs/backlog/archive"
 OVERVIEW = "docs/CODE_OVERVIEW.md"
 OVERVIEW_DIR = "docs/overview"
+OVERVIEW_NOTES_DIR = "docs/overview.d"
 STATUS = "docs/STATUS.md"
 TODO = "kit-todo"
 GENERATED_FILES = (CHANGELOG, BACKLOG, OVERVIEW)
@@ -190,22 +193,71 @@ def render_backlog(tickets: List[tuple]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def parse_prints(value: str) -> Dict[str, str]:
+    prints = {}
+    for part in value.split():
+        path, _, digest = part.rpartition("=")
+        if path:
+            prints[path] = digest
+    return prints
+
+
+def format_prints(prints: Dict[str, str]) -> str:
+    return " ".join("%s=%s" % (path, digest) for path, digest in prints.items())
+
+
+def parse_area(name: str, text: str) -> Dict[str, object]:
+    title, fields = ticket_fields(text)
+    covers = [c.strip() for c in fields.get("covers", "").replace(",", " ").split() if c.strip()]
+    return {"file": os.path.join(OVERVIEW_DIR, name), "name": name[:-3], "title": title or name[:-3],
+            "covers": covers, "fingerprint": parse_prints(fields.get("fingerprint", "")), "text": text}
+
+
 def overview_areas(root: str) -> List[Dict[str, object]]:
-    areas = []
-    for name in _list(root, OVERVIEW_DIR):
-        if not name.endswith(".md"):
-            continue
-        text = _read(root, os.path.join(OVERVIEW_DIR, name)) or ""
-        title, fields = ticket_fields(text)
-        covers = [c.strip() for c in fields.get("covers", "").replace(",", " ").split() if c.strip()]
-        prints = {}
-        for part in fields.get("fingerprint", "").split():
-            path, _, value = part.rpartition("=")
-            if path:
-                prints[path] = value
-        areas.append({"file": os.path.join(OVERVIEW_DIR, name), "name": name[:-3], "title": title or name[:-3],
-                      "covers": covers, "fingerprint": prints, "text": text})
-    return areas
+    return [parse_area(name, _read(root, os.path.join(OVERVIEW_DIR, name)) or "")
+            for name in _list(root, OVERVIEW_DIR) if name.endswith(".md")]
+
+
+def overview_note_name(area: str, branch: str) -> str:
+    return "%s--%s.md" % (area, slug(branch, 80))
+
+
+def parse_overview_note(name: str, text: str) -> Dict[str, object]:
+    _, fields = ticket_fields(text)
+    area = fields.get("area", "")
+    return {"file": os.path.join(OVERVIEW_NOTES_DIR, name), "area": area, "fingerprint": parse_prints(fields.get("fingerprint", "")),
+            "no_change": fields.get("no-change", ""), "branch": name[len(area) + 2:-3] if name.startswith(area + "--") else name[:-3]}
+
+
+def overview_notes(root: str) -> List[Dict[str, object]]:
+    return [parse_overview_note(name, _read(root, os.path.join(OVERVIEW_NOTES_DIR, name)) or "")
+            for name in _list(root, OVERVIEW_NOTES_DIR) if name.endswith(".md")]
+
+
+def set_field(text: str, key: str, value: str, after: str) -> str:
+    """Set the `key: value` line of an area file, adding it under the `after:` line when it is missing."""
+    line = ("%s: %s" % (key, value.replace("\n", " "))).rstrip()
+    if re.search(r"^%s:.*$" % re.escape(key), text, re.M):
+        return re.sub(r"^%s:.*$" % re.escape(key), lambda _m: line, text, count=1, flags=re.M)
+    return re.sub(r"^(%s:.*)$" % re.escape(after), lambda m: m.group(1) + "\n" + line, text, count=1, flags=re.M)
+
+
+def fold_overview_notes(root: str, changed: List[str]) -> None:
+    """Write each noted area's `fingerprint:` line as the hashes at this tree and its `last-confirmed:` line, then delete
+    the notes. Runs on the candidate tree, so only the Runner ever writes these lines."""
+    notes = overview_notes(root)
+    if not notes:
+        return
+    for note in notes:
+        path = os.path.join(OVERVIEW_DIR, "%s.md" % note["area"])
+        text = _read(root, path) if note["area"] else None
+        if text is not None:
+            covers = parse_area(os.path.basename(path), text)["covers"]
+            prints = gitutil.path_hashes_now(root, covers)
+            confirmed = note["branch"] + (" (no overview change: %s)" % note["no_change"] if note["no_change"] else "")
+            text = set_field(text, "fingerprint", format_prints(prints), "covers")
+            _write(root, path, set_field(text, "last-confirmed", confirmed, "fingerprint"), changed)
+        _remove(root, note["file"], changed)
 
 
 def build_overview(root: str, changed: List[str]) -> None:
@@ -213,7 +265,10 @@ def build_overview(root: str, changed: List[str]) -> None:
     if not areas and _read(root, OVERVIEW) is None:
         return
     lines = ["# Code overview", "", "Pointers to one file per code area in `docs/overview/`. Generated; edit the area files, not this one. "
-             "The big-picture diagram is in the README.", ""]
+             "The big-picture diagram is in the README.", "",
+             "In an area file, write one bullet per covered file, sorted by file name, with a blank line between bullets. "
+             "Never edit its `fingerprint:` or `last-confirmed:` lines: run `kit overview confirm <area>` (it writes a note in "
+             "`docs/overview.d/`) and the Runner writes those lines at merge.", ""]
     for area in areas:
         lines.append("- [%s](overview/%s.md): %s" % (area["title"], area["name"], ", ".join(area["covers"]) or "covers nothing yet"))
     _write(root, OVERVIEW, "\n".join(lines) + "\n", changed)
@@ -247,14 +302,17 @@ def agents_section() -> str:
         "- Run `kit check` before you push (`kit check --level instant` for a few-second check). Only the Runner's full check earns a pass certificate.",
         "- A feature is done when it is shown working like a user would use it: run `kit test-drive` (its proofs are `feature` rows) before `kit pr`; the Runner posts the evidence that counts.",
         "- Open or update your PR with `kit pr --summary \"one line\"`; it writes the changelog entry, the `session:` line and the preflight list.",
+        "- Then watch it: `kit pr --watch` wakes you when the Runner's results for your commit are in. Answer every item on the To fix list: fix it and push, or `kit answer <id> \"won't fix: reason\"`.",
         "- Never hand-edit generated files: `docs/CHANGELOG.md`, `docs/BACKLOG.md`, `docs/CODE_OVERVIEW.md`, or blocks between `<!-- kit:... -->` markers. Use `kit changelog add`, `kit backlog add` and `kit overview confirm`.",
         "- Owner-only files (`kit-settings`, `kit-todo`, `kit.lock`, `PREFLIGHT.md`, `AGENTS.md`, CI workflows) change only with the Owner's yes.",
+        "- When a preflight habit fits your change and `kit-settings` has no row for it (`property`, `verify`, `feature`, or a formal model), add the row in your PR; the Owner approves it.",
         "- `kit --help` lists every command.",
     ])
 
 
-def generate(root: str, settings: Optional[Settings] = None) -> List[str]:
-    """Write every generated file under root. Returns the paths that changed."""
+def generate(root: str, settings: Optional[Settings] = None, fold_notes: bool = False) -> List[str]:
+    """Write every generated file under root. Returns the paths that changed. Only the Runner's candidate build passes
+    fold_notes: everywhere else a branch's overview notes stay, since its own checks read them."""
     changed: List[str] = []
     fold_changelog(root, changed)
     build_backlog(root, settings, changed)
@@ -271,4 +329,6 @@ def generate(root: str, settings: Optional[Settings] = None) -> List[str]:
     agents = _read(root, "AGENTS.md")
     if agents is not None:
         _write(root, "AGENTS.md", set_block(agents, "kit", agents_section()), changed)
+    if fold_notes:
+        fold_overview_notes(root, changed)
     return sorted(set(changed))

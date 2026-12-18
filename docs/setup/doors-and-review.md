@@ -6,11 +6,11 @@ A door is an action that needs the Owner's yes: an App Store release, a paid API
 
 ```
 door  app-store-release  one-way    run="./scripts/release.sh"
-door  testflight-upload  ask-first  run="./scripts/upload.sh --internal"  msg="uploads build to internal testers"
+door  testflight-upload  two-way    run="./scripts/upload.sh --internal"  msg="uploads build to internal testers"
 ```
 
 - **one-way**: irreversible. The Owner says yes every time, for one run on one commit. The request carries the preflight list with every habit marked.
-- **ask-first**: reversible. The Owner may say yes for a while to all of them at once.
+- **two-way**: reversible. The Owner may say yes for a while to all of them at once. (`ask-first` is the old word for it: rows and yes comments that say it still work, and `kit check` notes each row to rename. No door may be named `one-way`, `two-way` or `ask-first`.)
 
 The agent runs the action only through the kit, by name; nothing on the command line can change the command:
 
@@ -25,9 +25,9 @@ The first run posts a request in the repo's issue **kit: door requests** and exi
 
 | Owner's comment | Opens |
 |---|---|
-| `kit door yes <id>` | one-way: exactly one run on that commit; ask-first: that request, for a day |
-| `kit door yes ask-first` or `kit door yes ask-first until 2026-12-31` | every ask-first door, for a day or until the date |
-| `kit door yes testflight-upload [until ...]` | one ask-first door |
+| `kit door yes <id>` | one-way: exactly one run on that commit; two-way: that request, for a day |
+| `kit door yes two-way` or `kit door yes two-way until 2026-12-31` | every two-way door, for a day or until the date |
+| `kit door yes testflight-upload [until ...]` | one two-way door |
 
 Nothing opens a one-way door except `kit door yes <id>`. Before it runs, the kit posts `kit door used <id>`, which spends every earlier yes for that id; a later yes opens it once more. What counts:
 
@@ -37,6 +37,17 @@ Nothing opens a one-way door except `kit door yes <id>`. Before it runs, the kit
 - A date that does not exist (`until 2026-13-45`) is ignored, not an error.
 
 Everything the kit posts to the issue (the command, the message, the `used` note) is scrubbed of secrets first; the issue may be public.
+
+### Releasing the kit (the release-tag door)
+
+This repo tags each kit release as `release-N` on `main`, and kit.pyz is published from that tag. The Agent cannot write tags, so the Gatekeeper tags, and only after the Owner's yes:
+
+1. The Agent checks out `main`'s tip and runs `kit door release-tag --mark "<habit>: applied" ...` (every preflight habit). The first run posts a request in **kit: door requests** and stops.
+2. The Owner answers `kit door yes <id>` in that issue.
+3. The Agent runs `kit door release-tag` again. The kit posts `kit door used <id>` and runs `scripts/release_tag.py`, which refuses unless HEAD is `main`'s tip and `release-N` (the highest release tag + 1) is new, runs the tests on Python 3.9, builds kit.pyz twice and refuses if the builds differ, then posts a tag request and prints the tag, the commit and kit.pyz's sha256. The `used` marker spends the yes before the script runs, so if the tests or the builds fail, the Owner says yes to a new request.
+4. On its next poll the Runner's Gatekeeper creates `release-N` at that commit through the GitHub API and comments the result. It tags only when the Owner's yes for that commit's request came before the `used` marker, the yes has not made a tag already (one yes, one tag), the commit is on `main` and the tag is the next number. Any other tag request is answered with why it was refused.
+
+Owner, once: add a GitHub tag ruleset on the repo for `release-*` that blocks deletion and moving (update and force-push), with the kit-gatekeeper App allowed to create, so a release tag never changes after it is made.
 
 Limit: doors cover actions that go through `kit door`. Add a `forbid` rule for direct calls (for example the upload tool outside `kit door`) so agents cannot skip it.
 
@@ -60,7 +71,7 @@ A review counts only when:
 3. its session is not the author's: the `session: <tool>:<id>` line `kit pr` writes in the PR body. A PR with no session line gets advice only, and the review says to add the line, and
 4. the tool ran as the separate reviewer user. With `runner mode=same-user` (development only) reviews are always advice.
 
-Any other review is advice. Reviews are kept per PR head and target tip, so a moved target means a new review. While at least one row has `trusted=yes`, a merge needs an approving counting review on the PR's current head, and a PR that changes owner-only files needs two, from different tools (a second model).
+Any other review is advice. Reviews are kept per PR head and target tip, so a moved target means a new review. While at least one row has `trusted=yes`, a merge needs an approving counting review on the PR's current head, and a PR that changes owner-only files needs approving counting reviews from `option owner-only-review-tools N` different tools: 1 by default, `2` for a second model. A value that is not a whole number of 1 or more fails the settings check and blocks merging owner-only changes.
 
 Set up on the Runner host, as the Owner:
 

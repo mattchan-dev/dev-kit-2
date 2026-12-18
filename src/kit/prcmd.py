@@ -1,20 +1,23 @@
 """`kit pr`: open or update the PR for this branch and do the per-PR chores.
 
-Writes the changelog entry from a one-line summary, refreshes the overview fingerprints of areas this branch edited,
-writes the `session:` line, links plans in docs/plans/, writes the preflight list (keeping marks already made),
-runs the secret guard, pushes the branch to the agent's fork and opens or updates the PR.
+Writes the changelog entry from a one-line summary, writes this branch's overview note for each area whose text it edited,
+writes the `session:` line, links plans in docs/plans/, writes the preflight list (the kit's own marks from
+`kit marks`, judged with main's kit-settings, plus the agent's judgment lines already made), runs the secret guard,
+pushes the branch to the agent's fork and opens or updates the PR. Then, when the author's last `kit test-drive` is
+fresh, publishes its evidence: refs/kit/evidence/pr-<n> on the fork and one advisory comment.
 """
 import os
 import re
 from typing import Dict, List, Optional, Tuple
 
-from kit import changelog_cmd, errors, generate, github, gitutil, overview, preflight, proofs, secretguard
-from kit.settings import Settings
+from kit import changelog_cmd, checks, errors, generate, github, gitutil, marks as marksmod, overview, preflight, proofs, secretguard
+from kit.settings import Settings, load_text
 
 SESSION_ENV = [("claude", "CLAUDE_CODE_SESSION_ID"), ("codex", "CODEX_THREAD_ID"), ("antigravity", "ANTIGRAVITY_CONVERSATION_ID")]
-PEER_REVIEW = preflight.norm("Peer review (fresh session)")
-PEER_REVIEW_BY_GATEKEEPER = ("applied", "the Gatekeeper runs a fresh-session review after the full check (kit peer-review)")
-PEER_REVIEW_NO_ROWS = ("skipped", "kit-settings has no reviewer rows yet")
+AUTHOR_TITLE = "Agent's `kit test-drive` on %s; advisory, the Runner's evidence comment is the one that counts"
+STALE_COMMENT = (proofs.AUTHOR_EVIDENCE_MARKER + "\n### Evidence (Agent's `kit test-drive`; advisory)\n\n"
+                 "Stale: the code changed since the last `kit test-drive`, so its evidence no longer describes this PR. "
+                 "Run `kit test-drive` again, then `kit pr`.\n")
 
 
 def repo_from_url(url: str) -> str:
@@ -53,33 +56,111 @@ def commit_paths(root: str, paths: List[str], message: str) -> None:
         gitutil.run(["commit", "-q", "-m", message], cwd=root)
 
 
+def fork_repo(root: str, gh: github.GitHub, repo: str) -> str:
+    """The Agent's fork on GitHub (origin), where `kit pr` pushes the branch and its evidence ref."""
+    url = gitutil.run(["remote", "get-url", "origin"], cwd=root, check=False).stdout.strip()
+    return repo_from_url(url) or "%s/%s" % (gh.login, repo.split("/", 1)[-1])
+
+
+def publish_author_evidence(root: str, gh: github.GitHub, repo: str, number: int, drive: Optional[Dict[str, object]],
+                            fresh: bool) -> Dict[str, object]:
+    """The author's evidence on the PR. Fresh: one commit on refs/kit/evidence/pr-<n> pushed to the fork and the
+    kit:author-evidence comment. Stale: nothing pushed; an existing comment is rewritten to say so. No summary: nothing.
+    Never raises for GitHub or git trouble: returns {error} so the PR still finishes."""
+    marker = proofs.AUTHOR_EVIDENCE_MARKER
+    if not drive:
+        return {}
+    try:
+        if not fresh:
+            if gh.find_comment(repo, number, marker, gh.login):
+                gh.upsert_comment(repo, number, marker, STALE_COMMENT)
+            return {"stale": True}
+        results = list(drive.get("results") or [])
+
+        def push_ref(refspec: str) -> None:
+            gitutil.run(["push", "-q", "origin", refspec], cwd=root, env=gh.git_env())
+
+        got = proofs.publish_evidence(root, number, os.path.join(root, proofs.EVIDENCE_DIR), results, "agent", push_ref,
+                                      [r["evidence_dir"] for r in results if r.get("evidence_dir")])
+        if not got or got.get("error"):
+            return got
+        fork, commit = fork_repo(root, gh, repo), str(got["commit"])
+        text = proofs.render_evidence(results, list(got["files"]), lambda path: github.blob_url(fork, commit, path),
+                                      lambda path: gitutil.show(commit, path, cwd=root), marker,
+                                      AUTHOR_TITLE % str(drive.get("head", ""))[:7])
+        gh.upsert_comment(repo, number, marker, text)
+        return dict(got, link="[%s](%s)" % (commit[:7], github.tree_url(fork, commit)))
+    except (errors.KitError, OSError) as exc:
+        return {"error": "evidence not published: %s" % secretguard.scrub(str(exc))[:300]}
+
+
+def evidence_note(evidence: Dict[str, object]) -> str:
+    if evidence.get("error"):
+        return "%s; the PR is open, fix that and run `kit pr` again" % evidence["error"]
+    if evidence.get("stale"):
+        return "evidence: the last kit test-drive is stale, nothing published; run `kit test-drive` again"
+    if evidence.get("commit"):
+        return "evidence: pushed %s (%s) to origin and posted the author-evidence comment" % (evidence["ref"], str(evidence["commit"])[:7])
+    return ""
+
+
 def changed_between(root: str, commit: str) -> Optional[List[str]]:
     proc = gitutil.run(["diff", "--name-only", commit, "HEAD"], cwd=root, check=False)
     return proc.stdout.split() if proc.returncode == 0 else None
 
 
+def main_settings(root: str, base: str) -> Settings:
+    """kit-settings as main has it: the marks are judged by main's rows, never the branch's own."""
+    return load_text(gitutil.show(base, "kit-settings", cwd=root) or "", "kit-settings on main")
+
+
+def preview(root: str, base: str, gh: Optional[github.GitHub] = None, repo: str = "") -> marksmod.Evidence:
+    """The evidence for `kit marks` on this branch: git, main's rows, the author's own test-drive, the doors issue."""
+    settings = main_settings(root, base)
+    evidence = marksmod.from_git(root, base, "HEAD", settings)
+    drive = proofs.load_summary(root)
+    if proofs.is_fresh(drive, lambda commit: changed_between(root, commit)):
+        evidence.proofs = (drive or {}).get("results") or []
+        evidence.evidence_posted = bool(evidence.proofs)
+    if gh is not None and repo and evidence.one_way_rows:
+        evidence.doors = marksmod.door_requests(gh, repo, settings, root, base, "HEAD")
+    return evidence
+
+
+def open_or_update(gh: github.GitHub, repo: str, head: str, base: str, title: str, body: str,
+                   habits: Optional[List[str]] = None) -> Tuple[int, bool]:
+    """The one place the kit opens or updates a PR. With habits, it refuses a body whose preflight list is incomplete."""
+    if habits is not None:
+        problems = preflight.check_body(body, habits)
+        if problems:
+            raise errors.KitError("the kit will not open a PR with an incomplete preflight list:\n  " + "\n  ".join(problems))
+    existing = gh.find_pr(repo, head)
+    if existing:
+        gh.update_pr(repo, existing["number"], body=body)
+        return existing["number"], True
+    return gh.create_pr(repo, head, base, title, body), False
+
+
 def build_body(title: str, summary: str, session: str, plans: List[str], habits: List[str], previous: str,
                extra_marks: Optional[List[str]] = None, evidence: Optional[List[str]] = None,
-               proofs_ok: bool = False, has_reviewers: bool = False) -> str:
-    marks = preflight.parse_marks(previous)
-    marks.update(preflight.parse_marks("\n".join("- " + m for m in extra_marks or [])))
-    decided: Dict[str, Tuple[str, str]] = {PEER_REVIEW: PEER_REVIEW_BY_GATEKEEPER if has_reviewers else PEER_REVIEW_NO_ROWS}
-    if plans:
-        decided[preflight.norm("Plan first")] = ("applied", "plan: " + ", ".join(plans))
-    if proofs_ok:
-        decided[preflight.norm("Feature proof with evidence")] = ("applied", "kit test-drive: every proof works on this commit")
-    decided.update({k: v for k, v in marks.items()})
+               kit_marks: Optional[Dict[str, Tuple[str, str]]] = None, hint_lines: Optional[List[str]] = None,
+               kit_made: str = "") -> str:
+    agent_marks = preflight.kit_made(habits, kit_made) if kit_made else {}
+    agent_marks.update(preflight.parse_marks(previous))
+    agent_marks.update(preflight.parse_marks("\n".join("- " + m for m in extra_marks or [])))
+    decided = marksmod.decide(agent_marks, kit_marks or {})
     parts = [summary or title, "", session]
     if plans:
         parts += ["", "Plan: " + ", ".join("[%s](%s)" % (p, p) for p in plans)]
     if evidence:
         parts += [""] + evidence
-    parts += ["", preflight.template(habits, decided)]
+    parts += ["", marksmod.section(habits, decided, hint_lines or [])]
     return "\n".join(parts) + "\n"
 
 
 def run(root: str, settings: Settings, summary: str = "", title: str = "", session: str = "", gh: Optional[github.GitHub] = None,
-        push: bool = True, marks: Optional[List[str]] = None) -> Dict[str, object]:
+        push: bool = True, marks: Optional[List[str]] = None, kit_made: str = "",
+        kit_made_paths: Optional[List[str]] = None, features: Optional[List[str]] = None) -> Dict[str, object]:
     branch = gitutil.current_branch(root)
     targets = settings.targets()
     if branch in targets or branch == "HEAD":
@@ -93,10 +174,27 @@ def run(root: str, settings: Settings, summary: str = "", title: str = "", sessi
         path = changelog_cmd.changelog_add(root, summary)
         commit_paths(root, [path], "Add changelog entry")
     edited = set(gitutil.changed_paths(base, "HEAD", cwd=root))
+    if kit_made:
+        extra = sorted(p for p in edited if p not in (kit_made_paths or []) and not p.startswith(generate.CHANGELOG_DIR + "/"))
+        if extra:
+            raise errors.KitError("a PR the kit opens for itself may change only %s, but this branch also changes %s; open it with "
+                                  "`kit pr` and mark each habit yourself" % (", ".join(kit_made_paths or []) or "its changelog entry",
+                                                                             ", ".join(extra)))
     for area in generate.overview_areas(root):
         if area["file"] in edited:
-            overview.confirm(root, area["name"])
-            commit_paths(root, [area["file"]], "Refresh overview fingerprint for %s" % area["name"])
+            path = overview.confirm(root, area["name"])
+            commit_paths(root, [path], "Confirm overview for %s" % area["name"])
+    known = [p.name for p in proofs.all_proofs(settings)]
+    unknown = [n for n in features or [] if n not in known]
+    if unknown:
+        raise errors.KitError("no feature or property named %s; kit-settings has: %s"
+                              % (", ".join('"%s"' % n for n in unknown), ", ".join('"%s"' % n for n in known) or "none"))
+    if features:
+        drove = checks.run_builtin("proofs", checks.Context(root, settings, base=None, role="agent", only=list(features)))
+        if not drove.ok:
+            raise errors.KitError("the proof of a feature this PR names does not work yet, so the PR was not updated:\n"
+                                  + "\n".join(drove.lines))
+        marks = list(marks or []) + [preflight.feature_mark(list(features))]
     found = secretguard.scan_range(root, base, "HEAD", secretguard.local_values(root))
     if found:
         raise errors.KitError(secretguard.report(found))
@@ -107,15 +205,34 @@ def run(root: str, settings: Settings, summary: str = "", title: str = "", sessi
         gitutil.run(["push", "-q", "-u", "origin", "HEAD:refs/heads/%s" % branch], cwd=root, env=gh.git_env())
     title = title or gitutil.out(["log", "-1", "--format=%s"], cwd=root)
     habits = preflight.habits_from(gitutil.show(base, "PREFLIGHT.md", cwd=root))
-    existing = gh.find_pr(repo, "%s:%s" % (gh.login, branch))
+    head = "%s:%s" % (gh.login, branch)
+    existing = gh.find_pr(repo, head)
     drive = proofs.load_summary(root)
     fresh = proofs.is_fresh(drive, lambda commit: changed_between(root, commit))
-    body = build_body(title, summary, session_line(session), plans, habits, existing["body"] if existing else "", marks,
-                      proofs.body_section(drive, fresh), proofs.all_work(drive, fresh), bool(settings.of("reviewer")))
-    if existing:
-        gh.update_pr(repo, existing["number"], body=body)
-        number = existing["number"]
-    else:
-        number = gh.create_pr(repo, "%s:%s" % (gh.login, branch), targets[0], title, body)
+    previous = existing["body"] if existing else ""
+    check_habits = habits if kit_made else None
+    found = preview(root, base, gh, repo)
+    found.named = list(dict.fromkeys(list(features or []) + preflight.named_features("\n".join("- " + m for m in marks or []))
+                                     + preflight.named_features(previous)))
+
+    def body_for(evidence_link: str = "", note: Optional[List[str]] = None) -> str:
+        found.evidence_posted = bool(evidence_link)
+        kit_marks = marksmod.compute(found)
+        status, reason = kit_marks.get(marksmod.PROOF, ("", ""))
+        if status == "applied" and evidence_link:
+            kit_marks[marksmod.PROOF] = (status, "%s: evidence %s" % (reason, evidence_link))
+        return build_body(title, summary, session_line(session), plans, habits, previous, marks,
+                          proofs.body_section(drive, fresh) + (note or []), kit_marks, marksmod.hints(found), kit_made)
+
+    body = body_for()
+    number, updated = open_or_update(gh, repo, head, targets[0], title, body, check_habits)
+    evidence = publish_author_evidence(root, gh, repo, number, drive, fresh) if push else {}
+    if evidence.get("link"):
+        body = body_for(evidence_link=str(evidence["link"]))
+        open_or_update(gh, repo, head, targets[0], title, body, check_habits)
+    elif evidence.get("error"):
+        error = str(evidence["error"])
+        body = body_for(note=[error[:1].upper() + error[1:] + ". `kit pr` still opened the PR.", ""])
+        open_or_update(gh, repo, head, targets[0], title, body, check_habits)
     unmarked = preflight.check_body(body, habits)
-    return {"number": number, "repo": repo, "unmarked": unmarked, "updated": bool(existing)}
+    return {"number": number, "repo": repo, "unmarked": unmarked, "updated": updated, "evidence": evidence_note(evidence)}
