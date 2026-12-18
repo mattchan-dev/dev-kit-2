@@ -43,6 +43,14 @@ class KeyTest(unittest.TestCase):
         self.assertIn("python3", signs)
         self.assertNotIn("tests", signs)
 
+    def test_the_kit_code_is_hashed_once_per_process(self):
+        checkcache.kit_code_hash.cache_clear()
+        with mock.patch("builtins.open", wraps=open) as opened:
+            first = checkcache.kit_code_hash()
+            count = opened.call_count
+            self.assertEqual(checkcache.kit_code_hash(), first)
+            self.assertEqual(opened.call_count, count)
+
     def test_who_never_uses_the_cache(self):
         with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, fake_os_users(folder)):
             self.assertEqual(checkcache.disabled_reason("agent", env={}), "")

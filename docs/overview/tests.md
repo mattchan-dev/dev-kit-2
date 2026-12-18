@@ -40,7 +40,7 @@ Run them with `python3 -m unittest discover -s tests`. Most tests drive the real
 
 - `test_certified_pin.py`: hosts follow only a kit the gate let through: an uncertified matching kit.pyz/kit.lock pair is not followed (and the log says so), a certified pin change and an Owner override are, a certified merge on an uncertified pin does not adopt it, a swapped host key cannot vouch, the followed commit is cached.
 
-- `test_checkcache.py`: the check cache: the key, who never uses it, reuse on the same tree, fresh runs after an edit, a new file or a mode change, failures and tree-changing checks never saved, `cache=no`, corrupt entries, the private folder, the real index untouched. The sandbox runs use a fake OS users file, so the result does not depend on which user runs the tests.
+- `test_checkcache.py`: the check cache: the key (the kit's code hashed once per process), who never uses it, a check keyed on the tree left by the check before it, reuse on the same tree, fresh runs after an edit, a new file or a mode change, failures and tree-changing checks never saved, `cache=no`, corrupt entries, the private folder, the real index untouched. The sandbox runs use a fake OS users file, so the result does not depend on which user runs the tests.
 
 - `test_comment_upsert.py`: checks that an Agent comment quoting the sign-off tag gets no new box per poll, the box matching rules against a stubbed real GitHub, and the dedupe script's selection.
 

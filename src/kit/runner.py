@@ -714,7 +714,7 @@ def post_comments(gh: github.GitHub, repo: str, pr: Dict[str, Any], record: Dict
 
 def post_sign_off(gh: github.GitHub, repo: str, pr: Dict[str, Any], record: Dict[str, Any], owner: str,
                   reviews: Optional[List[Dict[str, Any]]] = None, extra: Optional[List[tuple]] = None, *,
-                  review_round: Optional[int]) -> None:
+                  review_round: Optional[int] = None) -> None:
     """Post or refresh the sign-off box. Only the Owner's own ticks are kept; any other tick is cleared again."""
     items = sign_off_items(record, reviews or [], pr.get("body") or "", extra)
     comment = gh.find_comment(repo, pr["number"], preflight.SIGN_OFF_MARKER, gh.login)

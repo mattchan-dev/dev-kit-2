@@ -48,11 +48,11 @@ flowchart TD
 A release is its own small path, after the merge:
 
 ```mermaid
-flowchart LR
-    door[Agent: kit door release-tag on main] --> yes[Owner: yes in the door issue]
-    yes --> again[Agent: kit door release-tag again: runs release_tag.py, posts the tag request]
-    again --> tag[Gatekeeper: tag release-N on its next poll]
-    tag --> pyz[kit.pyz published from the tag; projects pin it in kit.lock]
+flowchart TD
+    door[Agent: kit door release-tag] --> yes[Owner: yes in the door issue]
+    yes --> again[Agent: kit door release-tag again]
+    again --> tag[Gatekeeper: tag release-N]
+    tag --> pyz[kit.pyz published, projects pin it in kit.lock]
 ```
 
 On a Runner host the kit runs like this:

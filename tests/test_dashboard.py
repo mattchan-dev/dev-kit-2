@@ -286,6 +286,13 @@ class RenderTest(unittest.TestCase):
             self.assertEqual(found["simulators"], ["iPhone 17"])
             self.assertEqual(len(calls), 1, "one lookup at a time, and none again within 15 s")
 
+    def test_a_health_thread_that_cannot_start_lets_the_next_call_try_again(self):
+        with mock.patch.dict(dashboard._HEALTH, {"at": 0.0, "value": None, "running": False}), \
+                mock.patch.object(dashboard.threading.Thread, "start", side_effect=RuntimeError("can't start new thread")):
+            with self.assertRaises(RuntimeError):
+                dashboard.latest_health(15)
+            self.assertFalse(dashboard._HEALTH["running"])
+
     def test_the_standalone_repo_view_is_styled_and_complete(self):
         page = dashboard.repo_view_page(DATA["repos"][0])
         self.assertIn("<style>", page)

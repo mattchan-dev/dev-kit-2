@@ -134,7 +134,12 @@ def latest_health(seconds: float = 15) -> Optional[Dict[str, Any]]:
             _HEALTH["running"] = True
         value = _HEALTH["value"]
     if start:
-        threading.Thread(target=refresh_health, name="kit-dashboard-health", daemon=True).start()
+        try:
+            threading.Thread(target=refresh_health, name="kit-dashboard-health", daemon=True).start()
+        except RuntimeError:
+            with _HEALTH_LOCK:
+                _HEALTH["running"] = False
+            raise
     return value
 
 

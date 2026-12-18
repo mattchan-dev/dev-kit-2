@@ -6,6 +6,7 @@ the user, PATH, the KIT_* variables that change behaviour, the variables that st
 /bin/sh plus every tool the command names. Git-ignored files (a virtualenv, node_modules, build output) are not part of
 the key: a check that depends on them sets cache=no. Only passes are saved, never a check that changed the tree. The Runner, the Gatekeeper, CI and the scheduler never use the cache.
 """
+import functools
 import hashlib
 import json
 import os
@@ -55,6 +56,7 @@ def cache_dir() -> str:
     return folder
 
 
+@functools.lru_cache(maxsize=None)
 def kit_code_hash() -> str:
     from kit import runner
     digest = hashlib.sha256()
