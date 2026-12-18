@@ -12,8 +12,8 @@ import re
 from typing import Callable, Dict, List, Optional, Tuple
 
 HABITS = [
-    ("Plan and design first", "make the mistake impossible in code or structure first; a new feature, data or API change or "
-                              "one-way door, or anything the Owner asks to plan, starts with a short plan in `docs/plans/<name>.md`."),
+    ("Plan and design first", "make the mistake impossible in code or structure; a new feature, data or API change, "
+                              "one-way door or anything the Owner asks to plan starts with a plan in `docs/plans/`."),
     ("Every correction becomes a check", "a fix that could recur is covered by a test, lint or rule; a small change to an existing test "
                                          "counts the same as a new one."),
     ("Feature proof with evidence", "\"done\" means shown working like a user would use it (screenshots, logs, video)."),
