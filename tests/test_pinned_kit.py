@@ -279,6 +279,24 @@ class EachRepoTest(unittest.TestCase):
         self.assertEqual(reported.call_count, 1)
 
 
+class SweepStandbyTest(unittest.TestCase):
+    def test_a_standby_host_skips_the_sweep_before_reading_settings_that_may_not_parse(self):
+        from kit import autocmd, commands, friendly
+        ws = mock.Mock(repo="org/app")
+        ws.host.name.return_value = "wsl-b"
+        ws.settings_at.side_effect = errors.KitError("kit-settings on main does not parse")
+        with mock.patch.object(autocmd.hostmod, "load"), mock.patch.object(autocmd.github, "for_role"), \
+                mock.patch.object(commands, "host_repos", return_value=["org/app"]), \
+                mock.patch.object(autocmd.runner, "Workspace", return_value=ws), \
+                mock.patch.object(autocmd.hosts, "load", return_value=({"active": "wsl-a"}, None)), \
+                mock.patch.object(friendly, "report") as reported, mock.patch("sys.stdout") as out:
+            code = autocmd.cli.COMMANDS["runner sweep"].handler(argparse.Namespace(repo="org/app", all=False))
+        self.assertEqual(code, 0)
+        self.assertFalse(reported.called)
+        self.assertFalse(ws.settings_at.called)
+        self.assertIn("org/app: standby host; the active host (wsl-a) sweeps", "".join(c.args[0] for c in out.write.call_args_list))
+
+
 class DashboardFallbackTest(unittest.TestCase):
     LOCK = {"version": "release-9", "checksum": "sha256:" + "0" * 64}
 
