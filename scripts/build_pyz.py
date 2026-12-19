@@ -16,7 +16,7 @@ FIXED_TIME = (2020, 1, 1, 0, 0, 0)
 def build(version: str, out: str) -> str:
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
     files = sorted(f for f in os.listdir(SOURCE) if f.endswith(".py") and f != "_version.py")
-    tmp = out + ".tmp"
+    tmp = "%s.%d.tmp" % (out, os.getpid())
     with open(tmp, "wb") as raw:
         raw.write(b"#!/usr/bin/env python3\n")
         with zipfile.ZipFile(raw, "w", zipfile.ZIP_DEFLATED) as archive:
