@@ -76,7 +76,7 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 
 - `kit/queues.py`: machine-wide express / standard / heavy queues; standard and heavy slots are sized per host (cores, else the host config's `queue <name> slots=N` row, else `KIT_QUEUE_<NAME>_SLOTS`). A run's status record is left out once its pid is gone, or when `ps` says the process holding that pid started after the record was written (the run died and the pid came back).
 
-- `kit/review.py`: reviewer rows, fresh-session check, trust bound to command and version, last-line verdict, skip agreement notes, `ACCEPT:`/`REJECT:` answers to the agent's defer and won't-fix answers, per-row timeout, merge rule with `option owner-only-review-tools` trusted tools for owner-only files (default 1), where a tool's `changes` verdict turns into approval once every blocker that tool raised is cleared (release 3); `option review-guide <path>` checks (a plain repo path; the file exists, from the settings check) and the packet's `guide.md` with the prompt lines that name it.
+- `kit/review.py`: reviewer rows, fresh-session check, trust bound to command and version, last-line verdict, skip agreement notes, `ACCEPT:`/`REJECT:` answers to the agent's defer and won't-fix answers, per-row timeout, merge rule with `option owner-only-review-tools` trusted tools for owner-only files (default 1), where a tool's `changes` verdict turns into approval once every blocker that tool raised is cleared (release 3); `option review-guide <path>` checks (a plain repo path; the file exists and no part of its path is a symlink, from the settings check) and the packet's `guide.md` with the prompt lines that name it.
 
 - `kit/reviewcmd.py`: `kit door`, `kit peer-review` (release 3).
 

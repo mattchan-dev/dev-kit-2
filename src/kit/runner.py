@@ -659,7 +659,7 @@ def review_guide(ws: Workspace, base: str) -> Tuple[Optional[str], str]:
     file is missing there the review runs without it and says why: the full check already fails every PR whose tree
     lacks the file, so the PR under review is the one that adds it back."""
     target_settings = ws.settings_at(base)
-    if target_settings.first("option", "review-guide") is None:
+    if not review.guide_set(target_settings):
         return None, ""
     path = review.guide_path(target_settings)
     bad = review.guide_path_problem(path)
