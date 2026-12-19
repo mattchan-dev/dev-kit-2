@@ -7,7 +7,7 @@ import unittest
 
 from harness import SandboxTest
 
-from kit import review
+from kit import gitutil, review, runner
 from kit.settings import load_text
 
 GUIDE = "# Review guide\n\n- Every motor change names its current limit.\n"
@@ -72,6 +72,24 @@ class GuideUnitTest(unittest.TestCase):
                     "guide_problem": review.missing_guide("docs/REVIEW.md", "main", "0123456789abcdef")}]
         text = review.render(reviews, "h")
         self.assertIn("Review guide: not used. option review-guide docs/REVIEW.md is not on main at 0123456789", text)
+
+
+class GuideOnTargetTest(unittest.TestCase):
+
+    def test_only_a_file_on_the_target_is_a_guide(self):
+        repo = tempfile.mkdtemp()
+        for args in (["init", "-q"], ["config", "user.email", "t@example.com"], ["config", "user.name", "t"]):
+            gitutil.run(args, cwd=repo)
+        os.makedirs(os.path.join(repo, "docs", "REVIEW.md"))
+        for name, text in (("kit-settings", "option  review-guide  docs/REVIEW.md\n"), ("docs/REVIEW.md/points.md", GUIDE)):
+            with open(os.path.join(repo, name), "w") as handle:
+                handle.write(text)
+        gitutil.run(["add", "-A"], cwd=repo)
+        gitutil.run(["commit", "-q", "-m", "guide path is a folder"], cwd=repo)
+        base = gitutil.run(["rev-parse", "HEAD"], cwd=repo).stdout.strip()
+        ws = runner.Workspace.__new__(runner.Workspace)
+        ws.git_dir, ws.target = repo, "main"
+        self.assertEqual(runner.review_guide(ws, base), (None, review.missing_guide("docs/REVIEW.md", "main", base)))
 
 
 class GuideSandboxBase(SandboxTest):

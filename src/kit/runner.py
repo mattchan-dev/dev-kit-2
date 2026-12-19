@@ -665,7 +665,8 @@ def review_guide(ws: Workspace, base: str) -> Tuple[Optional[str], str]:
     bad = review.guide_path_problem(path)
     if bad:
         return None, bad
-    text = ws.show(base, path)
+    kind = gitutil.run(["cat-file", "-t", "%s:%s" % (base, path)], cwd=ws.git_dir, check=False).stdout.strip()
+    text = ws.show(base, path) if kind == "blob" else None
     if text is None:
         return None, review.missing_guide(path, ws.target, base)
     return text, ""
