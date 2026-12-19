@@ -97,6 +97,23 @@ class LifecycleModelTest(unittest.TestCase):
         with small(), mock.patch.object(pr_lifecycle, "verdict", side_effect=lambda state: True):
             self.assertIn("certified", pr_lifecycle.explore()["broken"])
 
+    def test_a_runner_that_polled_merged_prs_would_merge_twice(self):
+        with small(), mock.patch.object(pr_lifecycle, "POLLS_OPEN_PRS_ONLY", False):
+            self.assertEqual(pr_lifecycle.explore()["broken"], ["once"])
+
+    def test_dropping_old_reviews_never_changes_the_list(self):
+        state = pr_lifecycle.START
+        with small(MAX_HEAD=3):
+            self.walk(state)
+
+    def walk(self, state):
+        for step in ["poll: check passes, review blocker", "push", "poll: check passes, review should-fix", "push",
+                     "poll: check passes, review blocker", "push", "main moves", "poll: check fails"]:
+            state = dict(pr_lifecycle.steps(state, False))[step]
+            for old_carry in (False, True):
+                self.assertEqual(pr_lifecycle.fix_state(state, old_carry), pr_lifecycle.fix_state(pr_lifecycle.normal(state), old_carry), step)
+        self.assertEqual(len(state.reviews), 3, "three reviews, so normal() dropped one")
+
     def test_the_row_prints_its_result_and_writes_the_log(self):
         folder = "/tmp/kit-model-%d" % os.getpid()
         with small(), mock.patch.dict(os.environ, {"KIT_EVIDENCE_DIR": folder}), mock.patch("sys.stdout"):

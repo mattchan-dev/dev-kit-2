@@ -21,12 +21,20 @@ report found the state machines where a model pays off; the most important one i
 - **The lifecycle model** `tests/models/pr_lifecycle.py` (row "runner pr lifecycle"): a stdlib, breadth-first,
   explicit-state model check. It explores every order of poll, push, approve, tick, answer, merge and main moving on,
   within small bounds (two pushes, one move of main, a round limit of two), merging states whose futures are equal.
-  The merge gate and the To fix list are the kit's own functions; only git, GitHub and the reviewer are stood in for.
+  It is a model of the merge gate's rules, not the real merge path: its gate follows `runner.merge`'s refusals in order
+  and its To fix list follows `runner.to_fix_state`, built from the kit's own helpers (`tofix.collect`,
+  `tofix.merge_blockers`, `runner.owner_approved`, `runner.earlier_reviews`, `preflight.cleared`); git, certificates,
+  GitHub and the reviewer are stood in for. Like `runner.poll`, it never polls a merged PR; a test shows that a Runner
+  that did would merge twice.
   Invariants: nothing merges without a passing check for the current head and main tip; nothing merges with an open
   blocker or a waiting sign-off line; nothing merges twice; a new push needs a new approval; a failed check never drops
   open review items; auto-revert never has work; the loop ends (at the round limit the Agent owes nothing, and every
   state whose check passed or has not run can still merge). `--old-carry` runs the To fix list as it was before Dec 18
   and finds that bug in three steps.
+- **A test-harness race**: the parallel test runner (from main) forks its workers after the harness made its build
+  folder, so on Linux two workers built kit.pyz into one folder at once and broke each other's build; the Runner's first
+  check of this PR failed on it. The harness now builds kit.pyz once per process (a fraction of a second each), and a
+  test forks six builders at once.
 - **Feature proof** "model rows" (tests/proofs/model_row.py, on the verify driver): a project with an order status and
   a model row; the report names the row and the Runner writes Formal model applied.
 

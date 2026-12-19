@@ -1,9 +1,11 @@
-"""Model row "runner pr lifecycle": an explicit-state check of the Runner's PR lifecycle: full check, peer review, To fix
-rounds, sign-off, certificate, merge and revert. It explores, breadth first and up to small bounds, every order of
-poll, push, approve, tick, answer, merge and main moving on. The merge gate and the To fix list are the kit's own code
-(runner.owner_approved, runner.earlier_reviews, tofix.collect, tofix.merge_blockers, tofix.loop_sign_off, tofix.render,
-preflight.cleared); the model stands in only for git, the github PR (its state moves from "open" to "merged", and back
-to "open" if auto-revert undoes the merge) and the reviewer.
+"""Model row "runner pr lifecycle": an explicit-state model of the Runner's PR lifecycle and its merge gate's rules: full
+check, peer review, To fix rounds, sign-off, certificate, merge and revert. It explores, breadth first and up to small
+bounds, every order of poll, push, approve, tick, answer, merge and main moving on. It is a model, not the real merge
+path: gate() follows runner.merge's refusals in its order and fix_state() follows runner.to_fix_state, built from the
+kit's own helpers (runner.owner_approved, runner.earlier_reviews, runner.review_key, tofix.collect,
+tofix.merge_blockers, tofix.loop_sign_off, tofix.render, preflight.cleared). It stands in for git, certificates, the
+github PR (its state moves from "open" to "merged", and back to "open" if auto-revert undoes the merge; like
+runner.poll, which lists only open PRs, it never polls a merged one) and the reviewer.
 
 Invariants, each checked against the model's own record of what happened, not against the gate's answer:
     certified     nothing merges without a passing full check (its certificate) for the current head and main tip
@@ -11,7 +13,7 @@ Invariants, each checked against the model's own record of what happened, not ag
     once          nothing merges twice
     approval      a new push always needs a new approval: the merged head is the one the Owner approved last
     carry         a failed check never drops open review items: every finding of the last review stays on the list
-    no-revert     auto-revert never has an uncertified merge to undo
+    no-revert     auto-revert never has an uncertified merge to undo (the backstop if certified ever broke)
     loop-ends     at the round limit the Agent owes nothing (the list shows 0 open), and from every state whose check
                   passed or has not run the PR can still merge
 
@@ -31,6 +33,7 @@ OWNER, AGENT, REPO, NUMBER, TOOL = "owner", "agent", "org/app", 1, "claude"
 MAX_HEAD, MAX_MAIN, LIMIT = 2, 1, 2
 OWNER_FILE = ("owner-file", "owner-only file changed: kit-settings")
 FINDINGS = {"none": (), "blocker": (("blocker", "handle an empty list"),), "should-fix": (("should-fix", "name the helper"),)}
+POLLS_OPEN_PRS_ONLY = True
 INVARIANTS = ["certified", "cleared", "once", "approval", "carry", "no-revert", "loop-ends"]
 
 
@@ -150,11 +153,9 @@ def normal(state: State) -> State:
 
 
 def steps(state: State, old_carry: bool) -> Iterator[Tuple[str, State]]:
-    if state.pr_state == "merged":
-        if gate(state, old_carry):
-            yield "merge again", state._replace(merged=state.merged + ((state.head, state.main),))
-        if (state.merged[-1][0], state.merged[-1][1], True) not in state.verdicts:
-            yield "auto-revert", state._replace(pr_state="open", main=state.main + 1)
+    if state.merged and (state.merged[-1][0], state.merged[-1][1], True) not in state.verdicts:
+        yield "auto-revert", state._replace(pr_state="open", main=state.main + 1)
+    if state.pr_state == "merged" and POLLS_OPEN_PRS_ONLY:
         return
     if verdict(state) is None:
         rounds = state.rounds if state.head in state.rounds else state.rounds + (state.head,)
@@ -270,14 +271,15 @@ def report(result: Dict[str, Any], old_carry: bool) -> List[str]:
 
 def main(argv: List[str]) -> int:
     old_carry = "--old-carry" in argv
-    lines = report(explore(old_carry), old_carry)
+    result = explore(old_carry)
+    lines = report(result, old_carry)
     print("\n".join(lines))
     folder = os.environ.get("KIT_EVIDENCE_DIR")
     if folder:
         os.makedirs(folder, exist_ok=True)
         with open(os.path.join(folder, "pr-lifecycle.log"), "w", encoding="utf-8") as handle:
             handle.write("\n".join(lines) + "\n")
-    return 1 if "BROKEN" in lines[1] else 0
+    return 1 if result["broken"] else 0
 
 
 if __name__ == "__main__":

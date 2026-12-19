@@ -279,10 +279,6 @@ class RunTestsTest(unittest.TestCase):
         self.assertEqual(order, ["new", "b", "c", "a"])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 def build_in_child(version: str) -> None:
     import harness
     harness._BUILT.clear()
@@ -299,3 +295,7 @@ class ForkedWorkersBuildTest(unittest.TestCase):
         for child in children:
             child.join(60)
         self.assertEqual([child.exitcode for child in children], [0] * 6)
+
+
+if __name__ == "__main__":
+    unittest.main()
