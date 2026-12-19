@@ -107,7 +107,7 @@ class PublishReleaseTest(unittest.TestCase):
 
     def publish(self, manual=False, tag=TAG, started_by="owner"):
         return publish_release.publish(self.root, tag, manual, started_by, load_text(SETTINGS), self.issue, REPO,
-                                       self.releases, self.out, self.tested.append, sys.executable, self.said.append)
+                                       self.releases, self.out, self.tested.append, lambda: sys.executable, self.said.append)
 
     def refused(self, needle, **kwargs):
         with self.assertRaises(errors.KitError) as caught:
@@ -147,7 +147,8 @@ class PublishReleaseTest(unittest.TestCase):
         owner = load_text(read(os.path.join(harness.ROOT, "kit-settings")).decode()).role_login("owner")
         self.assertNotEqual(owner, "mallory")
         stderr = io.StringIO()
-        with mock.patch.dict(os.environ, {"GH_TOKEN": "test-token", "GH_REPO": REPO}), redirect_stderr(stderr):
+        with mock.patch.dict(os.environ, {"GH_TOKEN": "test-token", "GH_REPO": REPO}), redirect_stderr(stderr), \
+                mock.patch("shutil.which", return_value=None):
             code = publish_release.main(["--tag", TAG, "--tag-checkout", self.root, "--manual", "--started-by", "mallory",
                                          "--out", self.out])
         self.assertEqual(code, 1)

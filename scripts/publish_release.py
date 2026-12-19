@@ -123,7 +123,7 @@ def door_record(gh, repo: str, settings, tag: str, commit: str):
 
 
 def publish(tag_checkout: str, tag: str, manual: bool, started_by: str, settings, gh, repo: str, releases, out_dir: str,
-            run_tests, python: str, say=print) -> str:
+            run_tests, find_python, say=print) -> str:
     if not doors.RELEASE_TAG.match(tag):
         refuse("%s is not a release-N tag" % tag)
     owner = settings.role_login("owner")
@@ -134,7 +134,7 @@ def publish(tag_checkout: str, tag: str, manual: bool, started_by: str, settings
     if not commit or gitutil.rev("HEAD", cwd=tag_checkout) != commit:
         refuse("HEAD is not the commit of %s; check out the tag first" % tag)
     run_tests(tag_checkout)
-    built = build_twice(tag_checkout, tag, out_dir, python)
+    built = build_twice(tag_checkout, tag, out_dir, find_python())
     say("built %s for %s at %s" % (built, tag, commit[:12]))
     approved = door_record(gh, repo, settings, tag, commit)
     if approved is None:
@@ -195,7 +195,7 @@ def main(argv=None) -> int:
         gh = github.RealGitHub(lambda: (token, time.time() + 3600), "github-actions" + github.APP_SUFFIX)
         os.makedirs(args.out, exist_ok=True)
         publish(os.path.abspath(args.tag_checkout), args.tag, args.manual, args.started_by, publishing_settings(), gh, repo,
-                GhReleases(), args.out, lambda root: release_tag.run_tests(root, env_without_tokens()), release_tag.python39())
+                GhReleases(), args.out, lambda root: release_tag.run_tests(root, env_without_tokens()), release_tag.python39)
     except (errors.KitError, subprocess.CalledProcessError) as exc:
         print(str(exc), file=sys.stderr)
         return 1

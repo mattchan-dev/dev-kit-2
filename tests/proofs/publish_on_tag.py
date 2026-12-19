@@ -90,7 +90,7 @@ def run(evidence):
             try:
                 built = publish_release.publish(clone, tag, manual, started_by, settings, sb.fake("github-actions[bot]"),
                                                 "org/app", releases, os.path.join(clone, "dist"), lambda root: None,
-                                                sys.executable, said.append)
+                                                lambda: sys.executable, said.append)
                 outcome = (True, built)
             except errors.KitError as exc:
                 said.append(str(exc))
