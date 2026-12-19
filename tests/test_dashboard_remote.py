@@ -144,7 +144,7 @@ class LocalTest(Base):
         os.makedirs(own)
         with open(os.path.join(own, "url.txt"), "w") as handle:
             handle.write(self.url + "\n")
-        env = {k: v for k, v in os.environ.items() if not k.startswith("KIT_")}
+        env = harness.outer_env()
         env.update(PYTHONPATH=SRC, HOME=self.work, KIT_DASHBOARD_DIR=own, KIT_HOST_CONFIG=os.path.join(self.work, "none"),
                    **harness.fake_os_users(self.work, {}))
         run = lambda *extra: subprocess.run([sys.executable, "-m", "kit", "dashboard", "--print-url"] + list(extra), cwd=SRC, env=env,

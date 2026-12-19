@@ -7,12 +7,21 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "src"))
 
 from kit import preflight
+
+TRACE_VARIABLES = ("KIT_TRACE_DIR", "KIT_TRACE_TEST")
+
+
+def outer_env(drop: Tuple[str, ...] = ("KIT_",)) -> Dict[str, str]:
+    """This run's environment without the variables that start with `drop`, but with the picked-tests trace variables, so
+    a kit or Python a test starts is traced like the test itself."""
+    return {k: v for k, v in os.environ.items() if not k.startswith(drop) or k in TRACE_VARIABLES}
+
 
 _BUILT: Dict[str, str] = {}
 # Under /tmp, not $TMPDIR: on macOS that is private to this user, and the sandbox runner user (nobody) must read it.
@@ -167,7 +176,7 @@ class Sandbox:
     def env(self, actor: str, host: Optional[str] = None, **extra: str) -> Dict[str, str]:
         # Nothing from the outer run leaks in: a kit that runs these tests (the Runner sets KIT_ROLE and more) must not
         # change what the sandboxed kit does.
-        env = {k: v for k, v in os.environ.items() if not k.startswith("KIT_") or k in ("KIT_TRACE_DIR", "KIT_TRACE_TEST")}
+        env = outer_env()
         for key in ("CI", "GITHUB_ACTIONS", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "PYTHONDONTWRITEBYTECODE"):
             env.pop(key, None)
         env.update(KIT_GITHUB_FAKE=self.state, KIT_GITHUB_ACTOR=actor, KIT_QUEUE_DIR=os.path.join(self.dir, "queues"),
