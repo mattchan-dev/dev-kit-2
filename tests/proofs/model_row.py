@@ -1,0 +1,67 @@
+"""Proof for the feature "model rows": a project has an order status that moves new -> paid -> shipped and a `model`
+row whose model check explores every order of events. `kit report hotspots` says the state machine has that model row;
+the agent changes the model, opens a PR, and the Runner runs the model row and writes "Formal model: applied" into the
+PR body. Runs on the verify driver; writes $KIT_EVIDENCE_DIR/model-row.log."""
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from verify import Drive
+
+from kit import preflight
+
+NAME = "model-row"
+ORDERS = '''def advance(order):
+    if order["status"] == "new":
+        order["status"] = "paid"
+    elif order["status"] == "paid":
+        order["status"] = "shipped"
+    return order
+
+
+def cancel(order):
+    if order["status"] != "shipped":
+        order["status"] = "cancelled"
+    return order
+'''
+MODEL = '''import collections
+import os
+import sys
+
+sys.path.insert(0, os.getcwd())
+
+from app import orders
+
+seen, queue = {"new"}, collections.deque(["new"])
+while queue:
+    status = queue.popleft()
+    for step in (orders.advance, orders.cancel):
+        after = step({"status": status})["status"]
+        assert not (status == "shipped" and after != "shipped"), "a shipped order moved to %s" % after
+        if after not in seen:
+            seen.add(after)
+            queue.append(after)
+print("orders model: %d states (%s), shipped never moves" % (len(seen), ", ".join(sorted(seen))))
+sys.exit(0 if seen == {"new", "paid", "shipped", "cancelled"} else 1)
+'''
+SANDBOX = {"extra_settings": 'model  "orders lifecycle"  run="python3 tests/model_orders.py"\n',
+           "extra_files": {"app/__init__.py": "", "app/orders.py": ORDERS, "tests/model_orders.py": MODEL}}
+
+
+def scenario(drive: Drive) -> bool:
+    report = drive.kit(["report", "hotspots"], log=True).stdout
+    drive.branch("model", {"tests/model_orders.py": MODEL.replace("shipped never moves", "a shipped order never moves")},
+                 "Say what the orders model checks")
+    number = drive.open_pr("Say what the orders model checks")
+    drive.poll()
+    body = drive.body(number)
+    drive.show("the PR body the Runner wrote", body)
+    mark = preflight.parse_marks(body).get(preflight.norm("Formal model for hard state machines"))
+    drive.say("Formal model mark: %r" % (mark,))
+    return ("model: orders lifecycle" in report and mark is not None and mark[0] == "applied"
+            and "model row ran on this commit: orders lifecycle" in mark[1])
+
+
+if __name__ == "__main__":
+    sys.exit(Drive.main(NAME, scenario, **SANDBOX))

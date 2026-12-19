@@ -85,7 +85,6 @@ def check(rng: random.Random) -> None:
         assert sorted(shown) == sorted(want), "box lines %r, the body asks for %r" % (sorted(shown), sorted(want))
         assert {t for t, v in shown.items() if v} == {t for t, v in owner_says.items() if v}, \
             "ticked %r, the Owner ticked %r" % ({t for t, v in shown.items() if v}, owner_says)
-        assert not any(preflight.norm(text.split(":", 1)[0]) in preflight.NO_ROW_HABITS for text in shown)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
 

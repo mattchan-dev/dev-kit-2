@@ -1,0 +1,110 @@
+"""Model rows: the `model` row kind, the Formal model mark it earns, the hotspots report counting it for state machines,
+and the model check of the Runner's PR lifecycle (tests/models/pr_lifecycle.py), including that each invariant catches
+the bug it is there for."""
+import os
+import sys
+import unittest
+from unittest import mock
+
+from harness import ROOT
+
+from kit import preflight, proofs, runner, sweep, tofix
+from kit.settings import load_text
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "models"))
+
+import pr_lifecycle
+
+ROW = 'model  "orders lifecycle"  run="python3 tests/models/orders.py"\n'
+ORDERS = 'def advance(order):\n    if order["status"] == "new":\n        order["status"] = "paid"\n    elif order["status"] == "paid":\n        order["status"] = "shipped"\n'
+
+
+def small(**bounds):
+    values = {"MAX_HEAD": 1, "MAX_MAIN": 1}
+    values.update(bounds)
+    return mock.patch.multiple(pr_lifecycle, **values)
+
+
+class ModelRowTest(unittest.TestCase):
+    def test_a_model_row_runs_like_a_property_row_without_a_seed(self):
+        settings = load_text(ROW)
+        found = proofs.all_proofs(settings)
+        self.assertEqual([(p.kind, p.name, p.command) for p in found], [("model", "orders lifecycle", "python3 tests/models/orders.py")])
+        results = proofs.run_all(settings, lambda command, label: (0, "3 states"), "/tmp/kit-model-evidence", [], seed=7)
+        self.assertEqual((results[0]["kind"], results[0]["ok"], "seed" in results[0]), ("model", True, False))
+        self.assertEqual(proofs.verdict_lines(results), ['model "orders lifecycle": works [advisory]'])
+
+    def test_a_new_or_changed_model_row_is_touched(self):
+        self.assertEqual(proofs.touched_features("", ROW, []), {"orders lifecycle": "new in this PR"})
+        self.assertEqual(proofs.touched_features(ROW, ROW, ["tests/models/orders.py"]), {"orders lifecycle": "its proof changed"})
+
+    def test_a_formal_model_skip_reaches_the_sign_off_box_again(self):
+        body = "- Formal model for hard state machines: skipped: no time"
+        self.assertEqual(preflight.sign_off_items(body, [name for name, _ in preflight.HABITS], [], []),
+                         [("skip", "Formal model for hard state machines: skipped: no time")])
+
+
+class HotspotsCountModelRowsTest(unittest.TestCase):
+    def entry(self):
+        return {"kind": "state machine", "path": "app/orders.py", "line": 2, "names": ["status"], "why": "moves",
+                "values": ["new", "paid", "shipped"]}
+
+    def test_a_state_machine_names_its_model_row_and_a_parser_never_counts_one(self):
+        text = 'from app import orders\nfor s in ("new", "paid"):\n    orders.advance({"status": s})\n'
+        with mock.patch.object(sweep, "row_texts", return_value=[("model", "orders lifecycle", text)]), \
+                mock.patch.object(sweep, "code_files", return_value=["app/orders.py"]), \
+                mock.patch.object(sweep, "read", return_value=ORDERS + "\ndef parse_order(t):\n    return orders\n"):
+            report = sweep.find("/nowhere", load_text(""))
+        machine = report["state_machines"][0]
+        self.assertEqual(machine["covered_by"], ["model: orders lifecycle"])
+        self.assertEqual(sweep.coverage(machine), "model: orders lifecycle")
+        self.assertEqual([p["covered_by"] for p in report["parsers"]], [[]])
+        self.assertIn("1 state machines (0 without a model row)", sweep.summary(report))
+
+    def test_a_property_row_alone_still_says_no_model_row(self):
+        item = dict(self.entry(), covered_by=["property: orders round trip"])
+        self.assertEqual(sweep.coverage(item), "property: orders round trip; no model row")
+
+    def test_the_kit_s_pr_state_machine_has_the_lifecycle_model(self):
+        with open(os.path.join(ROOT, "kit-settings"), encoding="utf-8") as handle:
+            report = sweep.find(ROOT, load_text(handle.read()))
+        github = [m for m in report["state_machines"] if m["path"] == "src/kit/github.py"]
+        self.assertEqual([m["covered_by"] for m in github], [["model: runner pr lifecycle"]])
+
+
+class LifecycleModelTest(unittest.TestCase):
+    def test_every_invariant_holds_on_the_kit_as_it_is(self):
+        with small():
+            result = pr_lifecycle.explore()
+        self.assertEqual(result["broken"], [], result["trace"])
+        self.assertGreater(result["states"], 100)
+
+    def test_the_dec_18_list_breaks_carry_in_three_steps(self):
+        with small():
+            result = pr_lifecycle.explore(old_carry=True)
+        self.assertEqual((result["broken"], result["trace"]),
+                         (["carry"], ["poll: check passes, review blocker", "push", "poll: check fails"]))
+
+    def test_a_gate_without_the_approval_check_breaks_approval(self):
+        with small(), mock.patch.object(runner, "owner_approved", return_value=True):
+            self.assertIn("approval", pr_lifecycle.explore()["broken"])
+
+    def test_a_gate_that_ignores_blockers_breaks_cleared(self):
+        with small(), mock.patch.object(tofix, "merge_blockers", return_value=[]):
+            self.assertEqual(pr_lifecycle.explore()["broken"], ["cleared"])
+
+    def test_a_gate_that_ignores_the_certificate_breaks_certified(self):
+        with small(), mock.patch.object(pr_lifecycle, "verdict", side_effect=lambda state: True):
+            self.assertIn("certified", pr_lifecycle.explore()["broken"])
+
+    def test_the_row_prints_its_result_and_writes_the_log(self):
+        folder = "/tmp/kit-model-%d" % os.getpid()
+        with small(), mock.patch.dict(os.environ, {"KIT_EVIDENCE_DIR": folder}), mock.patch("sys.stdout"):
+            self.assertEqual(pr_lifecycle.main([]), 0)
+            self.assertEqual(pr_lifecycle.main(["--old-carry"]), 1)
+        with open(os.path.join(folder, "pr-lifecycle.log"), encoding="utf-8") as handle:
+            self.assertIn("BROKEN: carry", handle.read())
+
+
+if __name__ == "__main__":
+    unittest.main()

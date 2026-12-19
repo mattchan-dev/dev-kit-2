@@ -1,0 +1,43 @@
+# Plan: model rows
+
+## Why
+
+PR 1 (docs/plans/skipped-marks.md) gave the Reusable verify driver and Property tests habits rows the kit can run.
+Formal model still had no row type, so it could never be applied and PR 1 kept it off the sign-off box. The hotspots
+report found the state machines where a model pays off; the most important one is the Runner's own PR lifecycle
+(check, To fix rounds, sign-off, certificate, merge, revert), where the Dec 18 bug lived.
+
+## What changes
+
+- **The `model` row kind**: `model "name" run="..."` in kit-settings. It runs like a property row (KIT_EVIDENCE_DIR,
+  touched when its row or a file its command names changes, `kit test-drive --feature "name"`), without a seed.
+- **Formal model mark**: applied when a model row ran on the checked commit and passed; skipped when one failed or the
+  Runner has yet to run main's model rows; otherwise not used, with the "consider a model row" hint when the PR adds a
+  state list. The mark code for property and model rows is now one function.
+- **Formal model back on the sign-off box**: `preflight.NO_ROW_HABITS` is gone, so a skip of Formal model reaches the
+  Owner like any other skip.
+- **Hotspots report**: a state machine is covered by a property or a model row and says "no model row" until a model
+  row covers it; parsers count only property rows. The summary counts state machines without a model row.
+- **The lifecycle model** `tests/models/pr_lifecycle.py` (row "runner pr lifecycle"): a stdlib, breadth-first,
+  explicit-state model check. It explores every order of poll, push, approve, tick, answer, merge and main moving on,
+  within small bounds (two pushes, one move of main, a round limit of two), merging states whose futures are equal.
+  The merge gate and the To fix list are the kit's own functions; only git, GitHub and the reviewer are stood in for.
+  Invariants: nothing merges without a passing check for the current head and main tip; nothing merges with an open
+  blocker or a waiting sign-off line; nothing merges twice; a new push needs a new approval; a failed check never drops
+  open review items; auto-revert never has work; the loop ends (at the round limit the Agent owes nothing, and every
+  state whose check passed or has not run can still merge). `--old-carry` runs the To fix list as it was before Dec 18
+  and finds that bug in three steps.
+- **Feature proof** "model rows" (tests/proofs/model_row.py, on the verify driver): a project with an order status and
+  a model row; the report names the row and the Runner writes Formal model applied.
+
+## Not in this PR
+
+- Models for the other state machines the report lists (the host handover state).
+- Property rows for more of the parsers the report lists.
+
+## Done when
+
+- `tests/test_model_rows.py`: the row kind runs and is touched, Formal model skips reach the box, the report counts model
+  rows, the lifecycle model holds, and each of approval, cleared, certified and carry breaks when the gate drops the
+  check it stands for.
+- `kit test-drive` runs the "runner pr lifecycle" model row and the "model rows" feature proof.

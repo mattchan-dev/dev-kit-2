@@ -1,8 +1,9 @@
-"""Feature proofs, property tests and their evidence (release 2).
+"""Feature proofs, property tests, model checks and their evidence (release 2).
 
 kit-settings rows:
     feature   "sign in"  proof="sh tests/proofs/sign_in.sh"  [required=yes]  [suite=app]  [needs=macos]
     property  "parser round trip"  run="python3 tests/prop_parse.py"  [runs=200]  [required=yes]
+    model     "order lifecycle"  run="python3 tests/models/orders.py"  [required=yes]
     verify    driver=tests/verify.sh
     option    proof-min-runs  15
     option    proof-max-retries  2%
@@ -12,7 +13,9 @@ A proof is a command that shows a feature working the way a user would use it. I
     KIT_FEATURE       the feature's name
     KIT_VERIFY        the shared verify driver (absolute path), when a `verify` row names one
     KIT_SEED, KIT_RUNS  for `property` rows: the seed to generate inputs from, and how many cases to try
-Exit 0 means the feature works. A failing proof is retried once and the retry is recorded.
+A `model` row runs a model check (a formal model of a state machine that explores its states and checks invariants);
+it runs like a property row, without a seed. Exit 0 means the feature works (the property or the invariants hold).
+A failing proof is retried once and the retry is recorded.
 
 Required or advisory: a proof is required when the Owner marks it `required=yes`, or once it has `proof-min-runs` green
 runs on the target with under `proof-max-retries` retries (history from merged full checks, kept in refs/kit/status).
@@ -43,6 +46,7 @@ from kit import errors, gitutil, preflight, secretguard
 from kit.settings import Row, Settings, parse_rows
 
 EVIDENCE_DIR = ".kit/evidence"
+PROOF_KINDS = ("feature", "property", "model")
 IMAGE = (".png", ".jpg", ".jpeg", ".gif")
 VIDEO = (".mp4", ".mov", ".webm")
 DIAGRAM = (".mmd", ".svg")
@@ -68,12 +72,12 @@ class Proof:
 
 
 def all_proofs(settings: Settings) -> List[Proof]:
-    return [Proof(r) for r in settings.of("feature") + settings.of("property")]
+    return [Proof(r) for kind in PROOF_KINDS for r in settings.of(kind)]
 
 
 def _proof_rows(settings_text: Optional[str]) -> Dict[str, Row]:
     rows = parse_rows(settings_text or "") if settings_text else []
-    return {r.name: r for r in rows if r.kind in ("feature", "property")}
+    return {r.name: r for r in rows if r.kind in PROOF_KINDS}
 
 
 def proof_files(command: str) -> List[str]:
@@ -102,7 +106,7 @@ def _command(row: Row) -> str:
 
 
 def touched_features(base_settings: Optional[str], head_settings: Optional[str], changed: List[str]) -> Dict[str, str]:
-    """name -> why, for every feature or property a PR touches: its row is new or changed between the two kit-settings
+    """name -> why, for every feature, property or model a PR touches: its row is new or changed between the two kit-settings
     texts, a file its command names changed, or a helper changed: a file in the folder (or a subfolder) of one of those
     files that no proof names, before or after the PR."""
     before, after = _proof_rows(base_settings), _proof_rows(head_settings)
