@@ -48,10 +48,11 @@ class FakeIssue:
         self.editors[comment["id"]] = [{"editor": author}] + ([{"editor": edited_by}] if edited_by else [])
         return comment["id"]
 
-    def door_tagged(self, commit, checksum, tag=TAG, requester="agent", gatekeeper=GATEKEEPER, edited_by=None):
+    def door_tagged(self, commit, checksum, tag=TAG, requester="agent", gatekeeper=GATEKEEPER, edited_by=None,
+                    result_edited_by=None):
         request = self.say(requester, doors.tag_request_text(tag, commit, checksum), edited_by)
         self.say(gatekeeper, doors.tag_result_text({"request": request, "used": request - 1, "ok": True, "tag": tag,
-                                                    "commit": commit, "why": ""}))
+                                                    "commit": commit, "why": ""}), result_edited_by)
 
     def find_issue(self, repo, title, authors=None):
         return 7 if repo == REPO and title == doors.ISSUE_TITLE else None
@@ -160,6 +161,12 @@ class PublishReleaseTest(unittest.TestCase):
                           stderr.getvalue())
         self.assertEqual(os.listdir(self.out), [])
 
+    def test_no_python_to_build_with_is_refused_with_a_clear_reason(self):
+        with self.assertRaises(errors.KitError) as caught:
+            publish_release.build(self.root, TAG, False, "", load_text(SETTINGS), self.out, self.tested.append, lambda: "")
+        self.assertIn("no Python 3.9 to test and build with", str(caught.exception))
+        self.assertEqual(self.tested, [])
+
     def test_the_owners_login_matches_whatever_its_capitals(self):
         self.assertEqual(self.publish(manual=True, started_by="OWNER"), self.built)
 
@@ -194,6 +201,7 @@ class PublishReleaseTest(unittest.TestCase):
         self.issue.door_tagged(self.commit, self.built, edited_by="mallory")
         self.issue.door_tagged(self.commit, self.built, gatekeeper="mallory")
         self.issue.door_tagged(self.commit, self.built, requester="mallory")
+        self.issue.door_tagged(self.commit, self.built, result_edited_by="mallory")
         self.refused("no record that the Gatekeeper made %s" % TAG)
 
     def test_a_door_record_for_another_commit_is_refused(self):
@@ -259,7 +267,8 @@ class GhReleasesTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             log, fake = os.path.join(folder, "gh.log"), os.path.join(folder, "gh")
             with open(fake, "w", encoding="utf-8") as handle:
-                handle.write('#!/bin/sh\necho "$@" >> %s\n[ "$2" = view ] && exit 1\nexit 0\n' % log)
+                handle.write('#!/bin/sh\necho "$@" >> %s\n[ "$2" = view ] && { echo "release not found" >&2; exit 1; }\n'
+                             'exit 0\n' % log)
             os.chmod(fake, 0o755)
             releases = publish_release.GhReleases(fake)
             self.assertIsNone(releases.assets(TAG))
@@ -270,6 +279,16 @@ class GhReleasesTest(unittest.TestCase):
         self.assertEqual(lines[1], "release create %s a/kit.pyz a/kit.pyz.sha256 --verify-tag --title %s --notes notes" % (TAG, TAG))
         self.assertEqual(lines[2], "release upload %s a/kit.pyz.sha256" % TAG)
         self.assertNotIn("--clobber", "\n".join(lines))
+
+    def test_a_failed_view_that_is_not_release_not_found_stops_instead_of_creating(self):
+        with tempfile.TemporaryDirectory() as folder:
+            fake = os.path.join(folder, "gh")
+            with open(fake, "w", encoding="utf-8") as handle:
+                handle.write('#!/bin/sh\necho "HTTP 401: Bad credentials" >&2\nexit 1\n')
+            os.chmod(fake, 0o755)
+            with self.assertRaises(errors.KitError) as caught:
+                publish_release.GhReleases(fake).assets(TAG)
+        self.assertIn("gh release view failed: HTTP 401", str(caught.exception))
 
 
 if __name__ == "__main__":

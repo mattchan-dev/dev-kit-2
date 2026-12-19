@@ -95,7 +95,9 @@ class GhReleases:
     def assets(self, tag: str):
         done = self.run(["release", "view", tag, "--json", "assets"], check=False)
         if done.returncode != 0:
-            return None
+            if "release not found" in (done.stderr or ""):
+                return None
+            refuse("gh release view failed: %s" % (done.stderr or done.stdout).strip())
         return [a["name"] for a in json.loads(done.stdout).get("assets", [])]
 
     def published_checksum(self, tag: str) -> str:
@@ -137,8 +139,11 @@ def checked_commit(tag_checkout: str, tag: str, manual: bool, started_by: str, s
 def build(tag_checkout: str, tag: str, manual: bool, started_by: str, settings, out_dir: str, run_tests, find_python,
           say=print) -> str:
     commit = checked_commit(tag_checkout, tag, manual, started_by, settings)
+    python = find_python()
+    if not python:
+        refuse("no Python 3.9 to test and build with; install it with `uv python install 3.9`")
     run_tests(tag_checkout)
-    built = build_twice(tag_checkout, tag, out_dir, find_python())
+    built = build_twice(tag_checkout, tag, out_dir, python)
     say("built %s for %s at %s" % (built, tag, commit[:12]))
     return built
 

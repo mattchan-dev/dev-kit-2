@@ -1,8 +1,3 @@
-# Owner-only. Publishes kit.pyz for a release-N tag with scripts/publish_release.py from the default branch. The build
-# job, which can only read, runs the tag's tests and builds kit.pyz twice; the publish job, the only one that can write,
-# runs no code from the tag: it checks the build against the kit.pyz the Owner said yes to at the release door and
-# attaches it to the GitHub release. Started by hand by the Owner for an existing tag ("Run workflow"), it also
-# publishes a tag that did not come through the door; a hand-started run by anyone else is refused.
 name: kit release
 on:
   push:

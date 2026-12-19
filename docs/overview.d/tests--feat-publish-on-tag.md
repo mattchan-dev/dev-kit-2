@@ -3,5 +3,5 @@
 Written by `kit overview confirm`; the Runner folds it into docs/overview/tests.md at merge and deletes it.
 
 area: tests
-fingerprint: tests/=f67548d00fd806a6f837e243994313f1103c0d74
+fingerprint: tests/=4d0b85fa6aa60b3a298227a3caf346fd04ba2ed7
 no-change: new done-when test, a feature proof and its fake gh; layout unchanged
