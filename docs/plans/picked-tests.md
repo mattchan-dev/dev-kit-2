@@ -12,10 +12,12 @@ has to run everything; the agent's own loop does not, as long as nothing it skip
 
 - **`pick=trace` on a check row** (new module `kit/picktests.py`): every local run of that row is traced. A hook first on
   PYTHONPATH records, per test, the functions it ran (in its own process and in every Python process it starts, the
-  kit included), the modules it loaded or that the code it ran imports from, the repo files it opened, and its outcome.
-  The map lives in the kit cache (`~/.cache/kit/picks`), never in git.
+  kit included), the modules it loaded or that the code it ran imports from, the repo files it opened, the repo folders
+  it listed, and its outcome. The map lives in the check cache folder (`~/.cache/kit/checks/picks`, or
+  `$KIT_CACHE_DIR/picks`), never in git.
 - **The next run picks**: it diffs the working tree against the tree of the last pass and runs only the tests that ran
-  an edited function, touched a file edited outside any function, opened an edited file, or belong to a `suite` row's
+  an edited function, touched a file edited outside any function, opened an edited file, listed a folder that gained or
+  lost a file, or belong to a `suite` row's
   `tests=` whose folders changed, plus tests that failed before and tests with a process that never wrote its trace.
   New tests always run.
 - **Anything unsure runs every test**: no map, a changed row or test tool, a changed trace hook, a `pick-all=` path,
@@ -31,8 +33,13 @@ has to run everything; the agent's own loop does not, as long as nothing it skip
 - A test that starts a Python whose environment drops PYTHONPATH or the `KIT_TRACE_` variables is noticed and runs on
   every check. A Python started through `sudo` or with `-I`/`-E`, and programs that are not Python, are not traced at
   all, so an edit to code that only such a process runs is not picked locally; the Runner's full check still runs it.
+- A Python started through `sh`, `bash`, `zsh`, `dash` or `env` counts as a Python child for that check.
 - A test is tied to the repo modules its test file imports, and to the modules and functions its code loaded or ran.
-  Code that runs at import time counts only for the first test in a worker that imported its module.
+  Code that runs at import time counts only for the first test in a worker that imported its module. So an edit to a
+  module-level value, such as a library constant, is an edit outside a function: it picks every test tied to that
+  module, which for a widely imported module can be most of the suite.
+- A folder counts as listed only through `os.listdir` or `os.scandir` (also `glob` and `os.walk`, which use them); a
+  test that finds files another way is not picked when one is added.
 - The hook changes the code under test a little: a traced child gets a SIGTERM handler where it had none (it still
   ends by the signal), and `sys.setprofile` and `threading.setprofile` are taken. Code that checks for the default
   SIGTERM action or uses a profiler can behave differently in a local check than on the Runner, and tracing slows

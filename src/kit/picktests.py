@@ -2,9 +2,10 @@
 
 Opt in per check row with `pick=trace`; `pick-all=` lists path prefixes whose change runs every test. Every run of such a
 row is traced: each test records the functions it ran (in its own process and in every Python process it starts), the
-modules it loaded or that the code it ran imports from, and the repo files it opened, into a map kept in the agent's kit cache, never in git. The next run diffs the working tree
-against the tree of the last pass and picks the tests that ran an edited function, touched a file edited outside any
-function, opened an edited file, or belong to a `suite` row (`tests=` id prefixes) whose folders changed. Anything
+modules it loaded or that the code it ran imports from, the repo files it opened and the repo folders it listed, into a
+map in the check cache folder, never in git. The next run diffs the working tree against the tree of the last pass and
+picks the tests that ran an edited function, touched a file edited outside any function, opened an edited file, listed a
+folder that gained or lost a file, or belong to a `suite` row (`tests=` id prefixes) whose folders changed. Anything
 unsure runs every test: no map yet, a changed check row or test tool, a `pick-all=` path or kit-settings, a new or
 deleted Python file that is not a test file, a deleted file a test used, or a base tree git no longer has.
 
@@ -14,7 +15,7 @@ the runner calls around each test: `kit_trace.begin(test_id)` and `kit_trace.end
 Tests that failed are kept in the map and run every time until they pass. A process started inside a test writes its
 trace when it exits, execs or gets SIGTERM; one that never writes it (SIGKILL, os._exit, still running at the end) leaves
 a marker, and its test runs every time until a run traces it fully; so does a test that starts a Python whose
-environment drops PYTHONPATH or the KIT_TRACE_ variables. A Python started through `sudo` or with `-I`/`-E`, or a
+environment drops the hook from PYTHONPATH or the KIT_TRACE_ variables, also through sh or env. A Python started through `sudo` or with `-I`/`-E`, or a
 program that is not Python, is not traced at all: edits to code that only such a process runs are not seen,
 and the Runner's full check is what catches them. A test runner started inside a traced test
 does not split its own tests out: everything it runs counts for the outer test (a `pick=trace` kit check started there
@@ -27,6 +28,7 @@ import fcntl
 import hashlib
 import json
 import os
+import pkgutil
 import shutil
 import stat
 import tempfile
@@ -39,227 +41,17 @@ from kit.settings import Row, Settings
 FORMAT = 1
 ALWAYS_ALL = ("kit-settings",)
 
-HOOK_TRACE = r'''import atexit
-import os
-import signal
-import sys
-import threading
-import types
-
-_calls = set()
-_opens = set()
-_count = [0]
-_started = [False]
-_outcome = [""]
-_before = [set()]
-_mark = [""]
-_image = os.urandom(4).hex()
-_nested = bool(os.environ.get("KIT_TRACE_TEST"))
 
 
-def _profile(frame, event, arg):
-    if event == "call":
-        code = frame.f_code
-        _calls.add((code.co_filename, code.co_firstlineno))
+def hook_source(name: str) -> str:
+    data = pkgutil.get_data("kit", name)
+    if data is None:
+        raise errors.KitError("the kit cannot read its own %s, which picked tests copy out as the trace hook" % name)
+    return data.decode("utf-8")
 
 
-def _audit(event, args):
-    if event == "open" and args and isinstance(args[0], str) and not args[0].endswith((".py", ".pyc")):
-        _opens.add(args[0])
-    elif event == "subprocess.Popen" and len(args) >= 4:
-        _check_child(args[0], args[1], args[3])
-    elif event == "os.exec" and len(args) >= 3:
-        _check_child(args[0], args[1], args[2])
-        _close()
-
-
-def _is_python(program, argv):
-    if program:
-        first = program
-    elif isinstance(argv, (str, bytes)):
-        words = argv.split()
-        first = words[0] if words else ""
-    else:
-        items = list(argv)
-        first = items[0] if items else ""
-    if isinstance(first, bytes):
-        first = first.decode("utf-8", "replace")
-    first = os.fspath(first) if first else ""
-    return os.path.basename(first).startswith("python") or (bool(first) and os.path.realpath(first) == os.path.realpath(sys.executable))
-
-
-def _check_child(program, argv, env):
-    test = os.environ.get("KIT_TRACE_TEST", "")
-    folder = os.environ.get("KIT_TRACE_DIR", "")
-    if not test or not folder or env is None:
-        return
-    keys = {k.decode() if isinstance(k, bytes) else k for k in env}
-    if {"KIT_TRACE_DIR", "KIT_TRACE_TEST", "PYTHONPATH"} <= keys:
-        return
-    try:
-        if not _is_python(program, argv):
-            return
-        path = os.path.join(folder, "%d-%s.blind" % (os.getpid(), os.urandom(4).hex()))
-        with open(path, "w", encoding="utf-8") as handle:
-            handle.write(test + "\n")
-    except Exception:
-        pass
-
-
-def start():
-    if _started[0]:
-        return
-    _started[0] = True
-    sys.setprofile(_profile)
-    threading.setprofile(_profile)
-    sys.addaudithook(_audit)
-    atexit.register(_close)
-    os.register_at_fork(after_in_child=_forked)
-    if _nested:
-        _open_mark()
-        _catch_term()
-
-
-def _catch_term():
-    try:
-        if signal.getsignal(signal.SIGTERM) == signal.SIG_DFL:
-            signal.signal(signal.SIGTERM, _terminated)
-    except (ValueError, OSError):
-        pass
-
-
-def _open_mark():
-    folder = os.environ.get("KIT_TRACE_DIR", "")
-    test = os.environ.get("KIT_TRACE_TEST", "")
-    if not folder or not test:
-        return
-    path = os.path.join(folder, "%d.open" % os.getpid())
-    try:
-        with open(path, "w", encoding="utf-8") as handle:
-            handle.write(test + "\n")
-        _mark[0] = path
-    except OSError:
-        pass
-
-
-def _close():
-    flush()
-    if _mark[0]:
-        try:
-            os.remove(_mark[0])
-        except OSError:
-            pass
-        _mark[0] = ""
-
-
-def _terminated(signum, frame):
-    _close()
-    signal.signal(signal.SIGTERM, signal.SIG_DFL)
-    os.kill(os.getpid(), signal.SIGTERM)
-
-
-def _forked():
-    global _image
-    _image = os.urandom(4).hex()
-    _calls.clear()
-    _opens.clear()
-    _mark[0] = ""
-    _open_mark()
-    if not _mark[0]:
-        return
-    _catch_term()
-    util = sys.modules.get("multiprocessing.util")
-    if util is not None:
-        util.register_after_fork(_close, lambda _: util.Finalize(None, _close, exitpriority=100))
-
-
-def flush():
-    test = os.environ.get("KIT_TRACE_TEST", "")
-    folder = os.environ.get("KIT_TRACE_DIR", "")
-    calls, opens = list(_calls), list(_opens)
-    _calls.clear()
-    _opens.clear()
-    if not test or not folder:
-        return
-    modules = set()
-    loaded = dict(sys.modules)
-    by_file = {}
-    for key, module in loaded.items():
-        name = getattr(module, "__file__", None)
-        if isinstance(name, str):
-            by_file[name] = module
-            if key not in _before[0]:
-                modules.add(name)
-    for name in {name for name, _ in calls}:
-        module = by_file.get(name)
-        if module is None:
-            continue
-        for value in list(vars(module).values()):
-            try:
-                if isinstance(value, types.ModuleType):
-                    found = getattr(value, "__file__", None)
-                else:
-                    owner = loaded.get(getattr(value, "__module__", None) or "")
-                    found = getattr(owner, "__file__", None)
-            except Exception:
-                found = None
-            if isinstance(found, str):
-                modules.add(found)
-    lines = ["T " + test]
-    if _outcome[0]:
-        lines.append("R " + _outcome[0])
-        _outcome[0] = ""
-    lines += ["F %s\t%d" % (name, line) for name, line in calls]
-    lines += ["M " + name for name in modules]
-    lines += ["O " + name for name in opens if not name.startswith(folder)]
-    _count[0] += 1
-    path = os.path.join(folder, "%d-%s-%d-%d.trace" % (os.getpid(), _image, threading.get_ident() % 100000, _count[0]))
-    try:
-        with open(path, "w", encoding="utf-8", errors="replace") as handle:
-            handle.write("\n".join(lines) + "\n")
-    except OSError:
-        pass
-
-
-def begin(test_id):
-    if _nested:
-        return
-    flush()
-    _before[0] = set(sys.modules)
-    os.environ["KIT_TRACE_TEST"] = test_id
-
-
-def end(outcome=""):
-    if _nested:
-        return
-    _outcome[0] = outcome
-    flush()
-    os.environ["KIT_TRACE_TEST"] = ""
-'''
-
-HOOK_SITE = r'''import os
-import sys
-
-if os.environ.get("KIT_TRACE_DIR"):
-    try:
-        import kit_trace
-        kit_trace.start()
-    except Exception:
-        pass
-
-_here = os.path.dirname(os.path.abspath(__file__))
-_saved = sys.path[:]
-_this = sys.modules.pop("sitecustomize", None)
-sys.path[:] = [p for p in sys.path if os.path.abspath(p or ".") != _here]
-try:
-    import sitecustomize
-except ImportError:
-    if _this is not None:
-        sys.modules["sitecustomize"] = _this
-finally:
-    sys.path[:] = _saved
-'''
-
+HOOK_TRACE = hook_source("trace_hook.py")
+HOOK_SITE = hook_source("trace_site.py")
 
 def disabled_reason(role: str, all_tests: bool = False, env: Optional[Dict[str, str]] = None) -> str:
     env = dict(os.environ if env is None else env)
@@ -274,23 +66,18 @@ def pickable(row: Row) -> bool:
     return row.opts.get("pick", "") == "trace"
 
 
-TIGHTENED: List[str] = []
-
-
-def cache_root() -> str:
-    chosen = os.environ.get("KIT_CACHE_DIR")
-    return chosen if chosen else os.path.dirname(checkcache.cache_dir())
-
-
-def picks_dir() -> str:
-    """`picks` in KIT_CACHE_DIR when that is set, else beside the check cache in the kit cache folder."""
-    folder = os.path.join(cache_root(), "picks")
+def picks_dir(changed: Optional[List[str]] = None) -> str:
+    """`picks` inside the check cache folder (KIT_CACHE_DIR, else ~/.cache/kit/checks)."""
+    root = checkcache.cache_dir()
+    folder = os.path.join(root, "picks")
     os.makedirs(folder, mode=0o700, exist_ok=True)
-    require_private(folder, cache_root())
+    found = require_private(folder, root)
+    if changed is not None:
+        changed.extend(found)
     return folder
 
 
-def require_private(folder: str, top: str) -> None:
+def require_private(folder: str, top: str) -> List[str]:
     """Every traced Python loads the hook from `folder`, so no other user may be able to swap it. Each folder from `folder`
     up to `top` must be this user's, and loses group and other write access (a umask of 002 makes them group-writable);
     each folder above must be this user's or root's, with the sticky bit when anyone can write it (like /tmp)."""
@@ -298,13 +85,14 @@ def require_private(folder: str, top: str) -> None:
     path = os.path.realpath(folder)
     top = os.path.realpath(top)
     inside = True
+    changed: List[str] = []
     while True:
         info = os.stat(path)
         if inside:
             bad = info.st_uid != me
             if not bad and info.st_mode & 0o022:
                 os.chmod(path, stat.S_IMODE(info.st_mode) & ~0o022)
-                TIGHTENED.append(path)
+                changed.append(path)
         else:
             bad = info.st_uid not in (me, 0) or (info.st_mode & 0o002 and not info.st_mode & stat.S_ISVTX)
         if bad:
@@ -315,14 +103,16 @@ def require_private(folder: str, top: str) -> None:
             inside = False
         parent = os.path.dirname(path)
         if parent == path:
-            return
+            return changed
         path = parent
 
 
-def hook_dir() -> str:
-    folder = os.path.join(picks_dir(), "hook-%d" % FORMAT)
+def hook_dir(changed: Optional[List[str]] = None) -> str:
+    folder = os.path.join(picks_dir(changed), "hook-%d" % FORMAT)
     os.makedirs(folder, mode=0o700, exist_ok=True)
-    require_private(folder, cache_root())
+    found = require_private(folder, checkcache.cache_dir())
+    if changed is not None:
+        changed.extend(found)
     for name, text in (("kit_trace.py", HOOK_TRACE), ("sitecustomize.py", HOOK_SITE)):
         path = os.path.join(folder, name)
         try:
@@ -470,6 +260,17 @@ class Resolver:
         self.cache[name] = found
         return found
 
+    def folder(self, name: str) -> Optional[str]:
+        """A listed folder inside the repo as `path/` (the repo root as `./`)."""
+        if not os.path.isabs(name):
+            return None
+        real = os.path.realpath(name)
+        if real == self.root:
+            return "./"
+        if real.startswith(self.root + os.sep):
+            return os.path.relpath(real, self.root).replace(os.sep, "/") + "/"
+        return None
+
     def module(self, dotted: str) -> Optional[str]:
         tail = dotted.replace(".", "/")
         for candidate in (tail + ".py", tail + "/__init__.py"):
@@ -554,6 +355,10 @@ def read_traces(folder: str, resolver: Resolver) -> Tuple[Dict[str, Set[str]], D
                 path = resolver.path(rest)
                 if path:
                     units.add(path)
+            elif kind == "L":
+                listed = resolver.folder(rest)
+                if listed:
+                    units.add(listed)
     for units in tests.values():
         for path in [u for u in units if "::" not in u and u.endswith(".py") and is_test_file(u)]:
             units.update(resolver.imports(path))
@@ -585,6 +390,7 @@ class Edits:
         self.all_reason = ""
         self.functions: Set[str] = set()
         self.files: Set[str] = set()
+        self.folders: Set[str] = set()
         self.paths: List[str] = []
 
     def describe(self) -> str:
@@ -593,6 +399,8 @@ class Edits:
             parts.append("%d edited function%s" % (len(self.functions), "" if len(self.functions) == 1 else "s"))
         if self.files:
             parts.append("%d file%s edited outside a function" % (len(self.files), "" if len(self.files) == 1 else "s"))
+        if self.folders:
+            parts.append("files added or deleted in %d folder%s tests list" % (len(self.folders), "" if len(self.folders) == 1 else "s"))
         if not self.paths:
             return "no edits"
         return " and ".join(parts) or "%d changed file%s" % (len(self.paths), "" if len(self.paths) == 1 else "s")
@@ -641,6 +449,10 @@ def edits_between(root: str, base: str, head: str, used: Set[str], pick_all: Lis
     modified = []
     for kind, path in pairs:
         edits.paths.append(path)
+        if kind.startswith(("A", "D")):
+            parent = path.rsplit("/", 1)[0] + "/" if "/" in path else "./"
+            if parent in used:
+                edits.folders.add(parent)
         if path in ALWAYS_ALL or rules.in_any(path, pick_all):
             edits.all_reason = edits.all_reason or "%s changed" % path
         elif kind.startswith(("A", "D")) and path.endswith(".py") and not is_test_file(path):
@@ -734,15 +546,16 @@ def prepare(root: str, row: Row, settings: Settings, tree: str, env: Optional[Di
         if edits.all_reason:
             pick.reason = edits.all_reason
         else:
-            picked = {t for t, found in tests.items() if found & edits.functions or any(u.split("::", 1)[0] in edits.files for u in found)}
+            picked = {t for t, found in tests.items()
+                      if found & (edits.functions | edits.folders) or any(u.split("::", 1)[0] in edits.files for u in found)}
             picked |= suite_tests(settings, edits.paths, tests)
             pick.failed = sorted(t for t in data.get("failed") or [] if t in tests)
             pick.untraced = sorted(t for t in data.get("untraced") or [] if t in tests)
             pick.ids = sorted(picked | set(pick.failed) | set(pick.untraced))
-    hooks = hook_dir()
+    changed: List[str] = []
+    hooks = hook_dir(changed)
     pick.trace_dir = tempfile.mkdtemp(prefix="trace-", dir=picks_dir())
-    pick.notes = ["took group and other write access off %s, which holds the trace hook" % path for path in TIGHTENED]
-    del TIGHTENED[:]
+    pick.notes = ["took group and other write access off %s, which holds the trace hook" % path for path in changed]
     base_env = os.environ if env is None else env
     pick.env = {"KIT_TRACE_DIR": pick.trace_dir, "KIT_TRACE_TEST": "",
                 "PYTHONPATH": os.pathsep.join([hooks] + [p for p in base_env.get("PYTHONPATH", "").split(os.pathsep) if p])}

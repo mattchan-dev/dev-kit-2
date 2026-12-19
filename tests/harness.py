@@ -23,6 +23,12 @@ def outer_env(drop: Tuple[str, ...] = ("KIT_",)) -> Dict[str, str]:
     return {k: v for k, v in os.environ.items() if not k.startswith(drop) or k in TRACE_VARIABLES}
 
 
+def python_path(*first: str) -> str:
+    """A PYTHONPATH of `first`, then, while picked tests trace this run, this run's own entries, which hold the trace hook."""
+    outer = [p for p in os.environ.get("PYTHONPATH", "").split(os.pathsep) if p] if os.environ.get("KIT_TRACE_DIR") else []
+    return os.pathsep.join(list(first) + outer)
+
+
 _BUILT: Dict[str, str] = {}
 # Under /tmp, not $TMPDIR: on macOS that is private to this user, and the sandbox runner user (nobody) must read it.
 BUILD_DIR = tempfile.mkdtemp(prefix="kit-build-", dir="/tmp")

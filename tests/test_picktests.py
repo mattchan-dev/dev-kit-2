@@ -159,6 +159,12 @@ class EditsTest(RepoCase):
         self.write("tests/test_new.py", "def test_y():\n    pass\n")
         self.assertEqual(self.edits().all_reason, "")
 
+    def test_a_file_added_or_deleted_in_a_folder_tests_listed_names_the_folder(self):
+        self.write("data/more.csv", "c\n")
+        os.remove(os.path.join(self.root, "docs/guide.md"))
+        edits = self.edits(used=("app/code.py", "data/", "./"))
+        self.assertEqual((edits.folders, edits.all_reason), ({"data/"}, ""))
+
 
 class TraceTest(RepoCase):
     def test_traced_names_become_repo_paths_and_functions(self):
@@ -190,6 +196,15 @@ class TraceTest(RepoCase):
             handle.write("T test_code.test_x\nF %s/tests/test_code.py\t6\n" % os.path.realpath(self.root))
         tests, _ = picktests.read_traces(folder, picktests.Resolver(self.root, picktests.repo_files(self.root)))
         self.assertEqual(tests["test_code.test_x"], {"tests/test_code.py", "tests/test_code.py::test_x", "app/code.py", "app/other.py"})
+
+    def test_a_listed_folder_inside_the_repo_becomes_a_folder_unit(self):
+        folder = tempfile.mkdtemp(prefix="kit-trace-")
+        self.addCleanup(shutil.rmtree, folder, True)
+        root = os.path.realpath(self.root)
+        with open(os.path.join(folder, "1.trace"), "w") as handle:
+            handle.write("T test_code.test_x\nL %s/data\nL %s\nL /etc\n" % (root, root))
+        tests, _ = picktests.read_traces(folder, picktests.Resolver(self.root, picktests.repo_files(self.root)))
+        self.assertEqual(tests["test_code.test_x"], {"data/", "./"})
 
 
 class PickTest(RepoCase):
@@ -331,6 +346,12 @@ class PickTest(RepoCase):
         self.assertTrue(result.ok)
         self.assertEqual(result.lines[0], "test picking off, every test runs: /tmp/x could let another user swap it")
 
+    def test_a_hook_folder_kit_cannot_write_turns_picking_off_and_every_test_runs(self):
+        with mock.patch.object(picktests, "picks_dir", side_effect=PermissionError("read-only cache")):
+            result = self.quick()
+        self.assertTrue(result.ok)
+        self.assertEqual(result.lines[0], "test picking off, every test runs: read-only cache")
+
     def test_a_runner_that_raises_leaves_no_trace_folder(self):
         def broken(root, env=None):
             def run(r, queue, cap):
@@ -419,6 +440,28 @@ class HookTest(unittest.TestCase):
         self.assertEqual(self.ended(scrubbed), 0)
         self.assertEqual(picktests.untraced(self.folder), {"t.child"})
 
+    def test_a_python_child_whose_pythonpath_drops_the_hook_keeps_its_test_picked(self):
+        dropped = "import subprocess\nsubprocess.run([sys.executable, '-c', 'pass'], env=dict(os.environ, PYTHONPATH='/nowhere'))\n"
+        self.assertEqual(self.ended(dropped), 0)
+        self.assertEqual(picktests.untraced(self.folder), {"t.child"})
+
+    def test_python_started_through_a_shell_without_the_trace_variables_keeps_its_test_picked(self):
+        shell = ("import subprocess\nsubprocess.run(['sh', '-c', sys.executable + ' -c pass'], "
+                 "env={'PATH': os.environ.get('PATH', '')})\n")
+        self.assertEqual(self.ended(shell), 0)
+        self.assertEqual(picktests.untraced(self.folder), {"t.child"})
+
+    def test_a_listed_folder_is_in_the_trace(self):
+        listed = tempfile.mkdtemp(prefix="kit-listed-")
+        self.addCleanup(shutil.rmtree, listed, True)
+        self.assertEqual(self.ended("os.listdir(%r)\n" % listed), 0)
+        lines = []
+        for name in os.listdir(self.folder):
+            if name.endswith(".trace"):
+                with open(os.path.join(self.folder, name)) as handle:
+                    lines += handle.read().splitlines()
+        self.assertIn("L " + listed, lines)
+
     def test_a_python_child_with_the_trace_variables_or_a_program_that_is_not_python_is_fine(self):
         kept = ("import subprocess\nsubprocess.run([sys.executable, '-c', 'pass'], env=dict(os.environ))\n"
                 "subprocess.run(['true'], env={'PATH': os.environ.get('PATH', '')})\n")
@@ -443,11 +486,11 @@ class HookTest(unittest.TestCase):
         self.assertEqual(picktests.picks_dir(), os.path.join(chosen, "picks"))
         os.chmod(chosen, 0o777)
         os.chmod(os.path.join(chosen, "picks"), 0o777)
-        del picktests.TIGHTENED[:]
-        picktests.hook_dir()
+        changed = []
+        picktests.hook_dir(changed)
         for folder in (chosen, os.path.join(chosen, "picks")):
             self.assertEqual(os.stat(folder).st_mode & 0o022, 0, folder)
-        self.assertEqual(sorted(picktests.TIGHTENED), sorted(os.path.realpath(f) for f in (chosen, os.path.join(chosen, "picks"))))
+        self.assertEqual(changed, [os.path.realpath(os.path.join(chosen, "picks"))])
 
     def test_a_umask_of_002_still_gives_a_hook_folder(self):
         chosen = self.chosen_cache()

@@ -347,7 +347,7 @@ def run_level(level: str, ctx: Context, project_runner: Optional[ProjectRunner] 
             try:
                 picked = picktests.prepare(ctx.root, row, ctx.settings, tree[0])
                 run_row = local_project_runner(ctx.root, picked.env)
-            except errors.KitError as problem:
+            except (errors.KitError, OSError) as problem:
                 pick_off = "test picking off, every test runs: %s" % problem
         started = time.time()
         try:
