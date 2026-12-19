@@ -151,7 +151,7 @@ def cmd_report_tests(args) -> int:
     return 0
 
 
-@command("report hotspots", "Parsers, text round trips and state machines in all of the code, and whether a property row covers each",
+@command("report hotspots", "Parsers, text round trips and state machines in all of the code, and whether a property or model row covers each",
          "kit report hotspots", [opt("--json", action="store_true", help="print JSON")])
 def cmd_report_hotspots(args) -> int:
     root, settings = _root_settings()
