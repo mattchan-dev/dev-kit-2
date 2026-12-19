@@ -1,6 +1,8 @@
 import json
 import os
 import shutil
+import signal
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -255,6 +257,117 @@ class PickTest(RepoCase):
         self.assertIn("changed while the tests ran", picktests.finish(pick, True, "other-tree")[0])
         self.assertIsNone(picktests.load_map(pick.map_file))
 
+
+    def test_a_test_whose_process_never_wrote_its_trace_runs_until_one_run_traces_it(self):
+        root = os.path.realpath(self.root)
+        tree = self.tree()
+        pick = picktests.prepare(self.root, row(), self.settings, tree)
+        self.write_trace(pick, "t.a", "F %s/app/code.py\t6" % root)
+        self.write_trace(pick, "t.b", "M %s/app/other.py" % root)
+        with open(os.path.join(pick.trace_dir, "4242.open"), "w") as handle:
+            handle.write("t.b\n")
+        self.assertIn("never wrote its trace", " ".join(picktests.finish(pick, True, tree)))
+        self.assertEqual(picktests.load_map(pick.map_file)["untraced"], ["t.b"])
+        again = picktests.prepare(self.root, row(), self.settings, tree)
+        self.assertEqual(again.ids, ["t.b"])
+        self.assertIn("1 test whose processes were not all traced", again.line())
+        self.write_trace(again, "t.b", "M %s/app/other.py" % root)
+        picktests.finish(again, True, tree)
+        self.assertEqual(picktests.load_map(pick.map_file)["untraced"], [])
+        self.assertEqual(picktests.prepare(self.root, row(), self.settings, tree).ids, [])
+
+    def test_the_check_cache_keeps_a_full_traced_pass_and_never_a_picked_one(self):
+        from kit import checkcache
+        settings = load_text('check unit run="true" pick=trace\n')
+        ctx = checks.Context(self.root, settings, base=None)
+        builtin = lambda n, c: checks.Result(n, True, [])
+
+        def fake_prepare(ids):
+            def prepare(root, r, s, tree, env=None):
+                pick = picktests.Pick(root, r, "", None, "", tree)
+                pick.ids, pick.reason = ids, "no picking map yet"
+                return pick
+            return prepare
+
+        def quick():
+            return [r for r in checks.run_level("quick-check", ctx, builtin_runner=builtin, use_cache=True, pick=True) if r.name == "unit"][0]
+        entry = checkcache.key(checkcache.tree_hash(self.root), settings.of("check")[0])
+        with mock.patch.object(picktests, "finish", return_value=[]):
+            with mock.patch.object(picktests, "prepare", side_effect=fake_prepare(["t.a"])):
+                self.assertTrue(quick().ok)
+            self.assertIsNone(checkcache.load(entry))
+            with mock.patch.object(picktests, "prepare", side_effect=fake_prepare(None)):
+                self.assertTrue(quick().ok)
+            self.assertIsNotNone(checkcache.load(entry))
+            with mock.patch.object(picktests, "prepare", side_effect=AssertionError("ran instead of the cache hit")):
+                self.assertTrue(quick().lines[0].startswith("cached:"))
+
+
+class HookTest(unittest.TestCase):
+    """The real trace hook in child processes a test starts: how each way of ending leaves a trace or a marker."""
+
+    def setUp(self):
+        cache = tempfile.mkdtemp(prefix="kit-cache-")
+        self.addCleanup(shutil.rmtree, cache, True)
+        patcher = mock.patch.dict(os.environ, {"KIT_CACHE_DIR": os.path.join(cache, "checks")})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.folder = tempfile.mkdtemp(prefix="kit-trace-")
+        self.addCleanup(shutil.rmtree, self.folder, True)
+        self.script = os.path.join(self.folder, "child.py")
+        self.env = dict(os.environ, KIT_TRACE_DIR=self.folder, KIT_TRACE_TEST="t.child",
+                        PYTHONPATH=os.pathsep.join([picktests.hook_dir()] + [p for p in os.environ.get("PYTHONPATH", "").split(os.pathsep) if p]))
+
+    def child(self, ending):
+        with open(self.script, "w") as handle:
+            handle.write("import os, sys, time\n\n\ndef work():\n    return 1\n\n\nwork()\nprint('ready', flush=True)\n" + ending)
+        return subprocess.Popen([sys.executable, self.script], env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+    def traced_work(self):
+        names = [n for n in os.listdir(self.folder) if n.endswith(".trace")]
+        lines = []
+        for name in names:
+            with open(os.path.join(self.folder, name)) as handle:
+                lines += handle.read().splitlines()
+        return any(l.startswith("F ") and l.endswith("child.py\t4") for l in lines)
+
+    def ended(self, ending, stop=None):
+        proc = self.child(ending)
+        self.assertEqual(proc.stdout.readline().strip(), "ready")
+        if stop is not None:
+            proc.send_signal(stop)
+        _, err = proc.communicate(timeout=30)
+        self.assertEqual(err, "")
+        return proc.returncode
+
+    def test_a_normal_exit_writes_the_trace_and_leaves_no_marker(self):
+        self.assertEqual(self.ended(""), 0)
+        self.assertTrue(self.traced_work())
+        self.assertEqual(picktests.untraced(self.folder), set())
+
+    def test_sigterm_writes_the_trace_and_still_ends_the_process_by_the_signal(self):
+        self.assertEqual(self.ended("time.sleep(30)\n", signal.SIGTERM), -signal.SIGTERM)
+        self.assertTrue(self.traced_work())
+        self.assertEqual(picktests.untraced(self.folder), set())
+
+    def test_exec_writes_the_trace_of_the_process_it_replaces(self):
+        self.assertEqual(self.ended("os.execv(sys.executable, [sys.executable, '-c', 'pass'])\n"), 0)
+        self.assertTrue(self.traced_work())
+        self.assertEqual(picktests.untraced(self.folder), set())
+
+    def test_sigkill_and_os_exit_leave_a_marker_naming_the_test(self):
+        self.assertEqual(self.ended("time.sleep(30)\n", signal.SIGKILL), -signal.SIGKILL)
+        self.assertEqual(picktests.untraced(self.folder), {"t.child"})
+        for name in os.listdir(self.folder):
+            if name.endswith(".open"):
+                os.remove(os.path.join(self.folder, name))
+        self.assertEqual(self.ended("os._exit(0)\n"), 0)
+        self.assertEqual(picktests.untraced(self.folder), {"t.child"})
+
+    def test_a_changed_hook_changes_the_signature(self):
+        before = picktests.signature(row())
+        with mock.patch.object(picktests, "HOOK_TRACE", picktests.HOOK_TRACE + "\n"):
+            self.assertNotEqual(picktests.signature(row()), before)
 
 class WhoPicksTest(unittest.TestCase):
     def test_only_the_agent_picks_and_the_flag_or_variable_turns_it_off(self):

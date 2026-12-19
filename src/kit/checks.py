@@ -351,14 +351,13 @@ def run_level(level: str, ctx: Context, project_runner: Optional[ProjectRunner] 
         tail = [l for l in secretguard.scrub(outcome.output).splitlines() if l.strip()][-40:]
         lines = tail if outcome.code else tail[-3:]
         data = None
+        a_picked_run = picked is not None and picked.ids is not None
+        save_pass = bool(entry) and outcome.code == 0 and not a_picked_run
+        after = checkcache.tree_hash(ctx.root) if picked is not None or save_pass else ""
         if picked is not None:
-            after = checkcache.tree_hash(ctx.root)
             lines = [picked.line()] + lines + picktests.finish(picked, outcome.code == 0, after)
             data = {"picked": None if picked.ids is None else len(picked.ids), "known": len(picked.known)}
-            if picked.ids is not None:
-                entry = ""
-        if entry and outcome.code == 0:
-            after = checkcache.tree_hash(ctx.root)
+        if save_pass:
             if after == tree[0]:
                 checkcache.save(entry, name, lines, seconds)
             else:

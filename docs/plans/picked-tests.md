@@ -1,0 +1,39 @@
+# Plan: picked tests
+
+The Owner approved this plan in the project thread on 2026-12-18; this file records it in the repo.
+
+## Why
+
+`kit check` on the agent's machine ran this repo's whole suite (about 570 tests, around four minutes on the Mac) for
+every edit, even a one-line change to one function. The agent waits on that before every push. The Runner's full check
+has to run everything; the agent's own loop does not, as long as nothing it skips could have caught the edit.
+
+## What changes
+
+- **`pick=trace` on a check row** (new module `kit/picktests.py`): every local run of that row is traced. A hook first on
+  PYTHONPATH records, per test, the functions it ran (in its own process and in every Python process it starts, the
+  kit included), the modules it loaded or that the code it ran imports from, the repo files it opened, and its outcome.
+  The map lives in the kit cache (`~/.cache/kit/picks`), never in git.
+- **The next run picks**: it diffs the working tree against the tree of the last pass and runs only the tests that ran
+  an edited function, touched a file edited outside any function, opened an edited file, or belong to a `suite` row's
+  `tests=` whose folders changed, plus tests that failed before and tests with a process that never wrote its trace.
+  New tests always run.
+- **Anything unsure runs every test**: no map, a changed row or test tool, a changed trace hook, a `pick-all=` path,
+  kit-settings, a new or deleted non-test Python file, a deleted file a test used, or a base tree git no longer has.
+- **`kit check --all-tests`** (or `KIT_ALL_TESTS=1`) runs every test. A picked pass is never saved in the check cache.
+- **Who never picks**: the Runner, the Gatekeeper, CI, the scheduler and any full check run every test.
+- **The test runner** (`tests/run_tests.py`) reads `KIT_PICK_FILE` and wraps each test in `kit_trace.begin` and `end`.
+- This repo's `tests` row gets `pick=trace pick-all=tests/run_tests.py,scripts/`; a `picked tests` feature row proves
+  it end to end in a toy repo; AGENTS.md gets one project-rules line.
+
+## Limits
+
+A Python started without PYTHONPATH (`sudo`, `python -I`/`-E`) and programs that are not Python are not traced, so an
+edit to code that only such a process runs is not picked locally; the Runner's full check still runs it.
+
+## Done when
+
+- `tests/test_picktests.py` covers scopes, edits from real git diffs, the run-everything triggers, trace reading, the
+  map's base, the hook in real child processes (exit, SIGTERM, exec, SIGKILL, os._exit), the check cache and who picks.
+- `kit test-drive --feature "picked tests"` passes, and a local `kit check` on this repo picks a handful of tests for a
+  small edit.

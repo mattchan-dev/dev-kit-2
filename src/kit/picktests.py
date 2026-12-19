@@ -11,7 +11,11 @@ deleted Python file that is not a test file, a deleted file a test used, or a ba
 The test command gets KIT_PICK_FILE (JSON: `run`, the picked test ids, and `known`, every id in the map; a test it finds
 that is not known is new and runs too), KIT_TRACE_DIR, and a hook folder first on PYTHONPATH whose `kit_trace` module
 the runner calls around each test: `kit_trace.begin(test_id)` and `kit_trace.end(outcome)` (ok, skip, fail or error).
-Tests that failed are kept in the map and run every time until they pass. A runner started inside a traced test does
+Tests that failed are kept in the map and run every time until they pass. A process started inside a test writes its
+trace when it exits, execs or gets SIGTERM; one that never writes it (SIGKILL, os._exit, still running at the end) leaves
+a marker, and its test runs every time until a run traces it fully. A Python started without PYTHONPATH (`sudo`, `-I`,
+`-E`) or a program that is not Python is not traced at all: edits to code that only such a process runs are not seen,
+and the Runner's full check is what catches them. A runner started inside a traced test does
 not split its own tests out: everything it runs counts for the outer test. A picked pass is never saved as a
 whole-check pass. The Runner, the Gatekeeper, CI and the scheduler never pick: their full check runs every test.
 """
@@ -32,6 +36,7 @@ ALWAYS_ALL = ("kit-settings",)
 
 HOOK_TRACE = r'''import atexit
 import os
+import signal
 import sys
 import threading
 import types
@@ -42,6 +47,8 @@ _count = [0]
 _started = [False]
 _outcome = [""]
 _before = [set()]
+_mark = [""]
+_image = os.urandom(4).hex()
 _nested = bool(os.environ.get("KIT_TRACE_TEST"))
 
 
@@ -54,6 +61,8 @@ def _profile(frame, event, arg):
 def _audit(event, args):
     if event == "open" and args and isinstance(args[0], str) and not args[0].endswith((".py", ".pyc")):
         _opens.add(args[0])
+    elif event == "os.exec":
+        flush()
 
 
 def start():
@@ -63,7 +72,54 @@ def start():
     sys.setprofile(_profile)
     threading.setprofile(_profile)
     sys.addaudithook(_audit)
-    atexit.register(flush)
+    atexit.register(_close)
+    os.register_at_fork(after_in_child=_forked)
+    if _nested:
+        _open_mark()
+        try:
+            if signal.getsignal(signal.SIGTERM) == signal.SIG_DFL:
+                signal.signal(signal.SIGTERM, _terminated)
+        except (ValueError, OSError):
+            pass
+
+
+def _open_mark():
+    folder = os.environ.get("KIT_TRACE_DIR", "")
+    test = os.environ.get("KIT_TRACE_TEST", "")
+    if not folder or not test:
+        return
+    path = os.path.join(folder, "%d.open" % os.getpid())
+    try:
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(test + "\n")
+        _mark[0] = path
+    except OSError:
+        pass
+
+
+def _close():
+    flush()
+    if _mark[0]:
+        try:
+            os.remove(_mark[0])
+        except OSError:
+            pass
+        _mark[0] = ""
+
+
+def _terminated(signum, frame):
+    _close()
+    signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    os.kill(os.getpid(), signal.SIGTERM)
+
+
+def _forked():
+    global _image
+    _image = os.urandom(4).hex()
+    _calls.clear()
+    _opens.clear()
+    _mark[0] = ""
+    _open_mark()
 
 
 def flush():
@@ -106,7 +162,7 @@ def flush():
     lines += ["M " + name for name in modules]
     lines += ["O " + name for name in opens if not name.startswith(folder)]
     _count[0] += 1
-    path = os.path.join(folder, "%d-%d-%d.trace" % (os.getpid(), threading.get_ident() % 100000, _count[0]))
+    path = os.path.join(folder, "%d-%s-%d-%d.trace" % (os.getpid(), _image, threading.get_ident() % 100000, _count[0]))
     try:
         with open(path, "w", encoding="utf-8", errors="replace") as handle:
             handle.write("\n".join(lines) + "\n")
@@ -142,12 +198,13 @@ if os.environ.get("KIT_TRACE_DIR"):
 
 _here = os.path.dirname(os.path.abspath(__file__))
 _saved = sys.path[:]
+_this = sys.modules.pop("sitecustomize", None)
 sys.path[:] = [p for p in sys.path if os.path.abspath(p or ".") != _here]
-sys.modules.pop("sitecustomize", None)
 try:
     import sitecustomize
 except ImportError:
-    pass
+    if _this is not None:
+        sys.modules["sitecustomize"] = _this
 finally:
     sys.path[:] = _saved
 '''
@@ -159,8 +216,7 @@ def disabled_reason(role: str, all_tests: bool = False, env: Optional[Dict[str, 
         return "--all-tests"
     if env.get("KIT_ALL_TESTS", "") not in ("", "0"):
         return "KIT_ALL_TESTS"
-    env.pop("KIT_NO_CACHE", None)
-    return checkcache.disabled_reason(role, False, env)
+    return checkcache.local_only_reason(role, env)
 
 
 def pickable(row: Row) -> bool:
@@ -198,7 +254,7 @@ def map_path(root: str, row: Row) -> str:
 
 def signature(row: Row, env: Optional[Dict[str, str]] = None) -> str:
     env = dict(os.environ if env is None else env)
-    parts = {"format": FORMAT, "opts": sorted(row.opts.items()), "tools": checkcache.tool_signs(row.opts.get("run", ""), env),
+    parts = {"format": FORMAT, "hook": hashlib.sha256((HOOK_TRACE + HOOK_SITE).encode()).hexdigest(), "opts": sorted(row.opts.items()), "tools": checkcache.tool_signs(row.opts.get("run", ""), env),
              "path": env.get("PATH", ""), "tool_env": sorted((k, v) for k, v in env.items() if k.startswith(checkcache.TOOL_ENV))}
     return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()
 
@@ -371,6 +427,25 @@ def read_traces(folder: str, resolver: Resolver) -> Tuple[Dict[str, Set[str]], D
     return tests, outcomes
 
 
+def untraced(folder: str) -> Set[str]:
+    """Tests with a process that started traced but never wrote its trace (killed, os._exit, or still running)."""
+    found: Set[str] = set()
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return found
+    for name in names:
+        if name.endswith(".open"):
+            try:
+                with open(os.path.join(folder, name), encoding="utf-8", errors="replace") as handle:
+                    test = handle.read().strip()
+            except OSError:
+                continue
+            if test:
+                found.add(test)
+    return found
+
+
 class Edits:
     def __init__(self):
         self.all_reason = ""
@@ -457,6 +532,7 @@ class Pick:
         self.reason = ""
         self.edits: Optional[Edits] = None
         self.failed: List[str] = []
+        self.untraced: List[str] = []
         self.trace_dir = ""
         self.env: Dict[str, str] = {}
 
@@ -467,6 +543,8 @@ class Pick:
         what = self.edits.describe() if self.edits else "the edits"
         if self.failed:
             what += " (with %d test%s that failed before)" % (len(self.failed), "" if len(self.failed) == 1 else "s")
+        if self.untraced:
+            what += " (with %d test%s whose processes were not all traced)" % (len(self.untraced), "" if len(self.untraced) == 1 else "s")
         if not self.ids:
             return "picked no tests: none is tied to %s since the last pass (new tests still run); the Runner's full check runs all %d" % (what, total)
         return "picked %d of %d tests for %s since the last pass; the Runner's full check runs all %d" % (len(self.ids), total, what, total)
@@ -507,7 +585,8 @@ def prepare(root: str, row: Row, settings: Settings, tree: str, env: Optional[Di
             picked = {t for t, found in tests.items() if found & edits.functions or any(u.split("::", 1)[0] in edits.files for u in found)}
             picked |= suite_tests(settings, edits.paths, tests)
             pick.failed = sorted(t for t in data.get("failed") or [] if t in tests)
-            pick.ids = sorted(picked | set(pick.failed))
+            pick.untraced = sorted(t for t in data.get("untraced") or [] if t in tests)
+            pick.ids = sorted(picked | set(pick.failed) | set(pick.untraced))
     pick.trace_dir = tempfile.mkdtemp(prefix="trace-", dir=picks_dir())
     hooks = hook_dir()
     base_env = os.environ if env is None else env
@@ -526,10 +605,13 @@ def finish(pick: Pick, ok: bool, tree_after: str) -> List[str]:
     notes: List[str] = []
     try:
         traced, outcomes = read_traces(pick.trace_dir, Resolver(pick.root, repo_files(pick.root)))
+        lost = untraced(pick.trace_dir)
     finally:
         shutil.rmtree(pick.trace_dir, ignore_errors=True)
     failed = {t for t, outcome in outcomes.items() if outcome in ("fail", "error")}
     known_outcome = ok or bool(failed)
+    for test in lost:
+        traced.setdefault(test, set())
     unchanged = tree_after == pick.tree
     data = pick.data or {}
     if pick.ids is None:
@@ -542,7 +624,7 @@ def finish(pick: Pick, ok: bool, tree_after: str) -> List[str]:
         if not unchanged or not known_outcome:
             return ["picking map not saved: %s" % ("the working tree changed while the tests ran" if not unchanged
                                                    else "the tests failed and the runner did not say which")]
-        tests, base, still = traced, pick.tree, failed
+        tests, base, still, blind = traced, pick.tree, failed, lost
     else:
         tests = dict(tests_of(data), **traced)
         if traced:
@@ -551,12 +633,18 @@ def finish(pick: Pick, ok: bool, tree_after: str) -> List[str]:
         moved = unchanged and known_outcome
         base = pick.tree if moved else str(data.get("tree", ""))
         still = (set(data.get("failed") or []) - set(traced)) | failed if moved else set(data.get("failed") or []) | failed
+        blind = (set(data.get("untraced") or []) - set(traced)) | lost if moved else set(data.get("untraced") or []) | lost
         if not unchanged:
             notes.append("the working tree changed while the tests ran; the next run picks from the last pass")
     if failed:
         notes.append("%d failing test%s will run again on every check until %s" % (len(failed), "" if len(failed) == 1 else "s",
                                                                                  "it passes" if len(failed) == 1 else "they pass"))
+    if lost:
+        notes.append("%d test%s started a process that never wrote its trace (killed, os._exit or still running); %s on every check "
+                     "until a run traces %s fully" % (len(lost), "" if len(lost) == 1 else "s", "it runs" if len(lost) == 1 else "they run",
+                                                      "it" if len(lost) == 1 else "them"))
     units, packed = pack(tests)
     save_map(pick.map_file, {"format": FORMAT, "signature": pick.signature, "tree": base, "saved": time.strftime("%Y-%m-%d %H:%M:%S"),
-                             "units": units, "tests": packed, "failed": sorted(t for t in still if t in tests)})
+                             "units": units, "tests": packed, "failed": sorted(t for t in still if t in tests),
+                             "untraced": sorted(t for t in blind if t in tests)})
     return notes
