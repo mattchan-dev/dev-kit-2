@@ -3,6 +3,7 @@ and the model check of the Runner's PR lifecycle (tests/models/pr_lifecycle.py),
 the bug it is there for."""
 import os
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -37,6 +38,35 @@ class ModelRowTest(unittest.TestCase):
     def test_a_new_or_changed_model_row_is_touched(self):
         self.assertEqual(proofs.touched_features("", ROW, []), {"orders lifecycle": "new in this PR"})
         self.assertEqual(proofs.touched_features(ROW, ROW, ["tests/models/orders.py"]), {"orders lifecycle": "its proof changed"})
+
+    def test_a_model_row_runs_when_the_code_it_models_changes(self):
+        row = ROW.rstrip("\n") + "  covers=app/orders.py,app/billing.py\n"
+        self.assertEqual(proofs.touched_features(row, row, ["app/billing.py"]), {"orders lifecycle": proofs.MODELLED_WHY})
+        self.assertEqual(proofs.touched_features(row, row, ["app/other.py"]), {})
+        feature = 'feature  "orders"  proof="python3 tests/proofs/orders.py"  covers=app/orders.py\n'
+        self.assertEqual(proofs.touched_features(feature, feature, ["app/orders.py"]), {})
+
+    def test_covers_must_name_real_files_on_a_model_row_only(self):
+        with tempfile.TemporaryDirectory() as root:
+            os.makedirs(os.path.join(root, "app"))
+            with open(os.path.join(root, "app", "orders.py"), "w") as handle:
+                handle.write(ORDERS)
+            good = load_text(ROW.rstrip("\n") + "  covers=app/orders.py\n")
+            self.assertEqual(proofs.problems(good, root), [])
+            missing = load_text(ROW.rstrip("\n") + "  covers=app/gone.py\n")
+            self.assertEqual(len(proofs.problems(missing, root)), 1)
+            self.assertIn("covers app/gone.py, which does not exist", proofs.problems(missing, root)[0])
+            on_property = load_text('property  "orders"  run="python3 tests/props/orders.py"  covers=app/orders.py\n')
+            self.assertIn("covers= is only for model rows", proofs.problems(on_property, root)[0])
+
+    def test_the_lifecycle_row_covers_every_kit_module_the_model_imports(self):
+        with open(os.path.join(ROOT, "kit-settings")) as handle:
+            row = [r for r in load_text(handle.read()).of("model") if r.name == "runner pr lifecycle"][0]
+        imported = {"src/kit/%s.py" % name for name in ("preflight", "runner", "tofix")}
+        self.assertEqual(set(row.list_opt("covers")), imported)
+        with open(os.path.join(ROOT, "tests", "models", "pr_lifecycle.py")) as handle:
+            source = handle.read()
+        self.assertIn("from kit import preflight, runner, tofix\n", source)
 
     def test_a_formal_model_skip_reaches_the_sign_off_box_again(self):
         body = "- Formal model for hard state machines: skipped: no time"

@@ -41,8 +41,9 @@ property  "pr body marks"  run="python3 tests/props/pr_body_marks.py"  suite=src
 property  "to fix list"  run="python3 tests/props/to_fix_list.py"  suite=src
 property  "sign-off box"  run="python3 tests/props/sign_off_box.py"  runs=40  suite=src
 property  "settings rows"  run="python3 tests/props/settings_rows.py"  suite=src
-# model rows: an explicit-state model check of a state machine; it explores every order of events and checks invariants
-model  "runner pr lifecycle"  run="python3 tests/models/pr_lifecycle.py"  suite=src
+# model rows: an explicit-state model check of a state machine; it explores every order of events and checks invariants;
+# covers= names the code it models, so a PR that changes that code runs it
+model  "runner pr lifecycle"  run="python3 tests/models/pr_lifecycle.py"  covers=src/kit/runner.py,src/kit/tofix.py,src/kit/preflight.py  suite=src
 # rules (every rule names its scope; errors say what to do instead)
 no-skip  in=scripts/,src/,tests/  except=src/kit/rules.py,tests/test_rules.py
 # forbid   "console.log"   in=server/  except=server/logger.js  msg="use the logger; logs are scrubbed"

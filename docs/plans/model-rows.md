@@ -11,6 +11,10 @@ report found the state machines where a model pays off; the most important one i
 
 - **The `model` row kind**: `model "name" run="..."` in kit-settings. It runs like a property row (KIT_EVIDENCE_DIR,
   touched when its row or a file its command names changes, `kit test-drive --feature "name"`), without a seed.
+- **`covers=` on model rows**: the source files the model stands for. A PR that changes one of them touches the row
+  ("code it models changed"), so the model runs on that PR. Only model rows take it (the quick check says so, and that
+  each file exists); feature rows keep no files option. "runner pr lifecycle" covers `src/kit/runner.py`,
+  `src/kit/tofix.py` and `src/kit/preflight.py`, the kit modules the model imports, and a test keeps the two in step.
 - **Formal model mark**: applied when a model row ran on the checked commit and passed; skipped when one failed or the
   Runner has yet to run main's model rows; otherwise not used, with the "consider a model row" hint when the PR adds a
   state list. The mark code for property and model rows is now one function.
@@ -43,8 +47,8 @@ report found the state machines where a model pays off; the most important one i
 - Models for the other state machines the report lists (the host handover state).
 - Property rows for more of the parsers the report lists.
 - Pulling `runner.merge`'s decision into one pure function that both the Runner and the model call, so the model checks
-  the real gate rather than a copy of its order. Until then the model row runs when the model changes, on its own row
-  changing, and every night, not on every PR that changes the gate.
+  the real gate rather than a copy of its order. Until then a change to the gate runs the model through `covers=`, and
+  the model catches a gate that breaks a rule only where it follows the changed code.
 
 ## Done when
 
