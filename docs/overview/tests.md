@@ -1,8 +1,8 @@
 # tests
 
 covers: tests/
-fingerprint: tests/=613726c527fccb598c1cb68f356910b9d7cde066
-last-confirmed: feat-skipped-marks
+fingerprint: tests/=945db39a5d2aac91b70e5f8bfd6da8d0ec30f952
+last-confirmed: concurrent-pyz-builds
 
 Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_CPUS` workers, else one per core), longest first by the last run's times in the git-ignored `tests/.test-times.json`. Most tests drive the real kit.pyz in a sandbox; small unit cases (such as `LayoutTest`, `FoldTest` and `NotesPropertyTest` in `test_overview_notes.py`) import `kit` directly.
 
@@ -65,6 +65,8 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 - `test_checkcache.py`: the check cache: the key (the kit's code hashed once per process), who never uses it, a check keyed on the tree left by the check before it, reuse on the same tree, fresh runs after an edit, a new file or a mode change, failures and tree-changing checks never saved, `cache=no`, corrupt entries, the private folder, the real index untouched. The sandbox runs use a fake OS users file, so the result does not depend on which user runs the tests.
 
 - `test_comment_upsert.py`: checks that an Agent comment quoting the sign-off tag gets no new box per poll, the box matching rules against a stubbed real GitHub, and the dedupe script's selection.
+
+- `test_concurrent_builds.py`: twelve builds of one kit.pyz at once all succeed with one checksum and leave no temp file (forked test workers on Linux share `harness.BUILD_DIR`).
 
 - `test_dashboard.py`: the dashboard's pages and its live server. It renders the cards and the split layout. The host card shows the Runner's last-poll line: green, red when stale, none yet, a poll from a host that is not the active one, or a poll time ahead of this clock; each repo shows its poll age. It checks the standby note, and that checked and merged show as counts with merge conflicts as needing an update from main. Host health is looked up in the background: with a fake `xcrun` that sleeps 20 s, `/status.json` still answers in under a second and the card says checking; a failed lookup shows its error instead of checking. The 150-line log tails read only the last 32 KB of a big log, never show the partial line a cut leaves, keep the whole line when the cut lands on a line start, and show the end of one endless line. `--no-open` never starts a browser (a fake `BROWSER` script leaves a marker). It drives a live dashboard, and a Runner poll rewrites the poll time it reads.
 

@@ -35,10 +35,6 @@ report found the state machines where a model pays off; the most important one i
   open review items; auto-revert never has work; the loop ends (at the round limit the Agent owes nothing, and every
   state whose check passed or has not run can still merge). `--old-carry` runs the To fix list as it was before Dec 18
   and finds that bug in three steps.
-- **A test-harness race**: the parallel test runner (from main) forks its workers after the harness made its build
-  folder, so on Linux two workers built kit.pyz into one folder at once and broke each other's build; the Runner's first
-  check of this PR failed on it. The harness now builds kit.pyz once per process (a fraction of a second each), and a
-  test forks six builders at once.
 - **Feature proof** "model rows" (tests/proofs/model_row.py, on the verify driver): a project with an order status and
   a model row; the report names the row and the Runner writes Formal model applied.
 
