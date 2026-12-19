@@ -71,8 +71,11 @@ def pyz(version: str = "release-1") -> str:
                        check=True, capture_output=True)
         with open(out, "rb") as handle:
             import hashlib
-            with open(out + ".sha256", "w") as sha:
-                sha.write(hashlib.sha256(handle.read()).hexdigest() + "\n")
+            digest = hashlib.sha256(handle.read()).hexdigest()
+        tmp = "%s.sha256.%d.tmp" % (out, os.getpid())
+        with open(tmp, "w") as sha:
+            sha.write(digest + "\n")
+        os.replace(tmp, out + ".sha256")
         _BUILT[version] = out
     return _BUILT[version]
 
