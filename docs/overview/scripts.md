@@ -6,7 +6,7 @@ last-confirmed: feat-publish-on-tag
 
 Build tooling.
 
-- `build_pyz.py`: builds `kit.pyz` byte-for-byte reproducibly (fixed file order and times) and prints its sha256 checksum, the value `kit.lock` pins. It writes a temp file named for its own process, then renames it into place, so builds of one output at once never clash.
+- `build_pyz.py`: builds `kit.pyz` byte-for-byte reproducibly (fixed file order and times) and prints its sha256 checksum, the value `kit.lock` pins. It writes a temp file named for its own process, then renames it into place (or removes it when the build fails), so builds of one output at once never clash.
 
 - `dedupe_kit_comments.py`: deletes the extra copies of a kit box (the sign-off box by default) on a PR and keeps the newest; it lists them unless given `--apply`, and needs a token that may delete the Gatekeeper's comments (the Owner's).
 
