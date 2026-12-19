@@ -33,7 +33,8 @@ from it.
 
 ## Not in this PR
 
-- A model row type and model checks for the state machines the report lists.
+- A model row type and model checks for the state machines the report lists. That PR also takes Formal model out of
+  `preflight.NO_ROW_HABITS`, so its skips reach the Owner again.
 - Property rows for the other parsers the report lists.
 - `option review-rounds` and the loop limit (another thread owns them).
 
