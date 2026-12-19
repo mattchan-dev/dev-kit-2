@@ -104,19 +104,24 @@ def entry(kind: str, path: str, line: int, names: List[str], why: str) -> Dict[s
 def python_hotspots(path: str, text: str) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
     try:
         tree = ast.parse(text)
-    except (SyntaxError, ValueError):
+        return ast_hotspots(path, tree)
+    except (SyntaxError, ValueError, RecursionError):
         return named_hotspots(path, text)
+
+
+def ast_hotspots(path: str, tree: ast.Module) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
     constants = text_constants(tree)
     functions = [node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]
     ids = {id(node) for node in functions}
     inner = {id(sub) for node in functions for sub in ast.walk(node) if sub is not node and id(sub) in ids}
+    outer = [node for node in functions if id(node) not in inner]
     parsers = []
-    for node in functions:
-        why = "" if id(node) in inner else reads_text(node)
+    for node in outer:
+        why = reads_text(node)
         if why:
             parsers.append(entry("parser", path, node.lineno, [node.name], why))
     parsers.sort(key=lambda item: item["line"])
-    parsers += round_trips(path, functions, constants)
+    parsers += round_trips(path, outer, constants)
     return parsers, state_machines(path, tree)
 
 

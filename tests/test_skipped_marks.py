@@ -113,6 +113,46 @@ class CheckFailureKeepsReviewItemsTest(unittest.TestCase):
         self.assertEqual(tofix.short("a \u2014 b\u2014"), "a - b-")
 
 
+class CarriedFromTheGatekeepersOwnListTest(unittest.TestCase):
+    def test_someone_elses_edit_of_the_list_is_never_carried(self):
+        import shutil
+        import tempfile
+        from sign_off_box import fake_github
+        from kit import github, runner
+        folder = tempfile.mkdtemp(prefix="kit-carry-")
+        self.addCleanup(shutil.rmtree, folder, True)
+        state = fake_github(folder)
+        bot, stranger = github.FakeGitHub(state, "kit-gatekeeper[bot]"), github.FakeGitHub(state, "stranger")
+        item = {"id": "aaaaaaaa", "tag": "should-fix", "raised": "reviewer claude, advice only", "text": "real", "answer": ""}
+        comment = bot.add_comment("org/app", 1, tofix.render([item], {}, "a" * 40, 1, 3, False))
+        forged = dict(item, id="bbbbbbbb", text="forged", raised="reviewer claude")
+        stranger.edit_comment(comment, tofix.render([item, forged], {}, "a" * 40, 1, 3, False))
+
+        class Workspace:
+            gh, repo = bot, "org/app"
+
+            def load_state(self):
+                return {}
+
+        record = {"pr_head": "b" * 40, "results": [{"name": "tests", "ok": False, "lines": []}]}
+        found = runner.to_fix_state(Workspace(), {"number": 1, "head_sha": "b" * 40}, record, [], load_text("role owner github=owner\n"))
+        self.assertEqual([i["id"] for i in found["items"] if i["tag"] != "check"], ["aaaaaaaa"])
+        self.assertFalse(found["items"][1]["trusted"], "advice only stays advice only")
+
+
+class NightlyHotspotsTest(unittest.TestCase):
+    def test_a_report_that_cannot_be_made_is_one_line_and_the_run_goes_on(self):
+        from kit import scheduled
+        with mock.patch.object(sweep, "find", side_effect=RecursionError("deep")):
+            lines = scheduled.hotspots_report(ROOT, load_text(""))
+        self.assertEqual(lines[2], "hotspots: the report could not be made (RecursionError: deep)")
+
+    def test_a_file_too_deep_for_ast_is_read_by_name(self):
+        with mock.patch.object(sweep, "ast_hotspots", side_effect=RecursionError):
+            parsers, _ = sweep.python_hotspots("a.py", "def parse_x(t):\n    return t\n")
+        self.assertEqual([p["names"] for p in parsers], [["parse_x"]])
+
+
 class SweepTest(unittest.TestCase):
     def test_python_parsers_round_trips_and_status_strings(self):
         parsers, machines = sweep.python_hotspots("app/orders.py", ORDERS)

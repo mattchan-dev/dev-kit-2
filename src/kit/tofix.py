@@ -59,8 +59,8 @@ def rounds_limit(settings: Settings) -> int:
 
 def collect(record: Dict[str, Any], reviews: List[Dict[str, Any]], comments: List[Dict[str, Any]],
             pr_reviews: List[Dict[str, Any]], owner: str, agent: str, earlier: str = "") -> List[Dict[str, Any]]:
-    """Every item for this PR as it is now, with the Agent's latest answer to each. earlier is the To fix list the
-    Gatekeeper last posted: while this head and target tip have no review (its full check failed, so no review ran),
+    """Every item for this PR as it is now, with the Agent's latest answer to each. earlier is the To fix list as the
+    Gatekeeper itself last wrote it (never someone else's edit of it): while this head and target tip have no review (its full check failed, so no review ran),
     the reviewer items of that list stay, so a failed check never drops open review items."""
     head, base = record.get("pr_head", ""), record.get("base")
     items: List[Dict[str, Any]] = []

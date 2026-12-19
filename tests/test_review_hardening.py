@@ -165,7 +165,7 @@ class TrustTest(unittest.TestCase):
     def test_skip_agreement_comes_only_from_an_approving_counting_review(self):
         reviews = [{"tool": "a", "head": "h", "counts": True, "verdict": "approve", "accepted_skips": ["plan first"]},
                    {"tool": "b", "head": "h", "counts": True, "verdict": "changes", "accepted_skips": ["script the chore"]},
-                   {"tool": "c", "head": "h", "counts": False, "verdict": "approve", "accepted_skips": ["chore model"]}]
+                   {"tool": "c", "head": "h", "counts": False, "verdict": "approve", "accepted_skips": ["no comments"]}]
         self.assertEqual(review.skip_agreement(reviews, "h"), {"plan and design first": ["a"]})
         record = {"pr_head": "h", "sign_off": [["owner-file", "owner-only file changed: kit-settings"]]}
         body = "- Plan first: skipped: tiny\n- Script the chore: skipped: none"

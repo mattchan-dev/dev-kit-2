@@ -655,10 +655,11 @@ def to_fix_state(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], revi
     owner = settings.role_login("owner")
     comments = doors.mark_tampered(gh, ws.repo, gh.list_comments(ws.repo, number))
     existing = gh.find_comment(ws.repo, number, tofix.MARKER, gh.login)
-    mine = bool(existing and existing["author"] == gh.login)
+    revisions = gh.comment_revisions(ws.repo, existing["id"]) if existing and existing["author"] == gh.login else []
+    own = [r["body"] for r in revisions if github.same_login(r["editor"], gh.login)]
     items = tofix.collect(record, reviews, comments, gh.reviews(ws.repo, number), owner, settings.role_login("agent"),
-                          existing["body"] if mine else "")
-    ticks = tofix.owner_ticks(gh.comment_revisions(ws.repo, existing["id"]), owner) if mine else {}
+                          own[-1] if own else "")
+    ticks = tofix.owner_ticks(revisions, owner) if revisions else {}
     round_number = review_round(ws, pr)
     limit = tofix.rounds_limit(settings)
     stopped = round_number >= limit and bool(tofix.open_for_agent(items, ticks))
