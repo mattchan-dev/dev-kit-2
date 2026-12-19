@@ -4,7 +4,7 @@ import getpass
 import json
 import os
 import sys
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 from kit import (VERSION, audit as auditmod, changelog_cmd, checkcache, checks, errors, generate, github, gitutil, guard, host as hostmod,
                  friendly, hosts, hostsetup, install as installmod, lockfile, marks, osusers, overview, prcmd, preflight, queues,
@@ -271,9 +271,10 @@ def cmd_pr(args) -> int:
     return watch.exit_code(found)
 
 
-@command("answer", "Answer one item of your PR's To fix list (\"fixed in <sha>\", \"defer: reason\" with a backlog item, or \"won't fix: reason\")",
-         "kit answer 1a2b3c4d \"won't fix: the old name is part of the public API\"",
+@command("answer", "Answer items of your PR's To fix list in one comment (\"fixed in <sha>\", \"defer: reason\" with a backlog item, or \"won't fix: reason\")",
+         "kit answer 1a2b3c4d \"won't fix: the old name is part of the public API\" 5e6f7a8b \"fixed in 1234abc\"",
          [opt("id", help="the item's id from the To fix list"), opt("text", help="your answer"),
+          opt("more", nargs="*", help="more items: id answer id answer ... (answer every item of a push in one call)"),
           opt("--pr", type=int, help="the PR number (default: this branch's PR)")], runnable_example=False)
 def cmd_answer(args) -> int:
     root = repo_root()
@@ -286,20 +287,38 @@ def cmd_answer(args) -> int:
         if not found:
             raise errors.KitError("no open PR for this branch; pass --pr <number>")
         number = found["number"]
-    text = " ".join(args.text.split())
-    if not tofix.ANSWER.match("kit answer %s: %s" % (args.id, text)):
-        raise errors.KitError("%r is not an item id; copy the 8-character id from the To fix list" % args.id)
-    if text.lower().startswith("defer:"):
-        reason = text.split(":", 1)[1].strip()
-        if not reason:
-            raise errors.KitError("say why it can wait: kit answer <id> \"defer: <reason>\"")
-        path = changelog_cmd.backlog_add(root, reason[:80], "Deferred from PR #%d, To fix item %s: %s" % (number, args.id, reason))
-        prcmd.commit_paths(root, [path], "Backlog: %s" % reason[:60], prcmd.agent_identity(gh))
-        text = "defer: %s (backlog item %s)" % (reason, path)
-        print("added %s and committed it; push it with `kit pr`" % path)
-    gh.add_comment(repo, number, "kit answer %s: %s" % (args.id, text))
-    print("answered %s on PR #%d; the Runner shows it in the To fix list on its next poll" % (args.id, number))
+    pairs = answer_pairs([args.id, args.text] + list(args.more or []))
+    lines = []
+    for item, text in pairs:
+        if text.lower().startswith("defer:"):
+            reason = text.split(":", 1)[1].strip()
+            path = changelog_cmd.backlog_add(root, reason[:80], "Deferred from PR #%d, To fix item %s: %s" % (number, item, reason))
+            prcmd.commit_paths(root, [path], "Backlog: %s" % reason[:60], prcmd.agent_identity(gh))
+            text = "defer: %s (backlog item %s)" % (reason, path)
+            print("added %s and committed it; push it with `kit pr`" % path)
+        lines.append("kit answer %s: %s" % (item, text))
+    gatekeeper = watch.gatekeeper_login(settings)
+    box = gh.find_comment(repo, number, preflight.SIGN_OFF_MARKER, gatekeeper) if gatekeeper else None
+    link = ["", "[Sign-off box](%s)" % preflight.sign_off_url(repo, number, box["id"])] if box else []
+    gh.add_comment(repo, number, "\n".join(lines + link))
+    print("answered %s on PR #%d in one comment; the Runner shows it in the To fix list on its next poll"
+          % (", ".join(item for item, _ in pairs), number))
     return 0
+
+
+def answer_pairs(words: List[str]) -> List[Tuple[str, str]]:
+    """(item id, answer) pairs from `id answer id answer ...`, each checked before anything is posted or committed."""
+    if len(words) % 2:
+        raise errors.KitError("give an answer after every item id: kit answer <id> \"<answer>\" [<id> \"<answer>\" ...]")
+    pairs = []
+    for item, raw in zip(words[0::2], words[1::2]):
+        text = " ".join(raw.split())
+        if not tofix.ANSWER.match("kit answer %s: %s" % (item, text)):
+            raise errors.KitError("%r is not an item id; copy the 8-character id from the To fix list" % item)
+        if text.lower().startswith("defer:") and not text.split(":", 1)[1].strip():
+            raise errors.KitError("say why it can wait: kit answer <id> \"defer: <reason>\"")
+        pairs.append((item, text))
+    return pairs
 
 
 WATCH_AGENT_OPTIONS = [

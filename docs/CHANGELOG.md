@@ -8,6 +8,7 @@ Newest first. Each PR adds a file in `changelog.d/` with `kit changelog add`; th
 - Model rows: Formal model can now be applied, and a model of the Runner's PR lifecycle checks the merge gate's rules
 - A standby Runner host's dashboard shows the active host's live PRs, and dead queue runs whose pid came back no longer show as running
 - Upgrade the kit from release-7 to release-8: agent wakes on To fix, trusted reviewer agreement, parallel full checks, hotspots and verify driver, property and model rows, publish on tag, standby dashboard
+- Answer review items in one comment per push and link the sign-off box
 
 ## 2026-12-18
 

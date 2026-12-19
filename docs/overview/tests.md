@@ -1,8 +1,8 @@
 # tests
 
 covers: tests/
-fingerprint: tests/=34fef20cd1dd1a97c2910950e552b8ecdfb4f972
-last-confirmed: feat-agent-wake
+fingerprint: tests/=9707a1e95ee6056dc3c069747e8d96741cc87dd3
+last-confirmed: fix-one-answers-comment
 
 Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_CPUS` workers, else one per core), longest first by the last run's times in the git-ignored `tests/.test-times.json`. Most tests drive the real kit.pyz in a sandbox; small unit cases (such as `LayoutTest`, `FoldTest` and `NotesPropertyTest` in `test_overview_notes.py`) import `kit` directly.
 
@@ -40,7 +40,7 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 
 - `proofs/review_items_survive.py`: the `review items survive a failed check` feature proof, on the verify driver: a reviewer raises two items, the next push breaks the tests, and the To fix list keeps both beside the failed check.
 
-- `proofs/review_loop.py`: the `review loop` feature proof: a reviewer blocker and an Owner comment reach the agent (a stranger's comment is ignored), the agent answers with `kit answer`, `kit pr --watch` wakes, and the round limit stops the loop.
+- `proofs/review_loop.py`: the `review loop` feature proof: a reviewer blocker and an Owner comment reach the agent (a stranger's comment is ignored), the agent answers with `kit answer`, `kit pr --watch` wakes, and the round limit stops the loop; the answer comment and the PR body link to the sign-off box.
 
 - `proofs/reviewer_agreement.py`: the `reviewer agreement` feature proof: a declined blocker accepted on a re-review of the same head merges with the Owner's approval; a changes verdict with nothing to answer merges after the Owner's override tick and reason.
 
@@ -59,6 +59,8 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 - `run_tests.py`: the parallel test runner the `tests` check uses; one combined report and a nonzero exit on any failure.
 
 - `test_agent_wake.py`: the scheduled watcher: open item ids (never decided by words in an item's own text; generated texts parse back), the re-review key (ids and answers only), per-tool blocker clearing, an override reason only from after the head, claim host names that read back, a new Owner comment on the same head starts a new session and the same items never two, a stopped loop starts nothing, claims from other hosts (fresh, stale, done) and this host, the session cap; a session's input, environment, claims, time limit and broken claim; the branch worktree; the Claude allowlist command and the systemd and launchd schedules; `kit pr --title` lives in `test_kit_made_prs.py`; the evidence comment after a check with no proofs; the Runner's re-test after a tool's version changes; on a sandbox, the reviewer accepting a won't-fix (and its changes verdict no longer blocking, with no further review or round after later polls or an Owner tick), a rejected defer open again with its backlog item filed (no further review until a new answer, which is reviewed and accepted; none at all once the loop stops), another tool's ACCEPT not counting, a re-review waiting for the agent to go quiet, and the Owner's per-head override with a reason; a notes-only review waking nobody, unanswered notes kept at merge and filed by the nightly run's Gatekeeper PR.
+
+- `test_answers_comment.py`: one `kit answer` call with two answers posts one comment that ends with the sign-off box link, both answers reach the To fix list, bad pairs are refused before anything is posted, and the PR body starts with the sign-off link, kept once by `kit pr`, moved back to the top when other text is put above it, and added to the body as it is when the Runner writes it, not as the poll read it.
 
 - `test_app.py`: the App manifest flow against a fake GitHub.
 
