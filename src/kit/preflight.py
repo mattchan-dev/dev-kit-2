@@ -69,9 +69,43 @@ def is_open(status: str) -> bool:
     return status in ("skipped", "waived")
 
 
+def section_span(lines: List[str]) -> Optional[Tuple[int, int]]:
+    """(heading index, end of its list) of the first `## Preflight` heading outside a code fence (``` or ~~~), or None. The list is
+    the bullet lines after the heading, past any blank lines; the kit's hint lines that follow it belong to it too."""
+    fence, start = "", None
+    for index, line in enumerate(lines):
+        marker = line.lstrip()[:3]
+        if marker in ("```", "~~~") and fence in ("", marker):
+            fence = "" if fence else marker
+        elif not fence and line.strip() == SECTION:
+            start = index
+            break
+    if start is None:
+        return None
+
+    def skip(i: int, keep: Callable[[str], bool]) -> int:
+        while i < len(lines) and keep(lines[i]):
+            i += 1
+        return i
+
+    end = skip(skip(start + 1, lambda l: not l.strip()), lambda l: l.startswith(("- ", "* ")))
+    after = skip(end, lambda l: not l.strip())
+    if after < len(lines) and lines[after] == HINTS_INTRO:
+        end = skip(after + 1, lambda l: l.startswith("- _"))
+    return start, end
+
+
+def mark_lines(body: str) -> List[str]:
+    """The lines that may hold marks: the preflight section's list when the body has one, so a mark pasted or quoted
+    anywhere else in the body never counts; the whole text when it has none (marks given one per line)."""
+    lines = (body or "").splitlines()
+    span = section_span(lines)
+    return lines[span[0] + 1:span[1]] if span else lines
+
+
 def parse_marks(body: str) -> Dict[str, Tuple[str, str]]:
     marks = {}
-    for line in (body or "").splitlines():
+    for line in mark_lines(body):
         match = LINE.match(line)
         if match:
             key = norm(match.group("name"))
@@ -157,18 +191,10 @@ def replace_section(body: str, section: str) -> str:
     """The body with its preflight section swapped for section: the `## Preflight` heading, its list and the kit's hint
     lines. Text after the list (another heading, a paragraph or bullets the agent wrote) is kept."""
     lines = (body or "").splitlines()
-    start = next((i for i, line in enumerate(lines) if line.strip() == SECTION), None)
-    if start is None:
+    span = section_span(lines)
+    if span is None:
         return (body or "").rstrip("\n") + "\n\n" + section.rstrip("\n") + "\n"
-    def skip(i: int, keep: Callable[[str], bool]) -> int:
-        while i < len(lines) and keep(lines[i]):
-            i += 1
-        return i
-
-    end = skip(skip(start + 1, lambda l: not l.strip()), lambda l: l.startswith(("- ", "* ")))
-    after = skip(end, lambda l: not l.strip())
-    if after < len(lines) and lines[after] == HINTS_INTRO:
-        end = skip(after + 1, lambda l: l.startswith("- _"))
+    start, end = span
     rest = lines[end:]
     while rest and not rest[0].strip():
         rest.pop(0)

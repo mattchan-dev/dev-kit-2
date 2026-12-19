@@ -6,7 +6,8 @@ Items, each with who raised it:
                                 `CHALLENGE: <habit>: why` challenges a preflight mark and counts as should-fix
     owner                       an Owner comment on the PR, or the text of an Owner request-changes review
 Only the Owner's own comments and the Gatekeeper's own results count: on a public repo anyone else's comment is ignored.
-Check and review items belong to one head, so a new push brings fresh ones. Owner items stay until the Owner ticks
+Check and review items belong to one head, so a new push brings fresh ones; until the new head has a review (its full
+check failed, so none ran), the reviewer items of the last reviewed head stay, marked "earlier head". Owner items stay until the Owner ticks
 them or approves the PR; an Owner approval also settles every Owner comment and request-changes review made before it,
 so only what the Owner says after their latest approval is still owed. The Agent answers in a PR comment line `kit answer <id>: <text>` ("fixed in <sha>",
 "defer: <reason>" with a backlog item, or "won't fix: <reason>"), which `kit answer` posts. A tick counts only when the Owner made it.
@@ -21,9 +22,10 @@ reviewer row (its review counts) blocks until the Owner ticks it or the reviewer
 alone does not clear it. Any item the Owner ticks is overridden. Once every trusted blocker is cleared, the trusted
 reviewer's "changes" verdict no longer holds the merge either.
 
-Notes never wake the agent or keep the loop going: only checks, blockers, should-fix and Owner items are owed, so a
-review with only notes ends the loop. An agent session that pushes for other items anyway also fixes the small notes
-(`fixed in <sha>`) and files the rest with `kit backlog add` (`logged: <path>`); at merge the Runner keeps every note left unanswered, and the nightly
+Notes count only alongside other items: a note alone never wakes the agent or keeps the loop going (only checks,
+blockers, should-fix and Owner items are owed), so a round with only notes ends the loop. On a mixed round the agent
+session fixes the notes too (`fixed in <sha>`) and files only a note that belongs outside the PR with `kit backlog add`
+(`logged: <path>`); at merge the Runner keeps every note left unanswered, and the nightly
 run opens one Gatekeeper PR that adds them to the backlog for a later PR (`unlogged_notes`, `note_backlog_files`).
 
 Rounds: each new head the Runner checks is a round, and so is a same-head re-review after the agent's defer or won't-fix
@@ -54,6 +56,8 @@ OPEN_LINE = re.compile(r"^Open for the agent: (?P<count>\d+)", re.M)
 HEAD_LINE = "head `%s`"
 STOPPED_LINE = "Loop stopped: the Owner decides."
 TEXT_LIMIT = 400
+ADVICE = ", advice only"
+EARLIER = ", earlier head"
 
 
 def item_id(*parts: str) -> str:
@@ -72,8 +76,11 @@ def rounds_limit(settings: Settings) -> int:
 
 
 def collect(record: Dict[str, Any], reviews: List[Dict[str, Any]], comments: List[Dict[str, Any]],
-            pr_reviews: List[Dict[str, Any]], owner: str, agent: str) -> List[Dict[str, Any]]:
-    """Every item for this PR as it is now, with the Agent's latest answer to each."""
+            pr_reviews: List[Dict[str, Any]], owner: str, agent: str,
+            earlier: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
+    """Every item for this PR as it is now, with the Agent's latest answer to each. earlier is the Runner's stored
+    reviews of the last head it reviewed: while this head and target tip have none (the full check failed, so no review
+    ran), their findings stay, with the ids they had, so a failed check never drops open review items."""
     head, base = record.get("pr_head", ""), record.get("base")
     items: List[Dict[str, Any]] = []
 
@@ -85,11 +92,13 @@ def collect(record: Dict[str, Any], reviews: List[Dict[str, Any]], comments: Lis
         if not result.get("ok") and not result.get("advisory"):
             lines = result.get("lines") or []
             add("check", "Runner full check", "%s failed%s" % (result["name"], (": " + lines[0]) if lines else ""), head)
-    for done in review.current(reviews, head, base):
+    current = review.current(reviews, head, base)
+    for done in current or earlier or []:
         trusted = bool(done.get("counts"))
+        raised = "reviewer %s%s%s" % (done.get("tool"), "" if trusted else ADVICE, "" if current else EARLIER)
         for finding in done.get("findings") or []:
             if finding.get("tag") in review.FINDING_TAGS:
-                add(finding["tag"], "reviewer %s%s" % (done.get("tool"), "" if trusted else ", advice only"), finding["text"], "%s:%s" % (head, done.get("tool")), trusted, done.get("tool", ""))
+                add(finding["tag"], raised, finding["text"], "%s:%s" % (done.get("head"), done.get("tool")), trusted, done.get("tool", ""))
     approvals = [r.get("submitted_at") or 0.0 for r in pr_reviews if owner and r.get("user") == owner and r.get("state") == "APPROVED"]
     approved_at = max(approvals) if approvals else None
     for comment in comments:
@@ -294,13 +303,20 @@ def settling_pairs(items: List[Dict[str, Any]], answers: Optional[Dict[str, str]
 
 def open_ids(comment_body: str) -> List[str]:
     """Ids of the items the list shows as still owed by the agent: not ticked, not a note, and not answered or the
-    answer rejected (a rejected answer keeps its place on the line, so the re-review key does not move)."""
+    answer rejected (a rejected answer keeps its place on the line, so the re-review key does not move; its open id carries
+    a hash of the answer and reason, so each new rejection is a new wake)."""
     found = []
     for line in (comment_body or "").splitlines():
         parts = parse_line(line)
         if parts and parts["mark"] == " " and parts["tag"] != "note" and (not parts["answer"] or parts["rejected"]):
-            found.append(parts["id"] + (":rejected" if parts["rejected"] else ""))
+            found.append(parts["id"] + (":rejected:" + rejection_tag(parts) if parts["rejected"] else ""))
     return found
+
+
+def rejection_tag(parts: Dict[str, Any]) -> str:
+    """A short hash of a rejected item's answer and reason: a second rejection of a new answer gives a new open id, so
+    the agent is woken again on the same head."""
+    return hashlib.sha1(("%s\n%s" % (parts["answer"], parts["rejected"])).encode("utf-8")).hexdigest()[:8]
 
 
 def is_for_head(comment_body: str, head: str) -> bool:

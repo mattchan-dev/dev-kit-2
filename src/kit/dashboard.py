@@ -256,8 +256,13 @@ body.dragging{cursor:col-resize;user-select:none}
 """.replace("@DEF@", str(SPLIT_DEFAULT))
 
 QUEUE_BLURB = {"express": "Quick commands: many at once, each capped at a few seconds.",
-               "standard": "Tests and checks: a few at once.",
-               "heavy": "Builds and other big jobs: one at a time."}
+               "standard": "Tests and checks: %s.",
+               "heavy": "Builds and other big jobs: %s."}
+
+
+def queue_blurb(name: str, slots: int) -> str:
+    text = QUEUE_BLURB.get(name, "")
+    return text % ("one at a time" if slots == 1 else "%d at a time" % slots) if "%s" in text else text
 
 SCRIPT_TEMPLATE = """
 "use strict";
@@ -319,7 +324,7 @@ def _esc(value: Any) -> str:
 def queue_body(name: str, queue: Dict[str, Any]) -> str:
     esc = _esc
     busy, slots, waiting = len(queue["holders"]), queue["slots"], len(queue["waiters"])
-    out = ["<h2>%s</h2><div class=desc>%s</div>" % (esc(name), esc(QUEUE_BLURB.get(name, ""))),
+    out = ["<h2>%s</h2><div class=desc>%s</div>" % (esc(name), esc(queue_blurb(name, slots))),
            "<div><span class='%s'>%d/%d busy</span><span class='%s'>%d waiting</span></div>"
            % ("pill warn" if busy >= slots else "pill ok" if busy else "pill", busy, slots, "pill warn" if waiting else "pill", waiting)]
     for h in queue["holders"]:
@@ -431,9 +436,13 @@ def repo_poll_age(repo: Dict[str, Any], now: float) -> str:
 
 
 def standby_line(repo: Dict[str, Any], me: str, active: str, now: float) -> str:
-    """On a host that is not the active Runner, the repo status is whatever this host last wrote, so say how old it is."""
+    """On a host that is not the active Runner: the active host's status fetched from origin, or this host's own old one."""
     updated = poll_time(repo)
     when = "no date" if updated is None else "%s, %s ago" % (time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(updated)), ago(max(0.0, now - updated)))
+    poller = str((repo.get("last_poll") or {}).get("host") or "")
+    if poller and poller != me:
+        return ("<div class=dim>Standby host %s is not the active Runner: this is %s's status, from %s.</div>"
+                % (_esc(me), _esc(poller), _esc(when)))
     return ("<div class=warn><b>Standby host %s is not the active Runner: this data is old, from %s.</b> The active Runner is %s; "
             "open its dashboard (<code>kit dashboard --remote &lt;user&gt;@%s</code>) for current status.</div>"
             % (_esc(me), _esc(when), _esc(active), _esc(active)))
@@ -466,11 +475,12 @@ def repo_section(repo: Dict[str, Any], now: Optional[float] = None, me: str = ""
     poll = repo.get("last_poll") or {}
     name = str(repo.get("repo"))
     standby = bool(me and active and me != active)
+    own_old_data = standby and str(poll.get("host") or "") in ("", me)
     when = time.time() if now is None else now
     out = ["<div class=row><h3><a href='https://github.com/%s' target=_blank rel=noreferrer>%s</a></h3>" % (esc(name), esc(name)),
            standby_line(repo, me, active, when) if standby else "",
            "<div class=dim>kit %s &middot; main %s &middot; %slast poll: %s &middot; waiting %s</div>"
-           % (esc(repo.get("kit_version")), esc(str(repo.get("tip"))[:10]), "" if standby else repo_poll_age(repo, when) + " &middot; ",
+           % (esc(repo.get("kit_version")), esc(str(repo.get("tip"))[:10]), "" if own_old_data else repo_poll_age(repo, when) + " &middot; ",
               poll_counts(poll), esc(len(poll.get("waiting", []))))]
     flagged = [f["feature"] for f in repo.get("flaky", []) if f.get("flagged")]
     if flagged:

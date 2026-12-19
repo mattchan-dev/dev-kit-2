@@ -210,6 +210,15 @@ class SweepTest(unittest.TestCase):
         self.assertEqual((job["number"], job["branch"], job["head"], job["ids"]), (1, "fix-1", HEAD, ["bbbbbbbb"]))
         self.assertIn("`bbbbbbbb`", job["body"])
 
+    def test_each_new_rejection_on_the_same_head_wakes_the_agent_again(self):
+        rejected = lambda answer, why: dict(item("aaaaaaaa", tag="blocker", answer=answer), rejected=why)
+        gh = FakeGh([pr(1)], {1: listing([rejected("won't fix: no", "it crashes")])})
+        self.assertEqual(self.sweep(gh), [1])
+        self.assertEqual(self.sweep(gh), [], "the same rejection once")
+        gh.lists[1] = listing([rejected("won't fix: the caller checks first", "the caller does not check")])
+        self.assertEqual(self.sweep(gh), [1], "a second rejection of a new answer on the same head")
+        self.assertIn("`aaaaaaaa` (answer rejected)", watch.claim_text("working", "t", HEAD, self.jobs[-1]["ids"]))
+
     def test_a_stopped_loop_and_an_empty_list_start_nothing(self):
         gh = FakeGh([pr(1), pr(2)], {1: listing([item("aaaaaaaa")], round_number=12, stopped=True), 2: listing([])})
         self.assertEqual(self.sweep(gh), [])
@@ -324,7 +333,7 @@ class CommandAndScheduleTest(unittest.TestCase):
         self.assertIn("Bash(make:*)", line)
         self.assertNotIn("dangerously", line)
         self.assertIn("kit pr --summary", line)
-        self.assertIn("also fix each small NOTE", line)
+        self.assertIn("also fix each NOTE", line)
         self.assertIn("kit backlog add", line)
 
     def test_a_list_with_only_notes_wakes_nobody(self):
@@ -494,7 +503,7 @@ class AgreementSandboxTest(ReviewBase):
         body = self.to_fix(number)
         self.assertIn("_rejected: it crashes on every call", body)
         self.assertEqual(tofix.open_count(body), 2)
-        self.assertTrue(all(i.endswith(":rejected") for i in tofix.open_ids(body)))
+        self.assertTrue(all(":rejected:" in i for i in tofix.open_ids(body)))
         self.assertTrue(any(p.startswith("docs/backlog/") for p in git(["diff", "--name-only", "upstream/main...HEAD"], sb.agent).split()),
                         "a defer files a backlog item on the branch")
         self.assertIn("Round 2 of", body)

@@ -2,12 +2,23 @@
 
 Newest first. Each PR adds a file in `changelog.d/` with `kit changelog add`; the runner folds them in here.
 
+## 2026-12-19
+
+- Test kit builds no longer fail when parallel test workers build the same kit.pyz at once
+- Model rows: Formal model can now be applied, and a model of the Runner's PR lifecycle checks the merge gate's rules
+- A standby Runner host's dashboard shows the active host's live PRs, and dead queue runs whose pid came back no longer show as running
+
 ## 2026-12-18
 
 - Raise the review loop limit from 3 to 12 rounds
 - New docs/HOW_IT_WORKS.md: a plain-language tour of the kit, with software and hardware examples
 - PREFLIGHT.md is one line per habit; the kit's marks and hints say how each mark is set, including the design line when there is no plan and why a new prose rule cannot be a check
 - Show how many review rounds ran in the sign-off box
+- Publish kit.pyz automatically when the release door tags a release
+- Upgrade the kit from release-6 to release-7
+- Run 2-3 full checks at once per host and the tests in parallel
+- Hotspots report, a shared verify driver and property rows for the always-skipped habits; a failed check keeps open review items
+- Agents start on their own when a PR's To fix list gets new items (kit watch install); the agent can settle a reviewer's blocker by a reason the reviewer accepts, and the Owner can override a blocking review for one head; the Runner re-tests a reviewer tool after it updates; kit pr --title renames an open PR; stale proof evidence is replaced; an update without --summary keeps the PR's first line; the reviewer sees every answer the agent posted
 
 ## 2026-12-17
 
