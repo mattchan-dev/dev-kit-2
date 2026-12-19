@@ -148,7 +148,12 @@ class EditsTest(RepoCase):
     def test_a_removed_line_that_starts_with_dashes_is_not_a_file_header(self):
         diff = "\n".join(["diff --git a/app/code.py b/app/code.py", "index 1..2 100644", "--- a/app/code.py", "+++ b/app/code.py",
                           "@@ -3 +3 @@", "--- an old SQL comment", "+++ a new one", "@@ -9,2 +9 @@", "-x", "-y", "+z"])
-        self.assertEqual(picktests.hunks(diff), {"app/code.py": [(3, 1), (9, 2)]})
+        self.assertEqual(picktests.hunks(diff), {"app/code.py": [(3, 1, 3, 1), (9, 2, 9, 1)]})
+
+    def test_module_level_code_added_in_a_hunk_that_starts_inside_a_function_names_the_whole_file(self):
+        self.edit("app/code.py", "    return a + LIMIT\n", "    return LIMIT + a\n\n\nSTART = plain(0)\n")
+        edits = self.edits()
+        self.assertIn("app/code.py", edits.files)
 
     def test_a_new_test_file_does_not_run_everything(self):
         self.write("tests/test_new.py", "def test_y():\n    pass\n")
@@ -175,6 +180,16 @@ class TraceTest(RepoCase):
             "app/code.py", "app/code.py::decorated", "app/code.py::Box.size.inner", "app/code.py::plain", "app/other.py",
             "data/table.csv"}})
         self.assertEqual(outcomes, {"test_code.CodeTest.test_one": "fail"})
+
+    def test_a_test_file_is_tied_to_the_repo_modules_it_imports_even_when_loaded_earlier(self):
+        self.write("tests/test_code.py", "import os\nfrom app.code import LIMIT\nfrom app import other\n\n\ndef test_x():\n"
+                                         "    assert LIMIT == 3\n")
+        folder = tempfile.mkdtemp(prefix="kit-trace-")
+        self.addCleanup(shutil.rmtree, folder, True)
+        with open(os.path.join(folder, "1.trace"), "w") as handle:
+            handle.write("T test_code.test_x\nF %s/tests/test_code.py\t6\n" % os.path.realpath(self.root))
+        tests, _ = picktests.read_traces(folder, picktests.Resolver(self.root, picktests.repo_files(self.root)))
+        self.assertEqual(tests["test_code.test_x"], {"tests/test_code.py", "tests/test_code.py::test_x", "app/code.py", "app/other.py"})
 
 
 class PickTest(RepoCase):
@@ -252,6 +267,16 @@ class PickTest(RepoCase):
         data = picktests.load_map(pick.map_file)
         self.assertEqual((sorted(data["tests"]), data["failed"], data["tree"]), (["t.a"], [], tree))
 
+    def test_a_failure_another_check_saved_meanwhile_is_kept(self):
+        root = os.path.realpath(self.root)
+        tree = self.tree()
+        self.save({"t.a": ["app/code.py"], "t.z": ["app/other.py"]})
+        pick = picktests.prepare(self.root, row(), self.settings, tree)
+        self.save({"t.a": ["app/code.py"], "t.z": ["app/other.py"]}, failed=["t.z"])
+        self.write_trace(pick, "t.a", "M %s/app/code.py" % root)
+        picktests.finish(pick, True, tree)
+        self.assertEqual(picktests.load_map(pick.map_file)["failed"], ["t.z"])
+
     def test_a_run_with_no_traces_or_a_moving_tree_saves_no_map(self):
         tree = self.tree()
         pick = picktests.prepare(self.root, row(), self.settings, tree)
@@ -261,7 +286,6 @@ class PickTest(RepoCase):
         self.write_trace(pick, "t.a", "M %s/app/other.py" % os.path.realpath(self.root))
         self.assertIn("changed while the tests ran", picktests.finish(pick, True, "other-tree")[0])
         self.assertIsNone(picktests.load_map(pick.map_file))
-
 
     def test_a_test_whose_process_never_wrote_its_trace_runs_until_one_run_traces_it(self):
         root = os.path.realpath(self.root)
@@ -301,6 +325,12 @@ class PickTest(RepoCase):
         self.assertIsNotNone(checkcache.load(entry))
         self.assertTrue(self.quick().lines[0].startswith("cached:"))
 
+    def test_a_hook_folder_kit_refuses_turns_picking_off_and_every_test_runs(self):
+        with mock.patch.object(picktests, "picks_dir", side_effect=errors.KitError("/tmp/x could let another user swap it")):
+            result = self.quick()
+        self.assertTrue(result.ok)
+        self.assertEqual(result.lines[0], "test picking off, every test runs: /tmp/x could let another user swap it")
+
     def test_a_runner_that_raises_leaves_no_trace_folder(self):
         def broken(root, env=None):
             def run(r, queue, cap):
@@ -310,6 +340,7 @@ class PickTest(RepoCase):
             with self.assertRaises(RuntimeError):
                 self.quick()
         self.assertEqual([n for n in os.listdir(picktests.picks_dir()) if n.startswith("trace-")], [])
+
 
 class HookTest(unittest.TestCase):
     """The real trace hook in child processes a test starts: how each way of ending leaves a trace or a marker."""
@@ -383,6 +414,17 @@ class HookTest(unittest.TestCase):
         self.assertTrue(self.traced_work())
         self.assertEqual(picktests.untraced(self.folder), set())
 
+    def test_a_python_child_started_without_the_trace_variables_keeps_its_test_picked(self):
+        scrubbed = "import subprocess\nsubprocess.run([sys.executable, '-c', 'pass'], env={'PATH': os.environ.get('PATH', '')})\n"
+        self.assertEqual(self.ended(scrubbed), 0)
+        self.assertEqual(picktests.untraced(self.folder), {"t.child"})
+
+    def test_a_python_child_with_the_trace_variables_or_a_program_that_is_not_python_is_fine(self):
+        kept = ("import subprocess\nsubprocess.run([sys.executable, '-c', 'pass'], env=dict(os.environ))\n"
+                "subprocess.run(['true'], env={'PATH': os.environ.get('PATH', '')})\n")
+        self.assertEqual(self.ended(kept), 0)
+        self.assertEqual(picktests.untraced(self.folder), set())
+
     def chosen_cache(self):
         chosen = tempfile.mkdtemp(prefix="kit-chosen-")
         self.addCleanup(shutil.rmtree, chosen, True)
@@ -401,9 +443,11 @@ class HookTest(unittest.TestCase):
         self.assertEqual(picktests.picks_dir(), os.path.join(chosen, "picks"))
         os.chmod(chosen, 0o777)
         os.chmod(os.path.join(chosen, "picks"), 0o777)
+        del picktests.TIGHTENED[:]
         picktests.hook_dir()
         for folder in (chosen, os.path.join(chosen, "picks")):
             self.assertEqual(os.stat(folder).st_mode & 0o022, 0, folder)
+        self.assertEqual(sorted(picktests.TIGHTENED), sorted(os.path.realpath(f) for f in (chosen, os.path.join(chosen, "picks"))))
 
     def test_a_umask_of_002_still_gives_a_hook_folder(self):
         chosen = self.chosen_cache()
@@ -432,6 +476,7 @@ class HookTest(unittest.TestCase):
         before = picktests.signature(row())
         with mock.patch.object(picktests, "HOOK_TRACE", picktests.HOOK_TRACE + "\n"):
             self.assertNotEqual(picktests.signature(row()), before)
+
 
 class WhoPicksTest(unittest.TestCase):
     def test_only_the_agent_picks_and_the_flag_or_variable_turns_it_off(self):

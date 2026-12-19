@@ -13,14 +13,17 @@ that is not known is new and runs too), KIT_TRACE_DIR, and a hook folder first o
 the runner calls around each test: `kit_trace.begin(test_id)` and `kit_trace.end(outcome)` (ok, skip, fail or error).
 Tests that failed are kept in the map and run every time until they pass. A process started inside a test writes its
 trace when it exits, execs or gets SIGTERM; one that never writes it (SIGKILL, os._exit, still running at the end) leaves
-a marker, and its test runs every time until a run traces it fully. A Python started without PYTHONPATH (`sudo`, `-I`,
-`-E`) or a program that is not Python is not traced at all: edits to code that only such a process runs are not seen,
+a marker, and its test runs every time until a run traces it fully; so does a test that starts a Python whose
+environment drops PYTHONPATH or the KIT_TRACE_ variables. A Python started through `sudo` or with `-I`/`-E`, or a
+program that is not Python, is not traced at all: edits to code that only such a process runs are not seen,
 and the Runner's full check is what catches them. A test runner started inside a traced test
 does not split its own tests out: everything it runs counts for the outer test (a `pick=trace` kit check started there
 traces into its own folder instead). A picked pass is never saved as a
 whole-check pass. The Runner, the Gatekeeper, CI and the scheduler never pick: their full check runs every test.
 """
 import ast
+import contextlib
+import fcntl
 import hashlib
 import json
 import os
@@ -28,7 +31,7 @@ import shutil
 import stat
 import tempfile
 import time
-from typing import Dict, Iterable, List, Optional, Set, Tuple
+from typing import Dict, Iterable, Iterator, List, Optional, Set, Tuple
 
 from kit import checkcache, errors, gitutil, rules
 from kit.settings import Row, Settings
@@ -63,8 +66,44 @@ def _profile(frame, event, arg):
 def _audit(event, args):
     if event == "open" and args and isinstance(args[0], str) and not args[0].endswith((".py", ".pyc")):
         _opens.add(args[0])
-    elif event == "os.exec":
+    elif event == "subprocess.Popen" and len(args) >= 4:
+        _check_child(args[0], args[1], args[3])
+    elif event == "os.exec" and len(args) >= 3:
+        _check_child(args[0], args[1], args[2])
         _close()
+
+
+def _is_python(program, argv):
+    if program:
+        first = program
+    elif isinstance(argv, (str, bytes)):
+        words = argv.split()
+        first = words[0] if words else ""
+    else:
+        items = list(argv)
+        first = items[0] if items else ""
+    if isinstance(first, bytes):
+        first = first.decode("utf-8", "replace")
+    first = os.fspath(first) if first else ""
+    return os.path.basename(first).startswith("python") or (bool(first) and os.path.realpath(first) == os.path.realpath(sys.executable))
+
+
+def _check_child(program, argv, env):
+    test = os.environ.get("KIT_TRACE_TEST", "")
+    folder = os.environ.get("KIT_TRACE_DIR", "")
+    if not test or not folder or env is None:
+        return
+    keys = {k.decode() if isinstance(k, bytes) else k for k in env}
+    if {"KIT_TRACE_DIR", "KIT_TRACE_TEST", "PYTHONPATH"} <= keys:
+        return
+    try:
+        if not _is_python(program, argv):
+            return
+        path = os.path.join(folder, "%d-%s.blind" % (os.getpid(), os.urandom(4).hex()))
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(test + "\n")
+    except Exception:
+        pass
 
 
 def start():
@@ -235,6 +274,9 @@ def pickable(row: Row) -> bool:
     return row.opts.get("pick", "") == "trace"
 
 
+TIGHTENED: List[str] = []
+
+
 def cache_root() -> str:
     chosen = os.environ.get("KIT_CACHE_DIR")
     return chosen if chosen else os.path.dirname(checkcache.cache_dir())
@@ -262,6 +304,7 @@ def require_private(folder: str, top: str) -> None:
             bad = info.st_uid != me
             if not bad and info.st_mode & 0o022:
                 os.chmod(path, stat.S_IMODE(info.st_mode) & ~0o022)
+                TIGHTENED.append(path)
         else:
             bad = info.st_uid not in (me, 0) or (info.st_mode & 0o002 and not info.st_mode & stat.S_ISVTX)
         if bad:
@@ -409,6 +452,7 @@ class Resolver:
                 self.by_tail.setdefault("/".join(parts[i:]), []).append(path)
         self.cache: Dict[str, Optional[str]] = {}
         self.texts: Dict[str, Optional[List[Scope]]] = {}
+        self.imported: Dict[str, Set[str]] = {}
 
     def path(self, name: str) -> Optional[str]:
         if name in self.cache:
@@ -424,6 +468,44 @@ class Resolver:
                 rel = os.path.relpath(real, self.root).replace(os.sep, "/")
                 found = rel if rel in self.files else None
         self.cache[name] = found
+        return found
+
+    def module(self, dotted: str) -> Optional[str]:
+        tail = dotted.replace(".", "/")
+        for candidate in (tail + ".py", tail + "/__init__.py"):
+            matches = self.by_tail.get(candidate, [])
+            if len(matches) == 1:
+                return matches[0]
+        return None
+
+    def imports(self, path: str) -> Set[str]:
+        """The repo files a Python file imports, whenever they were loaded: a test that reads a constant through
+        `from x import C` is tied to x even when an earlier test in the same worker loaded it."""
+        if path in self.imported:
+            return self.imported[path]
+        found: Set[str] = set()
+        try:
+            with open(os.path.join(self.root, path), encoding="utf-8") as handle:
+                tree = ast.parse(handle.read())
+        except (OSError, UnicodeDecodeError, SyntaxError, ValueError):
+            tree = None
+        package = path.rsplit("/", 1)[0].replace("/", ".") if "/" in path else ""
+        for node in ast.walk(tree) if tree else []:
+            names: List[str] = []
+            if isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                base = node.module or ""
+                if node.level:
+                    parts = package.split(".") if package else []
+                    parts = parts[:len(parts) - node.level + 1] if node.level > 1 else parts
+                    base = ".".join(p for p in parts + ([base] if base else []) if p)
+                names = [base] + ["%s.%s" % (base, alias.name) if base else alias.name for alias in node.names]
+            for name in names:
+                target = self.module(name) if name else None
+                if target and target != path:
+                    found.add(target)
+        self.imported[path] = found
         return found
 
     def scopes(self, path: str) -> Optional[List[Scope]]:
@@ -472,18 +554,22 @@ def read_traces(folder: str, resolver: Resolver) -> Tuple[Dict[str, Set[str]], D
                 path = resolver.path(rest)
                 if path:
                     units.add(path)
+    for units in tests.values():
+        for path in [u for u in units if "::" not in u and u.endswith(".py") and is_test_file(u)]:
+            units.update(resolver.imports(path))
     return tests, outcomes
 
 
 def untraced(folder: str) -> Set[str]:
-    """Tests with a process that started traced but never wrote its trace (killed, os._exit, or still running)."""
+    """Tests with a process that started traced but never wrote its trace (killed, os._exit, or still running), or that
+    started a Python with an environment that drops the trace variables."""
     found: Set[str] = set()
     try:
         names = os.listdir(folder)
     except OSError:
         return found
     for name in names:
-        if name.endswith(".open"):
+        if name.endswith((".open", ".blind")):
             try:
                 with open(os.path.join(folder, name), encoding="utf-8", errors="replace") as handle:
                     test = handle.read().strip()
@@ -517,10 +603,10 @@ def is_test_file(path: str) -> bool:
     return base.startswith("test_") or base.endswith("_test.py")
 
 
-def hunks(diff: str) -> Dict[str, List[Tuple[int, int]]]:
-    """Old-side line ranges per file. File headers are read only between `diff --git` and the first `@@`, so a removed
+def hunks(diff: str) -> Dict[str, List[Tuple[int, int, int, int]]]:
+    """(old start, old count, new start, new count) per hunk and file. File headers are read only between `diff --git` and the first `@@`, so a removed
     line that starts with `-- ` is never taken for one."""
-    found: Dict[str, List[Tuple[int, int]]] = {}
+    found: Dict[str, List[Tuple[int, int, int, int]]] = {}
     path = None
     header = False
     for line in diff.splitlines():
@@ -532,10 +618,20 @@ def hunks(diff: str) -> Dict[str, List[Tuple[int, int]]]:
             header = False
             if not path:
                 continue
-            old = line.split(" ")[1][1:]
-            start, _, count = old.partition(",")
-            found.setdefault(path, []).append((int(start), int(count) if count else 1))
+            old_start, _, old_count = line.split(" ")[1][1:].partition(",")
+            new_start, _, new_count = line.split(" ")[2][1:].partition(",")
+            found.setdefault(path, []).append((int(old_start), int(old_count) if old_count else 1,
+                                               int(new_start), int(new_count) if new_count else 1))
     return found
+
+
+def range_owners(found: List[Scope], start: int, count: int) -> Set[Optional[str]]:
+    """The functions a hunk side's lines belong to; None when a line is outside every function body. An empty side
+    (a pure insertion or deletion) belongs to a function only when the lines on both sides of the gap do."""
+    if count:
+        return {owner_of(found, n) for n in range(start, start + count)}
+    inside = owner_of(found, start)
+    return {inside if inside and owner_of(found, start + 1) == inside else None}
 
 
 def edits_between(root: str, base: str, head: str, used: Set[str], pick_all: List[str]) -> Edits:
@@ -559,15 +655,14 @@ def edits_between(root: str, base: str, head: str, used: Set[str], pick_all: Lis
     ranges = hunks(diff)
     for path in modified:
         found = scopes(gitutil.show(base, path, cwd=root) or "") if path.endswith(".py") else None
-        if found is None:
+        found_now = scopes(gitutil.show(head, path, cwd=root) or "") if path.endswith(".py") else None
+        if found is None or found_now is None:
             edits.files.add(path)
             continue
-        for start, count in ranges.get(path, [(0, 0)]):
-            if count:
-                owners = {owner_of(found, n) for n in range(start, start + count)}
-            else:
-                inside = owner_of(found, start)
-                owners = {inside if inside and owner_of(found, start + 1) == inside else None}
+        for old_start, old_count, new_start, new_count in ranges.get(path, [(0, 0, 0, 0)]):
+            owners = range_owners(found, old_start, old_count)
+            if new_count:
+                owners |= range_owners(found_now, new_start, new_count)
             if None in owners:
                 edits.files.add(path)
                 break
@@ -589,6 +684,7 @@ class Pick:
         self.edits: Optional[Edits] = None
         self.failed: List[str] = []
         self.untraced: List[str] = []
+        self.notes: List[str] = []
         self.trace_dir = ""
         self.env: Dict[str, str] = {}
 
@@ -643,8 +739,10 @@ def prepare(root: str, row: Row, settings: Settings, tree: str, env: Optional[Di
             pick.failed = sorted(t for t in data.get("failed") or [] if t in tests)
             pick.untraced = sorted(t for t in data.get("untraced") or [] if t in tests)
             pick.ids = sorted(picked | set(pick.failed) | set(pick.untraced))
-    pick.trace_dir = tempfile.mkdtemp(prefix="trace-", dir=picks_dir())
     hooks = hook_dir()
+    pick.trace_dir = tempfile.mkdtemp(prefix="trace-", dir=picks_dir())
+    pick.notes = ["took group and other write access off %s, which holds the trace hook" % path for path in TIGHTENED]
+    del TIGHTENED[:]
     base_env = os.environ if env is None else env
     pick.env = {"KIT_TRACE_DIR": pick.trace_dir, "KIT_TRACE_TEST": "",
                 "PYTHONPATH": os.pathsep.join([hooks] + [p for p in base_env.get("PYTHONPATH", "").split(os.pathsep) if p])}
@@ -660,20 +758,37 @@ def discard(pick: Pick) -> None:
     shutil.rmtree(pick.trace_dir, ignore_errors=True)
 
 
+@contextlib.contextmanager
+def map_lock(map_file: str) -> Iterator[None]:
+    with open(map_file + ".lock", "a") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
+
+
 def finish(pick: Pick, ok: bool, tree_after: str) -> List[str]:
-    """Fold this run's traces into the map. Only a pass on an unchanged tree moves the map's base to this tree."""
-    notes: List[str] = []
+    """Fold this run's traces into the map. Only a pass on an unchanged tree moves the map's base to this tree. Two checks
+    at once take turns, and each folds into the map as the other left it, so neither loses the other's failed tests."""
     try:
         traced, outcomes = read_traces(pick.trace_dir, Resolver(pick.root, repo_files(pick.root)))
         lost = untraced(pick.trace_dir)
     finally:
         discard(pick)
+    with map_lock(pick.map_file):
+        return pick.notes + fold(pick, ok, tree_after, traced, outcomes, lost)
+
+
+def fold(pick: Pick, ok: bool, tree_after: str, traced: Dict[str, Set[str]], outcomes: Dict[str, str], lost: Set[str]) -> List[str]:
+    notes: List[str] = []
     failed = {t for t, outcome in outcomes.items() if outcome in ("fail", "error")}
     known_outcome = ok or bool(failed)
     for test in lost:
         traced.setdefault(test, set())
     unchanged = tree_after == pick.tree
-    data = pick.data or {}
+    current = load_map(pick.map_file)
+    data = current if current and current.get("signature") == pick.signature else (pick.data or {})
     if pick.ids is None:
         if not traced:
             try:
@@ -700,7 +815,8 @@ def finish(pick: Pick, ok: bool, tree_after: str) -> List[str]:
         notes.append("%d failing test%s will run again on every check until %s" % (len(failed), "" if len(failed) == 1 else "s",
                                                                                  "it passes" if len(failed) == 1 else "they pass"))
     if lost:
-        notes.append("%d test%s started a process that never wrote its trace (killed, os._exit or still running); %s on every check "
+        notes.append("%d test%s started a process that never wrote its trace (killed, os._exit, still running, or a Python started "
+                     "with an environment that drops PYTHONPATH or the KIT_TRACE_ variables); %s on every check "
                      "until a run traces %s fully" % (len(lost), "" if len(lost) == 1 else "s", "it runs" if len(lost) == 1 else "they run",
                                                       "it" if len(lost) == 1 else "them"))
     units, packed = pack(tests)

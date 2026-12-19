@@ -28,8 +28,15 @@ has to run everything; the agent's own loop does not, as long as nothing it skip
 
 ## Limits
 
-A Python started without PYTHONPATH (`sudo`, `python -I`/`-E`) and programs that are not Python are not traced, so an
-edit to code that only such a process runs is not picked locally; the Runner's full check still runs it.
+- A test that starts a Python whose environment drops PYTHONPATH or the `KIT_TRACE_` variables is noticed and runs on
+  every check. A Python started through `sudo` or with `-I`/`-E`, and programs that are not Python, are not traced at
+  all, so an edit to code that only such a process runs is not picked locally; the Runner's full check still runs it.
+- A test is tied to the repo modules its test file imports, and to the modules and functions its code loaded or ran.
+  Code that runs at import time counts only for the first test in a worker that imported its module.
+- The hook changes the code under test a little: a traced child gets a SIGTERM handler where it had none (it still
+  ends by the signal), and `sys.setprofile` and `threading.setprofile` are taken. Code that checks for the default
+  SIGTERM action or uses a profiler can behave differently in a local check than on the Runner, and tracing slows
+  tests, so timing-sensitive tests should wait for what they need rather than sleep.
 
 ## Done when
 

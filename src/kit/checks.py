@@ -339,12 +339,16 @@ def run_level(level: str, ctx: Context, project_runner: Optional[ProjectRunner] 
                                       False, 0.0, "cache", {"cached": True}))
                 continue
         picked = None
+        pick_off = ""
         run_row = project_runner
         if pick and quick and picktests.pickable(row):
             if not tree:
                 tree.append(checkcache.tree_hash(ctx.root))
-            picked = picktests.prepare(ctx.root, row, ctx.settings, tree[0])
-            run_row = local_project_runner(ctx.root, picked.env)
+            try:
+                picked = picktests.prepare(ctx.root, row, ctx.settings, tree[0])
+                run_row = local_project_runner(ctx.root, picked.env)
+            except errors.KitError as problem:
+                pick_off = "test picking off, every test runs: %s" % problem
         started = time.time()
         try:
             outcome = run_row(row, queue, None)
@@ -355,6 +359,8 @@ def run_level(level: str, ctx: Context, project_runner: Optional[ProjectRunner] 
         seconds = time.time() - started
         tail = [l for l in secretguard.scrub(outcome.output).splitlines() if l.strip()][-40:]
         lines = tail if outcome.code else tail[-3:]
+        if pick_off:
+            lines = [pick_off] + lines
         data = None
         a_picked_run = picked is not None and picked.ids is not None
         save_pass = bool(entry) and outcome.code == 0 and not a_picked_run
