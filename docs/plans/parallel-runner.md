@@ -30,8 +30,9 @@ Tests:
 - The Runner runs the tests in a fresh copy, so it has no times file and uses discovery order (still split per test).
 - On a host with 2 or more heavy slots, two simulator or Xcode jobs can run at once. The Mac stays at 1.
 - The template sandbox's test row is out of scope.
+- The heavy lock file is renamed from `heavy` to `heavy-0`. While a host moves from an older pinned kit to this one, a heavy job of each kit can run at once (each locks a different file); on the 1-slot Mac that can mean two simulator or Xcode jobs at once until the older kit's job ends.
 
 ## Done when
 
-- `tests/test_parallel_runner.py`: slot counts from cores, the host row and the env; the dashboard text; two heavy slots held at once; two PRs checked at once on a 2-slot host and each once; a PR another run holds is left alone; `runner poll --all` with a hand-over reaches every repo; `run_tests.py` reports a planted failure and error and exits 1.
+- `tests/test_parallel_runner.py`: slot counts from cores, the host row and the env; the dashboard text; two heavy slots held at once; two PRs checked at once on a 2-slot host and each once; two that pass at once: one merges, the other is refused (main moved) and checked again next poll; a PR another run holds is left alone; `runner poll --all` with a hand-over reaches every repo; `run_tests.py` reports a planted failure and error and exits 1.
 - Feature proof `parallel full checks` (`tests/proofs/parallel_checks.py`): two 3-second checks overlap on a 2-slot host and run one after the other on a 1-slot host; log and timings in `KIT_EVIDENCE_DIR`.

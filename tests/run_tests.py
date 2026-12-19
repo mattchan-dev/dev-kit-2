@@ -1,6 +1,7 @@
 """Run every test in tests/ in parallel: one test per task, KIT_CPUS workers (else one per core), longest first by the
 last run's times (kept in .test-times.json beside this file, git-ignored). Prints the failures and one summary line;
-exits 1 when any test fails or errors.
+exits 1 when any test fails or errors. Each test is loaded by its own id, so a setUpClass or setUpModule fixture runs once
+per test, and module-level state carries over between tests that share a worker process.
 
     cd tests && python3 run_tests.py [--workers N] [name-filter ...]
 """

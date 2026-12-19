@@ -40,7 +40,7 @@ def read_spans(log: str) -> Dict[str, Tuple[float, float]]:
     return {name: (times["start"], times["end"]) for name, times in found.items()}
 
 
-def two_prs_polled(heavy_slots: int) -> Tuple[Dict[str, Tuple[float, float]], List[dict], Sandbox]:
+def two_prs_polled(heavy_slots: int, approve: bool = False) -> Tuple[Dict[str, Tuple[float, float]], List[dict], Sandbox]:
     """A sandbox with two open PRs whose checks each take 3 s, polled once on a host with heavy_slots, then once more.
     Returns each PR's check span, both poll summaries and the sandbox (the caller cleans it up)."""
     sb = Sandbox()
@@ -48,7 +48,9 @@ def two_prs_polled(heavy_slots: int) -> Tuple[Dict[str, Tuple[float, float]], Li
     for name in ("first", "second"):
         sb.branch(name)
         sb.commit({"tests/run.sh": timed_check(log, name)}, "Time the %s check" % name)
-        sb.open_pr("Time the %s check" % name)
+        number = sb.open_pr("Time the %s check" % name)
+        if approve:
+            sb.approve(number)
     polls = [sb.poll(KIT_QUEUE_HEAVY_SLOTS=str(heavy_slots)), sb.poll(KIT_QUEUE_HEAVY_SLOTS=str(heavy_slots))]
     return read_spans(log), polls, sb
 
@@ -121,6 +123,16 @@ class ParallelPollTest(unittest.TestCase):
         self.assertEqual(sorted(c["pr"] for c in polls[0]["checked"]), sorted(p["pr"] for p in polls[0]["prs"]))
         self.assertEqual(len(polls[0]["checked"]), 2)
         self.assertEqual(polls[1]["checked"], [])
+
+    def test_two_prs_passing_at_once_merge_one_and_recheck_the_other(self) -> None:
+        spans, polls, sb = two_prs_polled(2, approve=True)
+        self.addCleanup(sb.cleanup)
+        self.assertTrue(overlapped(spans), spans)
+        first, second = polls
+        self.assertEqual(len(first["merged"]), 1, first)
+        self.assertEqual([w["pr"] for w in first["waiting"]], [n for n in (1, 2) if n not in first["merged"]], first)
+        self.assertIn("main moved", first["waiting"][0]["why"])
+        self.assertEqual([c["pr"] for c in second["checked"]], [w["pr"] for w in first["waiting"]], second)
 
     def test_a_pr_held_by_another_run_is_left_alone(self) -> None:
         import fcntl
@@ -199,6 +211,7 @@ class RunTestsTest(unittest.TestCase):
 
     def test_longest_first_with_new_tests_before_known_ones(self) -> None:
         sys.path.insert(0, HERE)
+        self.addCleanup(sys.path.remove, HERE)
         import run_tests
         order = run_tests.longest_first(["a", "b", "c", "new"], {"a": 1.0, "b": 9.0, "c": 4.0})
         self.assertEqual(order, ["new", "b", "c", "a"])

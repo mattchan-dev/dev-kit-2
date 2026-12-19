@@ -964,8 +964,10 @@ def check_prs_at_once(repo: str, numbers: List[int], merge_ready: bool, at_once:
             if proc.poll() is None:
                 continue
             out.seek(0)
-            found = last_json_line(out.read())
+            text = out.read()
             out.close()
+            sys.stdout.write("".join(line for line in text.splitlines(True) if not line.startswith("{")))
+            found = last_json_line(text)
             del running[number]
             if found is None or proc.returncode:
                 found = dict(found or {}, error="the check of PR #%d exited with %d" % (number, proc.returncode))

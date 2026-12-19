@@ -111,7 +111,7 @@ Some actions cost money or can't be taken back: publishing a release, a paid ser
 Everything the Runner checks is listed in one file, `kit-settings`, and only the Owner can change it. Each line says what kind of check it is and gives it a name. Most lines also name a command to run: if the command finishes without an error, the check passes. A few are simple rules instead, like the `also-update` line in example 4.
 
 ```
-check    tests        run="cd tests && python3 -m unittest discover -s ."
+check    tests        run="cd tests && python3 run_tests.py"
 feature  "review loop"  proof="python3 tests/proofs/review_loop.py"
 door     release-tag  one-way  run="python3 scripts/release_tag.py"
 ```
