@@ -1,8 +1,8 @@
 """Scheduled runs (release 4), started by the Runner host's clock as the gatekeeper user. Each opens a PR or posts a
 report (an issue); none merges anything. Output is scrubbed; a quiet run is one line.
 
-- `kit runner nightly`: full check and test-drive on the target's tip, the rules over every file, required docs present.
-  A failure is reported to the Owner (issue). The machine numbers that belong on main (the flaky list in
+- `kit runner nightly`: full check and test-drive on the target's tip, the rules over every file, required docs present,
+  and the hotspots report (`kit report hotspots`) in its output. A failure is reported to the Owner (issue). The machine numbers that belong on main (the flaky list in
   docs/STATUS.md) arrive as a PR from the Gatekeeper.
 - `kit runner release-run`: every feature proof and the verify driver on the tip, like a user going through the whole
   app; the report lists what fails with the reproduce commands, for agents to pick up as fix PRs.
@@ -16,7 +16,7 @@ import subprocess
 import time
 from typing import Any, Dict, List, Optional
 
-from kit import automation, checks, errors, gitutil, prcmd, preflight, proofs, review, runas, secretguard
+from kit import automation, checks, errors, gitutil, prcmd, preflight, proofs, review, runas, secretguard, sweep
 from kit.runner import Candidate, Workspace, flaky_report, make_bundle, run_level_as_runner
 from kit.settings import Settings
 
@@ -79,6 +79,8 @@ def nightly(ws: Workspace, settings: Settings, runner_user: Optional[str]) -> Di
         results, proof_results, _ = run_level_as_runner(ws, wt, candidate, settings, runner_user, "nightly %s" % ws.repo, "", "nightly")
         missing = [p for p in checks.REQUIRED_DOCS if not os.path.exists(os.path.join(wt, p))]
         status_text = open(os.path.join(wt, "docs/STATUS.md"), encoding="utf-8").read() if "docs/STATUS.md" not in missing else ""
+        hotspots = sweep.find(wt, settings)
+    out["details"] = sweep.render(hotspots)
     ws.record_proofs({"proofs": proof_results, "pr": None, "commit": candidate.commit})
     failed = [r for r in results if not r.ok and not r.advisory]
     out["ok"] = not failed and not missing
@@ -95,8 +97,8 @@ def nightly(ws: Workspace, settings: Settings, runner_user: Optional[str]) -> Di
         if wanted != status_text:
             out["pr"] = gatekeeper_pr(ws, "kit/nightly-numbers", "Nightly: flaky list in STATUS",
                                       "Machine numbers from the nightly run of %s." % candidate.commit[:12], {"docs/STATUS.md": wanted})
-    out["line"] = "nightly %s: %s%s" % (candidate.commit[:10], "ok" if out["ok"] else "FAILED (issue #%s)" % out["report"],
-                                        ", PR #%s" % out["pr"] if out["pr"] else "")
+    out["line"] = "nightly %s: %s%s; %s" % (candidate.commit[:10], "ok" if out["ok"] else "FAILED (issue #%s)" % out["report"],
+                                            ", PR #%s" % out["pr"] if out["pr"] else "", sweep.summary(hotspots))
     return out
 
 

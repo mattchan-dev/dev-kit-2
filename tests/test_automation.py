@@ -53,6 +53,8 @@ class ScheduledRunsTest(SandboxTest):
         gh = sb.fake("x")
         nightly = self.gk("runner", "nightly")
         self.assertTrue(nightly["pr"] or nightly["report"], nightly)
+        self.assertIn("hotspots: ", nightly["line"])
+        self.assertIn("# Hotspots: parsers, text round trips and state machines", nightly["details"])
         if nightly["pr"]:
             pr = gh.get_pr("org/app", nightly["pr"])
             self.assertEqual(pr["title"], "Nightly: flaky list in STATUS")

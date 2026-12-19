@@ -47,6 +47,8 @@ def each_repo(args, work: Callable[[runner.Workspace, Settings, Optional[str]], 
 
 def _print(result) -> None:
     print(result["line"] if isinstance(result, dict) else result)
+    if isinstance(result, dict) and result.get("details"):
+        print("\n".join(result["details"]))
     print(json.dumps(result, sort_keys=True, default=str))
 
 
