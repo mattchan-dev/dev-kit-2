@@ -1,8 +1,8 @@
 # src
 
 covers: src/
-fingerprint: src/=0d322b43b75f2c99e429733d2d1befd9167437a4
-last-confirmed: feat-skipped-marks
+fingerprint: src/=7ac9433de3b3ec7e6ef5d579c6e7937e841f53d4
+last-confirmed: feat-model-rows
 
 The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9+, standard library only).
 
@@ -68,11 +68,11 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 
 - `kit/prcmd.py`: `kit pr` (`--feature` test-drives a feature the PR fixes or adds and names it in the Feature proof mark); refuses a branch with no commits before making any commit, titles a new PR from the first line of `--summary` or else its first commit, and its own changelog and overview commits name the Agent; writes this branch's overview note for each area whose text it edited; `open_or_update` is the one step that opens every PR the kit makes, refusing an incomplete preflight list, and a PR the kit opens for itself (`kit upgrade`) may change only kit.pyz and kit.lock; after a fresh `kit test-drive` it pushes the author's evidence ref to the fork and keeps one `kit:author-evidence` comment.
 
-- `kit/preflight.py`: habit marks (read only from the PR body's preflight section), sign-off box (with a plain "Peer review: N rounds" line, never a tick box; never a habit no row can serve).
+- `kit/preflight.py`: habit marks (read only from the PR body's preflight section), sign-off box (with a plain "Peer review: N rounds" line, never a tick box).
 
 - `kit/proofcmd.py`: `kit test-drive` (touched features by default, `--all` for every one), `kit verify`, `kit flaky`, `kit report tests`, `kit report hotspots`, `kit ios ...` (release 2).
 
-- `kit/proofs.py`: feature and property rows, retry once, required or advisory, evidence collection, the PR comment with text evidence shown as its last lines, and `publish_evidence`: the one step that writes `refs/kit/evidence/pr-<n>` for the Runner and for `kit pr` (release 2); a PR runs and shows only the features it touches (a new or changed row, a changed proof script, or a changed helper beside it) or names in its Feature proof mark, while the nightly and release runs drive every feature and count toward graduation.
+- `kit/proofs.py`: feature, property and model rows, retry once, required or advisory, evidence collection, the PR comment with text evidence shown as its last lines, and `publish_evidence`: the one step that writes `refs/kit/evidence/pr-<n>` for the Runner and for `kit pr` (release 2); a PR runs and shows only the features it touches (a new or changed row, a changed proof script, or a changed helper beside it) or names in its Feature proof mark, while the nightly and release runs drive every feature and count toward graduation.
 
 - `kit/queues.py`: machine-wide express / standard / heavy queues; standard and heavy slots are sized per host (cores, else the host config's `queue <name> slots=N` row, else `KIT_QUEUE_<NAME>_SLOTS`).
 
@@ -96,7 +96,7 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 
 - `kit/signer.py`: signs certificates.
 
-- `kit/sweep.py`: the hotspots report over all of the code: parsers, text round trips and state machines (Python by `ast`, other languages by name), and which `property` row covers each.
+- `kit/sweep.py`: the hotspots report over all of the code: parsers, text round trips and state machines (Python by `ast`, other languages by name), and which `property` row (or, for a state machine, `model` row) covers each.
 
 - `kit/templates.py`: starting files for `kit install`.
 

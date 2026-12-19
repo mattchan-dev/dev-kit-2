@@ -9,7 +9,7 @@
     One-way doors             the Owner's yes ids for one-way door requests on this PR's commits, or "not used"
     No comments               the comment check's result (with `option no-comments on` on main); otherwise the agent's
     Property tests            applied when a property row ran on this commit, else "not used"
-    Formal model              "not used" (no model-check rows yet)
+    Formal model              applied when a model row ran on this commit and its invariants held, else "not used"
     Reusable verify driver    applied when the feature rows ran on this commit, else "not used"
     Keep written rules thin   applied when the PR adds no prose rules to AGENTS.md, CLAUDE.md or PREFLIGHT.md;
                               otherwise the agent's line
@@ -62,6 +62,7 @@ class Evidence:
         self.comment_problems: List[str] = []
         self.feature_rows = 0
         self.property_rows = 0
+        self.model_rows = 0
         self.proofs: Optional[List[Dict[str, Any]]] = None
         self.evidence_posted = False
         self.named: List[str] = []
@@ -95,6 +96,7 @@ def from_git(root: str, base: str, head: str, main_settings: Settings) -> Eviden
         evidence.comment_problems = nocomments.find(root, base, head)
     evidence.feature_rows = len(main_settings.of("feature"))
     evidence.property_rows = len(main_settings.of("property"))
+    evidence.model_rows = len(main_settings.of("model"))
     evidence.reviewer_rows = len(main_settings.of("reviewer"))
     evidence.one_way_rows = len([r for r in main_settings.of("door") if r.args[1:2] == ["one-way"]])
     row = fixproof.row_of(main_settings)
@@ -144,7 +146,7 @@ def row_hints(e: Evidence) -> Dict[str, str]:
     if e.parsers_added and not e.property_rows:
         found[PROPERTY] = "consider a property row: this PR adds %s" % ", ".join(e.parsers_added)
     if e.state_machines_added:
-        found[FORMAL] = "consider a formal model: this PR adds %s" % ", ".join(e.state_machines_added)
+        found[FORMAL] = "consider a model row: this PR adds %s" % ", ".join(e.state_machines_added)
     if e.feature_rows_after >= VERIFY_AT and not e.verify_rows_after:
         found[VERIFY] = "consider a verify row: kit-settings has %d feature rows and no verify driver" % e.feature_rows_after
     return found
@@ -327,16 +329,22 @@ def ran(e: Evidence, kind: str) -> List[Dict[str, Any]]:
     return [p for p in e.proofs or [] if p.get("kind") == kind and not p.get("skipped")]
 
 
-def property_mark(e: Evidence) -> Mark:
-    done = ran(e, "property")
+def row_mark(e: Evidence, kind: str, main_rows: int, habit: str) -> Mark:
+    """A habit served by `kind` rows: applied when they ran and passed on this commit, skipped when one failed or the
+    full check has yet to run main's rows, otherwise not used (with a hint when the PR adds what the habit is for)."""
+    done = ran(e, kind)
     if done:
         failed = [p["feature"] for p in done if not p.get("ok")]
         if failed:
-            return "skipped", KIT + "property row %s failed on this commit" % ", ".join(failed)
-        return "applied", KIT + "property row%s ran on this commit: %s" % ("" if len(done) == 1 else "s", ", ".join(p["feature"] for p in done))
-    if e.proofs is None and e.property_rows:
-        return "skipped", PENDING + "the Runner's full check runs the property rows"
-    return preflight.NOT_USED, with_hint(KIT + "no property row ran", e, PROPERTY)
+            return "skipped", KIT + "%s row %s failed on this commit" % (kind, ", ".join(failed))
+        return "applied", KIT + "%s row%s ran on this commit: %s" % (kind, "" if len(done) == 1 else "s", ", ".join(p["feature"] for p in done))
+    if e.proofs is None and main_rows:
+        return "skipped", PENDING + "the Runner's full check runs the %s rows" % kind
+    return preflight.NOT_USED, with_hint(KIT + "no %s row ran" % kind, e, habit)
+
+
+def property_mark(e: Evidence) -> Mark:
+    return row_mark(e, "property", e.property_rows, PROPERTY)
 
 
 def verify_mark(e: Evidence) -> Mark:
@@ -355,7 +363,7 @@ def verify_mark(e: Evidence) -> Mark:
 
 
 def formal_mark(e: Evidence) -> Mark:
-    return preflight.NOT_USED, with_hint(KIT + "no model-check rows (the kit has no such row type yet)", e, FORMAL)
+    return row_mark(e, "model", e.model_rows, FORMAL)
 
 
 def with_hint(reason: str, e: Evidence, habit: str) -> str:

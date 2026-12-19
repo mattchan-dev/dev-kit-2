@@ -1,6 +1,5 @@
 """The always-skipped habits: the hotspots sweep, the verify driver, the property rows, a failed check that keeps the
-review items (seen live on Dec 18), marks read only from the preflight section, and a habit no row can serve never
-reaching the sign-off box (seen as skipped on old habit lists)."""
+review items (seen live on Dec 18) and marks read only from the preflight section."""
 import contextlib
 import importlib
 import io
@@ -18,10 +17,6 @@ from kit.settings import load_text
 
 TESTS = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(TESTS, "props"))
-OLD_HABITS = ["Design first", "Every correction becomes a check", "Feature proof with evidence", "Peer review (fresh session)",
-              "Doors", "No comments", "Clean up old patterns", "Property tests where useful",
-              "Formal model for hard state machines", "Reusable verify driver", "Ban what is easy to misuse",
-              "Keep written rules thin", "Plan first", "Script the chore"]
 NEW_HABITS = [name for name, _ in preflight.HABITS]
 ORDERS = '''import json
 
@@ -71,20 +66,6 @@ class MarksOnlyInTheSectionTest(unittest.TestCase):
         rewritten = marks.rewrite_body(body, NEW_HABITS, {marks.THIN: ("applied", "kit: none")}, [])
         self.assertIn("- Script the chore: skipped: in a log", rewritten)
         self.assertEqual(preflight.parse_marks(rewritten)[marks.THIN], ("applied", "kit: none"))
-
-
-class NoRowHabitTest(unittest.TestCase):
-    def test_formal_model_never_reaches_the_box_on_an_old_habit_list(self):
-        decided = marks.compute(marks.Evidence())
-        body = marks.section(OLD_HABITS, decided, [])
-        self.assertIn("Formal model for hard state machines: skipped", body, "old lists write not used as a skip")
-        texts = [text for _, text in preflight.sign_off_items(body, OLD_HABITS, [], [])]
-        self.assertFalse([t for t in texts if t.startswith("Formal model")], texts)
-        self.assertTrue([t for t in texts if t.startswith("Property tests")], "other kit skips on old lists stay")
-
-    def test_an_agent_skip_on_formal_model_is_not_a_line_either(self):
-        body = "- Formal model for hard state machines: skipped: no time"
-        self.assertEqual(preflight.sign_off_items(body, NEW_HABITS, [], []), [])
 
 
 def stored(head, tool="claude", counts=True, findings=()):

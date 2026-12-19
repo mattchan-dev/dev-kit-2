@@ -1,8 +1,9 @@
-"""Feature proofs, property tests and their evidence (release 2).
+"""Feature proofs, property tests, model checks and their evidence (release 2).
 
 kit-settings rows:
     feature   "sign in"  proof="sh tests/proofs/sign_in.sh"  [required=yes]  [suite=app]  [needs=macos]
     property  "parser round trip"  run="python3 tests/prop_parse.py"  [runs=200]  [required=yes]
+    model     "order lifecycle"  run="python3 tests/models/orders.py"  [covers=app/orders.py,app/billing.py]  [required=yes]
     verify    driver=tests/verify.sh
     option    proof-min-runs  15
     option    proof-max-retries  2%
@@ -12,7 +13,10 @@ A proof is a command that shows a feature working the way a user would use it. I
     KIT_FEATURE       the feature's name
     KIT_VERIFY        the shared verify driver (absolute path), when a `verify` row names one
     KIT_SEED, KIT_RUNS  for `property` rows: the seed to generate inputs from, and how many cases to try
-Exit 0 means the feature works. A failing proof is retried once and the retry is recorded.
+A `model` row runs a model check (a formal model of a state machine that explores its states and checks invariants);
+it runs like a property row, without a seed. Its `covers=` lists the source files the model stands for, so a PR that
+changes one of them runs the model too. Exit 0 means the feature works (the property or the invariants hold).
+A failing proof is retried once and the retry is recorded.
 
 Required or advisory: a proof is required when the Owner marks it `required=yes`, or once it has `proof-min-runs` green
 runs on the target with under `proof-max-retries` retries (history from merged full checks, kept in refs/kit/status).
@@ -21,7 +25,8 @@ Otherwise its failure is a note, not a red PR. Existing tests wrapped as `check`
 Which proofs run: a PR's full check runs the features the PR touches and the ones it names. Touched: its row is new
 or changed in kit-settings, a file its command names changed (any spelling of the path, or the file of `-m module`), or
 a helper changed (a file in that file's folder or below that no proof names; only for a folder at least two deep, such
-as tests/proofs, so a proof kept straight in tests/ does not fire on every test change). Named: the PR fixes or adds the feature
+as tests/proofs, so a proof kept straight in tests/ does not fire on every test change), or, for a model row, a file
+its `covers=` names (the code it models). Named: the PR fixes or adds the feature
 and says so in its Feature proof mark, `applied: feature "name"` (`kit pr --feature "name"` writes it); an unknown name
 fails the check. An applied mark that names nothing, on a PR that touches no row or proof, fails the preflight check.
 `kit test-drive` runs the touched features. "Still works" is the tests' job on a PR. A proof's `suite=` only groups it
@@ -43,6 +48,7 @@ from kit import errors, gitutil, preflight, secretguard
 from kit.settings import Row, Settings, parse_rows
 
 EVIDENCE_DIR = ".kit/evidence"
+PROOF_KINDS = ("feature", "property", "model")
 IMAGE = (".png", ".jpg", ".jpeg", ".gif")
 VIDEO = (".mp4", ".mov", ".webm")
 DIAGRAM = (".mmd", ".svg")
@@ -68,12 +74,12 @@ class Proof:
 
 
 def all_proofs(settings: Settings) -> List[Proof]:
-    return [Proof(r) for r in settings.of("feature") + settings.of("property")]
+    return [Proof(r) for kind in PROOF_KINDS for r in settings.of(kind)]
 
 
 def _proof_rows(settings_text: Optional[str]) -> Dict[str, Row]:
     rows = parse_rows(settings_text or "") if settings_text else []
-    return {r.name: r for r in rows if r.kind in ("feature", "property")}
+    return {r.name: r for r in rows if r.kind in PROOF_KINDS}
 
 
 def proof_files(command: str) -> List[str]:
@@ -97,14 +103,19 @@ def proof_files(command: str) -> List[str]:
     return found
 
 
+def covered_files(row: Row) -> List[str]:
+    """The files a model row's covers= names, in one spelling; none for other rows."""
+    return [os.path.normpath(path) for path in row.list_opt("covers")] if row.kind == "model" else []
+
+
 def _command(row: Row) -> str:
     return row.opts.get("proof") if row.kind == "feature" else row.opts.get("run")
 
 
 def touched_features(base_settings: Optional[str], head_settings: Optional[str], changed: List[str]) -> Dict[str, str]:
-    """name -> why, for every feature or property a PR touches: its row is new or changed between the two kit-settings
-    texts, a file its command names changed, or a helper changed: a file in the folder (or a subfolder) of one of those
-    files that no proof names, before or after the PR."""
+    """name -> why, for every feature, property or model a PR touches: its row is new or changed between the two kit-settings
+    texts, a file its command names changed, a helper changed (a file in the folder, or a subfolder, of one of those
+    files that no proof names, before or after the PR), or, for a model row, a file its covers= names changed."""
     before, after = _proof_rows(base_settings), _proof_rows(head_settings)
     files = {name: proof_files(_command(row)) for name, row in after.items()}
     named = {path for paths in files.values() for path in paths}
@@ -122,10 +133,13 @@ def touched_features(base_settings: Optional[str], head_settings: Optional[str],
             touched[name] = "its proof changed"
         elif any(path not in named and any(path.startswith(folder + "/") for folder in folders) for path in changed):
             touched[name] = "a helper next to its proof changed"
+        elif set(covered_files(row)) & {os.path.normpath(path) for path in changed}:
+            touched[name] = MODELLED_WHY
     return touched
 
 
 NAMED_WHY = "named in the PR as fixed or added"
+MODELLED_WHY = "code it models changed"
 
 
 def named_in_pr(body: Optional[str], known: List[str]) -> Tuple[Dict[str, str], List[str]]:
@@ -147,7 +161,8 @@ def scope_lines(touched: Dict[str, str], ran: List[str], kinds: Optional[Dict[st
 
 
 def problems(settings: Settings, root: str) -> List[str]:
-    """Settings mistakes the quick check reports: a proof with no command, a missing driver, a feature not in the glossary."""
+    """Settings mistakes the quick check reports: a proof with no command, a missing driver, a feature not in the glossary,
+    a covers= on a row that is not a model row, or a covers= file that does not exist."""
     found = []
     glossary_path = os.path.join(root, "docs", "GLOSSARY.md")
     glossary = open(glossary_path, encoding="utf-8").read().lower() if os.path.isfile(glossary_path) else ""
@@ -155,6 +170,12 @@ def problems(settings: Settings, root: str) -> List[str]:
         if not proof.command:
             found.append("%s: `%s %s` needs %s" % (proof.row.where(), proof.kind, proof.name,
                                                     'proof="..."' if proof.kind == "feature" else 'run="..."'))
+        for path in proof.row.list_opt("covers"):
+            if proof.kind != "model":
+                found.append("%s: covers= is only for model rows" % proof.row.where())
+                break
+            if not os.path.isfile(os.path.join(root, path)):
+                found.append("%s: `model %s` covers %s, which does not exist" % (proof.row.where(), proof.name, path))
         if proof.kind == "feature" and proof.name.lower() not in glossary:
             found.append("feature \"%s\" is not in docs/GLOSSARY.md; add it there in the user's words" % proof.name)
     for row in settings.of("verify"):
