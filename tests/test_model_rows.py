@@ -1,6 +1,7 @@
 """Model rows: the `model` row kind, the Formal model mark it earns, the hotspots report counting it for state machines,
 and the model check of the Runner's PR lifecycle (tests/models/pr_lifecycle.py), including that each invariant catches
 the bug it is there for."""
+import ast
 import os
 import sys
 import tempfile
@@ -18,6 +19,11 @@ import pr_lifecycle
 
 ROW = 'model  "orders lifecycle"  run="python3 tests/models/orders.py"\n'
 ORDERS = 'def advance(order):\n    if order["status"] == "new":\n        order["status"] = "paid"\n    elif order["status"] == "paid":\n        order["status"] = "shipped"\n'
+
+
+def handle_text():
+    with open(os.path.join(ROOT, "kit-settings")) as handle:
+        return handle.read()
 
 
 def small(**bounds):
@@ -59,14 +65,17 @@ class ModelRowTest(unittest.TestCase):
             on_property = load_text('property  "orders"  run="python3 tests/props/orders.py"  covers=app/orders.py\n')
             self.assertIn("covers= is only for model rows", proofs.problems(on_property, root)[0])
 
-    def test_the_lifecycle_row_covers_every_kit_module_the_model_imports(self):
+    def test_the_lifecycle_row_covers_the_kit_modules_the_model_imports_and_the_pr_states(self):
         with open(os.path.join(ROOT, "kit-settings")) as handle:
             row = [r for r in load_text(handle.read()).of("model") if r.name == "runner pr lifecycle"][0]
-        imported = {"src/kit/%s.py" % name for name in ("preflight", "runner", "tofix")}
-        self.assertEqual(set(row.list_opt("covers")), imported)
         with open(os.path.join(ROOT, "tests", "models", "pr_lifecycle.py")) as handle:
-            source = handle.read()
-        self.assertIn("from kit import preflight, runner, tofix\n", source)
+            tree = ast.parse(handle.read())
+        imported = {"src/kit/%s.py" % alias.name for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)
+                    and node.module == "kit" for alias in node.names}
+        self.assertEqual(imported, {"src/kit/preflight.py", "src/kit/runner.py", "src/kit/tofix.py"})
+        self.assertEqual(set(row.list_opt("covers")), imported | {"src/kit/github.py", "src/kit/review.py"})
+        self.assertEqual(proofs.touched_features(handle_text(), handle_text(), ["src/kit/github.py"]),
+                         {"runner pr lifecycle": proofs.MODELLED_WHY})
 
     def test_a_formal_model_skip_reaches_the_sign_off_box_again(self):
         body = "- Formal model for hard state machines: skipped: no time"
@@ -145,12 +154,12 @@ class LifecycleModelTest(unittest.TestCase):
         self.assertEqual(len(state.reviews), 3, "three reviews, so normal() dropped one")
 
     def test_the_row_prints_its_result_and_writes_the_log(self):
-        folder = "/tmp/kit-model-%d" % os.getpid()
-        with small(), mock.patch.dict(os.environ, {"KIT_EVIDENCE_DIR": folder}), mock.patch("sys.stdout"):
-            self.assertEqual(pr_lifecycle.main([]), 0)
-            self.assertEqual(pr_lifecycle.main(["--old-carry"]), 1)
-        with open(os.path.join(folder, "pr-lifecycle.log"), encoding="utf-8") as handle:
-            self.assertIn("BROKEN: carry", handle.read())
+        with tempfile.TemporaryDirectory() as folder:
+            with small(), mock.patch.dict(os.environ, {"KIT_EVIDENCE_DIR": folder}), mock.patch("sys.stdout"):
+                self.assertEqual(pr_lifecycle.main([]), 0)
+                self.assertEqual(pr_lifecycle.main(["--old-carry"]), 1)
+            with open(os.path.join(folder, "pr-lifecycle.log"), encoding="utf-8") as handle:
+                self.assertIn("BROKEN: carry", handle.read())
 
 
 if __name__ == "__main__":

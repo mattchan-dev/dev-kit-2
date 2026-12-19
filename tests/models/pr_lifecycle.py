@@ -153,7 +153,7 @@ def normal(state: State) -> State:
 
 
 def steps(state: State, old_carry: bool) -> Iterator[Tuple[str, State]]:
-    if state.merged and (state.merged[-1][0], state.merged[-1][1], True) not in state.verdicts:
+    if state.pr_state == "merged" and (state.merged[-1][0], state.merged[-1][1], True) not in state.verdicts:
         yield "auto-revert", state._replace(pr_state="open", main=state.main + 1)
     if state.pr_state == "merged" and POLLS_OPEN_PRS_ONLY:
         return

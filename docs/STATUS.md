@@ -25,7 +25,7 @@ Kit release: release-7
 
 - Skipped habits, PR 1 (branch feat/skipped-marks; plan docs/plans/skipped-marks.md): `kit report hotspots` (also in the nightly output), the reusable verify driver `tests/verify.py` (three proofs moved onto it), property rows in `tests/props/`, To fix keeps review items when a new head's check fails, marks read only from the preflight section, Formal model never on the sign-off box.
 
-- Model rows, PR 2 (branch feat/model-rows, stacked on feat/skipped-marks; plan docs/plans/model-rows.md): the `model` row kind, Formal model applied when a model row ran and held, the hotspots report counting model rows for state machines, and `tests/models/pr_lifecycle.py`, a model check of the Runner's PR lifecycle (row "runner pr lifecycle"). Formal model skips reach the sign-off box again. Next: property rows for more of the parsers the report lists, and a model for the host handover state.
+- Model rows, PR 2 (branch feat/model-rows, PR #57, main merged in; plan docs/plans/model-rows.md): the `model` row kind, Formal model applied when a model row ran and held, the hotspots report counting model rows for state machines, and `tests/models/pr_lifecycle.py`, a model check of the Runner's PR lifecycle (row "runner pr lifecycle"). Formal model skips reach the sign-off box again. Next: property rows for more of the parsers the report lists, and a model for the host handover state.
 
 ## Pending (needs the Owner or real infrastructure)
 

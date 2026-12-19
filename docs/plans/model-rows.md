@@ -14,7 +14,9 @@ report found the state machines where a model pays off; the most important one i
 - **`covers=` on model rows**: the source files the model stands for. A PR that changes one of them touches the row
   ("code it models changed"), so the model runs on that PR. Only model rows take it (the quick check says so, and that
   each file exists); feature rows keep no files option. "runner pr lifecycle" covers `src/kit/runner.py`,
-  `src/kit/tofix.py` and `src/kit/preflight.py`, the kit modules the model imports, and a test keeps the two in step.
+  `src/kit/tofix.py` and `src/kit/preflight.py` (the kit modules the model imports), plus `src/kit/github.py` (the PR
+  states and the Owner's approval) and `src/kit/review.py` (the review items the To fix list reads); a test keeps the
+  imports and the list in step.
 - **Formal model mark**: applied when a model row ran on the checked commit and passed; skipped when one failed or the
   Runner has yet to run main's model rows; otherwise not used, with the "consider a model row" hint when the PR adds a
   state list. The mark code for property and model rows is now one function.
