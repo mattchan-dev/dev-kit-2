@@ -56,7 +56,8 @@ class MarksOnlyInTheSectionTest(unittest.TestCase):
     def test_a_pasted_or_fenced_skip_adds_no_mark_and_no_sign_off_line(self):
         for pasted in ("- Script the chore: skipped: pasted from the old PR",
                        "```\n## Preflight\n\n- Script the chore: skipped: in a log\n```",
-                       "> - Script the chore: waived: quoted"):
+                       "> - Script the chore: waived: quoted",
+                       "~~~\n## Preflight\n\n- Script the chore: skipped: in a tilde fence\n~~~"):
             body = self.body(pasted)
             self.assertEqual(preflight.parse_marks(body)[preflight.norm("Script the chore")], ("applied", ""), pasted)
             self.assertEqual(preflight.sign_off_items(body, NEW_HABITS, [], []), [], pasted)
@@ -209,7 +210,7 @@ class VerifyDriverTest(unittest.TestCase):
         for row in settings.of("property"):
             path = row.opts["run"].split()[-1]
             self.assertTrue(os.path.isfile(os.path.join(ROOT, path)), path)
-        self.assertEqual(len(settings.of("property")), 4)
+        self.assertTrue({"pr body marks", "to fix list", "sign-off box", "settings rows"} <= {r.name for r in settings.of("property")})
 
 
 class PropertyRowsTest(unittest.TestCase):

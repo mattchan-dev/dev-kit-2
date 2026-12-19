@@ -49,6 +49,7 @@ def pasted(rng: random.Random, habits: List[str]) -> List[str]:
         ["  * \u2b1c %s: %s: indented paste" % (habit, status)],
         ["> - %s: %s: quoted" % (habit, status)],
         ["```", preflight.SECTION, "", "- %s: %s: in a code block" % (habit, status), "```"],
+        ["~~~", preflight.SECTION, "- %s: %s: in a tilde fence" % (habit, status), "~~~"],
         [preflight.SIGN_OFF_MARKER, "### Sign-off box", "- [ ] %s: %s: pasted box" % (habit, status)],
         ["- [x] %s: applied" % habit, "- [ ] %s: %s: checkbox" % (habit, status)],
     ])

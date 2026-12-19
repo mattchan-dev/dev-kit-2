@@ -10,8 +10,8 @@ added lines), and whether a `property` row covers each place yet.
                   three or more string values, two or more of them assigned; or a *State class or *STATES list
 
 Python files are read with `ast`; other code files only by name (the marks.PARSER and marks.STATE_MACHINE patterns).
-A property row covers an entry when a file its `run=` command names mentions the entry's file stem and its function
-names (a state machine: two or more of its values). There is no model row type yet, so no state machine has one.
+A property row covers an entry when a file its `run=` command names mentions the entry's file stem and its first
+function name (a state machine: two or more of its values). There is no model row type yet, so no state machine has one.
 The nightly run prints this report.
 """
 import ast
@@ -80,9 +80,7 @@ def covers(entry: Dict[str, Any], text: str) -> bool:
         return False
     if entry["kind"] == "state machine":
         return sum(1 for value in entry["values"] if re.search(r"[\"']%s[\"']" % re.escape(value), text)) >= 2
-    names = entry["names"]
-    mentioned = [n for n in names if re.search(r"\b%s\b" % re.escape(n), text)]
-    return bool(mentioned) and names[0] in mentioned
+    return bool(re.search(r"\b%s\b" % re.escape(entry["names"][0]), text))
 
 
 def named_hotspots(path: str, text: str) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:

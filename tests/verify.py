@@ -50,7 +50,11 @@ class Drive:
         self.temp: List[str] = []
         if reviewer is not None:
             extra_settings = REVIEWER_ROW % (self.reviewer_tool(reviewer), "yes" if reviewer_trusted else "no") + extra_settings
-        self.sb = Sandbox(extra_settings=extra_settings, extra_files=extra_files)
+        try:
+            self.sb = Sandbox(extra_settings=extra_settings, extra_files=extra_files)
+        except BaseException:
+            self.remove_temp()
+            raise
 
     def reviewer_tool(self, settings: str) -> str:
         from test_doors_review import FAKE_REVIEWER
@@ -103,12 +107,15 @@ class Drive:
     def close(self, ok: bool) -> None:
         self.say("RESULT: %s" % ("works" if ok else "FAILS"))
         self.sb.cleanup()
-        for path in self.temp:
-            if os.path.exists(path):
-                os.unlink(path)
+        self.remove_temp()
         with open(os.path.join(self.out_dir, self.name + ".log"), "w", encoding="utf-8") as handle:
             handle.write("\n".join(self.log) + "\n")
         print("\n".join(self.log))
+
+    def remove_temp(self) -> None:
+        for path in self.temp:
+            if os.path.exists(path):
+                os.unlink(path)
 
     @classmethod
     def main(cls, name: str, scenario: Callable[["Drive"], bool], **sandbox) -> int:

@@ -71,11 +71,11 @@ def is_open(status: str) -> bool:
 
 
 def section_span(lines: List[str]) -> Optional[Tuple[int, int]]:
-    """(heading index, end of its list) of the first `## Preflight` heading outside a code fence, or None. The list is
+    """(heading index, end of its list) of the first `## Preflight` heading outside a code fence (``` or ~~~), or None. The list is
     the bullet lines after the heading, past any blank lines; the kit's hint lines that follow it belong to it too."""
     fenced, start = False, None
     for index, line in enumerate(lines):
-        if line.lstrip().startswith("```"):
+        if line.lstrip().startswith(("```", "~~~")):
             fenced = not fenced
         elif not fenced and line.strip() == SECTION:
             start = index
