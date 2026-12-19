@@ -214,6 +214,29 @@ def pid_alive(pid: int) -> bool:
         return True
 
 
+PID_REUSE_SLACK_SECONDS = 5
+
+
+def process_age_seconds(pid: int) -> Optional[float]:
+    """How long the process with this pid has run, from `ps -o etime=` ([[dd-]hh:]mm:ss); None when ps cannot tell."""
+    try:
+        text = subprocess.run(["ps", "-o", "etime=", "-p", str(pid)], capture_output=True, text=True, timeout=5).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    match = re.fullmatch(r"(?:(?:(\d+)-)?(\d+):)?(\d+):(\d+)", text)
+    if not match:
+        return None
+    days, hours, minutes, seconds = (int(part or 0) for part in match.groups())
+    return float(((days * 24 + hours) * 60 + minutes) * 60 + seconds)
+
+
+def pid_reused(record: dict, now: float) -> bool:
+    """A record's pid now names a process that started after the record was written: the run died and the pid came back."""
+    written = record.get("queued_at") or record.get("started_at")
+    age = process_age_seconds(record["pid"])
+    return written is not None and age is not None and now - age > written + PID_REUSE_SLACK_SECONDS
+
+
 def all_meta(root: str) -> List[dict]:
     """Every live run's status record, from every user's u-<uid>/meta folder whose owner matches its name."""
     records = []
@@ -235,7 +258,7 @@ def all_meta(root: str) -> List[dict]:
             continue
         for file_name in files:
             record = read_meta(os.path.join(meta, file_name), uid)
-            if record and pid_alive(record["pid"]):
+            if record and pid_alive(record["pid"]) and not pid_reused(record, time.time()):
                 record["user"] = osusers.name_of(uid)
                 records.append(record)
     return records
