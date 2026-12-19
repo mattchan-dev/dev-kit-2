@@ -92,13 +92,17 @@ class AppCreateTest(unittest.TestCase):
         return subprocess.Popen([sys.executable, "-m", "kit"] + list(args), cwd=os.path.join(harness.ROOT, "src"), env=self.env,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, **kw)
 
-    def browser(self, port):
+    def wait_until_serving(self, port):
+        # A slow start (a loaded machine, a traced run) must not read as a refused callback.
         for _ in range(100):
             try:
-                page = urllib.request.urlopen("http://127.0.0.1:%d/" % port, timeout=5).read().decode()
-                break
+                return urllib.request.urlopen("http://127.0.0.1:%d/" % port, timeout=5).read().decode()
             except OSError:
                 time.sleep(0.05)
+        self.fail("kit app create never served on port %d" % port)
+
+    def browser(self, port):
+        page = self.wait_until_serving(port)
         form = Form()
         form.feed(page)
         data = urllib.parse.urlencode(form.fields).encode()
@@ -131,7 +135,7 @@ class AppCreateTest(unittest.TestCase):
         port = free_port()
         proc = self.kit("app", "create", "--org", "my-org", "--key-path", os.path.join(self.dir, "k.pem"), "--port", str(port),
                         "--no-browser", "--web", self.web, "--api", self.web, "--timeout", "3")
-        time.sleep(0.5)
+        self.wait_until_serving(port)
         with self.assertRaises(urllib.error.HTTPError) as caught:
             urllib.request.urlopen("http://127.0.0.1:%d/callback?code=one-time&state=forged" % port, timeout=5)
         self.assertEqual(caught.exception.code, 400)
