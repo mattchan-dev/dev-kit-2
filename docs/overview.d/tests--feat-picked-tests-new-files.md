@@ -3,5 +3,4 @@
 Written by `kit overview confirm`; the Runner folds it into docs/overview/tests.md at merge and deletes it.
 
 area: tests
-fingerprint: tests/=28dc0bdbccad5d0bbb18edb7704f396a90234c51
-no-change: picked tests proof and unit tests cover new modules
+fingerprint: tests/=bce6f3e10f2bab3b5d6d7ed6b9d7280f69741272
