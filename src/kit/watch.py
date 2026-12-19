@@ -305,7 +305,10 @@ def worktree_for(root: str, branch: str) -> str:
             gitutil.run(["worktree", "add", "-q", path, branch], cwd=root)
         else:
             gitutil.run(["worktree", "add", "-q", "--track", "-b", branch, path, remote], cwd=root)
-    gitutil.run(["merge", "-q", "--ff-only", remote], cwd=path, check=False)
+    merged = gitutil.run(["merge", "-q", "--ff-only", remote], cwd=path, check=False)
+    if merged.returncode != 0:
+        raise OSError("the worktree %s has diverged from the pushed branch %s (an unpushed commit?): %s"
+                      % (path, branch, (merged.stderr or merged.stdout or "").strip()[:200]))
     return path
 
 

@@ -43,10 +43,9 @@ def main() -> int:
         body = to_fix(first)
         log += ["== PR #%d: the reviewer blocks" % first, body]
         blocker = [line.split("`")[1] for line in body.splitlines() if "**blocker**" in line][0]
+        says(tool, "changes", "\\nBLOCKER: rename the helper\\nACCEPT: %s" % blocker)
         answer = sb.kit_run(["answer", blocker, "won't fix: the name is part of the public API"], sb.agent, "agent").stdout
         log += ["$ kit answer %s \"won't fix: the name is part of the public API\"" % blocker, answer]
-        sb.poll()
-        says(tool, "changes", "\\nBLOCKER: rename the helper\\nACCEPT: %s" % blocker)
         sb.poll()
         body = to_fix(first)
         log += ["== the reviewer re-reviewed the same head and accepted", body]

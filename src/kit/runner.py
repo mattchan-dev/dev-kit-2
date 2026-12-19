@@ -580,7 +580,9 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
     done = reviews_for(ws, pr, base)
     earlier = ws.gh.find_comment(ws.repo, pr["number"], tofix.MARKER, ws.gh.login)
     history = earlier["body"] if earlier and earlier["author"] == ws.gh.login else ""
-    answers = answers_key(history, pr["head_sha"])
+    fix = to_fix_state(ws, pr, record, done, settings)
+    pairs = [] if fix["stopped"] else tofix.settling_pairs(fix["items"])
+    answers = answers_key(pairs)
     if done and len(done) >= len(rows) and all(r.get("answers", "") == answers for r in done):
         return done
     results = [r for r in done if r.get("answers", "") == answers]
@@ -601,7 +603,7 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
             if note:
                 tested = review.load_tested(ws.host.state_dir())
             result = review.safe_review(row, pr, packet, tool_runner, tested, isolated, base)
-            result.update(answers=answers, **({"retest": note} if note else {}))
+            result.update(answers=answers, answered=dict(pairs), **({"retest": note} if note else {}))
             results.append(result)
             ws.update_state(lambda state: state.setdefault("reviews", {}).__setitem__(key, list(results)))
     finally:
@@ -622,14 +624,11 @@ def agent_answers(ws: Workspace, number: int, agent: str) -> str:
     return ("\n\n### The author's answers posted on the PR (latest last)\n\n" + "\n".join(lines) + "\n") if lines else ""
 
 
-def answers_key(history: str, head: str) -> str:
-    """A key for the agent's defer and won't-fix answers on this head's To fix list, from the item ids and answer texts
-    only, so an Owner tick or the Runner's own notes on a line never start another review ("" when there are none, the
-    list is for another head, or the round limit stopped the loop)."""
-    if not history or not tofix.is_for_head(history, head) or tofix.STOPPED_LINE in history:
-        return ""
-    found = tofix.answer_pairs(history)
-    return hashlib.sha1(json.dumps(found).encode()).hexdigest()[:12] if found else ""
+def answers_key(pairs: List[Tuple[str, str]]) -> str:
+    """A key for the agent's defer and won't-fix answers, from (item id, answer) pairs the Runner works out from the
+    items, the agent's `kit answer` comments and the stored reviews (never from the list it rendered), so an Owner tick
+    or the Runner's own notes never start another review ("" when there are none or the round limit stopped the loop)."""
+    return hashlib.sha1(json.dumps(sorted(pairs)).encode()).hexdigest()[:12] if pairs else ""
 
 
 def retest_if_new_version(ws: Workspace, row: Any, run: review.ToolRunner, folder: str, tested: Dict[str, Any]) -> str:
@@ -808,7 +807,7 @@ def post_comments(gh: github.GitHub, repo: str, pr: Dict[str, Any], record: Dict
     gh.upsert_comment(repo, pr["number"], STATUS_MARKER, render_status(record))
     if ws is not None and record.get("proofs"):
         gh.upsert_comment(repo, pr["number"], EVIDENCE_MARKER, render_evidence(ws, record))
-    elif gh.find_comment(repo, pr["number"], EVIDENCE_MARKER, gh.login):
+    elif not record.get("proofs") and gh.find_comment(repo, pr["number"], EVIDENCE_MARKER, gh.login):
         gh.upsert_comment(repo, pr["number"], EVIDENCE_MARKER, no_evidence(pr["head_sha"]))
 
 

@@ -106,22 +106,23 @@ def collect(record: Dict[str, Any], reviews: List[Dict[str, Any]], comments: Lis
         if agent and comment.get("author") == agent and not comment.get("tampered"):
             for match in ANSWER.finditer(comment.get("body") or ""):
                 answers[match.group("id")] = short(match.group("text"))
-    accepted: Dict[str, str] = {}
-    rejected: Dict[str, str] = {}
+    accepted: Dict[str, tuple] = {}
+    rejected: Dict[str, tuple] = {}
     for done in review.current(reviews, head, base):
         if done.get("counts"):
+            seen = done.get("answered") or {}
             for found in done.get("accepted_answers") or []:
-                accepted[found] = done.get("tool", "")
+                accepted[found] = (done.get("tool", ""), seen.get(found))
             for found, why in (done.get("rejected_answers") or {}).items():
-                rejected[found] = why
+                rejected[found] = (why, seen.get(found))
     for item in items:
         item["answer"] = answers.get(item["id"], "")
         if item["answer"] and SETTLING.match(item["answer"]) and item["tag"] in ("blocker", "should-fix"):
-            if item["id"] in rejected:
-                item["rejected"] = short("%s (answer was: %s)" % (rejected[item["id"]] or "no reason given", item["answer"]))
-                item["answer"] = ""
-            elif item["id"] in accepted:
-                item["accepted"] = accepted[item["id"]]
+            shown = plain(item["answer"])
+            if item["id"] in rejected and rejected[item["id"]][1] == shown:
+                item["rejected"] = short(rejected[item["id"]][0] or "no reason given")
+            elif item["id"] in accepted and accepted[item["id"]][1] == shown:
+                item["accepted"] = accepted[item["id"]][0]
     return items
 
 
@@ -135,8 +136,8 @@ def owner_ticks(revisions: List[Dict[str, str]], owner: str) -> Dict[str, bool]:
 
 
 def open_for_agent(items: List[Dict[str, Any]], ticks: Dict[str, bool]) -> List[Dict[str, Any]]:
-    """Items the agent still owes a fix or an answer: not ticked, not answered, not a note."""
-    return [i for i in items if i["tag"] != "note" and not ticks.get(i["id"]) and not i["answer"]]
+    """Items the agent still owes a fix or an answer: not ticked, not a note, and not answered or the answer rejected."""
+    return [i for i in items if i["tag"] != "note" and not ticks.get(i["id"]) and (not i["answer"] or i.get("rejected"))]
 
 
 def render(items: List[Dict[str, Any]], ticks: Dict[str, bool], head: str, round_number: int, limit: int, stopped: bool) -> str:
@@ -251,22 +252,19 @@ def parse_line(line: str) -> Optional[Dict[str, str]]:
     return parts
 
 
-def answer_pairs(comment_body: str) -> List[tuple]:
-    """Sorted (id, answer) pairs for the defer and won't-fix answers on a rendered list."""
-    found = []
-    for line in (comment_body or "").splitlines():
-        parts = parse_line(line)
-        if parts and SETTLING.match(parts["answer"]):
-            found.append((parts["id"], parts["answer"]))
-    return sorted(found)
+def settling_pairs(items: List[Dict[str, Any]]) -> List[tuple]:
+    """Sorted (id, answer as the list shows it) for the defer and won't-fix answers to blockers and should-fix items."""
+    return sorted((i["id"], plain(i["answer"])) for i in items
+                  if i["answer"] and SETTLING.match(i["answer"]) and i["tag"] in ("blocker", "should-fix"))
 
 
 def open_ids(comment_body: str) -> List[str]:
-    """Ids of the items the list shows as still owed by the agent: not ticked, not answered, not a note."""
+    """Ids of the items the list shows as still owed by the agent: not ticked, not a note, and not answered or the
+    answer rejected (a rejected answer keeps its place on the line, so the re-review key does not move)."""
     found = []
     for line in (comment_body or "").splitlines():
         parts = parse_line(line)
-        if parts and parts["mark"] == " " and not parts["answer"] and parts["tag"] != "note":
+        if parts and parts["mark"] == " " and parts["tag"] != "note" and (not parts["answer"] or parts["rejected"]):
             found.append(parts["id"] + (":rejected" if parts["rejected"] else ""))
     return found
 

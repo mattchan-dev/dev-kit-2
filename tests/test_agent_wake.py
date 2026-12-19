@@ -92,17 +92,17 @@ class OpenIdsTest(unittest.TestCase):
 
 class AnswersKeyTest(unittest.TestCase):
     def test_the_key_follows_ids_and_answers_only(self):
-        items = [item("aaaaaaaa", tag="blocker", answer="won't fix: public API"), item("bbbbbbbb", tag="should-fix", answer="defer: later")]
-        for one in items:
-            one["trusted"] = True
-        key = runner.answers_key(listing(items), HEAD)
+        items = [item("aaaaaaaa", tag="blocker", answer="won't fix: public API"), item("bbbbbbbb", tag="should-fix", answer="defer: later"),
+                 item("cccccccc", tag="owner", answer="won't fix: no"), item("dddddddd", tag="blocker", answer="fixed in abc")]
+        key = runner.answers_key(tofix.settling_pairs(items))
         self.assertTrue(key)
-        accepted = [dict(items[0], accepted="claude"), items[1]]
-        self.assertEqual(runner.answers_key(listing(accepted), HEAD), key, "the Runner's accepted note")
-        self.assertEqual(runner.answers_key(listing(items, {"aaaaaaaa": True}), HEAD), key, "an Owner tick")
-        self.assertEqual(runner.answers_key(listing(list(reversed(items))), HEAD), key, "order")
-        changed = [dict(items[0], answer="won't fix: other reason"), items[1]]
-        self.assertNotEqual(runner.answers_key(listing(changed), HEAD), key, "a new answer")
+        self.assertEqual(tofix.settling_pairs(items), [("aaaaaaaa", "won't fix: public API"), ("bbbbbbbb", "defer: later")])
+        decorated = [dict(items[0], accepted="claude", rejected="why")] + items[1:]
+        self.assertEqual(runner.answers_key(tofix.settling_pairs(decorated)), key, "the Runner's own notes on an item")
+        self.assertEqual(runner.answers_key(tofix.settling_pairs(list(reversed(items)))), key, "order")
+        changed = [dict(items[0], answer="won't fix: other reason")] + items[1:]
+        self.assertNotEqual(runner.answers_key(tofix.settling_pairs(changed)), key, "a new answer")
+        self.assertEqual(runner.answers_key([]), "")
 
 
 class ClearingTest(unittest.TestCase):
@@ -256,7 +256,12 @@ class WorktreeTest(unittest.TestCase):
         git(["push", "-q", "origin", "HEAD:refs/heads/fix-7"], self.writer)
         self.assertEqual(watch.worktree_for(self.clone, "fix-7"), path)
         self.assertEqual(git(["log", "-1", "--format=%s"], path), "two")
-        git(["worktree", "remove", path], self.clone)
+        git(["commit", "-q", "--allow-empty", "-m", "unpushed"], path)
+        git(["commit", "-q", "--allow-empty", "-m", "three"], self.writer)
+        git(["push", "-q", "origin", "HEAD:refs/heads/fix-7"], self.writer)
+        with self.assertRaises(OSError):
+            watch.worktree_for(self.clone, "fix-7")
+        git(["worktree", "remove", "--force", path], self.clone)
         git(["checkout", "-q", "fix-7"], self.clone)
         with self.assertRaises(OSError):
             watch.worktree_for(self.clone, "fix-7")
@@ -324,6 +329,10 @@ class EvidenceTest(unittest.TestCase):
         del gh.boxes[runner.EVIDENCE_MARKER]
         runner.post_comments(gh, "org/app", {"number": 3, "head_sha": "n" * 40}, {"ok": True, "results": [], "proofs": []}, ws=object())
         self.assertNotIn(runner.EVIDENCE_MARKER, gh.boxes, "no evidence comment is made when there never was one")
+        gh = Gh()
+        with mock.patch.object(runner, "render_evidence", return_value="new proof"):
+            runner.post_comments(gh, "org/app", {"number": 3, "head_sha": "n" * 40}, {"ok": True, "results": [], "proofs": [{"name": "p"}]})
+        self.assertIn("old proof", gh.boxes[runner.EVIDENCE_MARKER], "no workspace is not the same as no proofs")
 
 
 class NotesTest(unittest.TestCase):
@@ -399,17 +408,16 @@ class AgreementSandboxTest(ReviewBase):
         number = self.start("\\nBLOCKER: rename the helper")
         ids = self.blockers(self.to_fix(number))
         self.assertEqual(len(ids), 2, "one per reviewer row")
-        self.answer_all(number, ids, "won't fix: the name is part of the public API")
         self.reviewer_says(session="fresh-10", verdict="changes",
                            note="\\nBLOCKER: rename the helper" + "".join("\\nACCEPT: %s" % i for i in ids))
-        sb.poll()
+        self.answer_all(number, ids, "won't fix: the name is part of the public API")
         body = self.to_fix(number)
         self.assertIn("_reviewer accepted (", body)
         packet_history = runner.agent_answers(types.SimpleNamespace(gh=sb.fake("x"), repo="org/app"), number, "agent")
         self.assertIn("won't fix: the name is part of the public API", packet_history, "the reviewer sees the answers")
         self.assertIn("Round 2 of", body, "the re-review of the same head after the answers is a round")
         self.assertEqual(tofix.open_count(body), 0)
-        self.reviewer_says(session="fresh-13", verdict="changes", note="\nBLOCKER: rename the helper")
+        self.reviewer_says(session="fresh-13", verdict="changes", note="\\nBLOCKER: rename the helper")
         sb.poll()
         sb.poll()
         owner = sb.fake("owner")
@@ -427,18 +435,32 @@ class AgreementSandboxTest(ReviewBase):
         sb = self.sb
         number = self.start("\\nBLOCKER: handle an empty list")
         ids = self.blockers(self.to_fix(number))
-        self.answer_all(number, ids, "defer: later")
         self.reviewer_says(session="fresh-11", verdict="changes",
                            note="\\nBLOCKER: handle an empty list" + "".join("\\nREJECT: %s: it crashes on every call" % i for i in ids))
-        sb.poll()
+        self.answer_all(number, ids, "defer: later")
         body = self.to_fix(number)
         self.assertIn("_rejected: it crashes on every call", body)
         self.assertEqual(tofix.open_count(body), 2)
         self.assertTrue(all(i.endswith(":rejected") for i in tofix.open_ids(body)))
         self.assertTrue(any(p.startswith("docs/backlog/") for p in git(["diff", "--name-only", "upstream/main...HEAD"], sb.agent).split()),
                         "a defer files a backlog item on the branch")
+        self.assertIn("Round 2 of", body)
+        self.reviewer_says(session="fresh-14", verdict="changes", note="\\nBLOCKER: handle an empty list")
+        sb.poll()
+        sb.poll()
+        body = self.to_fix(number)
+        self.assertIn("_rejected: it crashes on every call", body, "later polls do not review again and drop the rejection")
+        self.assertIn("Round 2 of", body)
         sb.approve(number)
         self.assertEqual(sb.poll().get("merged"), [])
+        self.reviewer_says(session="fresh-15", verdict="changes",
+                           note="\\nBLOCKER: handle an empty list" + "".join("\\nACCEPT: %s" % i for i in ids))
+        self.answer_all(number, ids, "won't fix: empty lists never reach this helper; the caller checks first")
+        body = self.to_fix(number)
+        self.assertIn("Round 3 of", body, "a new answer to a rejected item is reviewed again")
+        self.assertNotIn("_rejected:", body, "the rejection was for the old answer")
+        self.assertIn("_reviewer accepted (", body, self.review_comment(number))
+        self.assertEqual(tofix.open_count(body), 0)
 
     def test_the_owner_overrides_the_whole_review_for_one_head_with_a_reason(self):
         sb = self.sb

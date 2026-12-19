@@ -214,12 +214,12 @@ class LoopSandboxTest(ReviewBase):
         owner_item = self.ids(body, "owner")[0]
         blocker = self.ids(body, "blocker")[0]
 
-        sb.kit_run(["answer", blocker, "won't fix: the name matches the module"], sb.agent, "agent")
+        sb.kit_run(["answer", blocker, "fixed in 1234abc"], sb.agent, "agent")
         box = self.to_fix(number)
         sb.fake("owner").edit_comment(box["id"], box["body"].replace("- [ ] `%s`" % owner_item, "- [x] `%s`" % owner_item))
         sb.poll()
         body = self.to_fix(number)["body"]
-        self.assertIn("_answer: won't fix: the name matches the module_", body)
+        self.assertIn("_answer: fixed in 1234abc_", body, "a fix answer starts no re-review (a defer or won't fix does: test_agent_wake)")
         self.assertIn("- [x] `%s`" % owner_item, body, "the Owner's tick stays")
         self.assertEqual(tofix.open_count(body), 1)
 
