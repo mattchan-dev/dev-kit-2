@@ -10,6 +10,7 @@ Newest first. Each PR adds a file in `changelog.d/` with `kit changelog add`; th
 - Show how many review rounds ran in the sign-off box
 - Publish kit.pyz automatically when the release door tags a release
 - Upgrade the kit from release-6 to release-7
+- Run 2-3 full checks at once per host and the tests in parallel
 
 ## 2026-12-17
 

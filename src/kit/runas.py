@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 from typing import Dict, List, Optional
 
-from kit import errors
+from kit import errors, queues
 
 SAFE_PATH = "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 # A proof that calls `kit ios screenshot` or `kit queue` inside the supervisor's heavy slot must see that it already
@@ -46,8 +46,8 @@ class SameUser:
         return ["/bin/sh", "-c", shell_command]
 
     def env(self) -> Dict[str, str]:
-        env = {"PATH": os.environ.get("PATH", SAFE_PATH), "HOME": self.workdir or "/tmp", "LANG": "C.UTF-8", "KIT_ROLE": "runner"}
-        return env
+        return {"PATH": os.environ.get("PATH", SAFE_PATH), "HOME": self.workdir or "/tmp", "LANG": "C.UTF-8", "KIT_ROLE": "runner",
+                "KIT_CPUS": str(queues.cpus_per_heavy_slot())}
 
     def cleanup(self) -> None:
         if self.workdir:
@@ -80,7 +80,7 @@ class OtherUser(SameUser):
     def command(self, shell_command: str) -> List[str]:
         passed = ["%s=%s" % (k, os.environ[k]) for k in QUEUE_ENV if os.environ.get(k)]
         return ["sudo", "-n", "-u", self.user, "--", "env", "-i", "HOME=" + (self.workdir or "/tmp"), "PATH=" + SAFE_PATH,
-                "LANG=C.UTF-8", "KIT_ROLE=runner"] + passed + ["/bin/sh", "-c", shell_command]
+                "LANG=C.UTF-8", "KIT_ROLE=runner", "KIT_CPUS=%d" % queues.cpus_per_heavy_slot()] + passed + ["/bin/sh", "-c", shell_command]
 
     def env(self) -> Dict[str, str]:
         return {"PATH": SAFE_PATH, "LANG": "C.UTF-8"}

@@ -3,7 +3,7 @@
 The one rules file for every coding agent here (CLAUDE.md links to it; Gemini reads it through .gemini/settings.json).
 
 <!-- kit:kit -->
-## How to work here (kit-managed; kit release release-6)
+## How to work here (kit-managed; kit release release-7)
 
 Read in this order: this file, `docs/STATUS.md` (where things stand, next step), `PREFLIGHT.md` (the habits every plan and PR marks), then the plan your task links in `docs/plans/`.
 
@@ -22,4 +22,4 @@ Read in this order: this file, `docs/STATUS.md` (where things stand, next step),
 
 Add project-specific rules here. If a rule can be a check, make it a `kit-settings` row instead.
 
-- This repo builds the kit itself. Code is `src/kit/`, tests are `tests/` (each release's "done when" is a test there). Run them with Python 3.9: `cd tests && python3.9 -m unittest discover -s .`. Build with `python3 scripts/build_pyz.py --version <name> --out <path>`.
+- This repo builds the kit itself. Code is `src/kit/`, tests are `tests/` (each release's "done when" is a test there). Run them with Python 3.9: `cd tests && python3.9 run_tests.py`. Build with `python3 scripts/build_pyz.py --version <name> --out <path>`.
