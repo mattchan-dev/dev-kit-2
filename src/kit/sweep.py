@@ -30,7 +30,7 @@ FOREIGN = re.compile(r"(?:^|_)(?:body|comments?|raw|payload|markdown|output|stdo
 LOADERS = {"loads", "load", "fromstring", "safe_load", "reader", "DictReader"}
 MATCHERS = {"match", "search", "fullmatch", "findall", "finditer", "splitlines"}
 STATE_SLOT = re.compile(r"(?:^|_)(?:state|status|phase|stage|mode|step)$")
-MIN_STATES = 3
+MIN_VALUES = 3
 MIN_ASSIGNED = 2
 NO_MODEL = "no model row (the kit has no model row type yet)"
 
@@ -108,7 +108,8 @@ def python_hotspots(path: str, text: str) -> Tuple[List[Dict[str, Any]], List[Di
         return named_hotspots(path, text)
     constants = text_constants(tree)
     functions = [node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]
-    inner = {id(sub) for node in functions for sub in ast.walk(node) if sub is not node and sub in functions}
+    ids = {id(node) for node in functions}
+    inner = {id(sub) for node in functions for sub in ast.walk(node) if sub is not node and id(sub) in ids}
     parsers = []
     for node in functions:
         why = "" if id(node) in inner else reads_text(node)
@@ -225,7 +226,7 @@ def strings(node: ast.AST) -> List[str]:
 
 
 def state_machines(path: str, tree: ast.Module) -> List[Dict[str, Any]]:
-    """Slots named like a state that take MIN_STATES or more string values, MIN_ASSIGNED or more of them assigned."""
+    """Slots named like a state that take MIN_VALUES or more string values, MIN_ASSIGNED or more of them assigned."""
     assigned: Dict[str, Set[str]] = {}
     seen: Dict[str, Set[str]] = {}
     first: Dict[str, int] = {}
@@ -258,7 +259,7 @@ def state_machines(path: str, tree: ast.Module) -> List[Dict[str, Any]]:
     found = []
     for slot, values in sorted(seen.items(), key=lambda kv: first[kv[0]]):
         is_class = slot.endswith("State") and slot[:1].isupper()
-        if is_class or (len(values) >= MIN_STATES and len(assigned.get(slot, ())) >= MIN_ASSIGNED):
+        if is_class or (len(values) >= MIN_VALUES and len(assigned.get(slot, ())) >= MIN_ASSIGNED):
             why = "a State class" if is_class else "moves between %s" % ", ".join(sorted(values))
             found.append(dict(entry("state machine", path, first[slot], [slot], why), values=sorted(values)))
     return found
