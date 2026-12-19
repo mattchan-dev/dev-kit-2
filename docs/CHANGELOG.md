@@ -18,6 +18,7 @@ Newest first. Each PR adds a file in `changelog.d/` with `kit changelog add`; th
 - Upgrade the kit from release-6 to release-7
 - Run 2-3 full checks at once per host and the tests in parallel
 - Hotspots report, a shared verify driver and property rows for the always-skipped habits; a failed check keeps open review items
+- Agents start on their own when a PR's To fix list gets new items (kit watch install); the agent can settle a reviewer's blocker by a reason the reviewer accepts, and the Owner can override a blocking review for one head; the Runner re-tests a reviewer tool after it updates; kit pr --title renames an open PR; stale proof evidence is replaced; an update without --summary keeps the PR's first line; the reviewer sees every answer the agent posted
 
 ## 2026-12-17
 

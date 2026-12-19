@@ -12,6 +12,25 @@ Generated from `docs/backlog/` (one file per ticket; add one with `kit backlog a
 | [B-009](backlog/B-009-publish-on-tag-check-an-existing-kit-pyz-sha256.md) | Publish on tag: check an existing kit.pyz.sha256 on a rerun | open | 2026-12-18 |
 | [B-010](backlog/B-010-publish-on-tag-first-live-run-is-the-first-test.md) | Publish on tag: first live run is the first test of the Actions token | open | 2026-12-18 |
 | [B-011](backlog/B-011-publish-on-tag-prove-the-ci-build-matches-the-do.md) | Publish on tag: prove the CI build matches the door's host build | open | 2026-12-18 |
+| [B-012](backlog/B-012-add-a-property-row-so-the-kit-sees-the-seeded-ra.md) | Add a property row so the kit sees the seeded random tests | open | 2026-12-18 |
+| [B-013](backlog/B-013-add-find-comment-to-the-test-fakes-and-drop-the.md) | Add find_comment to the test fakes and drop the hasattr check | open | 2026-12-18 |
+| [B-014](backlog/B-014-carry-a-reviewer-s-accept-over-when-a-later-answ.md) | Carry a reviewer's ACCEPT over when a later answer starts another review | open | 2026-12-18 |
+| [B-015](backlog/B-015-check-kit-answer-defer-commits-to-the-pr-s-branc.md) | Check kit answer defer commits to the PR's branch | open | 2026-12-18 |
+| [B-016](backlog/B-016-check-the-readme-and-how-it-works-diagrams-against-kit-watch.md) | Check the README and HOW_IT_WORKS diagrams against kit watch | open | 2026-12-18 |
+| [B-017](backlog/B-017-dedupe-kept-review-notes-by-text-across-reviewer.md) | Dedupe kept review notes by text across reviewer rows | open | 2026-12-18 |
+| [B-018](backlog/B-018-do-not-use-up-a-wake-when-the-agent-session-dies.md) | Do not use up a wake when the agent session dies at once | open | 2026-12-18 |
+| [B-019](backlog/B-019-drop-review-notes-when-the-owner-closes-the-note.md) | Drop review notes when the Owner closes the notes PR | open | 2026-12-18 |
+| [B-020](backlog/B-020-give-the-reusable-verify-driver-skip-a-real-reas.md) | Give the reusable verify driver skip a real reason | open | 2026-12-18 |
+| [B-021](backlog/B-021-keep-release-prs-small-so-review-rounds-stay-che.md) | Keep release PRs small so review rounds stay cheap | open | 2026-12-18 |
+| [B-022](backlog/B-022-keep-release-prs-to-fewer-user-visible-changes.md) | Keep release PRs to fewer user-visible changes | open | 2026-12-18 |
+| [B-023](backlog/B-023-keep-the-allowlist-and-schedule-text-tests-as-re.md) | Keep the allowlist and schedule text tests as regression pins | open | 2026-12-18 |
+| [B-024](backlog/B-024-key-the-agent-claim-comment-by-host-or-session.md) | Key the agent claim comment by host or session | open | 2026-12-18 |
+| [B-025](backlog/B-025-retry-a-failed-reviewer-tool-re-test.md) | Retry a failed reviewer tool re-test | open | 2026-12-18 |
+| [B-026](backlog/B-026-revisit-the-runner-re-testing-a-trusted-reviewer.md) | Revisit the Runner re-testing a trusted reviewer tool by itself | open | 2026-12-18 |
+| [B-027](backlog/B-027-split-the-two-way-door-change-out-of-feature-prs.md) | Split the two-way door change out of feature PRs next time | open | 2026-12-18 |
+| [B-028](backlog/B-028-use-one-clock-for-override-and-quiet-period-time.md) | Use one clock for override and quiet-period times | open | 2026-12-18 |
+| [B-029](backlog/B-029-work-out-the-to-fix-state-once-per-poll.md) | Work out the To fix state once per poll | open | 2026-12-18 |
+| [B-030](backlog/B-030-write-a-state-table-for-the-to-fix-item-lifecycl.md) | Write a state table for the To fix item lifecycle | open | 2026-12-18 |
 
 ## Reported problems
 

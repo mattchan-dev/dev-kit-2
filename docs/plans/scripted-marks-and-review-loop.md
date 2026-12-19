@@ -12,7 +12,7 @@ The kit sets every preflight mark it can prove from evidence. The agent writes o
 2. **Every correction becomes a check.** The Runner runs the PR's changed or added test files against main. A test that fails on main and passes on the PR proves the fix is covered. A small change to an existing test counts the same as a new one. None found means "not used".
 3. **Feature proof with evidence.** Applied when the proofs passed on this commit and the evidence is on the PR. Otherwise the agent says why.
 4. **Peer review (fresh session).** The Runner sets it from the review that ran on this commit. It reads main's kit-settings, never the PR's own.
-5. **One-way doors** (was Doors). Irreversible decisions only. The kit lists the Owner's yes ids, or says "no one-way door used". Ask-first doors stay in `kit door` but are not part of this habit.
+5. **One-way doors** (was Doors). Irreversible decisions only. The kit lists the Owner's yes ids, or says "no one-way door used". Two-way doors stay in `kit door` but are not part of this habit.
 6. **No comments.** A built-in check fails on new code comments in changed files. The mark is its result.
 7. **Clean up old patterns.** Judgment. The kit shows lines and files removed as a hint.
 8. **Property tests where useful.** Applied when a property row ran on this commit, else "not used".

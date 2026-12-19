@@ -1,8 +1,8 @@
 # src
 
 covers: src/
-fingerprint: src/=cb668a7ca266315bbf6fbe529bd4456b510b1f54
-last-confirmed: standby-shows-active-status
+fingerprint: src/=c1e4d48d454c4148daf978e506a321043992b4df
+last-confirmed: feat-agent-wake
 
 The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9+, standard library only).
 
@@ -66,9 +66,9 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 
 - `kit/pinchain.py`: which commit's `kit.lock` a host follows: the newest on main the gate let through (the merge a pass certificate names, with keys and Owner from the previous followed commit, or an Owner override), cached per repo; a cache that is not a JSON object starts over.
 
-- `kit/prcmd.py`: `kit pr` (`--feature` test-drives a feature the PR fixes or adds and names it in the Feature proof mark); refuses a branch with no commits before making any commit, titles a new PR from the first line of `--summary` or else its first commit, and its own changelog and overview commits name the Agent; writes this branch's overview note for each area whose text it edited; `open_or_update` is the one step that opens every PR the kit makes, refusing an incomplete preflight list, and a PR the kit opens for itself (`kit upgrade`) may change only kit.pyz and kit.lock; after a fresh `kit test-drive` it pushes the author's evidence ref to the fork and keeps one `kit:author-evidence` comment.
+- `kit/prcmd.py`: `kit pr` (`--feature` test-drives a feature the PR fixes or adds and names it in the Feature proof mark); refuses a branch with no commits before making any commit, titles a new PR from the first line of `--summary` or else its first commit (`--title` renames an open PR; an update without `--summary` keeps the PR's first line), and its own changelog and overview commits name the Agent; writes this branch's overview note for each area whose text it edited; `open_or_update` is the one step that opens every PR the kit makes, refusing an incomplete preflight list, and a PR the kit opens for itself (`kit upgrade`) may change only kit.pyz and kit.lock; after a fresh `kit test-drive` it pushes the author's evidence ref to the fork and keeps one `kit:author-evidence` comment.
 
-- `kit/preflight.py`: habit marks (read only from the PR body's preflight section), sign-off box (with a plain "Peer review: N rounds" line, never a tick box).
+- `kit/preflight.py`: habit marks (read only from the PR body's preflight section), sign-off box (with a plain "Peer review: N rounds" line, never a tick box; optional `override` and `info` lines never hold the merge).
 
 - `kit/proofcmd.py`: `kit test-drive` (touched features by default, `--all` for every one), `kit verify`, `kit flaky`, `kit report tests`, `kit report hotspots`, `kit ios ...` (release 2).
 
@@ -76,7 +76,7 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 
 - `kit/queues.py`: machine-wide express / standard / heavy queues; standard and heavy slots are sized per host (cores, else the host config's `queue <name> slots=N` row, else `KIT_QUEUE_<NAME>_SLOTS`). A run's status record is left out once its pid is gone, or when `ps` says the process holding that pid started after the record was written (the run died and the pid came back).
 
-- `kit/review.py`: reviewer rows, fresh-session check, trust bound to command and version, last-line verdict, skip agreement notes, per-row timeout, merge rule with `option owner-only-review-tools` trusted tools for owner-only files (default 1) (release 3).
+- `kit/review.py`: reviewer rows, fresh-session check, trust bound to command and version, last-line verdict, skip agreement notes, `ACCEPT:`/`REJECT:` answers to the agent's defer and won't-fix answers, per-row timeout, merge rule with `option owner-only-review-tools` trusted tools for owner-only files (default 1), where a tool's `changes` verdict turns into approval once every blocker that tool raised is cleared (release 3).
 
 - `kit/reviewcmd.py`: `kit door`, `kit peer-review` (release 3).
 
@@ -86,9 +86,9 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 
 - `kit/runas.py`: runs the full check as the runner user, with `KIT_CPUS` set to its share of the cores; `runas.shared_dir` makes folders under /tmp that the runner and reviewer users can read.
 
-- `kit/runner.py`: the gate: hand-over to the kit `kit.lock` pins on the newest commit the gate let through (one hand-over at most, run as a child so `--all` reaches every repo; poll, nightly, release run, maintenance, dashboard; not the sweep or the audit; checksum-checked), poll (each PR checked in its own `runner poll --pr N` process, as many at once as heavy slots; the shared clone's git writes go one at a time under `Workspace.git_lock`; a standby host only fetches the active host's refs/kit/status), release tags after the Owner's yes for the release-tag door, supervise the full check as the runner user via `runas.py`, sign with `signer.py`, store `certs.py`, merge, auto-revert.
+- `kit/runner.py`: the gate: hand-over to the kit `kit.lock` pins on the newest commit the gate let through (one hand-over at most, run as a child so `--all` reaches every repo; poll, nightly, release run, maintenance, dashboard; not the sweep or the audit; checksum-checked), poll (each PR checked in its own `runner poll --pr N` process, as many at once as heavy slots; the shared clone's git writes go one at a time under `Workspace.git_lock`; a standby host only fetches the active host's refs/kit/status), release tags after the Owner's yes for the release-tag door, supervise the full check as the runner user via `runas.py`, sign with `signer.py`, store `certs.py`, peer review (with every `kit answer` line the Agent posted; again on the same head after defer or won't-fix answers; a re-test when a trusted tool's version changed), the Owner's per-head peer review override line, merge, auto-revert.
 
-- `kit/scheduled.py`: nightly run (it prints the hotspots report), release run, maintenance bots; each opens a PR or a report and merges nothing (release 4).
+- `kit/scheduled.py`: nightly run (it prints the hotspots report; also the Gatekeeper PR that files kept reviewer notes in the backlog), release run, maintenance bots; each opens a PR or a report and merges nothing (release 4).
 
 - `kit/secretguard.py`: block and scrub secrets.
 
@@ -100,8 +100,8 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 
 - `kit/templates.py`: starting files for `kit install`.
 
-- `kit/tofix.py`: the To fix list: failed checks, tagged reviewer findings and the Owner's comments, the agent's answers, the Owner's ticks, the round limit, the merge gate; reviewer items stay while a new head has no review (its check failed).
+- `kit/tofix.py`: the To fix list (and `parse_line`, which reads only the parts of a list line the kit writes; `open_ids`, the items still owed, a rejected one with a short hash of its answer and reason so each new rejection wakes the agent again; `settling_pairs`, the defer and won't-fix answers to counting reviews that key a re-review (from the items plus ids the stored reviews already saw answered, never the rendered list); reviewer ACCEPT/REJECT of defer and won't-fix answers, each only for the answer that review saw and from the tool that raised the item, after `option answer-quiet-seconds`, a rejected answer kept on the line; `blockers_cleared`, per tool; the Owner's `owner-override:` reason posted after the Runner first saw the head; notes never owed, unanswered notes kept for the backlog): failed checks, tagged reviewer findings and the Owner's comments, the agent's answers, the Owner's ticks, the round limit, the merge gate; reviewer items stay while a new head has no review (its check failed).
 
 - `kit/upgrade.py`: `kit upgrade`.
 
-- `kit/watch.py`: `kit pr --watch` and the scheduled `kit watch`; it reads only the Gatekeeper's To fix comment.
+- `kit/watch.py`: `kit pr --watch` and the scheduled `kit watch`: it reads only the Gatekeeper's To fix comment, starts one agent session per new set of open items (a new head or a new Owner comment), skips a PR with a live session, a live watch or another host's fresh claim, caps sessions at once; `kit watch session` runs one in a worktree of the PR's branch with the PR in its environment, a claim comment (open ids in words, a rejected answer marked), a time limit and a log; `kit watch install` writes the systemd user timer or launchd agent; `kit watch status`.

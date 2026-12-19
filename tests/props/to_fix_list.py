@@ -51,7 +51,7 @@ def round_trip(rng: random.Random) -> None:
     lines = [line for line in text.splitlines() if tofix.ITEM_LINE.match(line)]
     assert [tofix.ITEM_LINE.match(line).group("id") for line in lines] == [i["id"] for i in items], "ids changed in the round trip:\n%s" % text
     for line, item in zip(lines, items):
-        assert "**%s** (%s): %s" % (item["tag"], item["raised"], item["text"]) in line, "item changed in the round trip: %s" % line
+        assert "**%s** (%s): %s" % (item["tag"], item["raised"], tofix.plain(item["text"])) in line, "item changed in the round trip: %s" % line
     assert tofix.open_count(text) == (0 if stopped else len(tofix.open_for_agent(items, ticks)))
     assert tofix.is_for_head(text, head) and not tofix.is_for_head(text, other)
     assert tofix.owner_ticks([{"editor": BOT, "body": text}], OWNER) == {i["id"]: False for i in items}, "the bot's own ticks counted"

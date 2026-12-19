@@ -143,7 +143,7 @@ def normal(state: State) -> State:
     and answers only count for their ids, an approval only counts for this head, and a verdict only for this head and
     tip or a merged pair."""
     reviews = state.reviews[-2:]
-    live = {OWNER_FILE[1]} | {line for kind, line in tofix.loop_sign_off({"stopped": True, "limit": LIMIT})}
+    live = {OWNER_FILE[1]} | {item[1] for item in tofix.loop_sign_off({"stopped": True, "limit": LIMIT})}
     for key, findings in reviews:
         live |= set(finding_ids(key, findings))
     keep = {(state.head, state.main)} | set(state.merged)
