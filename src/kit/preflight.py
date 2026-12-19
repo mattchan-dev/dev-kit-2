@@ -30,7 +30,6 @@ HABITS = [
     ("Script the chore", "if a step is too tedious for a human to do by hand every time, it is too tedious for an agent too: "
                          "make it a command, a generated file or a check."),
 ]
-NO_ROW_HABITS = {"formal model for hard state machines"}
 ALIASES = {"design first": "plan and design first", "plan first": "plan and design first", "doors": "one way doors"}
 STATUSES = ("applied", "not used", "skipped", "waived")
 NOT_USED = "not used"
@@ -211,15 +210,11 @@ def kit_made(habits: List[str], reason: str) -> Dict[str, Tuple[str, str]]:
 
 def sign_off_items(body: str, habits: List[str], owner_files: List[str], todo_items: List[str]) -> List[Tuple[str, str]]:
     """(kind, text) for every line the Owner must clear: skipped (`skip`) and waived (`waiver`) habits, owner-only files,
-    new to-do items. All of them stay with the Owner; a reviewer's agreement is only a note (runner.sign_off_items).
-    A habit no kit-settings row can serve yet (NO_ROW_HABITS) is never a line: on an old habit list its "not used" is
-    written as a skip, and there is nothing the Owner could ask for instead."""
+    new to-do items. All of them stay with the Owner; a reviewer's agreement is only a note (runner.sign_off_items)."""
     marks = parse_marks(body)
     items = []
     for habit in unique_habits(habits):
         mark = marks.get(norm(habit))
-        if norm(habit) in NO_ROW_HABITS:
-            continue
         if mark and mark[0] in ("skipped", "waived") and not mark[1].startswith(PENDING_PREFIX):
             items.append(("skip" if mark[0] == "skipped" else "waiver", "%s: %s: %s" % (habit, mark[0], " ".join(mark[1].split()))))
     items += [("owner-file", "owner-only file changed: %s" % path) for path in owner_files]

@@ -90,6 +90,17 @@ class RenderTest(unittest.TestCase):
         self.assertNotIn("polled", section)
         self.assertNotIn("Standby", dashboard.cards(dict(data, me="mac"), "tok")["repos"])
 
+    def test_a_standby_host_showing_the_active_hosts_fetched_status_says_whose_it_is_and_how_fresh(self):
+        repo = dict(DATA["repos"][0], updated=86400.0, last_poll=dict(DATA["repos"][0]["last_poll"], host="mac"))
+        section = dashboard.cards(dict(DATA, time=86440.0, me="wsl", repos=[repo]), "tok")["repos"]
+        self.assertIn("Standby host wsl is not the active Runner: this is mac's status, from 1970-01-02 00:00 UTC, 40s ago.", section)
+        self.assertNotIn("this data is old", section)
+        self.assertIn("<span class=ok>polled 40s ago</span>", section)
+        own = dict(repo, last_poll=dict(repo["last_poll"], host="wsl"))
+        section = dashboard.cards(dict(DATA, time=86440.0, me="wsl", repos=[own]), "tok")["repos"]
+        self.assertIn("this data is old", section, "status this standby host wrote itself is still flagged as old")
+        self.assertNotIn("polled", section)
+
     def test_checked_and_merged_show_as_counts(self):
         poll = {"checked": [{"pr": 3, "ok": True}, {"pr": 4, "ok": False}, {"pr": 5, "ok": False, "needs_update": True}],
                 "merged": [3], "waiting": []}

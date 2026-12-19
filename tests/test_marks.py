@@ -121,6 +121,11 @@ class MarkRulesTest(unittest.TestCase):
         self.assertEqual(marks.property_mark(evidence(proofs=[]))[0], "not used")
         self.assertEqual(marks.property_mark(evidence(property_rows=1))[0], "skipped", "preview: the Runner runs it")
         self.assertEqual(marks.compute(evidence())[marks.FORMAL][0], "not used")
+        model = [{"kind": "model", "feature": "pr lifecycle", "ok": True}]
+        self.assertEqual(marks.formal_mark(evidence(proofs=model)), ("applied", "kit: model row ran on this commit: pr lifecycle"))
+        self.assertEqual(marks.formal_mark(evidence(proofs=[dict(model[0], ok=False)])), ("skipped", "kit: model row pr lifecycle failed on this commit"))
+        self.assertEqual(marks.formal_mark(evidence(model_rows=1))[0], "skipped", "preview: the Runner runs it")
+        self.assertEqual(marks.formal_mark(evidence(proofs=prop))[0], "not used", "a property row is not a model")
         self.assertEqual(marks.verify_mark(evidence(proofs=[{"kind": "feature", "feature": "x", "ok": False}]))[0], "skipped")
         self.assertEqual(marks.verify_mark(evidence(proofs=[]))[0], "not used")
         ran = [{"kind": "feature", "feature": "x", "ok": True}]
@@ -154,7 +159,7 @@ class RowHintTest(unittest.TestCase):
         found = marks.compute(evidence(parsers_added=["parse_header"], state_machines_added=["ORDER_STATES"],
                                        feature_rows_after=3, proofs=[]))
         self.assertEqual(found[marks.PROPERTY], ("not used", "kit: no property row ran; consider a property row: this PR adds parse_header"))
-        self.assertIn("consider a formal model: this PR adds ORDER_STATES", found[marks.FORMAL][1])
+        self.assertIn("consider a model row: this PR adds ORDER_STATES", found[marks.FORMAL][1])
         self.assertIn("consider a verify row: kit-settings has 3 feature rows and no verify driver", found[marks.VERIFY][1])
         self.assertEqual(found[marks.FORMAL][0], "not used", "a hint never changes the status")
 

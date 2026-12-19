@@ -1,5 +1,5 @@
 """`kit report hotspots`: where property tests and formal models pay off, over all of the target's code (not one PR's
-added lines), and whether a `property` row covers each place yet.
+added lines), and whether a `property` row (or, for a state machine, a `model` row) covers each place yet.
 
     parser        a function that reads text the kit or app did not write (JSON, PR bodies, comments, command output):
                   it loads JSON, or matches or splits a body, comment, raw, payload, markdown, output or text value; or
@@ -10,8 +10,9 @@ added lines), and whether a `property` row covers each place yet.
                   three or more string values, two or more of them assigned; or a *State class or *STATES list
 
 Python files are read with `ast`; other code files only by name (the marks.PARSER and marks.STATE_MACHINE patterns).
-A property row covers an entry when a file its `run=` command names mentions the entry's file stem and its first
-function name (a state machine: two or more of its values). There is no model row type yet, so no state machine has one.
+A property or model row covers an entry when a file its `run=` command names mentions the entry's file stem and its
+first function name (a state machine: two or more of its values). Parsers count property rows; state machines count
+both, and the report says when one has no model row.
 The nightly run prints this report.
 """
 import ast
@@ -32,7 +33,8 @@ MATCHERS = {"match", "search", "fullmatch", "findall", "finditer", "splitlines"}
 STATE_SLOT = re.compile(r"(?:^|_)(?:state|status|phase|stage|mode|step)$")
 MIN_VALUES = 3
 MIN_ASSIGNED = 2
-NO_MODEL = "no model row (the kit has no model row type yet)"
+NO_MODEL = "no model row"
+ROW_KINDS = ("property", "model")
 
 
 def code_files(root: str) -> List[str]:
@@ -49,7 +51,8 @@ def read(root: str, path: str) -> str:
 
 
 def find(root: str, settings: Settings) -> Dict[str, Any]:
-    """{"parsers": [...], "state_machines": [...]} for every code file, each entry with the property rows covering it."""
+    """{"parsers": [...], "state_machines": [...]} for every code file, each entry with the rows covering it
+    ("property: <name>" or "model: <name>")."""
     parsers: List[Dict[str, Any]] = []
     machines: List[Dict[str, Any]] = []
     for path in code_files(root):
@@ -62,16 +65,25 @@ def find(root: str, settings: Settings) -> Dict[str, Any]:
         machines += found_machines
     rows = row_texts(root, settings)
     for entry in parsers + machines:
-        entry["covered_by"] = [name for name, text in rows if covers(entry, text)]
+        entry["covered_by"] = ["%s: %s" % (kind, name) for kind, name, text, covered in rows
+                               if row_covers(entry, kind, text, covered)]
     return {"parsers": parsers, "state_machines": machines}
 
 
-def row_texts(root: str, settings: Settings) -> List[Tuple[str, str]]:
+def row_texts(root: str, settings: Settings) -> List[Tuple[str, str, str, List[str]]]:
     found = []
-    for row in settings.of("property"):
-        files = proofs.proof_files(row.opts.get("run", ""))
-        found.append((row.name, "\n".join(read(root, p) for p in files)))
+    for kind in ROW_KINDS:
+        for row in settings.of(kind):
+            files = proofs.proof_files(row.opts.get("run", ""))
+            found.append((kind, row.name, "\n".join(read(root, p) for p in files), proofs.covered_files(row)))
     return found
+
+
+def row_covers(entry: Dict[str, Any], kind: str, text: str, covered: List[str]) -> bool:
+    """A model row with covers= covers exactly the files it names; any other row is matched by its text."""
+    if covered:
+        return entry["kind"] == "state machine" and os.path.normpath(entry["path"]) in covered
+    return (kind == "property" or entry["kind"] == "state machine") and covers(entry, text)
 
 
 def covers(entry: Dict[str, Any], text: str) -> bool:
@@ -268,16 +280,21 @@ def state_machines(path: str, tree: ast.Module) -> List[Dict[str, Any]]:
     return found
 
 
+def has_model(item: Dict[str, Any]) -> bool:
+    return any(label.startswith("model: ") for label in item["covered_by"])
+
+
 def coverage(item: Dict[str, Any]) -> str:
-    if item["covered_by"]:
-        return "property: " + ", ".join(item["covered_by"])
-    return "no property row" + ("; " + NO_MODEL if item["kind"] == "state machine" else "")
+    parts = ["; ".join(item["covered_by"]) if item["covered_by"] else "no property row"]
+    if item["kind"] == "state machine" and not has_model(item):
+        parts.append(NO_MODEL)
+    return "; ".join(parts)
 
 
 def summary(report: Dict[str, Any]) -> str:
     parsers, machines = report["parsers"], report["state_machines"]
-    return "hotspots: %d parsers and round trips (%d without a property row), %d state machines (%d without a row)" % (
-        len(parsers), len([p for p in parsers if not p["covered_by"]]), len(machines), len([m for m in machines if not m["covered_by"]]))
+    return "hotspots: %d parsers and round trips (%d without a property row), %d state machines (%d without a model row)" % (
+        len(parsers), len([p for p in parsers if not p["covered_by"]]), len(machines), len([m for m in machines if not has_model(m)]))
 
 
 def render(report: Dict[str, Any]) -> List[str]:

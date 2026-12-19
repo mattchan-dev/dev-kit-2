@@ -77,7 +77,6 @@ def check(rng: random.Random) -> None:
     assert preflight.parse_marks(body) == want, "read back %r, wrote %r" % (preflight.parse_marks(body), want)
     clean_body = "\n".join(["summary line", ""] + section.splitlines()) + "\n"
     assert sign_off(body, habits) == sign_off(clean_body, habits), "pasted text added sign-off lines: %r" % sign_off(body, habits)
-    assert all(preflight.norm(text.split(":", 1)[0]) not in preflight.NO_ROW_HABITS for _, text in sign_off(body, habits))
     kit_marks = {preflight.norm(h): (rng.choice(["applied", preflight.NOT_USED, "skipped"]), marks.KIT + words(rng, 1, 3, tricky=False))
                  for h in rng.sample(habits, rng.randint(0, 4))}
     rewritten = marks.rewrite_body(body, habits, kit_marks, [])
