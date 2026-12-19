@@ -54,7 +54,7 @@ class GuideUnitTest(unittest.TestCase):
         self.assertTrue(guided.endswith("PR #4: Add a helper\n"))
 
     def test_bad_paths_fail_the_settings_check(self):
-        for path in ("/etc/passwd", "../outside.md", "docs/../x.md", "./docs/REVIEW.md", "docs//REVIEW.md", "docs\\REVIEW.md"):
+        for path in (".", "/etc/passwd", "../outside.md", "docs/../x.md", "./docs/REVIEW.md", "docs//REVIEW.md", "docs\\REVIEW.md"):
             problems = review.settings_problems(load_text("option  review-guide  %s\n" % path))
             self.assertTrue(any("option review-guide" in p for p in problems), path)
         self.assertEqual(review.settings_problems(load_text("option  review-guide  docs/REVIEW.md\n")), [])
@@ -99,7 +99,12 @@ class GuideOnTargetTest(unittest.TestCase):
         def file(docs):
             with open(os.path.join(docs, "REVIEW.md"), "w") as handle:
                 handle.write(GUIDE)
-        self.assertEqual(self.review_guide_on(file)[0], (GUIDE, ""))
+
+        def executable(docs):
+            file(docs)
+            os.chmod(os.path.join(docs, "REVIEW.md"), 0o755)
+        for make_guide in (file, executable):
+            self.assertEqual(self.review_guide_on(make_guide)[0], (GUIDE, ""), make_guide.__name__)
 
     def test_a_folder_or_symlink_on_the_target_counts_as_missing(self):
         def folder(docs):

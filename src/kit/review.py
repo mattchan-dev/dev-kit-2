@@ -162,7 +162,7 @@ def guide_path_problem(path: str) -> str:
     """Why `option review-guide <path>` is not a plain path inside the repo, or ""."""
     if not path:
         return "option review-guide needs a path in the repo, such as docs/REVIEW.md"
-    if path.startswith("/") or "\\" in path or ".." in path.split("/") or posixpath.normpath(path) != path:
+    if path.startswith("/") or "\\" in path or {".", ".."} & set(path.split("/")) or posixpath.normpath(path) != path:
         return "option review-guide %s: use a plain path inside the repo, such as docs/REVIEW.md (no leading /, no ..)" % path
     return ""
 
