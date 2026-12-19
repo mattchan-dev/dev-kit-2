@@ -281,7 +281,6 @@ class RunTestsTest(unittest.TestCase):
 
 def build_in_child(version: str) -> None:
     import harness
-    harness._BUILT.clear()
     harness.pyz(version)
 
 

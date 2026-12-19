@@ -42,6 +42,9 @@ report found the state machines where a model pays off; the most important one i
 
 - Models for the other state machines the report lists (the host handover state).
 - Property rows for more of the parsers the report lists.
+- Pulling `runner.merge`'s decision into one pure function that both the Runner and the model call, so the model checks
+  the real gate rather than a copy of its order. Until then the model row runs when the model changes, on its own row
+  changing, and every night, not on every PR that changes the gate.
 
 ## Done when
 
