@@ -21,6 +21,8 @@ Kit release: release-6
 
 - Release door built (branch feat/release-door; plans docs/plans/release-door.md and docs/plans/two-way-doors.md): the ask-first door kind is now two-way (old rows and `kit door yes ask-first` still work, with a note; no door may be named one-way, two-way or ask-first), and the one-way `release-tag` door. To release: on `main`'s tip run `kit door release-tag` (every habit marked), the Owner answers `kit door yes <id>` in "kit: door requests", run `kit door release-tag` again; `scripts/release_tag.py` checks the tip, runs the tests on Python 3.9, builds kit.pyz twice and posts a tag request; the Runner's Gatekeeper then creates `release-N` once for that yes. Feature proof `release-door` (tests/proofs/release_door.py); "done when" `tests/test_release_door.py`. How-to: docs/setup/doors-and-review.md.
 
+- Skipped habits, PR 1 (branch feat/skipped-marks; plan docs/plans/skipped-marks.md): `kit report hotspots` (also in the nightly output), the reusable verify driver `tests/verify.py` (three proofs moved onto it), property rows in `tests/props/`, To fix keeps review items when a new head's check fails, marks read only from the preflight section, Formal model never on the sign-off box. Next: a model row type, and property rows for more of the parsers the report lists.
+
 ## Pending (needs the Owner or real infrastructure)
 
 - Release door: the Owner adds a GitHub tag ruleset for `release-*` that blocks deleting or moving a release tag. Publishing kit.pyz from the tag relies on the separate kit-release workflow PR (it should drop `--clobber`, so a published kit.pyz is never replaced).
