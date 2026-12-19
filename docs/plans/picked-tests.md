@@ -39,7 +39,10 @@ has to run everything; the agent's own loop does not, as long as nothing it skip
   module-level value, such as a library constant, is an edit outside a function: it picks every test tied to that
   module, which for a widely imported module can be most of the suite.
 - A folder counts as listed only through `os.listdir` or `os.scandir` (also `glob` and `os.walk`, which use them); a
-  test that finds files another way is not picked when one is added.
+  test that finds files another way is not picked when one is added. Folders the import system lists while it looks
+  for a module, and those Python's traceback code lists while it explains a failed import, are left out, so a new
+  module or test file does not pick every test that imported something.
+- The trace hook's own files run outside the trace, so this repo's tests row lists them in `pick-all=`.
 - The hook changes the code under test a little: a traced child gets a SIGTERM handler where it had none (it still
   ends by the signal), and `sys.setprofile` and `threading.setprofile` are taken. Code that checks for the default
   SIGTERM action or uses a profiler can behave differently in a local check than on the Runner, and tracing slows

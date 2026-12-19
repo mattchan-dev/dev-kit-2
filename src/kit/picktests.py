@@ -42,7 +42,6 @@ FORMAT = 1
 ALWAYS_ALL = ("kit-settings",)
 
 
-
 def hook_source(name: str) -> str:
     data = pkgutil.get_data("kit", name)
     if data is None:
@@ -52,6 +51,7 @@ def hook_source(name: str) -> str:
 
 HOOK_TRACE = hook_source("trace_hook.py")
 HOOK_SITE = hook_source("trace_site.py")
+
 
 def disabled_reason(role: str, all_tests: bool = False, env: Optional[Dict[str, str]] = None) -> str:
     env = dict(os.environ if env is None else env)
@@ -400,7 +400,7 @@ class Edits:
         if self.files:
             parts.append("%d file%s edited outside a function" % (len(self.files), "" if len(self.files) == 1 else "s"))
         if self.folders:
-            parts.append("files added or deleted in %d folder%s tests list" % (len(self.folders), "" if len(self.folders) == 1 else "s"))
+            parts.append("files added or deleted in %s, which tests list" % ", ".join(sorted(self.folders)))
         if not self.paths:
             return "no edits"
         return " and ".join(parts) or "%d changed file%s" % (len(self.paths), "" if len(self.paths) == 1 else "s")
@@ -561,8 +561,12 @@ def prepare(root: str, row: Row, settings: Settings, tree: str, env: Optional[Di
                 "PYTHONPATH": os.pathsep.join([hooks] + [p for p in base_env.get("PYTHONPATH", "").split(os.pathsep) if p])}
     if pick.ids is not None:
         pick_file = os.path.join(pick.trace_dir, "pick.json")
-        with open(pick_file, "w", encoding="utf-8") as handle:
-            json.dump({"run": pick.ids, "known": pick.known}, handle)
+        try:
+            with open(pick_file, "w", encoding="utf-8") as handle:
+                json.dump({"run": pick.ids, "known": pick.known}, handle)
+        except OSError:
+            discard(pick)
+            raise
         pick.env["KIT_PICK_FILE"] = pick_file
     return pick
 
@@ -589,8 +593,11 @@ def finish(pick: Pick, ok: bool, tree_after: str) -> List[str]:
         lost = untraced(pick.trace_dir)
     finally:
         discard(pick)
-    with map_lock(pick.map_file):
-        return pick.notes + fold(pick, ok, tree_after, traced, outcomes, lost)
+    try:
+        with map_lock(pick.map_file):
+            return pick.notes + fold(pick, ok, tree_after, traced, outcomes, lost)
+    except OSError as problem:
+        return pick.notes + ["picking map not saved: %s" % problem]
 
 
 def fold(pick: Pick, ok: bool, tree_after: str, traced: Dict[str, Set[str]], outcomes: Dict[str, str], lost: Set[str]) -> List[str]:

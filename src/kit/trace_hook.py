@@ -33,12 +33,24 @@ def _absolute(path):
         return None
 
 
+_bookkeeping = ("<frozen importlib._bootstrap>", os.path.join(os.path.dirname(os.__file__), "traceback.py"))
+
+
+def _bookkeeping_listing():
+    frame = sys._getframe(2)
+    while frame is not None:
+        if frame.f_code.co_filename in _bookkeeping:
+            return True
+        frame = frame.f_back
+    return False
+
+
 def _audit(event, args):
     if event == "open" and args and isinstance(args[0], str) and not args[0].endswith((".py", ".pyc")):
         found = _absolute(args[0])
         if found:
             _opens.add(found)
-    elif event in ("os.listdir", "os.scandir") and args:
+    elif event in ("os.listdir", "os.scandir") and args and not _bookkeeping_listing():
         target = "." if args[0] is None else args[0]
         found = _absolute(target) if isinstance(target, str) else None
         if found:

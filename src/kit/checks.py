@@ -308,6 +308,7 @@ def run_level(level: str, ctx: Context, project_runner: Optional[ProjectRunner] 
     table = levels(ctx.settings)
     names = expand(level, ctx.settings)
     project = {row.name: row for row in ctx.settings.of("check")}
+    pick = pick and project_runner is None
     project_runner = project_runner or local_project_runner(ctx.root)
     builtin_runner = builtin_runner or run_builtin
     results = []

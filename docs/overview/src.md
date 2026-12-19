@@ -104,7 +104,7 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 
 - `kit/tofix.py`: the To fix list: failed checks, tagged reviewer findings and the Owner's comments, the agent's answers, the Owner's ticks, the round limit, the merge gate; reviewer items stay while a new head has no review (its check failed).
 
-- `kit/trace_hook.py`: the picked-tests trace hook, copied into the hook folder as `kit_trace.py` and loaded by every traced Python: it records the functions a test ran, the files it opened and the folders it listed, writes them when the process exits, execs, forks or gets SIGTERM, leaves a marker for a process that never does, and flags a Python child (also through `sh` or `env`) whose environment would not load it.
+- `kit/trace_hook.py`: the picked-tests trace hook, copied into the hook folder as `kit_trace.py` and loaded by every traced Python: it records the functions a test ran, the files it opened and the folders it listed (not those the import system or traceback code lists), writes them when the process exits, execs, forks or gets SIGTERM, leaves a marker for a process that never does, and flags a Python child (also through `sh` or `env`) whose environment would not load it.
 
 - `kit/trace_site.py`: the `sitecustomize.py` copied beside the hook, which starts it in every traced Python.
 

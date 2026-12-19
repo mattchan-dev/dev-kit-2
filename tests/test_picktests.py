@@ -352,6 +352,26 @@ class PickTest(RepoCase):
         self.assertTrue(result.ok)
         self.assertEqual(result.lines[0], "test picking off, every test runs: read-only cache")
 
+    def test_a_map_kit_cannot_save_is_a_note_not_a_crash(self):
+        with mock.patch.object(picktests, "map_lock", side_effect=PermissionError("read-only map")):
+            result = self.quick()
+        self.assertTrue(result.ok)
+        self.assertIn("picking map not saved: read-only map", result.lines)
+
+    def test_a_pick_file_kit_cannot_write_leaves_no_trace_folder(self):
+        self.save({"t.a": ["app/code.py", "app/code.py::plain"]})
+        self.edit("app/code.py", "    return a + LIMIT\n", "    return LIMIT + a\n")
+        real_open = open
+
+        def failing_open(path, *args, **kwargs):
+            if str(path).endswith("pick.json"):
+                raise PermissionError("no room")
+            return real_open(path, *args, **kwargs)
+        with mock.patch("builtins.open", side_effect=failing_open):
+            with self.assertRaises(PermissionError):
+                picktests.prepare(self.root, row(), self.settings, self.tree())
+        self.assertEqual([n for n in os.listdir(picktests.picks_dir()) if n.startswith("trace-")], [])
+
     def test_a_runner_that_raises_leaves_no_trace_folder(self):
         def broken(root, env=None):
             def run(r, queue, cap):
@@ -468,6 +488,20 @@ class HookTest(unittest.TestCase):
         self.assertEqual(self.ended(kept), 0)
         self.assertEqual(picktests.untraced(self.folder), set())
 
+    def test_folders_the_import_system_lists_are_not_in_the_trace(self):
+        package = tempfile.mkdtemp(prefix="kit-imported-")
+        self.addCleanup(shutil.rmtree, package, True)
+        with open(os.path.join(package, "imported_here.py"), "w") as handle:
+            handle.write("VALUE = 1\n")
+        self.assertEqual(self.ended("sys.path.insert(0, %r)\nimport imported_here\n" % package), 0)
+        lines = []
+        for name in os.listdir(self.folder):
+            if name.endswith(".trace"):
+                with open(os.path.join(self.folder, name)) as handle:
+                    lines += handle.read().splitlines()
+        self.assertNotIn("L " + package, lines)
+        self.assertIn("M " + os.path.join(package, "imported_here.py"), lines)
+
     def chosen_cache(self):
         chosen = tempfile.mkdtemp(prefix="kit-chosen-")
         self.addCleanup(shutil.rmtree, chosen, True)
@@ -546,6 +580,20 @@ class WhoPicksTest(unittest.TestCase):
                                        pick=True)
         self.assertEqual(ran, ["unit"])
         self.assertTrue(checks.verdict(results))
+
+
+    def test_a_check_given_its_own_runner_never_picks(self):
+        settings = load_text('check unit run="true" pick=trace\n')
+        ctx = checks.Context(tempfile.gettempdir(), settings, base=None)
+        ran = []
+
+        def runner(r, queue, cap):
+            ran.append(r.name)
+            from kit import queues
+            return queues.RunResult(0, "ok\n", queue)
+        with mock.patch.object(picktests, "prepare", side_effect=AssertionError("picked")):
+            checks.run_level("quick-check", ctx, project_runner=runner, builtin_runner=lambda n, c: checks.Result(n, True, []), pick=True)
+        self.assertEqual(ran, ["unit"])
 
 
 class RunnerPickTest(unittest.TestCase):
