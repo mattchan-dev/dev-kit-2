@@ -38,6 +38,7 @@ has to run everything; the agent's own loop does not, as long as nothing it skip
   Code that runs at import time counts only for the first test in a worker that imported its module. So an edit to a
   module-level value, such as a library constant, is an edit outside a function: it picks every test tied to that
   module, which for a widely imported module can be most of the suite.
+- A Python file a test opens as text (not one it imports) ties the test to every edit of that file.
 - A folder counts as listed only through `os.listdir` or `os.scandir` (also `glob` and `os.walk`, which use them); a
   test that finds files another way is not picked when one is added. Folders the import system lists while it looks
   for a module, and those Python's traceback code lists while it explains a failed import, are left out, so a new
@@ -66,5 +67,6 @@ has to run everything; the agent's own loop does not, as long as nothing it skip
 | `kit check` after an edit to `checkcache.cacheable`, which most kit runs reach | 184 | 163 s |
 
 A full traced run costs about 13–37% more than a plain one (another run with other work on the machine: 221 s plain, 249 s
-traced), and it happens only when the map has to be rebuilt or on `--all-tests`. A small edit's check printed:
+traced), and it happens only when the map has to be rebuilt; `--all-tests` turns picking off, so that run is plain
+and leaves the map as it was. A small edit's check printed:
 `picked 8 of 581 tests for 1 edited function since the last pass; the Runner's full check runs all 581`.

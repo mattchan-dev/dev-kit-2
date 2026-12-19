@@ -8,7 +8,9 @@ One gate between coding agents and `main`: agents open PRs from their fork, a Ru
 
 Review loop: the Runner keeps one To fix comment per PR with failed checks, reviewer findings and the Owner's own PR comments. The agent waits for it with `kit pr --watch`, fixes and pushes, or answers an item with `kit answer`; `kit watch` starts a new agent session when none is waiting. After `option review-rounds` rounds (12 here) the loop stops waking the agent and hands the PR to the Owner. The Owner's items and a trusted reviewer's blockers hold the merge until the Owner ticks them.
 
-`kit check` on an agent's machine reuses a check's pass on exactly the same code; `kit check --no-cache` or `cache=no` on a check row runs it fresh, and the Runner always runs every check. A check row with `pick=trace` (this repo's tests row) runs only the tests tied to the edits since its last local pass (`--no-cache` does not turn picking off); `kit check --all-tests` runs them all, and the Runner runs every test.
+`kit check` on an agent's machine reuses a check's pass on exactly the same code; `kit check --no-cache` or `cache=no` on a check row runs it fresh, and the Runner always runs every check.
+
+A check row with `pick=trace` (this repo's tests row) runs only the tests tied to the edits since its last local pass (`--no-cache` does not turn picking off); `kit check --all-tests` runs them all, and the Runner runs every test.
 
 New here, or not an engineer? Start with [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md), a plain-language tour with worked examples.
 

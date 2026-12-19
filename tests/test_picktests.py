@@ -206,6 +206,15 @@ class TraceTest(RepoCase):
         tests, _ = picktests.read_traces(folder, picktests.Resolver(self.root, picktests.repo_files(self.root)))
         self.assertEqual(tests["test_code.test_x"], {"data/", "./"})
 
+    def test_a_python_file_opened_as_text_is_a_read_unit(self):
+        folder = tempfile.mkdtemp(prefix="kit-trace-")
+        self.addCleanup(shutil.rmtree, folder, True)
+        root = os.path.realpath(self.root)
+        with open(os.path.join(folder, "1.trace"), "w") as handle:
+            handle.write("T test_code.test_x\nO %s/app/other.py\nM %s/app/code.py\n" % (root, root))
+        tests, _ = picktests.read_traces(folder, picktests.Resolver(self.root, picktests.repo_files(self.root)))
+        self.assertEqual(tests["test_code.test_x"], {"app/other.py#read", "app/code.py"})
+
 
 class PickTest(RepoCase):
     def setUp(self):
@@ -242,6 +251,13 @@ class PickTest(RepoCase):
             self.assertEqual(json.load(handle)["known"], ["t.a", "t.b", "t.c", "t.e", "test_docs.D.x"])
         self.assertIn("picked 3 of 5 tests for 1 edited function", pick.line())
         self.assertIn("1 test that failed before", pick.line())
+        shutil.rmtree(pick.trace_dir)
+
+    def test_a_python_file_a_test_read_as_text_picks_it_for_any_edit(self):
+        self.save({"t.read": ["app/code.py#read"], "t.ran": ["app/code.py", "app/code.py::decorated"]})
+        self.edit("app/code.py", "    return a + LIMIT\n", "    return LIMIT + a\n")
+        pick = picktests.prepare(self.root, row(), self.settings, self.tree())
+        self.assertEqual(pick.ids, ["t.read"])
         shutil.rmtree(pick.trace_dir)
 
     def test_a_changed_row_or_a_lost_tree_runs_everything(self):
@@ -502,6 +518,22 @@ class HookTest(unittest.TestCase):
         self.assertNotIn("L " + package, lines)
         self.assertIn("M " + os.path.join(package, "imported_here.py"), lines)
 
+    def test_a_python_file_read_as_text_is_in_the_trace_and_an_imported_one_is_not(self):
+        package = tempfile.mkdtemp(prefix="kit-read-")
+        self.addCleanup(shutil.rmtree, package, True)
+        for name in ("read_me.py", "import_me.py"):
+            with open(os.path.join(package, name), "w") as handle:
+                handle.write("VALUE = 1\n")
+        script = "sys.path.insert(0, %r)\nimport import_me\nopen(os.path.join(%r, 'read_me.py')).read()\n" % (package, package)
+        self.assertEqual(self.ended(script), 0)
+        lines = []
+        for name in os.listdir(self.folder):
+            if name.endswith(".trace"):
+                with open(os.path.join(self.folder, name)) as handle:
+                    lines += handle.read().splitlines()
+        self.assertIn("O " + os.path.join(package, "read_me.py"), lines)
+        self.assertNotIn("O " + os.path.join(package, "import_me.py"), lines)
+
     def chosen_cache(self):
         chosen = tempfile.mkdtemp(prefix="kit-chosen-")
         self.addCleanup(shutil.rmtree, chosen, True)
@@ -575,12 +607,11 @@ class WhoPicksTest(unittest.TestCase):
             ran.append(r.name)
             from kit import queues
             return queues.RunResult(0, "ok\n", queue)
-        with mock.patch.object(picktests, "prepare", side_effect=AssertionError("picked")):
-            results = checks.run_level("full-check", ctx, project_runner=runner, builtin_runner=lambda n, c: checks.Result(n, True, []),
-                                       pick=True)
+        with mock.patch.object(picktests, "prepare", side_effect=AssertionError("picked")), \
+                mock.patch.object(checks, "local_project_runner", return_value=runner):
+            results = checks.run_level("full-check", ctx, builtin_runner=lambda n, c: checks.Result(n, True, []), pick=True)
         self.assertEqual(ran, ["unit"])
         self.assertTrue(checks.verdict(results))
-
 
     def test_a_check_given_its_own_runner_never_picks(self):
         settings = load_text('check unit run="true" pick=trace\n')

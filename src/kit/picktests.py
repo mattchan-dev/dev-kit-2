@@ -40,6 +40,7 @@ from kit.settings import Row, Settings
 
 FORMAT = 1
 ALWAYS_ALL = ("kit-settings",)
+READ = "#read"
 
 
 def hook_source(name: str) -> str:
@@ -351,10 +352,14 @@ def read_traces(folder: str, resolver: Resolver) -> Tuple[Dict[str, Set[str]], D
                 func = function_at(found, int(number)) if found and number.isdigit() else None
                 if func:
                     units.add("%s::%s" % (path, func))
-            elif kind in ("M", "O"):
+            elif kind == "M":
                 path = resolver.path(rest)
                 if path:
                     units.add(path)
+            elif kind == "O":
+                path = resolver.path(rest)
+                if path:
+                    units.add(path + READ if path.endswith(".py") else path)
             elif kind == "L":
                 listed = resolver.folder(rest)
                 if listed:
@@ -540,14 +545,15 @@ def prepare(root: str, row: Row, settings: Settings, tree: str, env: Optional[Di
     elif not gitutil.run(["cat-file", "-e", "%s^{tree}" % data.get("tree", "")], cwd=root, check=False).returncode == 0:
         pick.reason = "git no longer has the tree of the last pass"
     else:
-        used = {u.split("::", 1)[0] for found in tests.values() for u in found}
+        used = {u.split("::", 1)[0].split(READ, 1)[0] for found in tests.values() for u in found}
         edits = edits_between(root, str(data["tree"]), tree, used, row.list_opt("pick-all"))
         pick.edits = edits
         if edits.all_reason:
             pick.reason = edits.all_reason
         else:
+            read = {path + READ for path in edits.paths}
             picked = {t for t, found in tests.items()
-                      if found & (edits.functions | edits.folders) or any(u.split("::", 1)[0] in edits.files for u in found)}
+                      if found & (edits.functions | edits.folders | read) or any(u.split("::", 1)[0] in edits.files for u in found)}
             picked |= suite_tests(settings, edits.paths, tests)
             pick.failed = sorted(t for t in data.get("failed") or [] if t in tests)
             pick.untraced = sorted(t for t in data.get("untraced") or [] if t in tests)
