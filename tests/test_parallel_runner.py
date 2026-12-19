@@ -294,6 +294,10 @@ class ForkedWorkersBuildTest(unittest.TestCase):
             child.start()
         for child in children:
             child.join(60)
+        stuck = [child for child in children if child.is_alive()]
+        for child in stuck:
+            child.kill()
+        self.assertEqual(stuck, [], "a build took over 60 seconds")
         self.assertEqual([child.exitcode for child in children], [0] * 6)
 
 
