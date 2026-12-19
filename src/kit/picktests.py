@@ -25,6 +25,7 @@ import hashlib
 import json
 import os
 import shutil
+import stat
 import tempfile
 import time
 from typing import Dict, Iterable, List, Optional, Set, Tuple
@@ -63,7 +64,7 @@ def _audit(event, args):
     if event == "open" and args and isinstance(args[0], str) and not args[0].endswith((".py", ".pyc")):
         _opens.add(args[0])
     elif event == "os.exec":
-        flush()
+        _close()
 
 
 def start():
@@ -77,11 +78,15 @@ def start():
     os.register_at_fork(after_in_child=_forked)
     if _nested:
         _open_mark()
-        try:
-            if signal.getsignal(signal.SIGTERM) == signal.SIG_DFL:
-                signal.signal(signal.SIGTERM, _terminated)
-        except (ValueError, OSError):
-            pass
+        _catch_term()
+
+
+def _catch_term():
+    try:
+        if signal.getsignal(signal.SIGTERM) == signal.SIG_DFL:
+            signal.signal(signal.SIGTERM, _terminated)
+    except (ValueError, OSError):
+        pass
 
 
 def _open_mark():
@@ -121,8 +126,11 @@ def _forked():
     _opens.clear()
     _mark[0] = ""
     _open_mark()
+    if not _mark[0]:
+        return
+    _catch_term()
     util = sys.modules.get("multiprocessing.util")
-    if util is not None and _mark[0]:
+    if util is not None:
         util.register_after_fork(_close, lambda _: util.Finalize(None, _close, exitpriority=100))
 
 
@@ -227,22 +235,50 @@ def pickable(row: Row) -> bool:
     return row.opts.get("pick", "") == "trace"
 
 
-def picks_dir() -> str:
-    """`picks` beside the check cache in the kit cache folder, or inside KIT_CACHE_DIR when that is set. Every traced Python
-    loads the hook from here, so it must be this user's own folder that no one else can write."""
+def cache_root() -> str:
     chosen = os.environ.get("KIT_CACHE_DIR")
-    folder = os.path.join(chosen, "picks") if chosen else os.path.join(os.path.dirname(checkcache.cache_dir()), "picks")
+    return chosen if chosen else os.path.dirname(checkcache.cache_dir())
+
+
+def picks_dir() -> str:
+    """`picks` in KIT_CACHE_DIR when that is set, else beside the check cache in the kit cache folder."""
+    folder = os.path.join(cache_root(), "picks")
     os.makedirs(folder, mode=0o700, exist_ok=True)
-    info = os.stat(folder)
-    if info.st_uid != os.getuid() or info.st_mode & 0o022:
-        raise errors.KitError("%s is not a private folder of yours, and every traced test would load code from it: remove it, "
-                              "or set KIT_CACHE_DIR to a folder only you can write" % folder)
+    require_private(folder, cache_root())
     return folder
+
+
+def require_private(folder: str, top: str) -> None:
+    """Every traced Python loads the hook from `folder`, so no one else may be able to swap it: each folder from `folder` up
+    to `top` must be this user's and writable by no one else, and each folder above must be this user's or root's, with
+    the sticky bit when others can write it (like /tmp)."""
+    me = os.getuid()
+    path = os.path.realpath(folder)
+    top = os.path.realpath(top)
+    inside = True
+    while True:
+        info = os.stat(path)
+        shared = info.st_mode & 0o022
+        if inside:
+            bad = info.st_uid != me or shared
+        else:
+            bad = info.st_uid not in (me, 0) or (shared and not (info.st_mode & stat.S_ISVTX and info.st_uid == 0))
+        if bad:
+            raise errors.KitError("%s could let another user swap the code every traced test loads from %s: it must be yours "
+                                  "and writable only by you; fix its owner or mode, or set KIT_CACHE_DIR to a folder only you can "
+                                  "write" % (path, folder))
+        if path == top:
+            inside = False
+        parent = os.path.dirname(path)
+        if parent == path:
+            return
+        path = parent
 
 
 def hook_dir() -> str:
     folder = os.path.join(picks_dir(), "hook-%d" % FORMAT)
     os.makedirs(folder, mode=0o700, exist_ok=True)
+    require_private(folder, cache_root())
     for name, text in (("kit_trace.py", HOOK_TRACE), ("sitecustomize.py", HOOK_SITE)):
         path = os.path.join(folder, name)
         try:
@@ -481,12 +517,20 @@ def is_test_file(path: str) -> bool:
 
 
 def hunks(diff: str) -> Dict[str, List[Tuple[int, int]]]:
+    """Old-side line ranges per file. File headers are read only between `diff --git` and the first `@@`, so a removed
+    line that starts with `-- ` is never taken for one."""
     found: Dict[str, List[Tuple[int, int]]] = {}
     path = None
+    header = False
     for line in diff.splitlines():
-        if line.startswith("--- "):
+        if line.startswith("diff --git "):
+            header, path = True, None
+        elif header and line.startswith("--- "):
             path = line[6:] if line.startswith("--- a/") else None
-        elif line.startswith("@@ ") and path:
+        elif line.startswith("@@ "):
+            header = False
+            if not path:
+                continue
             old = line.split(" ")[1][1:]
             start, _, count = old.partition(",")
             found.setdefault(path, []).append((int(start), int(count) if count else 1))

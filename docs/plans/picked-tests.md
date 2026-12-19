@@ -37,3 +37,17 @@ edit to code that only such a process runs is not picked locally; the Runner's f
   map's base, the hook in real child processes (exit, SIGTERM, exec, SIGKILL, os._exit), the check cache and who picks.
 - `kit test-drive --feature "picked tests"` passes, and a local `kit check` on this repo picks a handful of tests for a
   small edit.
+
+## Measured (2026-12-19, MacBook, Python 3.9, 10 workers, 581 tests)
+
+| Run | Tests run | Time |
+|---|---|---|
+| Plain `cd tests && python3.9 run_tests.py`, no trace | 581 | 170 s |
+| `kit check`, traced full run that rebuilds the map | 581 | 233 s |
+| `kit check`, no edits since the last pass | 0 | 0.3 s |
+| `kit check` after an edit inside `picktests.owner_of` | 8 | 1.0 s |
+| `kit check` after an edit to `checkcache.cacheable`, which most kit runs reach | 184 | 163 s |
+
+A full traced run costs about 13–37% more than a plain one (another run with other work on the machine: 221 s plain, 249 s
+traced), and it happens only when the map has to be rebuilt or on `--all-tests`. A small edit's check printed:
+`picked 8 of 581 tests for 1 edited function since the last pass; the Runner's full check runs all 581`.

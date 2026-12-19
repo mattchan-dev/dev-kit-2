@@ -145,6 +145,11 @@ class EditsTest(RepoCase):
         os.remove(os.path.join(self.root, "app/other.py"))
         self.assertIn("deleted", self.edits().all_reason)
 
+    def test_a_removed_line_that_starts_with_dashes_is_not_a_file_header(self):
+        diff = "\n".join(["diff --git a/app/code.py b/app/code.py", "index 1..2 100644", "--- a/app/code.py", "+++ b/app/code.py",
+                          "@@ -3 +3 @@", "--- an old SQL comment", "+++ a new one", "@@ -9,2 +9 @@", "-x", "-y", "+z"])
+        self.assertEqual(picktests.hunks(diff), {"app/code.py": [(3, 1), (9, 2)]})
+
     def test_a_new_test_file_does_not_run_everything(self):
         self.write("tests/test_new.py", "def test_y():\n    pass\n")
         self.assertEqual(self.edits().all_reason, "")
@@ -276,32 +281,35 @@ class PickTest(RepoCase):
         self.assertEqual(picktests.load_map(pick.map_file)["untraced"], [])
         self.assertEqual(picktests.prepare(self.root, row(), self.settings, tree).ids, [])
 
+    def quick(self):
+        ctx = checks.Context(self.root, load_text('check unit run="true" pick=trace\n'), base=None)
+        builtin = lambda n, c: checks.Result(n, True, [])
+        return [r for r in checks.run_level("quick-check", ctx, builtin_runner=builtin, use_cache=True, pick=True) if r.name == "unit"][0]
+
     def test_the_check_cache_keeps_a_full_traced_pass_and_never_a_picked_one(self):
         from kit import checkcache
-        settings = load_text('check unit run="true" pick=trace\n')
-        ctx = checks.Context(self.root, settings, base=None)
-        builtin = lambda n, c: checks.Result(n, True, [])
+        self.save({"t.a": ["app/code.py", "app/code.py::plain"]})
+        self.edit("app/code.py", "    return a + LIMIT\n", "    return LIMIT + a\n")
+        entry = checkcache.key(checkcache.tree_hash(self.root), row())
+        picked = self.quick()
+        self.assertTrue(picked.ok)
+        self.assertIn("picked 1 of 1 tests", picked.lines[0])
+        self.assertIsNone(checkcache.load(entry))
+        os.remove(picktests.map_path(self.root, row()))
+        full = self.quick()
+        self.assertIn("all tests: no picking map yet", full.lines[0])
+        self.assertIsNotNone(checkcache.load(entry))
+        self.assertTrue(self.quick().lines[0].startswith("cached:"))
 
-        def fake_prepare(ids):
-            def prepare(root, r, s, tree, env=None):
-                pick = picktests.Pick(root, r, "", None, "", tree)
-                pick.ids, pick.reason = ids, "no picking map yet"
-                return pick
-            return prepare
-
-        def quick():
-            return [r for r in checks.run_level("quick-check", ctx, builtin_runner=builtin, use_cache=True, pick=True) if r.name == "unit"][0]
-        entry = checkcache.key(checkcache.tree_hash(self.root), settings.of("check")[0])
-        with mock.patch.object(picktests, "finish", return_value=[]):
-            with mock.patch.object(picktests, "prepare", side_effect=fake_prepare(["t.a"])):
-                self.assertTrue(quick().ok)
-            self.assertIsNone(checkcache.load(entry))
-            with mock.patch.object(picktests, "prepare", side_effect=fake_prepare(None)):
-                self.assertTrue(quick().ok)
-            self.assertIsNotNone(checkcache.load(entry))
-            with mock.patch.object(picktests, "prepare", side_effect=AssertionError("ran instead of the cache hit")):
-                self.assertTrue(quick().lines[0].startswith("cached:"))
-
+    def test_a_runner_that_raises_leaves_no_trace_folder(self):
+        def broken(root, env=None):
+            def run(r, queue, cap):
+                raise RuntimeError("runner broke")
+            return run
+        with mock.patch.object(checks, "local_project_runner", side_effect=broken):
+            with self.assertRaises(RuntimeError):
+                self.quick()
+        self.assertEqual([n for n in os.listdir(picktests.picks_dir()) if n.startswith("trace-")], [])
 
 class HookTest(unittest.TestCase):
     """The real trace hook in child processes a test starts: how each way of ending leaves a trace or a marker."""
@@ -375,15 +383,36 @@ class HookTest(unittest.TestCase):
         self.assertTrue(self.traced_work())
         self.assertEqual(picktests.untraced(self.folder), set())
 
-    def test_the_hook_folder_lives_in_kit_cache_dir_and_must_be_private(self):
+    def chosen_cache(self):
         chosen = tempfile.mkdtemp(prefix="kit-chosen-")
         self.addCleanup(shutil.rmtree, chosen, True)
-        with mock.patch.dict(os.environ, {"KIT_CACHE_DIR": chosen}):
-            self.assertEqual(picktests.picks_dir(), os.path.join(chosen, "picks"))
-            os.chmod(os.path.join(chosen, "picks"), 0o777)
-            with self.assertRaises(errors.KitError) as caught:
-                picktests.hook_dir()
-            self.assertIn("not a private folder of yours", str(caught.exception))
+        patcher = mock.patch.dict(os.environ, {"KIT_CACHE_DIR": chosen})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return chosen
+
+    def assert_refused(self, folder):
+        with self.assertRaises(errors.KitError) as caught:
+            picktests.hook_dir()
+        self.assertIn("%s could let another user swap the code" % os.path.realpath(folder), str(caught.exception))
+
+    def test_the_hook_folder_lives_in_kit_cache_dir_and_must_be_private(self):
+        chosen = self.chosen_cache()
+        self.assertEqual(picktests.picks_dir(), os.path.join(chosen, "picks"))
+        os.chmod(os.path.join(chosen, "picks"), 0o777)
+        self.assert_refused(os.path.join(chosen, "picks"))
+
+    def test_a_private_hook_folder_under_a_folder_others_can_write_is_refused(self):
+        chosen = self.chosen_cache()
+        picktests.hook_dir()
+        os.chmod(chosen, 0o777)
+        self.assert_refused(chosen)
+
+    def test_a_hook_folder_another_user_owns_is_refused(self):
+        chosen = self.chosen_cache()
+        picktests.hook_dir()
+        with mock.patch("os.getuid", return_value=os.getuid() + 4242):
+            self.assert_refused(os.path.join(chosen, "picks"))
 
     def test_a_changed_hook_changes_the_signature(self):
         before = picktests.signature(row())
