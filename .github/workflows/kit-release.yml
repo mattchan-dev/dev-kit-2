@@ -1,6 +1,7 @@
-# Owner-only. Publishes kit.pyz for a release-N tag: scripts/publish_release.py runs the tests, builds it twice,
-# checks it against the kit.pyz the Owner said yes to at the release door, and attaches it to the GitHub release.
-# Started by hand for an existing tag ("Run workflow"), it also publishes a tag that did not come through the door.
+# Owner-only. Publishes kit.pyz for a release-N tag: scripts/publish_release.py, from the default branch, runs the
+# tag's tests, builds it twice, checks it against the kit.pyz the Owner said yes to at the release door, and attaches
+# it to the GitHub release. Started by hand by the Owner for an existing tag ("Run workflow"), it also publishes a tag
+# that did not come through the door; a hand-started run by anyone else is refused.
 name: kit release
 on:
   push:
@@ -23,19 +24,29 @@ jobs:
     env:
       TAG: ${{ inputs.tag || github.ref_name }}
       MANUAL: ${{ github.event_name == 'workflow_dispatch' }}
+      STARTED_BY: ${{ github.triggering_actor }}
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
       - run: echo "$TAG" | grep -Eq '^release-[1-9][0-9]*$' || { echo "$TAG is not a release-N tag"; exit 1; }
-      - uses: actions/checkout@v4
+      - name: Publish script from the default branch (actions/checkout v4.4.0)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: kit-tools
+          persist-credentials: false
+      - name: The tag to publish (actions/checkout v4.4.0)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: refs/tags/${{ env.TAG }}
+          path: release
           fetch-depth: 0
-      - name: Python 3.9 (uv; setup-python has no 3.9 for this Ubuntu)
-        uses: astral-sh/setup-uv@v6
+          persist-credentials: false
+      - name: Python 3.9 (astral-sh/setup-uv v6.8.0; setup-python has no 3.9 for this Ubuntu)
+        uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e
       - run: uv python install 3.9 && echo "$(dirname "$(uv python find 3.9)")" >> "$GITHUB_PATH"
       - run: python3 --version | grep -q "^Python 3\.9\."
       - name: Publish kit.pyz
         run: |
           if [ "$MANUAL" = true ]; then manual=--manual; else manual=; fi
-          python3 scripts/publish_release.py --tag "$TAG" $manual
+          python3 kit-tools/scripts/publish_release.py --tag "$TAG" --tag-checkout release --started-by "$STARTED_BY" $manual

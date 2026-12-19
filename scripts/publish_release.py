@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Publish kit.pyz for a release-N tag as a GitHub release. Run by the kit-release workflow; `--help` for use.
 
-Checks out nothing itself: HEAD must be the tag's commit. Runs the tests on Python 3.9, builds kit.pyz twice and
-refuses if the builds differ. The sha256 must match the one in the tag request the Gatekeeper honoured in "kit: door
-requests" (the kit.pyz the Owner said yes to). A tag with no such record is published only from a manual run.
-Attaches kit.pyz and kit.pyz.sha256 to the release; a published kit.pyz is never replaced.
+Runs from the default branch's checkout and checks out nothing itself: the tag checkout's HEAD must be the tag's
+commit, so a tag made before this script existed is published too. Runs the tag's tests on Python 3.9, builds its
+kit.pyz twice and refuses if the builds differ. The sha256 must match the one in the tag request the Gatekeeper
+honoured in "kit: door requests" (the kit.pyz the Owner said yes to). A tag with no such record is published only
+from a run the Owner started by hand. Roles come from this checkout's kit-settings, not the tag's. Attaches kit.pyz
+and kit.pyz.sha256 to the release; a published kit.pyz is never replaced.
 
-    python3 scripts/publish_release.py --tag release-8 [--manual]
+    python3 scripts/publish_release.py --tag release-8 --tag-checkout ../release [--manual --started-by LOGIN]
 """
 import argparse
 import hashlib
@@ -114,23 +116,26 @@ def door_record(gh, repo: str, settings, tag: str, commit: str):
     return door_checksum(comments, tag, commit, owner, agent, gatekeeper)
 
 
-def publish(root: str, tag: str, manual: bool, gh, repo: str, releases, out_dir: str, run_tests, python: str, say=print) -> str:
+def publish(tag_checkout: str, tag: str, manual: bool, started_by: str, settings, gh, repo: str, releases, out_dir: str,
+            run_tests, python: str, say=print) -> str:
     if not doors.RELEASE_TAG.match(tag):
         refuse("%s is not a release-N tag" % tag)
-    commit = gitutil.rev(tag + "^{commit}", cwd=root)
-    if not commit or gitutil.rev("HEAD", cwd=root) != commit:
+    owner = settings.role_login("owner")
+    if manual and (not owner or started_by != owner):
+        refuse("only the Owner (%s) may start a publish by hand; this run was started by %s" % (owner or "no owner role",
+                                                                                                started_by or "nobody"))
+    commit = gitutil.rev(tag + "^{commit}", cwd=tag_checkout)
+    if not commit or gitutil.rev("HEAD", cwd=tag_checkout) != commit:
         refuse("HEAD is not the commit of %s; check out the tag first" % tag)
-    with open(os.path.join(root, "kit-settings"), encoding="utf-8") as handle:
-        settings = load_text(handle.read())
-    run_tests()
-    built = build_twice(root, tag, out_dir, python)
+    run_tests(tag_checkout)
+    built = build_twice(tag_checkout, tag, out_dir, python)
     say("built %s for %s at %s" % (built, tag, commit[:12]))
     approved = door_record(gh, repo, settings, tag, commit)
     if approved is None:
         if not manual:
             refuse("no record that the Gatekeeper made %s through the release door; to publish it anyway, the Owner "
                    "starts the kit release workflow by hand for this tag" % tag)
-        say("no release door record for %s; publishing because this run was started by hand" % tag)
+        say("no release door record for %s; publishing because the Owner (%s) started this run by hand" % (tag, owner))
     elif approved != built:
         refuse("built %s, but the Owner said yes to %s at the release door" % (built, approved))
     else:
@@ -161,7 +166,10 @@ def publish(root: str, tag: str, manual: bool, gh, repo: str, releases, out_dir:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--tag", required=True)
-    parser.add_argument("--manual", action="store_true", help="the Owner started this run by hand")
+    parser.add_argument("--manual", action="store_true", help="this run was started by hand (honoured only for the Owner)")
+    parser.add_argument("--started-by", default=os.environ.get("GITHUB_TRIGGERING_ACTOR", ""),
+                        help="login that started or re-ran this run (default: GITHUB_TRIGGERING_ACTOR)")
+    parser.add_argument("--tag-checkout", default=ROOT, help="checkout of the tag to publish (default: this checkout)")
     parser.add_argument("--out", default=os.path.join(ROOT, "dist"))
     args = parser.parse_args(argv)
     try:
@@ -171,8 +179,11 @@ def main(argv=None) -> int:
         if not token or not repo:
             refuse("needs GH_TOKEN and GH_REPO (the kit release workflow sets both)")
         gh = github.RealGitHub(lambda: (token, time.time() + 3600), "github-actions" + github.APP_SUFFIX)
+        with open(os.path.join(ROOT, "kit-settings"), encoding="utf-8") as handle:
+            settings = load_text(handle.read())
         os.makedirs(args.out, exist_ok=True)
-        publish(ROOT, args.tag, args.manual, gh, repo, GhReleases(), args.out, release_tag.run_tests, release_tag.python39())
+        publish(os.path.abspath(args.tag_checkout), args.tag, args.manual, args.started_by, settings, gh, repo, GhReleases(),
+                args.out, release_tag.run_tests, release_tag.python39())
     except (errors.KitError, subprocess.CalledProcessError) as exc:
         print(str(exc), file=sys.stderr)
         return 1

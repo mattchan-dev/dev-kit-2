@@ -9,14 +9,14 @@ A release needs no terminal: the Agent opens the release door, the Owner comment
 ## Change
 
 1. The Agent pushes under its own login, not `x-access-token` (`RealGitHub.git_env`); GitHub refuses a personal token sent as `x-access-token` for pushes that touch `.github/workflows/`. The Gatekeeper App keeps `x-access-token`.
-2. `scripts/publish_release.py --tag release-N [--manual]`: HEAD must be the tag's commit; runs the tests on Python 3.9; builds kit.pyz twice and refuses if they differ; finds the tag request the Gatekeeper honoured for this tag in "kit: door requests" (only unedited comments from the Owner, the Agent and the Gatekeeper count) and refuses unless its commit is the tag's and its sha256 is this build's. A tag with no door record is published only with `--manual`. Creates the GitHub release with `kit.pyz` and `kit.pyz.sha256` (`<hash>  kit.pyz`), or adds missing files to an existing one; a different kit.pyz already published is refused, never replaced (no `--clobber`).
-3. `.github/workflows/kit-release.yml` (owner-only): on push of `release-*` tags, and by hand ("Run workflow", passes `--manual`) for an existing tag. Permissions `contents: write`, `issues: read`.
+2. `scripts/publish_release.py --tag release-N --tag-checkout DIR [--manual --started-by LOGIN]`, run from the default branch's checkout so a tag older than the script publishes too: the tag checkout's HEAD must be the tag's commit; runs the tests on Python 3.9; builds kit.pyz twice and refuses if they differ; finds the tag request the Gatekeeper honoured for this tag in "kit: door requests" (only unedited comments from the Owner, the Agent and the Gatekeeper count) and refuses unless its commit is the tag's and its sha256 is this build's. A tag with no door record is published only with `--manual`, honoured only when the run was started (or re-run) by the Owner named in the default branch's kit-settings. Creates the GitHub release with `kit.pyz` and `kit.pyz.sha256` (`<hash>  kit.pyz`), or adds missing files to an existing one; a different kit.pyz already published is refused, never replaced (no `--clobber`).
+3. `.github/workflows/kit-release.yml` (owner-only): on push of `release-*` tags, and by hand ("Run workflow", passes `--manual` and `github.triggering_actor`) for an existing tag. It checks out the default branch for the script and the tag into its own folder; every action is pinned to a commit SHA. Permissions `contents: write`, `issues: read`.
 4. `kit-settings` (owner-only): `feature "publish on tag"` with tests/proofs/publish_on_tag.py; the name goes in docs/GLOSSARY.md.
 5. Docs: docs/setup/doors-and-review.md step 5 and the manual run, docs/STATUS.md.
 
 ## Owner steps
 
-Approve the PR. After it merges, publish release-7 (tagged before the workflow existed) with Run workflow. Optional: the `release-*` tag ruleset (no delete or move, only the Gatekeeper App creates) and immutable releases.
+Approve the PR. Required: the `release-*` tag ruleset (only the Gatekeeper App creates; no delete or move). On a tag push GitHub runs the workflow file from the tagged commit, so whoever can create a `release-*` tag on a commit of their own can change the check; the ruleset is what stops that. After it merges, publish release-7 (tagged before the workflow existed) with Run workflow. Optional: immutable releases in the repo settings.
 
 ## Done when
 

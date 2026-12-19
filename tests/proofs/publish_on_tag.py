@@ -1,7 +1,9 @@
 """Feature proof "publish on tag": in a scratch repo with a fake GitHub, the Owner says yes at the release door, the
 Gatekeeper creates release-1, and the kit release workflow's script publishes kit.pyz and kit.pyz.sha256 whose sha256
-is the one in the approved tag request. A rerun replaces nothing; a hand-made tag is refused on push and published only
-from a run the Owner starts by hand. Writes publish-on-tag.log to KIT_EVIDENCE_DIR (or the folder given as the one
+is the one in the approved tag request. The script runs from this repo, not from the tag, as the workflow runs it
+from the default branch, so a tag made before the script existed publishes too. A rerun replaces nothing; a hand-made
+tag is refused on push, refused from a run anyone else starts by hand, and published from a run the Owner starts by
+hand. Writes publish-on-tag.log to KIT_EVIDENCE_DIR (or the folder given as the one
 argument)."""
 import hashlib
 import importlib.util
@@ -20,6 +22,7 @@ sys.path.insert(0, PROOFS)
 
 from harness import Sandbox, git
 from kit import doors, errors, preflight
+from kit.settings import load_text
 from release_door import DOOR, Proof, issue_comments, python39_shim, read, scratch_files
 
 SPEC = importlib.util.spec_from_file_location("publish_release", os.path.join(ROOT, "scripts", "publish_release.py"))
@@ -57,7 +60,6 @@ def run(evidence):
     os.environ["FAKE_GH_RELEASES"] = store
     releases = publish_release.GhReleases(fake_gh(work))
     files = scratch_files()
-    files["scripts/publish_release.py"] = read(os.path.join(ROOT, "scripts", "publish_release.py"))
     sb = Sandbox(extra_settings=DOOR, extra_files=files)
     try:
         marks = []
@@ -78,17 +80,24 @@ def run(evidence):
         summary = sb.poll()
         proof.say("Gatekeeper poll: %s" % summary.get("release_tags"))
 
-        def publish(tag, manual):
+        settings = load_text(read(os.path.join(checkout(sb, "main", work), "kit-settings")))
+        proof.expect(not os.path.exists(os.path.join(checkout(sb, "main", work), "scripts", "publish_release.py")),
+                     "the scratch repo has no publish_release.py: the workflow runs it from the default branch's checkout")
+
+        def publish(tag, manual, started_by="owner"):
             clone = checkout(sb, tag, work)
             said = []
             try:
-                built = publish_release.publish(clone, tag, manual, sb.fake("github-actions[bot]"), "org/app", releases,
-                                                os.path.join(clone, "dist"), lambda: None, sys.executable, said.append)
+                built = publish_release.publish(clone, tag, manual, started_by, settings, sb.fake("github-actions[bot]"),
+                                                "org/app", releases, os.path.join(clone, "dist"), lambda root: None,
+                                                sys.executable, said.append)
                 outcome = (True, built)
             except errors.KitError as exc:
                 said.append(str(exc))
                 outcome = (False, str(exc))
-            proof.say("$ python3 scripts/publish_release.py --tag %s%s\n  %s" % (tag, " --manual" if manual else "", "\n  ".join(said)))
+            how = " --manual --started-by %s" % started_by if manual else ""
+            proof.say("$ python3 kit-tools/scripts/publish_release.py --tag %s --tag-checkout release%s\n  %s"
+                      % (tag, how, "\n  ".join(said)))
             return outcome
 
         ok, built = publish("release-1", False)
@@ -108,6 +117,8 @@ def run(evidence):
         proof.say("someone tags release-2 by hand, outside the door")
         ok, why = publish("release-2", False)
         proof.expect(not ok and not os.path.isdir(os.path.join(store, "release-2")), "on a tag push, release-2 is refused: no door record")
+        ok, _ = publish("release-2", True, started_by="agent")
+        proof.expect(not ok and not os.path.isdir(os.path.join(store, "release-2")), "a run the agent starts by hand is refused")
         ok, _ = publish("release-2", True)
         proof.expect(ok and os.path.isdir(os.path.join(store, "release-2")), "the Owner's manual run publishes release-2")
         proof.say("gh calls:\n  " + read(os.path.join(store, "calls.log")).strip().replace("\n", "\n  "))

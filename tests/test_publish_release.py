@@ -4,6 +4,7 @@ by hand for a tag with no door record), and never replaces a kit.pyz that is alr
 import hashlib
 import importlib.util
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -13,6 +14,7 @@ import unittest
 import harness
 
 from kit import doors, errors
+from kit.settings import load_text
 
 SPEC = importlib.util.spec_from_file_location("publish_release", os.path.join(harness.ROOT, "scripts", "publish_release.py"))
 publish_release = importlib.util.module_from_spec(SPEC)
@@ -87,7 +89,7 @@ class PublishReleaseTest(unittest.TestCase):
         os.makedirs(os.path.join(self.root, "scripts"))
         shutil.copy(os.path.join(harness.ROOT, "scripts", "build_pyz.py"), os.path.join(self.root, "scripts"))
         with open(os.path.join(self.root, "kit-settings"), "w", encoding="utf-8") as handle:
-            handle.write(SETTINGS)
+            handle.write(SETTINGS.replace("github=owner", "github=mallory"))
         git(self.root, "init", "-q")
         git(self.root, "add", "-A")
         git(self.root, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "kit")
@@ -100,9 +102,9 @@ class PublishReleaseTest(unittest.TestCase):
                                     capture_output=True, text=True, check=True).stdout.strip()
         self.issue, self.releases, self.said, self.tested = FakeIssue(), FakeReleases(), [], []
 
-    def publish(self, manual=False, tag=TAG):
-        return publish_release.publish(self.root, tag, manual, self.issue, REPO, self.releases, self.out,
-                                       lambda: self.tested.append(True), sys.executable, self.said.append)
+    def publish(self, manual=False, tag=TAG, started_by="owner"):
+        return publish_release.publish(self.root, tag, manual, started_by, load_text(SETTINGS), self.issue, REPO,
+                                       self.releases, self.out, self.tested.append, sys.executable, self.said.append)
 
     def refused(self, needle, **kwargs):
         with self.assertRaises(errors.KitError) as caught:
@@ -113,7 +115,7 @@ class PublishReleaseTest(unittest.TestCase):
     def test_a_door_tag_whose_build_matches_the_yes_is_published_with_its_checksum_file(self):
         self.issue.door_tagged(self.commit, self.built)
         self.assertEqual(self.publish(), self.built)
-        self.assertEqual(self.tested, [True])
+        self.assertEqual(self.tested, [self.root])
         (kind, tag, names, notes), = self.releases.calls
         self.assertEqual((kind, tag, names), ("create", TAG, ["kit.pyz", "kit.pyz.sha256"]))
         self.assertIn("kit upgrade --to %s --source https://github.com/%s/releases/download" % (TAG, REPO), notes)
@@ -130,7 +132,21 @@ class PublishReleaseTest(unittest.TestCase):
         self.refused("starts the kit release workflow by hand")
         self.assertEqual(self.publish(manual=True), self.built)
         self.assertEqual(self.releases.calls[0][:3], ("create", TAG, ["kit.pyz", "kit.pyz.sha256"]))
-        self.assertTrue(any("started by hand" in line for line in self.said), self.said)
+        self.assertTrue(any("the Owner (owner) started this run by hand" in line for line in self.said), self.said)
+
+    def test_a_run_started_by_hand_by_anyone_but_the_owner_is_refused_before_anything_runs(self):
+        for someone in ("agent", "kit-gatekeeper[bot]", "mallory", ""):
+            self.refused("only the Owner (owner) may start a publish by hand", manual=True, started_by=someone)
+        self.assertEqual(self.tested, [])
+        self.assertEqual(self.releases.calls, [])
+
+    def test_the_owner_comes_from_the_publishing_checkout_not_from_the_tags_kit_settings(self):
+        self.refused("this run was started by mallory", manual=True, started_by="mallory")
+
+    def test_a_tag_made_before_the_publish_script_existed_is_published_from_its_own_checkout(self):
+        self.assertFalse(os.path.exists(os.path.join(self.root, "scripts", "publish_release.py")))
+        self.assertEqual(self.publish(manual=True), self.built)
+        self.assertEqual(self.tested, [self.root])
 
     def test_door_records_that_were_edited_by_someone_else_or_not_from_the_gatekeeper_do_not_count(self):
         self.issue.door_tagged(self.commit, self.built, edited_by="mallory")
@@ -168,6 +184,24 @@ class PublishReleaseTest(unittest.TestCase):
         git(self.root, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "later")
         self.refused("HEAD is not the commit of %s" % TAG, manual=True)
         self.assertEqual(self.tested, [])
+
+
+class KitReleaseWorkflowTest(unittest.TestCase):
+    def setUp(self):
+        with open(os.path.join(harness.ROOT, ".github", "workflows", "kit-release.yml"), encoding="utf-8") as handle:
+            self.workflow = handle.read()
+
+    def test_every_action_is_pinned_to_a_commit_sha(self):
+        uses = re.findall(r"uses:\s*(\S+)", self.workflow)
+        self.assertTrue(uses)
+        for action in uses:
+            self.assertRegex(action, r"@[0-9a-f]{40}$")
+
+    def test_the_script_runs_from_the_default_branch_on_the_tag_checkout_with_whoever_started_the_run(self):
+        self.assertIn("ref: ${{ github.event.repository.default_branch }}", self.workflow)
+        self.assertIn("STARTED_BY: ${{ github.triggering_actor }}", self.workflow)
+        self.assertIn('python3 kit-tools/scripts/publish_release.py --tag "$TAG" --tag-checkout release '
+                      '--started-by "$STARTED_BY" $manual', self.workflow)
 
 
 class GhReleasesTest(unittest.TestCase):
