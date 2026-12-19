@@ -5,6 +5,7 @@ Newest first. Each PR adds a file in `changelog.d/` with `kit changelog add`; th
 ## 2026-12-19
 
 - Test kit builds no longer fail when parallel test workers build the same kit.pyz at once
+- Model rows: Formal model can now be applied, and a model of the Runner's PR lifecycle checks the merge gate's rules
 
 ## 2026-12-18
 

@@ -2,7 +2,7 @@
 
 covers: scripts/
 fingerprint: scripts/=6b4fa0282198fadf3022364e5a5a0f0a7c586254
-last-confirmed: concurrent-pyz-builds
+last-confirmed: feat-model-rows (no overview change: merged main)
 
 Build tooling.
 
