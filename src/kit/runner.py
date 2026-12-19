@@ -581,9 +581,13 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
     earlier = ws.gh.find_comment(ws.repo, pr["number"], tofix.MARKER, ws.gh.login)
     history = earlier["body"] if earlier and earlier["author"] == ws.gh.login else ""
     fix = to_fix_state(ws, pr, record, done, settings)
-    pairs = [] if fix["stopped"] else tofix.settling_pairs(fix["items"])
+    if done and fix["stopped"]:
+        return done
+    pairs = tofix.settling_pairs(fix["items"])
     answers = answers_key(pairs)
     if done and len(done) >= len(rows) and all(r.get("answers", "") == answers for r in done):
+        return done
+    if done and any(r.get("answers", "") != answers for r in done) and time.time() - fix["last_answer"] < tofix.answer_quiet(settings):
         return done
     results = [r for r in done if r.get("answers", "") == answers]
     if answers and len(results) < len(done):
@@ -717,7 +721,8 @@ def to_fix_state(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], revi
     limit = tofix.rounds_limit(settings)
     stopped = round_number >= limit and bool(tofix.open_for_agent(items, ticks))
     return {"items": items, "ticks": ticks, "round": round_number, "limit": limit, "stopped": stopped,
-            "override": tofix.owner_override(comments, owner, head_seen(ws, pr))}
+            "override": tofix.owner_override(comments, owner, head_seen(ws, pr)),
+            "last_answer": tofix.last_answer_at(comments, settings.role_login("agent"))}
 
 
 def override_line(head: str) -> str:

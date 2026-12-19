@@ -26,7 +26,7 @@ def main() -> int:
     handle_fd, tool = tempfile.mkstemp(prefix="kit-proof-reviewer-", suffix=".sh")
     with os.fdopen(handle_fd, "w") as handle:
         handle.write(FAKE_REVIEWER)
-    sb = Sandbox(extra_settings='reviewer  claude  run="sh %s"  session=json:session_id  trusted=yes\n' % tool)
+    sb = Sandbox(extra_settings='reviewer  claude  run="sh %s"  session=json:session_id  trusted=yes\noption  answer-quiet-seconds  0\n' % tool)
     log, checks = [], []
     try:
         sb.kit_run(["peer-review", "--test", "claude", "--repo", "org/app"], sb.dir, "kit-gatekeeper[bot]")

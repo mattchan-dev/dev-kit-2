@@ -38,6 +38,8 @@ from kit.settings import Settings
 
 MARKER = "<!-- kit:to-fix -->"
 ROUNDS_OPTION = "review-rounds"
+QUIET_OPTION = "answer-quiet-seconds"
+DEFAULT_QUIET = 300
 DEFAULT_ROUNDS = 3
 ANSWER = re.compile(r"^\s*kit answer\s+(?P<id>[0-9a-f]{8})\s*:\s*(?P<text>.+?)\s*$", re.M)
 OVERRIDE = re.compile(r"^\s*owner-override:\s*(?P<reason>\S.*?)\s*$", re.M | re.I)
@@ -106,24 +108,40 @@ def collect(record: Dict[str, Any], reviews: List[Dict[str, Any]], comments: Lis
         if agent and comment.get("author") == agent and not comment.get("tampered"):
             for match in ANSWER.finditer(comment.get("body") or ""):
                 answers[match.group("id")] = short(match.group("text"))
-    accepted: Dict[str, tuple] = {}
-    rejected: Dict[str, tuple] = {}
+    accepted: Dict[tuple, str] = {}
+    rejected: Dict[tuple, tuple] = {}
     for done in review.current(reviews, head, base):
         if done.get("counts"):
-            seen = done.get("answered") or {}
+            tool, seen = done.get("tool", ""), done.get("answered") or {}
             for found in done.get("accepted_answers") or []:
-                accepted[found] = (done.get("tool", ""), seen.get(found))
+                accepted[(tool, found)] = seen.get(found)
             for found, why in (done.get("rejected_answers") or {}).items():
-                rejected[found] = (why, seen.get(found))
+                rejected[(tool, found)] = (why, seen.get(found))
     for item in items:
         item["answer"] = answers.get(item["id"], "")
         if item["answer"] and SETTLING.match(item["answer"]) and item["tag"] in ("blocker", "should-fix"):
-            shown = plain(item["answer"])
-            if item["id"] in rejected and rejected[item["id"]][1] == shown:
-                item["rejected"] = short(rejected[item["id"]][0] or "no reason given")
-            elif item["id"] in accepted and accepted[item["id"]][1] == shown:
-                item["accepted"] = accepted[item["id"]][0]
+            shown, mine = plain(item["answer"]), (item.get("tool", ""), item["id"])
+            if mine in rejected and rejected[mine][1] == shown:
+                item["rejected"] = short(rejected[mine][0] or "no reason given")
+            elif mine in accepted and accepted[mine] == shown:
+                item["accepted"] = mine[0]
     return items
+
+
+def last_answer_at(comments: List[Dict[str, Any]], agent: str) -> float:
+    """When the agent last posted a `kit answer` comment (0 when never)."""
+    times = [comment.get("created_at") or 0.0 for comment in comments
+             if agent and comment.get("author") == agent and not comment.get("tampered") and ANSWER.search(comment.get("body") or "")]
+    return max(times) if times else 0.0
+
+
+def answer_quiet(settings: Settings) -> float:
+    """Seconds after the agent's last answer before a same-head re-review starts (`option answer-quiet-seconds`), so a
+    defer's push or a run of answers lands first instead of each costing a review and a round."""
+    try:
+        return max(0.0, float(settings.option(QUIET_OPTION, str(DEFAULT_QUIET))))
+    except ValueError:
+        return float(DEFAULT_QUIET)
 
 
 def owner_ticks(revisions: List[Dict[str, str]], owner: str) -> Dict[str, bool]:

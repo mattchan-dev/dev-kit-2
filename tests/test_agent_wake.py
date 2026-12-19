@@ -130,6 +130,40 @@ class ClearingTest(unittest.TestCase):
         self.assertEqual(tofix.owner_override(comments, "owner", since=50.0), "quota")
 
 
+class AgreementUnitTest(unittest.TestCase):
+    def test_only_the_tool_that_raised_an_item_accepts_or_rejects_its_answer(self):
+        record = {"pr_head": HEAD, "base": "b", "results": []}
+        claude = {"head": HEAD, "base": "b", "tool": "claude", "counts": True, "verdict": "changes",
+                  "findings": [{"tag": "blocker", "text": "rename it"}]}
+        items = tofix.collect(record, [claude], [], [], "owner", AGENT)
+        found = items[0]["id"]
+        answer = {"author": AGENT, "body": "kit answer %s: won't fix: public API" % found, "created_at": 5.0}
+        codex = {"head": HEAD, "base": "b", "tool": "codex", "counts": True, "verdict": "approve", "findings": [],
+                 "accepted_answers": [found], "answered": {found: "won't fix: public API"}}
+        items = tofix.collect(record, [claude, codex], [answer], [], "owner", AGENT)
+        self.assertFalse(items[0].get("accepted"), "another tool's ACCEPT does not clear claude's blocker")
+        claude_again = dict(claude, accepted_answers=[found], answered={found: "won't fix: public API"})
+        items = tofix.collect(record, [claude_again], [answer], [], "owner", AGENT)
+        self.assertEqual(items[0].get("accepted"), "claude")
+        self.assertEqual(tofix.last_answer_at([answer, {"author": "x", "body": answer["body"], "created_at": 9.0}], AGENT), 5.0)
+
+
+class QuietTest(ReviewBase):
+    def test_a_same_head_re_review_waits_for_the_agent_to_go_quiet(self):
+        sb = self.sb
+        self.trust_tools()
+        self.reviewer_says(session="fresh-19", verdict="changes", note="\\nBLOCKER: rename the helper")
+        number = self.pr({"app/util.py": "X = 1\n"}, "Add a helper")
+        sb.poll()
+        body = sb.fake("x").find_comment("org/app", number, tofix.MARKER)["body"]
+        found = [line.split("`")[1] for line in body.splitlines() if "**blocker**" in line][0]
+        sb.kit_run(["answer", found, "won't fix: public API"], sb.agent, "agent")
+        sb.poll()
+        body = sb.fake("x").find_comment("org/app", number, tofix.MARKER)["body"]
+        self.assertIn("Round 1 of", body, "an answer a moment ago starts no review yet (option answer-quiet-seconds, 300)")
+        self.assertIn("_answer: won't fix: public API_", body)
+
+
 class ClaimTest(unittest.TestCase):
     def test_any_host_name_reads_back_from_the_claim(self):
         rng = random.Random(3)
@@ -385,6 +419,9 @@ class RetestTest(unittest.TestCase):
 
 
 class AgreementSandboxTest(ReviewBase):
+    def more_reviewers(self):
+        return "option  answer-quiet-seconds  0\n"
+
     def to_fix(self, number):
         return self.sb.fake("x").find_comment("org/app", number, tofix.MARKER)["body"]
 
@@ -461,6 +498,22 @@ class AgreementSandboxTest(ReviewBase):
         self.assertNotIn("_rejected:", body, "the rejection was for the old answer")
         self.assertIn("_reviewer accepted (", body, self.review_comment(number))
         self.assertEqual(tofix.open_count(body), 0)
+
+    def test_a_loop_stopped_on_a_rejected_answer_reviews_no_more(self):
+        sb = self.sb
+        number = self.start("\\nBLOCKER: handle an empty list")
+        ids = self.blockers(self.to_fix(number))
+        for session, text in (("fresh-16", "defer: later"), ("fresh-17", "won't fix: not reachable")):
+            self.reviewer_says(session=session, verdict="changes",
+                               note="\\nBLOCKER: handle an empty list" + "".join("\\nREJECT: %s: still crashes" % i for i in ids))
+            self.answer_all(number, ids, text)
+        body = self.to_fix(number)
+        self.assertIn("Round limit reached", body)
+        self.assertIn("_rejected: still crashes", body)
+        self.reviewer_says(session="fresh-18", verdict="changes", note="\\nBLOCKER: handle an empty list")
+        sb.poll()
+        sb.poll()
+        self.assertIn("_rejected: still crashes", self.to_fix(number), "no review runs after the loop stopped")
 
     def test_the_owner_overrides_the_whole_review_for_one_head_with_a_reason(self):
         sb = self.sb
