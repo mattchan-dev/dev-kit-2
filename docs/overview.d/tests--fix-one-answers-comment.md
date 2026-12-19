@@ -3,4 +3,5 @@
 Written by `kit overview confirm`; the Runner folds it into docs/overview/tests.md at merge and deletes it.
 
 area: tests
-fingerprint: tests/=61262f93266ff55c6889db061bbb7e5a4314a860
+fingerprint: tests/=9707a1e95ee6056dc3c069747e8d96741cc87dd3
+no-change: the sign-off box property now puts its body edits on the fake GitHub; its bullet still holds
