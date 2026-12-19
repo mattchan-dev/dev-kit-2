@@ -50,11 +50,16 @@ def sign_off_url(repo: str, number: int, comment_id: int) -> str:
 
 
 def split_sign_off_link(body: str) -> Tuple[str, str]:
-    """(the PR body's sign-off link line or "", the body without it)."""
+    """(the PR body's sign-off link line or "", the body without any link line), wherever the line is."""
     lines = (body or "").split("\n")
-    if lines and lines[0].startswith(SIGN_OFF_LINK_MARKER):
-        return lines[0], "\n".join(lines[1:]).lstrip("\n")
-    return "", body or ""
+    links = [i for i, line in enumerate(lines) if line.startswith(SIGN_OFF_LINK_MARKER)]
+    if not links:
+        return "", body or ""
+    rest = [line for i, line in enumerate(lines) if i not in links]
+    start = links[0]
+    if start < len(rest) and not rest[start].strip():
+        del rest[start]
+    return lines[links[0]], "\n".join(rest).lstrip("\n")
 
 
 def with_sign_off_link(body: str, url: str) -> str:

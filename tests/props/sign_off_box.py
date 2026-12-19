@@ -1,5 +1,5 @@
 """Property row "sign-off box": however the PR body edits, the Owner's ticks, other people's edits, a pasted copy of the
-box and the Runner's refreshes interleave, the PR has exactly one sign-off box (the Gatekeeper's), it lists exactly the
+box and the Runner's refreshes interleave (the body edits go to the fake GitHub, which the Runner reads it from), the PR has exactly one sign-off box (the Gatekeeper's), it lists exactly the
 lines the body asks for now, and a line shows ticked only when the Owner's own edit ticked it and nobody changed it
 since. Drives runner.post_sign_off against the file-backed fake GitHub."""
 import json
@@ -22,8 +22,10 @@ HABITS = [name for name, _ in preflight.HABITS]
 def fake_github(folder: str) -> str:
     path = os.path.join(folder, "state.json")
     with open(path, "w") as handle:
-        json.dump({"repos": {REPO: {"path": folder}}, "prs": [], "comments": [], "reviews": [], "issues": [], "pushes": {},
-                   "next": 1}, handle)
+        pr = {"repo": REPO, "number": NUMBER, "title": "t", "body": "", "author": AGENT, "head_ref": "b", "head_repo_path": folder,
+              "head_sha": "", "base": "main", "state": "open", "labels": [], "created_at": 0.0}
+        json.dump({"repos": {REPO: {"path": folder}}, "prs": [pr], "comments": [], "reviews": [], "issues": [], "pushes": {},
+                   "next": NUMBER + 1}, handle)
     return path
 
 
@@ -47,6 +49,7 @@ def check(rng: random.Random) -> None:
         gh = {who: github.FakeGitHub(state, who) for who in (OWNER, BOT, AGENT, STRANGER)}
         record = {"habits": HABITS, "sign_off": [["owner-file", "owner-only file changed: kit-settings"]], "pr_head": "h", "base": "b"}
         pr = {"number": NUMBER, "body": body_with(rng)}
+        gh[AGENT].update_pr(REPO, NUMBER, body=pr["body"])
         owner_says: Dict[str, bool] = {}
 
         def refresh() -> None:
@@ -62,6 +65,7 @@ def check(rng: random.Random) -> None:
             box = gh[BOT].find_comment(REPO, NUMBER, preflight.SIGN_OFF_MARKER, BOT)
             if event == "body":
                 pr["body"] = body_with(rng)
+                gh[AGENT].update_pr(REPO, NUMBER, body=pr["body"])
             elif event == "paste":
                 gh[rng.choice([AGENT, STRANGER])].add_comment(REPO, NUMBER, box["body"].replace("- [ ]", "- [x]"))
             elif event == "refresh":

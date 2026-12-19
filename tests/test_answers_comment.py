@@ -4,7 +4,7 @@ import unittest
 
 from harness import Sandbox
 
-from kit import commands, errors, preflight, prcmd, tofix
+from kit import commands, errors, preflight, prcmd, runner, tofix
 
 REPO = "org/app"
 
@@ -21,6 +21,40 @@ class SignOffLinkTest(unittest.TestCase):
         self.assertIn("#issuecomment-43", moved)
         self.assertEqual(preflight.split_sign_off_link(once)[1], "Summary\n\nsession: x\n")
         self.assertEqual(preflight.split_sign_off_link("Summary\n"), ("", "Summary\n"))
+
+    def test_a_link_line_moved_down_by_other_text_comes_back_to_the_top_once(self):
+        url = preflight.sign_off_url(REPO, 7, 42)
+        pushed_down = "<!-- note -->\nRequested by someone\n\n" + preflight.with_sign_off_link("Summary\n", url)
+        again = preflight.with_sign_off_link(pushed_down, url)
+        self.assertEqual(again.count(preflight.SIGN_OFF_LINK_MARKER), 1, again)
+        self.assertTrue(again.startswith(preflight.SIGN_OFF_LINK_MARKER), again)
+        self.assertIn("\n\n<!-- note -->\nRequested by someone\n\nSummary\n", again)
+
+    def test_the_runner_adds_the_link_to_the_body_as_it_is_now_not_as_the_poll_read_it(self):
+        class StubGitHub:
+            login = "kit-gatekeeper[bot]"
+
+            def __init__(self):
+                self.body = "Summary\n\n- Script the chore: applied: added after the poll read the PR\n"
+
+            def find_comment(self, repo, number, marker, author=None):
+                return None
+
+            def upsert_comment(self, repo, number, marker, body):
+                return 42
+
+            def get_pr(self, repo, number):
+                return {"number": number, "body": self.body}
+
+            def update_pr(self, repo, number, title=None, body=None):
+                self.body = body
+
+        gh = StubGitHub()
+        pr = {"number": 7, "body": "Summary\n"}
+        runner.post_sign_off(gh, REPO, pr, {"sign_off": []}, "owner")
+        self.assertTrue(gh.body.startswith(preflight.SIGN_OFF_LINK_MARKER), gh.body)
+        self.assertIn("Script the chore: applied: added after the poll read the PR", gh.body)
+        self.assertEqual(pr["body"], gh.body)
 
     def test_kit_pr_keeps_the_link_on_top_and_the_summary_under_it(self):
         previous = preflight.with_sign_off_link("Add a helper\n\nsession: test:1\n", preflight.sign_off_url(REPO, 7, 42))

@@ -297,7 +297,8 @@ def cmd_answer(args) -> int:
             text = "defer: %s (backlog item %s)" % (reason, path)
             print("added %s and committed it; push it with `kit pr`" % path)
         lines.append("kit answer %s: %s" % (item, text))
-    box = gh.find_comment(repo, number, preflight.SIGN_OFF_MARKER, watch.gatekeeper_login(settings) or None)
+    gatekeeper = watch.gatekeeper_login(settings)
+    box = gh.find_comment(repo, number, preflight.SIGN_OFF_MARKER, gatekeeper) if gatekeeper else None
     link = ["", "[Sign-off box](%s)" % preflight.sign_off_url(repo, number, box["id"])] if box else []
     gh.add_comment(repo, number, "\n".join(lines + link))
     print("answered %s on PR #%d in one comment; the Runner shows it in the To fix list on its next poll"
