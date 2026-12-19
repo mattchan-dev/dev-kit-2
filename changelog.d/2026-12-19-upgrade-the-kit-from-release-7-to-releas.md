@@ -1,0 +1,1 @@
+Upgrade the kit from release-7 to release-8: agent wakes on To fix, trusted reviewer agreement, parallel full checks, hotspots and verify driver, property and model rows, publish on tag, standby dashboard
