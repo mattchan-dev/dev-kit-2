@@ -88,11 +88,19 @@ def host_slots(queue: str, host: hostmod.Host) -> Optional[int]:
     return None
 
 
+def readable_host() -> hostmod.Host:
+    """The host config, or an empty one when this user may not read it (a missing file already loads as empty)."""
+    try:
+        return hostmod.load()
+    except OSError:
+        return hostmod.Host([])
+
+
 def slots(queue: str, host: Optional[hostmod.Host] = None) -> int:
     """KIT_QUEUE_<NAME>_SLOTS, else the host config's queue row, else what the host's cores allow."""
     found = _count(os.environ.get("KIT_QUEUE_%s_SLOTS" % queue.upper(), ""))
     if found is None and queue != "express":
-        found = host_slots(queue, host or hostmod.load())
+        found = host_slots(queue, host or readable_host())
     return found if found is not None else cpu_slots(queue, os.cpu_count() or 1)
 
 

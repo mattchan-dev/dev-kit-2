@@ -126,6 +126,8 @@ def host_repos(args) -> List[str]:
           opt("--no-merge", action="store_true")],
          runnable_example=False)
 def cmd_runner_poll(args) -> int:
+    if args.pr is not None and args.all:
+        raise errors.KitError("--pr names one PR of one repo; pass --repo with it, not --all")
     host = hostmod.load()
     for repo in host_repos(args):
         summary = runner.poll(repo, host, judged=args.judged, merge_ready=not args.no_merge, only_pr=args.pr)

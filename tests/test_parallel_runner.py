@@ -11,7 +11,7 @@ from unittest import mock
 
 from harness import Sandbox, pyz
 
-from kit import dashboard, queues
+from kit import dashboard, queues, runas
 from kit import host as hostmod
 from kit.settings import parse_rows
 
@@ -91,6 +91,26 @@ class SlotCountTest(unittest.TestCase):
         with mock.patch("os.cpu_count", return_value=16):
             self.assertEqual(queues.cpus_per_heavy_slot(host_with("")), 8)
             self.assertEqual(queues.cpus_per_heavy_slot(host_with("queue heavy slots=3\n")), 5)
+
+    def test_no_host_config_or_an_unreadable_one_falls_back_to_the_cores(self) -> None:
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        os.environ["KIT_HOST_CONFIG"] = os.path.join(folder, "missing")
+        with mock.patch("os.cpu_count", return_value=16):
+            self.assertEqual((queues.slots("heavy"), queues.slots("standard")), (2, 4))
+            locked = os.path.join(folder, "host")
+            with open(locked, "w") as handle:
+                handle.write("queue heavy slots=3\n")
+            os.environ["KIT_HOST_CONFIG"] = locked
+            with mock.patch("builtins.open", side_effect=PermissionError("not this user's")):
+                self.assertEqual(queues.slots("heavy"), 2)
+            self.assertEqual(queues.slots("heavy"), 3)
+
+    def test_kit_cpus_reaches_the_check(self) -> None:
+        os.environ["KIT_QUEUE_HEAVY_SLOTS"] = "2"
+        with mock.patch("os.cpu_count", return_value=16):
+            self.assertEqual(runas.SameUser().env()["KIT_CPUS"], "8")
+            self.assertIn("KIT_CPUS=8", runas.OtherUser("kit-runner").command("true"))
 
     def test_dashboard_says_how_many_at_a_time(self) -> None:
         self.assertIn("2 at a time", dashboard.queue_blurb("heavy", 2))

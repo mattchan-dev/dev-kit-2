@@ -18,6 +18,7 @@ Poll:
 - Processes, not threads: the supervisor sets `KIT_ROLE` in `os.environ`.
 - The shared gatekeeper clone takes one git writer at a time (`Workspace.git_lock`, re-entrant within a process): clone and config, fetch, worktree add and remove, candidate ref and bundle, certificate and evidence refs, pushes, the status ref and the host registry read.
 - Each check gets `KIT_CPUS` = cores // heavy slots in the runner user's environment.
+- The `kit:priority` label now decides which check starts first, not which PR merges first.
 - If two PRs pass at once, the second's merge sees main moved and refuses; the next poll checks it again on the new tip. Each merge (fetch, tip and certificate checks, push) holds the clone's git lock, so the two never interleave; a push that is not a fast-forward is refused by git anyway.
 - The hand-over to the pinned kit runs as a child process (with the hand-over flag), and its summary is returned, so `--all` goes on to the next repo.
 
