@@ -211,7 +211,7 @@ class TraceTest(RepoCase):
         self.addCleanup(shutil.rmtree, folder, True)
         root = os.path.realpath(self.root)
         with open(os.path.join(folder, "1.trace"), "w") as handle:
-            handle.write("T test_code.test_x\nO %s/app/other.py\nM %s/app/code.py\n" % (root, root))
+            handle.write("T test_code.test_x\nO %s/app/other.py\nO %s/app/code.py\nM %s/app/code.py\n" % (root, root, root))
         tests, _ = picktests.read_traces(folder, picktests.Resolver(self.root, picktests.repo_files(self.root)))
         self.assertEqual(tests["test_code.test_x"], {"app/other.py#read", "app/code.py"})
 

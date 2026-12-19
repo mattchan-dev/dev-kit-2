@@ -367,6 +367,7 @@ def read_traces(folder: str, resolver: Resolver) -> Tuple[Dict[str, Set[str]], D
     for units in tests.values():
         for path in [u for u in units if "::" not in u and u.endswith(".py") and is_test_file(u)]:
             units.update(resolver.imports(path))
+        units.difference_update([u for u in units if u.endswith(READ) and u[:-len(READ)] in units])
     return tests, outcomes
 
 
