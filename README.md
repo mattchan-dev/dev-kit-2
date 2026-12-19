@@ -10,6 +10,8 @@ Review loop: the Runner keeps one To fix comment per PR with failed checks, revi
 
 `kit check` on an agent's machine reuses a check's pass on exactly the same code; `kit check --no-cache` or `cache=no` on a check row runs it fresh, and the Runner always runs every check.
 
+A check row with `pick=trace` (this repo's tests row) runs only the tests tied to the edits since its last local pass (`--no-cache` does not turn picking off); `kit check --all-tests` runs them all, and the Runner runs every test.
+
 New here, or not an engineer? Start with [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md), a plain-language tour with worked examples.
 
 Install in a project: `python3 kit.pyz install --dry-run`, then without `--dry-run`. `python3 kit.pyz --help` lists every command. Where things stand: [docs/STATUS.md](docs/STATUS.md). GitHub org and Gatekeeper App setup: [docs/setup/github-app.md](docs/setup/github-app.md). Doors and peer review: [docs/setup/doors-and-review.md](docs/setup/doors-and-review.md). Scheduled runs, stats and auto-merge: [docs/setup/automation.md](docs/setup/automation.md).

@@ -34,8 +34,8 @@ def kit(args, env, cwd=None, timeout=60):
 
 
 def clean_env(home, **extra):
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("KIT_", "GH_", "GITHUB_"))}
-    env.update(HOME=home, PYTHONPATH=SRC, KIT_HOST_CONFIG=os.path.join(home, "no-such-host-config"), KIT_QUEUE_DIR=os.path.join(home, "queues"), BROWSER="true")
+    env = harness.outer_env(("KIT_", "GH_", "GITHUB_"))
+    env.update(HOME=home, PYTHONPATH=harness.python_path(SRC), KIT_HOST_CONFIG=os.path.join(home, "no-such-host-config"), KIT_QUEUE_DIR=os.path.join(home, "queues"), BROWSER="true")
     env.update(extra)
     return env
 

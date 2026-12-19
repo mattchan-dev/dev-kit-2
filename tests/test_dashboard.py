@@ -324,8 +324,8 @@ class LiveTest(unittest.TestCase):
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
-        env = {k: v for k, v in os.environ.items() if not k.startswith("KIT_")}
-        env.update(HOME=work, PYTHONPATH=SRC, KIT_DASHBOARD_DIR=os.path.join(work, "d"), KIT_QUEUE_DIR=os.path.join(work, "q"),
+        env = harness.outer_env()
+        env.update(HOME=work, PYTHONPATH=harness.python_path(SRC), KIT_DASHBOARD_DIR=os.path.join(work, "d"), KIT_QUEUE_DIR=os.path.join(work, "q"),
                    KIT_QUEUE_LOG_DIR=os.path.join(work, "l"), KIT_HOST_CONFIG=os.path.join(work, "none"))
         browser, marker = fake_browser(work)
         env.update(BROWSER=browser, DISPLAY="")
@@ -375,8 +375,8 @@ class LiveTest(unittest.TestCase):
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
-        env = {k: v for k, v in os.environ.items() if not k.startswith("KIT_")}
-        env.update(HOME=work, PYTHONPATH=SRC, KIT_DASHBOARD_DIR=os.path.join(work, "d"), KIT_QUEUE_DIR=os.path.join(work, "q"),
+        env = harness.outer_env()
+        env.update(HOME=work, PYTHONPATH=harness.python_path(SRC), KIT_DASHBOARD_DIR=os.path.join(work, "d"), KIT_QUEUE_DIR=os.path.join(work, "q"),
                    KIT_QUEUE_LOG_DIR=os.path.join(work, "l"), KIT_HOST_CONFIG=os.path.join(work, "none"))
         browser, marker = fake_browser(work)
         env.update(BROWSER=browser, DISPLAY="")
@@ -398,8 +398,8 @@ class LiveTest(unittest.TestCase):
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
-        env = {k: v for k, v in os.environ.items() if not k.startswith("KIT_")}
-        env.update(HOME=work, PYTHONPATH=SRC, KIT_DASHBOARD_DIR=os.path.join(work, "d"), KIT_QUEUE_DIR=os.path.join(work, "q"),
+        env = harness.outer_env()
+        env.update(HOME=work, PYTHONPATH=harness.python_path(SRC), KIT_DASHBOARD_DIR=os.path.join(work, "d"), KIT_QUEUE_DIR=os.path.join(work, "q"),
                    KIT_QUEUE_LOG_DIR=os.path.join(work, "l"), KIT_HOST_CONFIG=os.path.join(work, "none"),
                    PATH=stubs + os.pathsep + env.get("PATH", os.defpath))
         proc = subprocess.Popen([sys.executable, "-m", "kit", "dashboard", "--serve", "--port", str(port)], cwd=SRC, env=env,
@@ -408,8 +408,12 @@ class LiveTest(unittest.TestCase):
         def stop_dashboard_and_its_stubs():
             if proc.returncode is not None:
                 return
-            os.killpg(proc.pid, signal.SIGKILL)
-            proc.communicate(timeout=5)
+            os.killpg(proc.pid, signal.SIGTERM)
+            try:
+                proc.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                os.killpg(proc.pid, signal.SIGKILL)
+                proc.communicate(timeout=5)
         self.addCleanup(stop_dashboard_and_its_stubs)
         url_file = os.path.join(work, "d", "url.txt")
         for _ in range(100):

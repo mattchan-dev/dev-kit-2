@@ -20,7 +20,7 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 
 - `kit/checkcache.py`: `kit check` on an agent's machine reuses a project check's pass on the exact same working tree, kit, tools, tool variables and settings (git-ignored files are not part of the key); never for the Runner, CI, failures or the host's configured Runner users.
 
-- `kit/checks.py`: check levels instant / quick check / full check and the built-in checks; the overview check also runs `overview.layout_problems` on the area files a PR changes.
+- `kit/checks.py`: check levels instant / quick check / full check and the built-in checks; a quick check on the agent's machine hands a `pick=trace` row to `picktests`; the overview check also runs `overview.layout_problems` on the area files a PR changes.
 
 - `kit/cli.py`: entry: command registry, help from each command's own definition (and `argv_of`, a command line rebuilt from parsed args for a hand-over); no command ever shows a traceback.
 
@@ -64,6 +64,8 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 
 - `kit/overview.py`: code-overview freshness: `kit overview confirm` writes a per-branch note in docs/overview.d/; an area is fresh when a note or (older PRs) its own fingerprint line matches the PR head; the bullet layout check; `kit overview migrate` moves a branch made before notes onto them.
 
+- `kit/picktests.py`: picked tests for a `pick=trace` check row on the agent's machine. `kit check` runs the test command with the trace hook first on PYTHONPATH and keeps a per-test map in the check cache folder of what each test ran, loaded, read and listed; the next run diffs the working tree against the map's last pass and runs only the tests tied to the edits, plus failed and not fully traced tests. Anything unsure runs every test; a picked pass is never cached; the Runner, CI and the scheduler never pick. The limits are in the module docstring and `docs/plans/picked-tests.md`.
+
 - `kit/pinchain.py`: which commit's `kit.lock` a host follows: the newest on main the gate let through (the merge a pass certificate names, with keys and Owner from the previous followed commit, or an Owner override), cached per repo; a cache that is not a JSON object starts over.
 
 - `kit/prcmd.py`: `kit pr` (`--feature` test-drives a feature the PR fixes or adds and names it in the Feature proof mark); refuses a branch with no commits before making any commit, titles a new PR from the first line of `--summary` or else its first commit, and its own changelog and overview commits name the Agent; writes this branch's overview note for each area whose text it edited; `open_or_update` is the one step that opens every PR the kit makes, refusing an incomplete preflight list, and a PR the kit opens for itself (`kit upgrade`) may change only kit.pyz and kit.lock; after a fresh `kit test-drive` it pushes the author's evidence ref to the fork and keeps one `kit:author-evidence` comment.
@@ -101,6 +103,10 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 - `kit/templates.py`: starting files for `kit install`.
 
 - `kit/tofix.py`: the To fix list: failed checks, tagged reviewer findings and the Owner's comments, the agent's answers, the Owner's ticks, the round limit, the merge gate; reviewer items stay while a new head has no review (its check failed).
+
+- `kit/trace_hook.py`: the picked-tests trace hook, copied into the hook folder as `kit_trace.py` and loaded by every traced Python: it records the functions a test ran, the files it opened and the folders it listed (not those the import system or traceback code lists), writes them when the process exits, execs, forks or gets SIGTERM, leaves a marker for a process that never does, and flags a Python child (also through `sh` or `env`) whose environment would not load it.
+
+- `kit/trace_site.py`: the `sitecustomize.py` copied beside the hook, which starts it in every traced Python.
 
 - `kit/upgrade.py`: `kit upgrade`.
 
