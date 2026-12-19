@@ -1,5 +1,6 @@
 """Two Runner hosts, one active: switching mid-queue loses no job, two hosts are never active, and a certificate
 signed by the other host's key still verifies."""
+import json
 import os
 import sys
 import unittest
@@ -50,6 +51,22 @@ class HostSwitchTest(unittest.TestCase):
         tree = git(["rev-parse", "main^{tree}"], sb.base)
         self.assertIn('"host": "mac-b"', git(["show", "refs/kit/pass-certificates/%s:certificate.json" % tree], sb.base))
         self.assertIn(first, [c["pr"] for c in b["checked"]], "the job finished on the old host is re-checked, not lost")
+
+    def test_a_standby_host_fetches_the_active_hosts_status_and_takes_no_pr(self):
+        sb = self.sb
+        sb.poll("wsl-a")
+        sb.poll("mac-b")
+        sb.branch("waiting")
+        sb.commit({"app/main.py": "print('waiting')\n"}, "a PR for the active host")
+        pr = sb.open_pr("waiting")
+        self.assertEqual(sb.poll("wsl-a")["checked"], [{"pr": pr, "ok": True}])
+        standby = sb.poll("mac-b")
+        self.assertTrue(standby.get("standby"))
+        self.assertEqual(standby["checked"], [], "the standby host only reads")
+        work_b = os.path.join(sb.dir, "hosts", "mac-b", "state", "org_app", "repo")
+        status = json.loads(git(["show", "refs/kit/status:status.json"], work_b))
+        self.assertEqual(status["last_poll"]["host"], "wsl-a")
+        self.assertIn(pr, [p["pr"] for p in status["last_poll"]["prs"]], "the standby dashboard sees the active host's PR list")
 
     def test_two_hosts_are_never_active(self):
         sb = self.sb

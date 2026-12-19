@@ -85,6 +85,12 @@ class Workspace:
             gitutil.run(["fetch", "-q", "--no-tags", "origin", "+refs/heads/*:refs/remotes/origin/*"], cwd=self.git_dir, env=self.gh.git_env())
             certs.fetch(self.git_dir, "origin", env=self.gh.git_env())
 
+    def fetch_published_status(self) -> None:
+        """A standby host takes the active host's refs/kit/status from origin, so its dashboard shows live PRs; read only."""
+        with self.git_lock():
+            gitutil.run(["fetch", "-q", "--no-tags", "origin", "+%s:%s" % (STATUS_REF, STATUS_REF)], cwd=self.git_dir,
+                        env=self.gh.git_env(), check=False)
+
     def tip(self) -> str:
         sha = gitutil.rev("refs/remotes/origin/%s" % self.target, cwd=self.git_dir)
         if not sha:
@@ -1136,6 +1142,7 @@ def poll(repo: str, host: hostmod.Host, gh: Optional[github.GitHub] = None, judg
                 hosts.finish_drain(ws.git_dir, me, env=gh.git_env())
             summary["actions"].append("handed over to %s" % registry.get("draining_to"))
         summary["standby"] = True
+        ws.fetch_published_status()
         return summary
     summary["actions"] = ws.update_state(lambda state: auto_revert(ws, settings, state))
     try:
