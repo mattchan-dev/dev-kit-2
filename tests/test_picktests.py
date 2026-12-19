@@ -72,6 +72,7 @@ class ScopeTest(unittest.TestCase):
 class RepoCase(unittest.TestCase):
     def setUp(self):
         self.root = tempfile.mkdtemp(prefix="kit-pick-")
+        self.addCleanup(shutil.rmtree, self.root, True)
         git(["init", "-q", "-b", "main", self.root], self.root)
         self.write("app/code.py", CODE)
         self.write("app/other.py", "def other():\n    return 2\n")
@@ -79,9 +80,6 @@ class RepoCase(unittest.TestCase):
         self.write("data/table.csv", "a,b\n")
         self.write("docs/guide.md", "Guide\n")
         self.base = self.tree()
-
-    def tearDown(self):
-        shutil.rmtree(self.root, ignore_errors=True)
 
     def write(self, path: str, text: str) -> None:
         full = os.path.join(self.root, path)
@@ -114,6 +112,10 @@ class EditsTest(RepoCase):
         git(["config", "diff.noprefix", "true"], self.root)
         self.edit("app/code.py", "    total = a + b\n", "    total = b + a\n")
         self.assertEqual((self.edits().functions, self.edits().files), ({"app/code.py::decorated"}, set()))
+
+    def test_a_deleted_test_file_does_not_run_everything(self):
+        os.remove(os.path.join(self.root, "tests/test_code.py"))
+        self.assertEqual(self.edits().all_reason, "")
 
     def test_edits_outside_functions_name_the_whole_file(self):
         for old, new in (("LIMIT = 3", "LIMIT = 4"), ("        b=LIMIT):", "        b=1):"),
@@ -297,6 +299,14 @@ class PickTest(RepoCase):
         self.edit("app/code.py", "    return a + LIMIT\n", "    return LIMIT + a\n")
         pick = picktests.prepare(self.root, row(), self.settings, self.tree())
         self.assertEqual(pick.ids, ["t.read"])
+        shutil.rmtree(pick.trace_dir)
+
+    def test_an_edit_inside_a_function_run_at_import_picks_every_test_tied_to_its_file(self):
+        self.save({"t.first": ["app/code.py", "app/code.py::decorated@import"], "t.later": ["app/code.py"],
+                   "t.other": ["app/other.py", "app/other.py::other"]})
+        self.edit("app/code.py", "    total = a + b\n", "    total = b + a\n")
+        pick = picktests.prepare(self.root, row(), self.settings, self.tree())
+        self.assertEqual(pick.ids, ["t.first", "t.later"])
         shutil.rmtree(pick.trace_dir)
 
     def test_a_changed_row_or_a_lost_tree_runs_everything(self):
@@ -591,6 +601,22 @@ class HookTest(unittest.TestCase):
                     lines += handle.read().splitlines()
         self.assertIn("O " + os.path.join(package, "read_me.py"), lines)
         self.assertNotIn("O " + os.path.join(package, "import_me.py"), lines)
+
+    def test_a_function_run_while_a_module_is_imported_is_marked_as_import_time(self):
+        package = tempfile.mkdtemp(prefix="kit-import-time-")
+        self.addCleanup(shutil.rmtree, package, True)
+        with open(os.path.join(package, "built_at_import.py"), "w") as handle:
+            handle.write("def build():\n    return 1\n\n\ndef later():\n    return 2\n\n\nVALUE = build()\n")
+        self.assertEqual(self.ended("sys.path.insert(0, %r)\nimport built_at_import\nbuilt_at_import.later()\n" % package), 0)
+        lines = []
+        for name in os.listdir(self.folder):
+            if name.endswith(".trace"):
+                with open(os.path.join(self.folder, name)) as handle:
+                    lines += handle.read().splitlines()
+        path = os.path.join(package, "built_at_import.py")
+        self.assertIn("I %s\t1" % path, lines)
+        self.assertNotIn("I %s\t5" % path, lines)
+        self.assertIn("F %s\t5" % path, lines)
 
     def chosen_cache(self):
         chosen = tempfile.mkdtemp(prefix="kit-chosen-")

@@ -19,11 +19,13 @@ the runner calls around each test: `kit_trace.begin(test_id)` and `kit_trace.end
 Tests that failed are kept in the map and run every time until they pass. A process started inside a test writes its
 trace when it exits, execs or gets SIGTERM; one that never writes it (SIGKILL, os._exit, still running at the end) leaves
 a marker, and its test runs every time until a run traces it fully; so does a test that starts a Python whose
-environment drops the hook from PYTHONPATH or the KIT_TRACE_ variables, also through sh or env. A Python started through `sudo` or with `-I`/`-E`, or a
-program that is not Python, is not traced at all: edits to code that only such a process runs are not seen,
-and the Runner's full check is what catches them. A test runner started inside a traced test
-does not split its own tests out: everything it runs counts for the outer test (a `pick=trace` kit check started there
-traces into its own folder instead). A picked pass is never saved as a
+environment drops the hook from PYTHONPATH or the KIT_TRACE_ variables, also through sh or env. A Python started
+through `sudo` or with `-I`/`-E`, or a program that is not Python, is not traced at all: edits to code that only such a
+process runs are not seen, and the Runner's full check is what catches them. A function that ran while a module was
+being imported counts as code outside a function, since every test that loaded the module shares its result; a
+memoized function (`functools.lru_cache`) counts only for the tests that ran its body. A test runner started inside a
+traced test does not split its own tests out: everything it runs counts for the outer test (a `pick=trace` kit check
+started there traces into its own folder instead). A picked pass is never saved as a
 whole-check pass. The Runner, the Gatekeeper, CI and the scheduler never pick: their full check runs every test.
 """
 import ast
@@ -49,6 +51,7 @@ FORMAT = 1
 ALWAYS_ALL = ("kit-settings",)
 SPECIAL_MODULES = ("__init__", "__main__", "sitecustomize", "usercustomize", "conftest", "setup")
 READ = "#read"
+IMPORT_TIME = "@import"
 
 
 @functools.lru_cache(maxsize=None)
@@ -141,8 +144,10 @@ def map_path(root: str, row: Row) -> str:
 
 def signature(row: Row, env: Optional[Dict[str, str]] = None) -> str:
     env = dict(os.environ if env is None else env)
-    parts = {"format": FORMAT, "hook": hashlib.sha256((hook_source("trace_hook.py") + hook_source("trace_site.py")).encode()).hexdigest(), "opts": sorted(row.opts.items()), "tools": checkcache.tool_signs(row.opts.get("run", ""), env),
-             "path": env.get("PATH", ""), "tool_env": sorted((k, v) for k, v in env.items() if k.startswith(checkcache.TOOL_ENV))}
+    hook = hashlib.sha256((hook_source("trace_hook.py") + hook_source("trace_site.py")).encode()).hexdigest()
+    parts = {"format": FORMAT, "hook": hook, "opts": sorted(row.opts.items()),
+             "tools": checkcache.tool_signs(row.opts.get("run", ""), env), "path": env.get("PATH", ""),
+             "tool_env": sorted((k, v) for k, v in env.items() if k.startswith(checkcache.TOOL_ENV))}
     return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()
 
 
@@ -347,7 +352,7 @@ def read_traces(folder: str, resolver: Resolver) -> Tuple[Dict[str, Set[str]], D
             kind, _, rest = line.partition(" ")
             if kind == "R":
                 outcomes[lines[0][2:]] = rest
-            elif kind == "F":
+            elif kind in ("F", "I"):
                 file_name, _, number = rest.rpartition("\t")
                 path = resolver.path(file_name)
                 if not path:
@@ -356,7 +361,7 @@ def read_traces(folder: str, resolver: Resolver) -> Tuple[Dict[str, Set[str]], D
                 found = resolver.scopes(path) if path.endswith(".py") else None
                 func = function_at(found, int(number)) if found and number.isdigit() else None
                 if func:
-                    units.add("%s::%s" % (path, func))
+                    units.add("%s::%s%s" % (path, func, IMPORT_TIME if kind == "I" else ""))
             elif kind == "M":
                 path = resolver.path(rest)
                 if path:
@@ -411,7 +416,8 @@ class Edits:
         if self.functions:
             parts.append("%d edited function%s" % (len(self.functions), "" if len(self.functions) == 1 else "s"))
         if self.files:
-            parts.append("%d file%s edited outside a function" % (len(self.files), "" if len(self.files) == 1 else "s"))
+            parts.append("%d file%s edited outside a function or in code run at import"
+                         % (len(self.files), "" if len(self.files) == 1 else "s"))
         if self.folders:
             parts.append("files added or deleted in %s, which tests list" % ", ".join(sorted(self.folders)))
         if self.modules:
@@ -453,8 +459,8 @@ def is_test_file(path: str) -> bool:
 
 
 def hunks(diff: str) -> Dict[str, List[Tuple[int, int, int, int]]]:
-    """(old start, old count, new start, new count) per hunk and file. File headers are read only between `diff --git` and the first `@@`, so a removed
-    line that starts with `-- ` is never taken for one."""
+    """(old start, old count, new start, new count) per hunk and file. File headers are read only between `diff --git`
+    and the first `@@`, so a removed line that starts with `-- ` is never taken for one."""
     found: Dict[str, List[Tuple[int, int, int, int]]] = {}
     path = None
     header = False
@@ -508,13 +514,14 @@ def edits_between(root: str, base: str, head: str, used: Set[str], pick_all: Lis
                 if path in used:
                     edits.namers.add(path)
                 edits.namers |= module_namers(root, head, name, path) | module_namers(root, base, name, path)
-        elif kind.startswith("D") and path in used:
+        elif kind.startswith("D") and path in used and not is_test_file(path):
             edits.all_reason = edits.all_reason or "%s, which tests used, is deleted" % path
         elif kind.startswith(("M", "T")) and path in used:
             modified.append(path)
     if edits.all_reason or not modified:
         return edits
-    diff = gitutil.run(["diff", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", "-U0", base, head, "--"] + modified, cwd=root, check=False).stdout
+    diff = gitutil.run(["diff", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", "-U0", base, head, "--"] + modified,
+                       cwd=root, check=False).stdout
     ranges = hunks(diff)
     for path in modified:
         found = scopes(gitutil.show(base, path, cwd=root) or "") if path.endswith(".py") else None
@@ -597,6 +604,8 @@ def prepare(root: str, row: Row, settings: Settings, tree: str, env: Optional[Di
         if edits.all_reason:
             pick.reason = edits.all_reason
         else:
+            import_time = {u[:-len(IMPORT_TIME)] for found in tests.values() for u in found if u.endswith(IMPORT_TIME)}
+            edits.files |= {name.split("::", 1)[0] for name in edits.functions & import_time}
             read = {path + READ for path in edits.paths}
             picked = {t for t, found in tests.items()
                       if found & (edits.functions | edits.folders | read)

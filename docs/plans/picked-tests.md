@@ -42,7 +42,10 @@ has to run everything; the agent's own loop does not, as long as nothing it skip
 - A test is tied to the repo modules its test file imports, and to the modules and functions its code loaded or ran.
   Code that runs at import time counts only for the first test in a worker that imported its module. So an edit to a
   module-level value, such as a library constant, is an edit outside a function: it picks every test tied to that
-  module, which for a widely imported module can be most of the suite.
+  module, which for a widely imported module can be most of the suite. An edit inside a function that ran while a
+  module was being imported counts the same way. A memoized function (`functools.lru_cache`) counts only for the tests
+  that ran its body; tests that got its cached result are not picked for an edit to it.
+- Deleting a test file runs only what else the edit picks; its tests leave the map when the runner no longer has them.
 - A Python file a test opens as text and never runs ties the test to every edit of that file; one it also runs (a
   build that packs the code it then runs, say) counts only as code it runs, so packing all of `src/` does not tie a
   test to every edit.

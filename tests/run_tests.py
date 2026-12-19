@@ -163,7 +163,7 @@ def main(argv: List[str]) -> int:
     folder = os.path.abspath(args.folder)
     start_worker(folder)
     tests = [t for t in discover(folder) if not args.filters or any(f in t.id() for f in args.filters)]
-    pick = read_pick(os.environ.get("KIT_PICK_FILE", ""))
+    pick = read_pick(os.environ.pop("KIT_PICK_FILE", ""))
     if pick is not None:
         found = len(tests)
         tests = picked_only(tests, pick)

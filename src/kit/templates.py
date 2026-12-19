@@ -15,7 +15,7 @@ target   main        check=full-check  approver=owner  signing-role=gatekeeper
 
 # project checks: wrap the existing tests (`suite=` limits the quick check to changes in that suite's folders)
 # `kit check` on an agent's machine reuses a pass on the exact same files; add `cache=no` to a check that reads git-ignored files or packages installed outside the repo
-# `pick=trace` on a Python test check runs only the tests tied to the edits (`pick-all=` paths run them all); its runner must read KIT_PICK_FILE and call kit_trace.begin and end around each test, as tests/run_tests.py in the kit's repo does
+# `pick=trace` on a Python test check runs only the tests tied to the edits (`pick-all=` paths run them all); its runner must run each test between kit_trace.begin(test_id) and kit_trace.end(outcome) and run only the ids KIT_PICK_FILE lists (see the kit README)
 {checks}
 # suites own folders, so only the right tests run
 {suites}

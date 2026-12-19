@@ -7,6 +7,8 @@ import threading
 import types
 
 _calls = set()
+_import_calls = set()
+_importing_modules = []
 _opens = set()
 _lists = set()
 _here = os.path.dirname(os.path.abspath(__file__))
@@ -26,6 +28,12 @@ def _profile(frame, event, arg):
     if event == "call":
         code = frame.f_code
         _calls.add((code.co_filename, code.co_firstlineno))
+        if _importing_modules:
+            _import_calls.add((code.co_filename, code.co_firstlineno))
+        if code.co_name == "<module>" and frame.f_back is not None and frame.f_back.f_code.co_filename.startswith("<frozen importlib"):
+            _importing_modules.append(frame)
+    elif event == "return" and _importing_modules and _importing_modules[-1] is frame:
+        _importing_modules.pop()
 
 
 def _absolute(path):
@@ -164,6 +172,8 @@ def _forked():
     global _image
     _image = os.urandom(4).hex()
     _calls.clear()
+    _import_calls.clear()
+    del _importing_modules[:]
     _opens.clear()
     _lists.clear()
     _mark[0] = ""
@@ -179,8 +189,9 @@ def _forked():
 def flush():
     test = _test[0]
     folder = _folder
-    calls, opens, lists = list(_calls), list(_opens), list(_lists)
+    calls, opens, lists, import_calls = list(_calls), list(_opens), list(_lists), list(_import_calls)
     _calls.clear()
+    _import_calls.clear()
     _opens.clear()
     _lists.clear()
     if not test or not folder:
@@ -214,6 +225,7 @@ def flush():
         lines.append("R " + _outcome[0])
         _outcome[0] = ""
     lines += ["F %s\t%d" % (name, line) for name, line in calls]
+    lines += ["I %s\t%d" % (name, line) for name, line in import_calls]
     lines += ["M " + name for name in modules]
     lines += ["O " + name for name in opens if not name.startswith(folder)]
     lines += ["L " + name for name in lists if not name.startswith(folder)]

@@ -10,7 +10,7 @@ Review loop: the Runner keeps one To fix comment per PR with failed checks, revi
 
 `kit check` on an agent's machine reuses a check's pass on exactly the same code; `kit check --no-cache` or `cache=no` on a check row runs it fresh, and the Runner always runs every check.
 
-A check row with `pick=trace` (this repo's tests row) runs only the tests tied to the edits since its last local pass (`--no-cache` does not turn picking off); `kit check --all-tests` runs them all, and the Runner runs every test.
+A check row with `pick=trace` (this repo's tests row) runs only the tests tied to the edits since its last local pass (`--no-cache` does not turn picking off); `kit check --all-tests` runs them all, and the Runner runs every test. To opt another project in, add `pick=trace` to its test row; its test runner must run each test between `kit_trace.begin(test_id)` and `kit_trace.end(outcome)` when `import kit_trace` works, and run only the ids in the `run` list of the JSON file `KIT_PICK_FILE` names, plus any id missing from its `known` list.
 
 New here, or not an engineer? Start with [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md), a plain-language tour with worked examples.
 
