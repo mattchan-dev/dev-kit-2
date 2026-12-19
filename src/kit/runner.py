@@ -665,10 +665,12 @@ def to_fix_state(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], revi
 
 
 def earlier_reviews(ws: Workspace, pr: Dict[str, Any], base: str) -> List[Dict[str, Any]]:
-    """The stored reviews of the last other head (or target tip) of this PR the Runner reviewed (the last one stored)."""
+    """The stored reviews of the last other head (or target tip) of this PR the Runner reviewed, skipping heads stored
+    with no review, so failed checks in a row still carry the items."""
     current = review_key(pr, base)
-    keys = [k for k in ws.load_state().get("reviews", {}) if k.startswith("%d:" % pr["number"]) and k != current]
-    return ws.load_state()["reviews"][keys[-1]] if keys else []
+    stored = ws.load_state().get("reviews", {})
+    found = [done for key, done in stored.items() if key.startswith("%d:" % pr["number"]) and key != current and done]
+    return found[-1] if found else []
 
 
 def review_round(ws: Workspace, pr: Dict[str, Any]) -> int:

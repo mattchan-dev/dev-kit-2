@@ -129,6 +129,12 @@ class EarlierReviewsFromTheRunnersStateTest(unittest.TestCase):
         self.assertEqual(runner.earlier_reviews(ws, {"number": 5, "head_sha": "d"}, "c"), second)
         self.assertEqual(runner.earlier_reviews(ws, {"number": 7, "head_sha": "d"}, "c"), [])
 
+    def test_two_failed_checks_in_a_row_still_carry_the_items(self):
+        from kit import runner
+        reviewed = [stored("a" * 40, findings=[{"tag": "blocker", "text": "x"}])]
+        ws = self.workspace({"5:c:a": reviewed, "5:c:b": [], "5:c:d": []})
+        self.assertEqual(runner.earlier_reviews(ws, {"number": 5, "head_sha": "d"}, "c"), reviewed)
+
     def test_a_comment_edited_by_anyone_carries_nothing(self):
         import shutil
         import tempfile
