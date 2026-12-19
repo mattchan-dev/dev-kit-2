@@ -249,24 +249,25 @@ def picks_dir() -> str:
 
 
 def require_private(folder: str, top: str) -> None:
-    """Every traced Python loads the hook from `folder`, so no one else may be able to swap it: each folder from `folder` up
-    to `top` must be this user's and writable by no one else, and each folder above must be this user's or root's, with
-    the sticky bit when others can write it (like /tmp)."""
+    """Every traced Python loads the hook from `folder`, so no other user may be able to swap it. Each folder from `folder`
+    up to `top` must be this user's, and loses group and other write access (a umask of 002 makes them group-writable);
+    each folder above must be this user's or root's, with the sticky bit when anyone can write it (like /tmp)."""
     me = os.getuid()
     path = os.path.realpath(folder)
     top = os.path.realpath(top)
     inside = True
     while True:
         info = os.stat(path)
-        shared = info.st_mode & 0o022
         if inside:
-            bad = info.st_uid != me or shared
+            bad = info.st_uid != me
+            if not bad and info.st_mode & 0o022:
+                os.chmod(path, stat.S_IMODE(info.st_mode) & ~0o022)
         else:
-            bad = info.st_uid not in (me, 0) or (shared and not (info.st_mode & stat.S_ISVTX and info.st_uid == 0))
+            bad = info.st_uid not in (me, 0) or (info.st_mode & 0o002 and not info.st_mode & stat.S_ISVTX)
         if bad:
             raise errors.KitError("%s could let another user swap the code every traced test loads from %s: it must be yours "
-                                  "and writable only by you; fix its owner or mode, or set KIT_CACHE_DIR to a folder only you can "
-                                  "write" % (path, folder))
+                                  "(or root's above the cache folder, sticky if anyone can write it); fix its owner or mode, or "
+                                  "set KIT_CACHE_DIR to a folder only you can write" % (path, folder))
         if path == top:
             inside = False
         parent = os.path.dirname(path)

@@ -396,15 +396,29 @@ class HookTest(unittest.TestCase):
             picktests.hook_dir()
         self.assertIn("%s could let another user swap the code" % os.path.realpath(folder), str(caught.exception))
 
-    def test_the_hook_folder_lives_in_kit_cache_dir_and_must_be_private(self):
+    def test_the_hook_folder_lives_in_kit_cache_dir_and_kit_takes_away_write_access_for_others(self):
         chosen = self.chosen_cache()
         self.assertEqual(picktests.picks_dir(), os.path.join(chosen, "picks"))
+        os.chmod(chosen, 0o777)
         os.chmod(os.path.join(chosen, "picks"), 0o777)
-        self.assert_refused(os.path.join(chosen, "picks"))
-
-    def test_a_private_hook_folder_under_a_folder_others_can_write_is_refused(self):
-        chosen = self.chosen_cache()
         picktests.hook_dir()
+        for folder in (chosen, os.path.join(chosen, "picks")):
+            self.assertEqual(os.stat(folder).st_mode & 0o022, 0, folder)
+
+    def test_a_umask_of_002_still_gives_a_hook_folder(self):
+        chosen = self.chosen_cache()
+        os.environ["KIT_CACHE_DIR"] = os.path.join(chosen, "made", "by", "kit")
+        old = os.umask(0o002)
+        try:
+            folder = picktests.hook_dir()
+        finally:
+            os.umask(old)
+        self.assertTrue(os.path.isfile(os.path.join(folder, "kit_trace.py")))
+
+    def test_a_cache_folder_inside_a_folder_anyone_can_write_is_refused(self):
+        chosen = self.chosen_cache()
+        os.makedirs(os.path.join(chosen, "inner"))
+        os.environ["KIT_CACHE_DIR"] = os.path.join(chosen, "inner")
         os.chmod(chosen, 0o777)
         self.assert_refused(chosen)
 
