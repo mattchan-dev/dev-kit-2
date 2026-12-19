@@ -347,6 +347,19 @@ class PickTest(RepoCase):
         self.assertEqual(picktests.tests_of(data)["t.a"], {"app/code.py", "app/code.py::plain"})
         self.assertEqual(data["failed"], ["t.a"])
 
+    def test_a_map_of_the_wrong_shape_is_ignored(self):
+        path = os.path.join(self.root, "map.json")
+        for bad in ({"format": picktests.FORMAT, "units": ["a.py"], "tests": {"t.a": ["0"]}},
+                    {"format": picktests.FORMAT, "units": "a.py", "tests": {}},
+                    {"format": picktests.FORMAT, "units": [], "tests": []}):
+            with open(path, "w") as handle:
+                json.dump(bad, handle)
+            self.assertIsNone(picktests.load_map(path), bad)
+
+    def test_a_git_diff_that_fails_runs_every_test(self):
+        edits = picktests.edits_between(self.root, "0" * 40, self.tree(), set(), [])
+        self.assertIn("git could not diff", edits.all_reason)
+
     def test_a_picked_test_the_runner_no_longer_has_leaves_the_map(self):
         root = os.path.realpath(self.root)
         self.save({"t.a": ["app/code.py"], "t.gone": ["app/code.py"]}, failed=["t.gone"])
@@ -558,6 +571,23 @@ class HookTest(unittest.TestCase):
                 with open(os.path.join(self.folder, name)) as handle:
                     lines += handle.read().splitlines()
         self.assertIn("L " + listed, lines)
+
+    def test_paths_given_as_path_objects_or_bytes_are_in_the_trace(self):
+        listed = tempfile.mkdtemp(prefix="kit-listed-")
+        self.addCleanup(shutil.rmtree, listed, True)
+        data = os.path.join(listed, "data.txt")
+        with open(data, "w") as handle:
+            handle.write("x")
+        code = ("import pathlib\nlist(pathlib.Path(%r).iterdir())\npathlib.Path(%r).read_text()\nopen(%r, 'rb').close()\n"
+                % (listed, data, data.encode()))
+        self.assertEqual(self.ended(code), 0)
+        lines = []
+        for name in os.listdir(self.folder):
+            if name.endswith(".trace"):
+                with open(os.path.join(self.folder, name)) as handle:
+                    lines += handle.read().splitlines()
+        self.assertIn("L " + listed, lines)
+        self.assertTrue(any(line.endswith(data) and not line.startswith("L ") for line in lines), lines)
 
     def test_a_python_child_that_inherits_an_environ_the_test_stripped_keeps_its_test_picked(self):
         stripped = ("import subprocess\nos.environ.pop('KIT_TRACE_DIR')\nos.environ['PYTHONPATH'] = '/nowhere'\n"

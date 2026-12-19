@@ -36,6 +36,10 @@ def _profile(frame, event, arg):
         _importing_modules.pop()
 
 
+def _path_like(value):
+    return isinstance(value, (str, bytes)) or hasattr(value, "__fspath__")
+
+
 def _absolute(path):
     try:
         return os.path.abspath(path)
@@ -60,13 +64,13 @@ def _bookkeeping_call():
 
 
 def _audit(event, args):
-    if event == "open" and args and isinstance(args[0], str) and not (args[0].endswith((".py", ".pyc")) and _bookkeeping_call()):
-        found = _absolute(args[0])
+    if event == "open" and args and _path_like(args[0]) and not (_text(args[0]).endswith((".py", ".pyc")) and _bookkeeping_call()):
+        found = _absolute(_text(args[0]))
         if found:
             _opens.add(found)
     elif event in ("os.listdir", "os.scandir") and args and not _bookkeeping_call():
         target = "." if args[0] is None else args[0]
-        found = _absolute(target) if isinstance(target, str) else None
+        found = _absolute(_text(target)) if _path_like(target) else None
         if found:
             _lists.add(found)
     elif event == "subprocess.Popen" and len(args) >= 4:

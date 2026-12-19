@@ -160,6 +160,7 @@ def main() -> int:
         steps.append(check("a new test file"))
         edit("app/calc.py", "result = a * b", "result = a * b + 1")
         steps.append(check("a bug in mul()"))
+        sb.write(sb.agent, "docs/notes.md", "Unrelated\n")
         steps.append(check("unrelated docs edit while mul() still fails"))
         edit("app/calc.py", "result = a * b + 1", "result = a * b")
         steps.append(check("the bug fixed"))

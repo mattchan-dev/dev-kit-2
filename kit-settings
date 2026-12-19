@@ -49,6 +49,7 @@ property  "settings rows"  run="python3 tests/props/settings_rows.py"  suite=src
 model  "runner pr lifecycle"  run="python3 tests/models/pr_lifecycle.py"  covers=src/kit/runner.py,src/kit/tofix.py,src/kit/preflight.py,src/kit/github.py,src/kit/review.py  suite=src
 # rules (every rule names its scope; errors say what to do instead)
 no-skip  in=scripts/,src/,tests/  except=src/kit/rules.py,tests/test_rules.py
+forbid  'startswith("KIT_")'  in=tests/  except=tests/proofs/  msg="build a child environment with trace_env.outer_env, which keeps the picked-tests trace variables"
 # forbid   "console.log"   in=server/  except=server/logger.js  msg="use the logger; logs are scrubbed"
 # restrict "payments.charge("  in=server/billing.js
 # also-update docs/API.md  when=server/api/

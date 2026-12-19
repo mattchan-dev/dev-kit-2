@@ -159,6 +159,10 @@ def load_map(path: str) -> Optional[Dict[str, object]]:
         return None
     if not isinstance(data, dict) or data.get("format") != FORMAT:
         return None
+    units, tests = data.get("units"), data.get("tests")
+    if not isinstance(units, list) or not isinstance(tests, dict) or not all(
+            isinstance(indexes, list) and all(isinstance(i, int) for i in indexes) for indexes in tests.values()):
+        return None
     return data
 
 
@@ -491,7 +495,11 @@ def range_owners(found: List[Scope], start: int, count: int) -> Set[Optional[str
 
 def edits_between(root: str, base: str, head: str, used: Set[str], pick_all: List[str]) -> Edits:
     edits = Edits()
-    status = gitutil.run(["diff", "--no-renames", "--name-status", "-z", base, head], cwd=root, check=False).stdout.split("\0")
+    listed = gitutil.run(["diff", "--no-renames", "--name-status", "-z", base, head], cwd=root, check=False)
+    if listed.returncode != 0:
+        edits.all_reason = "git could not diff the last pass against this tree"
+        return edits
+    status = listed.stdout.split("\0")
     pairs = [(status[i], status[i + 1]) for i in range(0, len(status) - 1, 2) if status[i]]
     modified = []
     for kind, path in pairs:
@@ -520,8 +528,12 @@ def edits_between(root: str, base: str, head: str, used: Set[str], pick_all: Lis
             modified.append(path)
     if edits.all_reason or not modified:
         return edits
-    diff = gitutil.run(["diff", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", "-U0", base, head, "--"] + modified,
-                       cwd=root, check=False).stdout
+    changed = gitutil.run(["diff", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", "-U0", base, head, "--"] + modified,
+                          cwd=root, check=False)
+    if changed.returncode != 0:
+        edits.all_reason = "git could not diff the edited files"
+        return edits
+    diff = changed.stdout
     ranges = hunks(diff)
     for path in modified:
         found = scopes(gitutil.show(base, path, cwd=root) or "") if path.endswith(".py") else None
