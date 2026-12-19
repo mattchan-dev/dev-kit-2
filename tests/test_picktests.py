@@ -280,11 +280,11 @@ class PickTest(RepoCase):
     def test_a_run_with_no_traces_or_a_moving_tree_saves_no_map(self):
         tree = self.tree()
         pick = picktests.prepare(self.root, row(), self.settings, tree)
-        self.assertIn("recorded no traces", picktests.finish(pick, True, tree)[0])
+        self.assertIn("recorded no traces", " ".join(picktests.finish(pick, True, tree)))
         self.assertIsNone(picktests.load_map(pick.map_file))
         pick = picktests.prepare(self.root, row(), self.settings, tree)
         self.write_trace(pick, "t.a", "M %s/app/other.py" % os.path.realpath(self.root))
-        self.assertIn("changed while the tests ran", picktests.finish(pick, True, "other-tree")[0])
+        self.assertIn("changed while the tests ran", " ".join(picktests.finish(pick, True, "other-tree")))
         self.assertIsNone(picktests.load_map(pick.map_file))
 
     def test_a_test_whose_process_never_wrote_its_trace_runs_until_one_run_traces_it(self):
