@@ -20,7 +20,7 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 
 - `kit/checkcache.py`: `kit check` on an agent's machine reuses a project check's pass on the exact same working tree, kit, tools, tool variables and settings (git-ignored files are not part of the key); never for the Runner, CI, failures or the host's configured Runner users.
 
-- `kit/checks.py`: check levels instant / quick check / full check and the built-in checks; the overview check also runs `overview.layout_problems` on the area files a PR changes.
+- `kit/checks.py`: check levels instant / quick check / full check and the built-in checks; a quick check on the agent's machine hands a `pick=trace` row to `picktests`; the overview check also runs `overview.layout_problems` on the area files a PR changes.
 
 - `kit/cli.py`: entry: command registry, help from each command's own definition (and `argv_of`, a command line rebuilt from parsed args for a hand-over); no command ever shows a traceback.
 
@@ -63,6 +63,8 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 - `kit/osusers.py`: the only place that looks up OS users, their homes and admin rights; `KIT_FAKE_OS_USERS` replaces the machine's answers in kit's own tests, and kit refuses that file unless the user running kit owns it and nobody else can write it; every fake user record is checked when the file is read and needs a whole-number uid and gid and a home.
 
 - `kit/overview.py`: code-overview freshness: `kit overview confirm` writes a per-branch note in docs/overview.d/; an area is fresh when a note or (older PRs) its own fingerprint line matches the PR head; the bullet layout check; `kit overview migrate` moves a branch made before notes onto them.
+
+- `kit/picktests.py`: picked tests: for a `pick=trace` check row, `kit check` on the agent's machine runs the test command with a trace hook first on PYTHONPATH (each test records the functions it ran, in every Python process it starts, the modules it loaded or that the code it ran imports from, the repo files it opened, and its outcome) and keeps a per-test map in the kit cache. The next run diffs the working tree against the map's last pass and passes the runner only the tests tied to the edited functions or files, a `suite` row's `tests=`, and tests that failed before; anything unsure (no map, a changed row or tool, `pick-all=`, kit-settings, a new or deleted non-test Python file, a lost base tree) runs every test. A picked pass is never saved in the check cache; the Runner, CI and the scheduler never pick.
 
 - `kit/pinchain.py`: which commit's `kit.lock` a host follows: the newest on main the gate let through (the merge a pass certificate names, with keys and Owner from the previous followed commit, or an Owner override), cached per repo; a cache that is not a JSON object starts over.
 

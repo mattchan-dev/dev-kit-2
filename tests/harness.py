@@ -164,7 +164,7 @@ class Sandbox:
     def env(self, actor: str, host: Optional[str] = None, **extra: str) -> Dict[str, str]:
         # Nothing from the outer run leaks in: a kit that runs these tests (the Runner sets KIT_ROLE and more) must not
         # change what the sandboxed kit does.
-        env = {k: v for k, v in os.environ.items() if not k.startswith("KIT_")}
+        env = {k: v for k, v in os.environ.items() if not k.startswith("KIT_") or k in ("KIT_TRACE_DIR", "KIT_TRACE_TEST")}
         for key in ("CI", "GITHUB_ACTIONS", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "PYTHONDONTWRITEBYTECODE"):
             env.pop(key, None)
         env.update(KIT_GITHUB_FAKE=self.state, KIT_GITHUB_ACTOR=actor, KIT_QUEUE_DIR=os.path.join(self.dir, "queues"),

@@ -12,11 +12,12 @@ target   main        check=full-check  approver=owner  signing-role=gatekeeper
 # level  full-check   checks=quick-check,@all                    queue=heavy     trigger=runner
 
 # project checks: wrap the existing tests (`suite=` limits the quick check to changes in that suite's folders)
-check    tests  run="cd tests && python3 run_tests.py"   queue=standard
+check    tests  run="cd tests && python3 run_tests.py"   queue=standard  pick=trace  pick-all=tests/run_tests.py,scripts/
 # feature proofs: `kit test-drive` runs them and the Runner posts their evidence on the PR
 feature  "dashboard open anywhere"  proof="python3 tests/proofs/dashboard_open_anywhere.py"  suite=src
 feature  "dashboard split layout"  proof="python3 tests/proofs/dashboard_split.py"  suite=src
 feature  "check cache"  proof="python3 tests/proofs/check_cache.py"  suite=src
+feature  "picked tests"  proof="python3 tests/proofs/picked_tests.py"  suite=src
 feature  "overview merges cleanly"  proof="python3 tests/proofs/overview_merges_cleanly.py"  suite=src
 # suites own folders, so only the right tests run
 suite    scripts    folders=scripts/

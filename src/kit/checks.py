@@ -11,7 +11,8 @@ import subprocess
 import time
 from typing import Callable, Dict, List, Optional, Set
 
-from kit import checkcache, doors, errors, fixproof, generate, gitutil, nocomments, overview, preflight, proofs, queues, review, rules, secretguard
+from kit import (checkcache, doors, errors, fixproof, generate, gitutil, nocomments, overview, picktests, preflight, proofs, queues,
+                 review, rules, secretguard)
 from kit.settings import Row, Settings, parse_rows
 
 BUILTIN = ("settings", "secrets", "rules", "comments", "overview", "docs", "commits", "preflight", "proofs")
@@ -286,10 +287,11 @@ def _block_edited(ctx: Context, path: str, block: str) -> bool:
 ProjectRunner = Callable[[Row, str, Optional[float]], queues.RunResult]
 
 
-def local_project_runner(root: str) -> ProjectRunner:
+def local_project_runner(root: str, extra_env: Optional[Dict[str, str]] = None) -> ProjectRunner:
     def run(row: Row, queue: str, _cap: Optional[float]) -> queues.RunResult:
+        env = dict(os.environ, **extra_env) if extra_env else None
         return queues.run(queue, ["/bin/sh", "-c", row.opts["run"]], check=row.name,
-                          rerun_safe=row.opts.get("rerun-safe") == "yes", cwd=root)
+                          rerun_safe=row.opts.get("rerun-safe") == "yes", cwd=root, env=env)
     return run
 
 
@@ -301,7 +303,8 @@ def local_proof_runner(root: str) -> proofs.Runner:
 
 
 def run_level(level: str, ctx: Context, project_runner: Optional[ProjectRunner] = None,
-              builtin_runner: Optional[Callable[[str, Context], Result]] = None, use_cache: bool = False) -> List[Result]:
+              builtin_runner: Optional[Callable[[str, Context], Result]] = None, use_cache: bool = False,
+              pick: bool = False) -> List[Result]:
     table = levels(ctx.settings)
     names = expand(level, ctx.settings)
     project = {row.name: row for row in ctx.settings.of("check")}
@@ -335,11 +338,25 @@ def run_level(level: str, ctx: Context, project_runner: Optional[ProjectRunner] 
                                                    % (hit.get("saved"), hit.get("seconds"))] + list(hit.get("lines") or []),
                                       False, 0.0, "cache", {"cached": True}))
                 continue
+        picked = None
+        run_row = project_runner
+        if pick and quick and picktests.pickable(row):
+            if not tree:
+                tree.append(checkcache.tree_hash(ctx.root))
+            picked = picktests.prepare(ctx.root, row, ctx.settings, tree[0])
+            run_row = local_project_runner(ctx.root, picked.env)
         started = time.time()
-        outcome = project_runner(row, queue, None)
+        outcome = run_row(row, queue, None)
         seconds = time.time() - started
         tail = [l for l in secretguard.scrub(outcome.output).splitlines() if l.strip()][-40:]
         lines = tail if outcome.code else tail[-3:]
+        data = None
+        if picked is not None:
+            after = checkcache.tree_hash(ctx.root)
+            lines = [picked.line()] + lines + picktests.finish(picked, outcome.code == 0, after)
+            data = {"picked": None if picked.ids is None else len(picked.ids), "known": len(picked.known)}
+            if picked.ids is not None:
+                entry = ""
         if entry and outcome.code == 0:
             after = checkcache.tree_hash(ctx.root)
             if after == tree[0]:
@@ -349,7 +366,7 @@ def run_level(level: str, ctx: Context, project_runner: Optional[ProjectRunner] 
                 lines = lines + ["not cached: the working tree changed while this check ran"]
         else:
             tree.clear()
-        results.append(Result(name, outcome.code == 0, lines, False, seconds, outcome.queue))
+        results.append(Result(name, outcome.code == 0, lines, False, seconds, outcome.queue, data))
     return results
 
 

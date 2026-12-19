@@ -1,0 +1,304 @@
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+from harness import ROOT, git
+
+sys.path.insert(0, os.path.join(ROOT, "src"))
+
+import run_tests
+from kit import checks, picktests
+from kit.settings import Row, load_text
+
+CODE = '''import os
+
+LIMIT = 3
+
+
+def plain(a):
+    return a + LIMIT
+
+
+@staticmethod
+def decorated(
+        a,
+        b=LIMIT):
+    total = a + b
+    return total
+
+
+class Box:
+    def size(self):
+        def inner():
+            return 1
+        return inner()
+'''
+
+
+def row(**opts: str) -> Row:
+    return Row("check", ["unit"], dict({"run": "true", "pick": "trace"}, **opts), 1, "kit-settings")
+
+
+class ScopeTest(unittest.TestCase):
+    def setUp(self):
+        self.found = picktests.scopes(CODE)
+
+    def test_body_lines_belong_to_their_function_and_nested_functions_win(self):
+        self.assertEqual(picktests.owner_of(self.found, 7), "plain")
+        self.assertEqual(picktests.owner_of(self.found, 14), "decorated")
+        self.assertEqual(picktests.owner_of(self.found, 21), "Box.size.inner")
+        self.assertEqual(picktests.owner_of(self.found, 22), "Box.size")
+
+    def test_decorators_signatures_and_module_lines_belong_to_the_scope_around_them(self):
+        for line in (1, 3, 10, 11, 12, 13, 18):
+            self.assertIsNone(picktests.owner_of(self.found, line), line)
+        self.assertEqual(picktests.owner_of(self.found, 20), "Box.size")
+
+    def test_a_traced_first_line_names_the_function_even_when_decorated(self):
+        self.assertEqual(picktests.function_at(self.found, 10), "decorated")
+        self.assertEqual(picktests.function_at(self.found, 20), "Box.size.inner")
+        self.assertEqual(picktests.function_at(self.found, 6), "plain")
+
+    def test_a_file_that_does_not_parse_has_no_scopes(self):
+        self.assertIsNone(picktests.scopes("def broken(:\n"))
+
+
+class RepoCase(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="kit-pick-")
+        git(["init", "-q", "-b", "main", self.root], self.root)
+        self.write("app/code.py", CODE)
+        self.write("app/other.py", "def other():\n    return 2\n")
+        self.write("tests/test_code.py", "def test_x():\n    pass\n")
+        self.write("data/table.csv", "a,b\n")
+        self.write("docs/guide.md", "Guide\n")
+        self.base = self.tree()
+
+    def tearDown(self):
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def write(self, path: str, text: str) -> None:
+        full = os.path.join(self.root, path)
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        with open(full, "w") as handle:
+            handle.write(text)
+
+    def edit(self, path: str, old: str, new: str) -> None:
+        with open(os.path.join(self.root, path)) as handle:
+            text = handle.read()
+        self.write(path, text.replace(old, new, 1))
+
+    def tree(self) -> str:
+        from kit import gitutil
+        return gitutil.working_tree_hash(self.root)
+
+    def edits(self, used=("app/code.py", "app/other.py", "data/table.csv", "tests/test_code.py"), pick_all=()):
+        return picktests.edits_between(self.root, self.base, self.tree(), set(used), list(pick_all))
+
+
+class EditsTest(RepoCase):
+    def test_an_edit_inside_a_function_names_only_that_function(self):
+        self.edit("app/code.py", "    total = a + b\n", "    total = b + a\n")
+        edits = self.edits()
+        self.assertEqual(edits.functions, {"app/code.py::decorated"})
+        self.assertEqual(edits.files, set())
+        self.assertEqual(edits.all_reason, "")
+
+    def test_edits_outside_functions_name_the_whole_file(self):
+        for old, new in (("LIMIT = 3", "LIMIT = 4"), ("        b=LIMIT):", "        b=1):"),
+                         ("def other():\n    return 2\n", "def other():\n    return 2\n\n\nNEW = 1\n")):
+            self.setUp()
+            path = "app/other.py" if "other" in old else "app/code.py"
+            self.edit(path, old, new)
+            edits = self.edits()
+            self.assertEqual(edits.files, {path}, old)
+            self.assertEqual(edits.functions, set(), old)
+
+    def test_a_line_added_in_the_middle_of_a_function_stays_in_it(self):
+        self.edit("app/code.py", "    total = a + b\n", "    total = a + b\n    total += 0\n")
+        self.assertEqual(self.edits().functions, {"app/code.py::decorated"})
+
+    def test_a_file_no_test_used_names_nothing(self):
+        self.write("docs/guide.md", "Guide, longer\n")
+        edits = self.edits()
+        self.assertEqual((edits.functions, edits.files, edits.all_reason), (set(), set(), ""))
+        self.assertEqual(edits.paths, ["docs/guide.md"])
+
+    def test_a_data_file_tests_opened_names_the_file(self):
+        self.write("data/table.csv", "a,b,c\n")
+        self.assertEqual(self.edits().files, {"data/table.csv"})
+
+    def test_unsure_changes_run_everything(self):
+        cases = [("kit-settings", "check x run=true\n", ()), ("app/new.py", "X = 1\n", ()),
+                 ("scripts/build.sh", "true\n", ("scripts/",))]
+        for path, text, pick_all in cases:
+            self.setUp()
+            self.write(path, text)
+            self.assertTrue(self.edits(pick_all=pick_all).all_reason, path)
+        self.setUp()
+        os.remove(os.path.join(self.root, "app/other.py"))
+        self.assertIn("deleted", self.edits().all_reason)
+
+    def test_a_new_test_file_does_not_run_everything(self):
+        self.write("tests/test_new.py", "def test_y():\n    pass\n")
+        self.assertEqual(self.edits().all_reason, "")
+
+
+class TraceTest(RepoCase):
+    def test_traced_names_become_repo_paths_and_functions(self):
+        folder = tempfile.mkdtemp(prefix="kit-trace-")
+        self.addCleanup(shutil.rmtree, folder, True)
+        root = os.path.realpath(self.root)
+        with open(os.path.join(folder, "1-1-1.trace"), "w") as handle:
+            handle.write("\n".join(["T test_code.CodeTest.test_one", "R fail",
+                                    "F /tmp/build/kit.pyz/app/code.py\t10",
+                                    "F %s/app/code.py\t21" % root,
+                                    "F /usr/lib/python3/os.py\t5",
+                                    "M %s/app/other.py" % root,
+                                    "O %s/data/table.csv" % root,
+                                    "O /etc/hosts"]) + "\n")
+        with open(os.path.join(folder, "2-1-1.trace"), "w") as handle:
+            handle.write("T test_code.CodeTest.test_one\nF %s/app/code.py\t6\n" % root)
+        tests, outcomes = picktests.read_traces(folder, picktests.Resolver(self.root, picktests.repo_files(self.root)))
+        self.assertEqual(tests, {"test_code.CodeTest.test_one": {
+            "app/code.py", "app/code.py::decorated", "app/code.py::Box.size.inner", "app/code.py::plain", "app/other.py",
+            "data/table.csv"}})
+        self.assertEqual(outcomes, {"test_code.CodeTest.test_one": "fail"})
+
+
+class PickTest(RepoCase):
+    def setUp(self):
+        super().setUp()
+        cache = tempfile.mkdtemp(prefix="kit-cache-")
+        self.addCleanup(shutil.rmtree, cache, True)
+        patcher = mock.patch.dict(os.environ, {"KIT_CACHE_DIR": os.path.join(cache, "checks")})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.settings = load_text("suite guide folders=docs/ tests=test_docs\n")
+
+    def save(self, tests, failed=(), tree=None):
+        units, packed = picktests.pack({k: set(v) for k, v in tests.items()})
+        picktests.save_map(picktests.map_path(self.root, row()), {
+            "format": picktests.FORMAT, "signature": picktests.signature(row()), "tree": tree or self.base, "units": units,
+            "tests": packed, "failed": list(failed)})
+
+    def test_no_map_runs_everything_with_the_trace_hook(self):
+        pick = picktests.prepare(self.root, row(), self.settings, self.tree())
+        self.assertIsNone(pick.ids)
+        self.assertEqual(pick.reason, "no picking map yet")
+        self.assertTrue(os.path.isfile(os.path.join(pick.env["PYTHONPATH"].split(os.pathsep)[0], "kit_trace.py")))
+        self.assertNotIn("KIT_PICK_FILE", pick.env)
+
+    def test_picks_function_file_suite_and_failed_tests(self):
+        self.save({"t.a": ["app/code.py", "app/code.py::plain"], "t.b": ["app/code.py", "app/code.py::decorated"],
+                   "t.c": ["app/other.py", "app/other.py::other"], "test_docs.D.x": ["app/other.py"], "t.e": ["data/table.csv"]},
+                  failed=["t.e"])
+        self.edit("app/code.py", "    return a + LIMIT\n", "    return LIMIT + a\n")
+        self.write("docs/guide.md", "Guide, longer\n")
+        pick = picktests.prepare(self.root, row(), self.settings, self.tree())
+        self.assertEqual(pick.ids, ["t.a", "t.e", "test_docs.D.x"])
+        with open(pick.env["KIT_PICK_FILE"]) as handle:
+            self.assertEqual(json.load(handle)["known"], ["t.a", "t.b", "t.c", "t.e", "test_docs.D.x"])
+        self.assertIn("picked 3 of 5 tests for 1 edited function", pick.line())
+        self.assertIn("1 test that failed before", pick.line())
+        shutil.rmtree(pick.trace_dir)
+
+    def test_a_changed_row_or_a_lost_tree_runs_everything(self):
+        self.save({"t.a": ["app/code.py"]})
+        pick = picktests.prepare(self.root, row(run="other"), self.settings, self.tree())
+        self.assertEqual((pick.ids, pick.reason), (None, "the check row or its test tools changed"))
+        self.save({"t.a": ["app/code.py"]}, tree="0" * 40)
+        self.assertIn("no longer has the tree", picktests.prepare(self.root, row(), self.settings, self.tree()).reason)
+
+    def write_trace(self, pick, test_id, units_line, outcome="ok"):
+        with open(os.path.join(pick.trace_dir, "%d.trace" % abs(hash(test_id))), "w") as handle:
+            handle.write("T %s\nR %s\n%s\n" % (test_id, outcome, units_line))
+
+    def test_a_pass_moves_the_base_and_a_failure_keeps_the_test_picked(self):
+        root = os.path.realpath(self.root)
+        tree = self.tree()
+        pick = picktests.prepare(self.root, row(), self.settings, tree)
+        self.write_trace(pick, "t.a", "F %s/app/code.py\t6" % root)
+        self.write_trace(pick, "t.b", "M %s/app/other.py" % root, "fail")
+        self.assertIn("1 failing test will run again", " ".join(picktests.finish(pick, False, tree)))
+        data = picktests.load_map(pick.map_file)
+        self.assertEqual((data["tree"], data["failed"]), (tree, ["t.b"]))
+        again = picktests.prepare(self.root, row(), self.settings, tree)
+        self.assertEqual(again.ids, ["t.b"])
+        self.write_trace(again, "t.b", "M %s/app/other.py" % root)
+        picktests.finish(again, True, tree)
+        self.assertEqual(picktests.load_map(pick.map_file)["failed"], [])
+
+    def test_a_picked_test_the_runner_no_longer_has_leaves_the_map(self):
+        root = os.path.realpath(self.root)
+        self.save({"t.a": ["app/code.py"], "t.gone": ["app/code.py"]}, failed=["t.gone"])
+        self.edit("app/code.py", "LIMIT = 3", "LIMIT = 4")
+        tree = self.tree()
+        pick = picktests.prepare(self.root, row(), self.settings, tree)
+        self.assertEqual(pick.ids, ["t.a", "t.gone"])
+        self.write_trace(pick, "t.a", "M %s/app/code.py" % root)
+        picktests.finish(pick, True, tree)
+        data = picktests.load_map(pick.map_file)
+        self.assertEqual((sorted(data["tests"]), data["failed"], data["tree"]), (["t.a"], [], tree))
+
+    def test_a_run_with_no_traces_or_a_moving_tree_saves_no_map(self):
+        tree = self.tree()
+        pick = picktests.prepare(self.root, row(), self.settings, tree)
+        self.assertIn("recorded no traces", picktests.finish(pick, True, tree)[0])
+        self.assertIsNone(picktests.load_map(pick.map_file))
+        pick = picktests.prepare(self.root, row(), self.settings, tree)
+        self.write_trace(pick, "t.a", "M %s/app/other.py" % os.path.realpath(self.root))
+        self.assertIn("changed while the tests ran", picktests.finish(pick, True, "other-tree")[0])
+        self.assertIsNone(picktests.load_map(pick.map_file))
+
+
+class WhoPicksTest(unittest.TestCase):
+    def test_only_the_agent_picks_and_the_flag_or_variable_turns_it_off(self):
+        env = {"PATH": os.environ.get("PATH", "")}
+        with mock.patch("kit.checkcache._service_user", return_value=""):
+            self.assertEqual(picktests.disabled_reason("agent", env=env), "")
+            self.assertEqual(picktests.disabled_reason("agent", env=dict(env, KIT_NO_CACHE="1")), "")
+            self.assertEqual(picktests.disabled_reason("agent", True, env), "--all-tests")
+            self.assertEqual(picktests.disabled_reason("agent", env=dict(env, KIT_ALL_TESTS="1")), "KIT_ALL_TESTS")
+            self.assertIn("runner", picktests.disabled_reason("runner", env=env))
+            self.assertIn("CI", picktests.disabled_reason("agent", env=dict(env, CI="true")))
+
+    def test_a_full_check_never_picks(self):
+        settings = load_text('check unit run="true" pick=trace\n')
+        ctx = checks.Context(tempfile.gettempdir(), settings, base=None)
+        ran = []
+
+        def runner(r, queue, cap):
+            ran.append(r.name)
+            from kit import queues
+            return queues.RunResult(0, "ok\n", queue)
+        with mock.patch.object(picktests, "prepare", side_effect=AssertionError("picked")):
+            results = checks.run_level("full-check", ctx, project_runner=runner, builtin_runner=lambda n, c: checks.Result(n, True, []),
+                                       pick=True)
+        self.assertEqual(ran, ["unit"])
+        self.assertTrue(checks.verdict(results))
+
+
+class RunnerPickTest(unittest.TestCase):
+    def test_the_runner_runs_picked_and_unknown_tests_only(self):
+        folder = tempfile.mkdtemp(prefix="kit-pickfile-")
+        self.addCleanup(shutil.rmtree, folder, True)
+        path = os.path.join(folder, "pick.json")
+        with open(path, "w") as handle:
+            json.dump({"run": ["m.A.test_a"], "known": ["m.A.test_a", "m.A.test_b"]}, handle)
+        pick = run_tests.read_pick(path)
+
+        class Fake:
+            def __init__(self, name):
+                self.name = name
+
+            def id(self):
+                return self.name
+        tests = [Fake("m.A.test_a"), Fake("m.A.test_b"), Fake("m.A.test_new")]
+        self.assertEqual([t.id() for t in run_tests.picked_only(tests, pick)], ["m.A.test_a", "m.A.test_new"])
+        self.assertIsNone(run_tests.read_pick(""))
+        self.assertIsNone(run_tests.read_pick(os.path.join(folder, "missing.json")))

@@ -3,6 +3,10 @@ last run's times (kept in .test-times.json beside this file, git-ignored). Print
 exits 1 when any test fails or errors. Each test is loaded by its own id, so a setUpClass or setUpModule fixture runs once
 per test, and module-level state carries over between tests that share a worker process.
 
+When `kit check` picks tests (kit-settings `pick=trace`), KIT_PICK_FILE names the picked ids plus every id the kit knows:
+only the picked ones run, and so does any test the kit does not know yet. Each test runs between kit_trace.begin and
+kit_trace.end (with its outcome) when the kit's trace hook is on PYTHONPATH, so the kit learns what each test ran.
+
     cd tests && python3 run_tests.py [--workers N] [name-filter ...]
 """
 import argparse
@@ -13,7 +17,12 @@ import os
 import sys
 import time
 import unittest
-from typing import Dict, Iterator, List, Tuple
+from typing import Dict, Iterator, List, Optional, Tuple
+
+try:
+    import kit_trace
+except ImportError:
+    kit_trace = None
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TIMES_FILE = os.path.join(HERE, ".test-times.json")
@@ -75,7 +84,32 @@ def start_worker(folder: str) -> None:
 
 def run_one(test_id: str) -> Tuple[str, str, float, str]:
     """(id, outcome, seconds, report) for one test, run in a worker. outcome: ok, skip, fail or error."""
-    return run_suite(test_id, unittest.defaultTestLoader.loadTestsFromName(test_id))
+    if kit_trace is None:
+        return run_suite(test_id, unittest.defaultTestLoader.loadTestsFromName(test_id))
+    kit_trace.begin(test_id)
+    outcome = (test_id, "error", 0.0, "")
+    try:
+        outcome = run_suite(test_id, unittest.defaultTestLoader.loadTestsFromName(test_id))
+        return outcome
+    finally:
+        kit_trace.end(outcome[1])
+
+
+def read_pick(path: str) -> Optional[Tuple[List[str], List[str]]]:
+    """(picked ids, known ids) from the kit's pick file, or None to run everything."""
+    if not path:
+        return None
+    try:
+        with open(path) as handle:
+            found = json.load(handle)
+        return [str(t) for t in found["run"]], [str(t) for t in found["known"]]
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+
+
+def picked_only(tests: List[unittest.TestCase], pick: Tuple[List[str], List[str]]) -> List[unittest.TestCase]:
+    run, known = set(pick[0]), set(pick[1])
+    return [t for t in tests if t.id() in run or t.id() not in known]
 
 
 def run_suite(test_id: str, suite: unittest.TestSuite) -> Tuple[str, str, float, str]:
@@ -129,6 +163,14 @@ def main(argv: List[str]) -> int:
     folder = os.path.abspath(args.folder)
     start_worker(folder)
     tests = [t for t in discover(folder) if not args.filters or any(f in t.id() for f in args.filters)]
+    pick = read_pick(os.environ.get("KIT_PICK_FILE", ""))
+    if pick is not None:
+        found = len(tests)
+        tests = picked_only(tests, pick)
+        print("picked %d of %d tests (kit check)" % (len(tests), found))
+        if not tests:
+            print("Ran 0 tests: OK")
+            return 0
     if not tests:
         print("no tests found in %s" % folder)
         return 1
