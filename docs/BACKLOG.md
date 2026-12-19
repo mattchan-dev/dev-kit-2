@@ -8,6 +8,10 @@ Generated from `docs/backlog/` (one file per ticket; add one with `kit backlog a
 | --- | --- | --- | --- |
 | [B-001](backlog/B-001-alert-when-a-runner-host-s-launcher-lags-the-pin.md) | Alert when a Runner host's launcher lags the pinned kit | open | 2026-12-18 |
 | [B-005](backlog/B-005-seed-a-new-runner-host-s-certified-pin-cache-fro.md) | seed a new Runner host's certified-pin cache from the active host | open | 2026-12-17 |
+| [B-008](backlog/B-008-add-a-verify-row-one-reusable-driver-that-runs-t.md) | Add a verify row: one reusable driver that runs the kit like a user | open | 2026-12-18 |
+| [B-009](backlog/B-009-publish-on-tag-check-an-existing-kit-pyz-sha256.md) | Publish on tag: check an existing kit.pyz.sha256 on a rerun | open | 2026-12-18 |
+| [B-010](backlog/B-010-publish-on-tag-first-live-run-is-the-first-test.md) | Publish on tag: first live run is the first test of the Actions token | open | 2026-12-18 |
+| [B-011](backlog/B-011-publish-on-tag-prove-the-ci-build-matches-the-do.md) | Publish on tag: prove the CI build matches the door's host build | open | 2026-12-18 |
 
 ## Reported problems
 

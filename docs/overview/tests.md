@@ -1,8 +1,8 @@
 # tests
 
 covers: tests/
-fingerprint: tests/=9fa37e7af2263e0a305c1b52809301c38839a143
-last-confirmed: combine-dashboard-followups
+fingerprint: tests/=4d0b85fa6aa60b3a298227a3caf346fd04ba2ed7
+last-confirmed: feat-publish-on-tag (no overview change: new done-when test, a feature proof and its fake gh; layout unchanged)
 
 Run them with `python3 -m unittest discover -s tests`. Most tests drive the real kit.pyz in a sandbox; small unit cases (such as `LayoutTest`, `FoldTest` and `NotesPropertyTest` in `test_overview_notes.py`) import `kit` directly.
 
