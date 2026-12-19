@@ -12,7 +12,7 @@ target   main        check=full-check  approver=owner  signing-role=gatekeeper
 # level  full-check   checks=quick-check,@all                    queue=heavy     trigger=runner
 
 # project checks: wrap the existing tests (`suite=` limits the quick check to changes in that suite's folders)
-check    tests  run="cd tests && python3 -m unittest discover -s ."   queue=standard
+check    tests  run="cd tests && python3 run_tests.py"   queue=standard
 # feature proofs: `kit test-drive` runs them and the Runner posts their evidence on the PR
 feature  "dashboard open anywhere"  proof="python3 tests/proofs/dashboard_open_anywhere.py"  suite=src
 feature  "dashboard split layout"  proof="python3 tests/proofs/dashboard_split.py"  suite=src
@@ -29,6 +29,7 @@ feature  "review loop"  proof="python3 tests/proofs/review_loop.py"
 feature  "merge gate"  proof="python3 tests/proofs/merge_gate.py"
 feature  "kit pr posts evidence"  proof="python3 tests/proofs/pr_evidence.py"
 feature  release-door  proof="python3 tests/proofs/release_door.py"
+feature  "parallel full checks"  proof="python3 tests/proofs/parallel_checks.py"
 feature  "publish on tag"  proof="python3 tests/proofs/publish_on_tag.py"
 feature  "hotspots report"  proof="python3 tests/proofs/hotspots.py"  suite=src
 feature  "review items survive a failed check"  proof="python3 tests/proofs/review_items_survive.py"  suite=src
