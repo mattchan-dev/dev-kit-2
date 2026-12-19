@@ -14,7 +14,7 @@ SRC = os.path.join(os.path.dirname(os.path.abspath(harness.__file__)), "..", "sr
 class RecordingGitHub:
     def __init__(self, existing=None):
         self.existing = existing
-        self.created, self.updated = [], []
+        self.created, self.updated, self.renamed = [], [], None
 
     def find_pr(self, repo, head):
         return self.existing
@@ -25,6 +25,7 @@ class RecordingGitHub:
 
     def update_pr(self, repo, number, title=None, body=None):
         self.updated.append((number, body))
+        self.renamed = title
 
 
 class KitMadeTest(unittest.TestCase):
@@ -47,6 +48,15 @@ class KitMadeTest(unittest.TestCase):
         body = preflight.template(HABITS, preflight.kit_made(HABITS, "scheduled run"))
         self.assertEqual(prcmd.open_or_update(gh, "org/app", "kit/nightly", "main", "t", body, HABITS), (3, True))
         self.assertEqual((gh.created, gh.updated), ([], [(3, body)]))
+        self.assertIsNone(gh.renamed, "an update keeps the PR's title")
+
+    def test_kit_pr_title_renames_an_open_pr(self):
+        gh = RecordingGitHub({"number": 3, "body": "", "title": "old"})
+        prcmd.open_or_update(gh, "org/app", "fix", "main", "New name", "body", None, rename=True)
+        self.assertEqual(gh.renamed, "New name")
+        gh = RecordingGitHub({"number": 3, "body": "", "title": "New name"})
+        prcmd.open_or_update(gh, "org/app", "fix", "main", "New name", "body", None, rename=True)
+        self.assertIsNone(gh.renamed, "the same title is not sent again")
 
     def test_upgrade_body_keeps_a_mark_the_caller_passed(self):
         body = prcmd.build_body("t", "s", "session: x", [], HABITS, "", ["Plan and design first: applied"], kit_made="bump")

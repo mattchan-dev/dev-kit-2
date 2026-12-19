@@ -9,15 +9,28 @@ Only the Owner's own comments and the Gatekeeper's own results count: on a publi
 Check and review items belong to one head, so a new push brings fresh ones; until the new head has a review (its full
 check failed, so none ran), the reviewer items of the last reviewed head stay, marked "earlier head". Owner items stay until the Owner ticks
 them or approves the PR; an Owner approval also settles every Owner comment and request-changes review made before it,
-so only what the Owner says after their latest approval is still owed. The Agent answers in a PR comment line `kit answer <id>: <text>` ("fixed in <sha>" or
-"won't fix: <reason>"), which `kit answer` posts. A tick counts only when the Owner made it.
+so only what the Owner says after their latest approval is still owed. The Agent answers in a PR comment line `kit answer <id>: <text>` ("fixed in <sha>",
+"defer: <reason>" with a backlog item, or "won't fix: <reason>"), which `kit answer` posts. A tick counts only when the Owner made it.
+An Owner comment that starts with `owner-override:` is the reason for a peer review override, not an item.
+
+Agreement: a trusted reviewer's next review of the head answers each deferred or declined finding with `ACCEPT: <id>` or
+`REJECT: <id>: why`. An accepted answer clears that blocker as an Owner tick would; a rejected one is open for the agent
+again.
 
 Merge gate: an Owner item blocks the merge until the Owner ticks it or approves the PR. A blocker from a trusted
-reviewer row (its review counts) blocks until the Owner ticks it; approval alone does not clear it. Any item the Owner
-ticks is overridden.
+reviewer row (its review counts) blocks until the Owner ticks it or the reviewer accepts the agent's answer; approval
+alone does not clear it. Any item the Owner ticks is overridden. Once every trusted blocker is cleared, the trusted
+reviewer's "changes" verdict no longer holds the merge either.
 
-Rounds: each new head the Runner checks is a round. After `option review-rounds` rounds (default 3) the loop stops:
-nothing wakes the agent again, and the sign-off box asks the Owner.
+Notes count only alongside other items: a note alone never wakes the agent or keeps the loop going (only checks,
+blockers, should-fix and Owner items are owed), so a round with only notes ends the loop. On a mixed round the agent
+session fixes the notes too (`fixed in <sha>`) and files only a note that belongs outside the PR with `kit backlog add`
+(`logged: <path>`); at merge the Runner keeps every note left unanswered, and the nightly
+run opens one Gatekeeper PR that adds them to the backlog for a later PR (`unlogged_notes`, `note_backlog_files`).
+
+Rounds: each new head the Runner checks is a round, and so is a same-head re-review after the agent's defer or won't-fix
+answers. After `option review-rounds` rounds (default 3) the loop stops: nothing wakes the agent again, no more
+reviews run on that head, and the sign-off box asks the Owner.
 """
 import hashlib
 import re
@@ -28,9 +41,17 @@ from kit.settings import Settings
 
 MARKER = "<!-- kit:to-fix -->"
 ROUNDS_OPTION = "review-rounds"
+QUIET_OPTION = "answer-quiet-seconds"
+DEFAULT_QUIET = 300
 DEFAULT_ROUNDS = 3
 ANSWER = re.compile(r"^\s*kit answer\s+(?P<id>[0-9a-f]{8})\s*:\s*(?P<text>.+?)\s*$", re.M)
+OVERRIDE = re.compile(r"^\s*owner-override:\s*(?P<reason>\S.*?)\s*$", re.M | re.I)
+SETTLING = re.compile(r"^(defer|won['\u2019]t fix|wont fix)\b", re.I)
 ITEM_LINE = re.compile(r"^\s*[-*]\s*\[(?P<mark>[ xX])\]\s*`(?P<id>[0-9a-f]{8})`")
+TAG_PART = re.compile(r"\s*\*\*(?P<tag>[a-z-]+)\*\*")
+BLOCKS_SUFFIX = " — **blocks the merge**"
+SUFFIXES = tuple((name, re.compile(start + r"(?P<value>(?:(?! — ).)*?)" + end + "$")) for name, start, end in
+                 (("rejected", r" — _rejected: ", r"_"), ("accepted", r" — _reviewer accepted \(", r"\)_"), ("answer", r" — _answer: ", r"_")))
 OPEN_LINE = re.compile(r"^Open for the agent: (?P<count>\d+)", re.M)
 HEAD_LINE = "head `%s`"
 STOPPED_LINE = "Loop stopped: the Owner decides."
@@ -63,9 +84,9 @@ def collect(record: Dict[str, Any], reviews: List[Dict[str, Any]], comments: Lis
     head, base = record.get("pr_head", ""), record.get("base")
     items: List[Dict[str, Any]] = []
 
-    def add(tag: str, raised: str, text: str, key: str, trusted: bool = False) -> None:
+    def add(tag: str, raised: str, text: str, key: str, trusted: bool = False, tool: str = "") -> None:
         stable = item_id(tag, key) if tag == "owner" else item_id(tag, key, text)
-        items.append({"id": stable, "tag": tag, "raised": raised, "text": short(text), "trusted": trusted, "answer": ""})
+        items.append({"id": stable, "tag": tag, "raised": raised, "text": short(text), "trusted": trusted, "answer": "", "tool": tool})
 
     for result in record.get("results", []):
         if not result.get("ok") and not result.get("advisory"):
@@ -77,11 +98,13 @@ def collect(record: Dict[str, Any], reviews: List[Dict[str, Any]], comments: Lis
         raised = "reviewer %s%s%s" % (done.get("tool"), "" if trusted else ADVICE, "" if current else EARLIER)
         for finding in done.get("findings") or []:
             if finding.get("tag") in review.FINDING_TAGS:
-                add(finding["tag"], raised, finding["text"], "%s:%s" % (done.get("head"), done.get("tool")), trusted)
+                add(finding["tag"], raised, finding["text"], "%s:%s" % (done.get("head"), done.get("tool")), trusted, done.get("tool", ""))
     approvals = [r.get("submitted_at") or 0.0 for r in pr_reviews if owner and r.get("user") == owner and r.get("state") == "APPROVED"]
     approved_at = max(approvals) if approvals else None
     for comment in comments:
         if approved_at is not None and (comment.get("created_at") or 0.0) <= approved_at:
+            continue
+        if owner and comment.get("author") == owner and OVERRIDE.match(comment.get("body") or ""):
             continue
         if owner and comment.get("author") == owner and not comment.get("tampered") and "<!-- kit:" not in (comment.get("body") or ""):
             add("owner", "Owner comment", comment.get("body") or "", "comment:%s" % comment.get("id"))
@@ -90,14 +113,41 @@ def collect(record: Dict[str, Any], reviews: List[Dict[str, Any]], comments: Lis
             continue
         if owner and done.get("user") == owner and done.get("state") == "CHANGES_REQUESTED":
             add("owner", "Owner request-changes review", done.get("body") or "changes requested (no text)", "review:%s" % done.get("id"))
-    answers: Dict[str, str] = {}
-    for comment in comments:
-        if agent and comment.get("author") == agent and not comment.get("tampered"):
-            for match in ANSWER.finditer(comment.get("body") or ""):
-                answers[match.group("id")] = short(match.group("text"))
+    answers = agent_answers(comments, agent)
+    accepted: Dict[tuple, str] = {}
+    rejected: Dict[tuple, tuple] = {}
+    for done in review.current(reviews, head, base):
+        if done.get("counts"):
+            tool, seen = done.get("tool", ""), done.get("answered") or {}
+            for found in done.get("accepted_answers") or []:
+                accepted[(tool, found)] = seen.get(found)
+            for found, why in (done.get("rejected_answers") or {}).items():
+                rejected[(tool, found)] = (why, seen.get(found))
     for item in items:
         item["answer"] = answers.get(item["id"], "")
+        if item["answer"] and SETTLING.match(item["answer"]) and item["tag"] in ("blocker", "should-fix"):
+            shown, mine = plain(item["answer"]), (item.get("tool", ""), item["id"])
+            if mine in rejected and rejected[mine][1] == shown:
+                item["rejected"] = short(rejected[mine][0] or "no reason given")
+            elif mine in accepted and accepted[mine] == shown:
+                item["accepted"] = mine[0]
     return items
+
+
+def last_answer_at(comments: List[Dict[str, Any]], agent: str) -> float:
+    """When the agent last posted a `kit answer` comment (0 when never)."""
+    times = [comment.get("created_at") or 0.0 for comment in comments
+             if agent and comment.get("author") == agent and not comment.get("tampered") and ANSWER.search(comment.get("body") or "")]
+    return max(times) if times else 0.0
+
+
+def answer_quiet(settings: Settings) -> float:
+    """Seconds after the agent's last answer before a same-head re-review starts (`option answer-quiet-seconds`), so a
+    defer's push or a run of answers lands first instead of each costing a review and a round."""
+    try:
+        return max(0.0, float(settings.option(QUIET_OPTION, str(DEFAULT_QUIET))))
+    except ValueError:
+        return float(DEFAULT_QUIET)
 
 
 def owner_ticks(revisions: List[Dict[str, str]], owner: str) -> Dict[str, bool]:
@@ -110,8 +160,8 @@ def owner_ticks(revisions: List[Dict[str, str]], owner: str) -> Dict[str, bool]:
 
 
 def open_for_agent(items: List[Dict[str, Any]], ticks: Dict[str, bool]) -> List[Dict[str, Any]]:
-    """Items the agent still owes a fix or an answer: not ticked, not answered, not a note."""
-    return [i for i in items if i["tag"] != "note" and not ticks.get(i["id"]) and not i["answer"]]
+    """Items the agent still owes a fix or an answer: not ticked, not a note, and not answered or the answer rejected."""
+    return [i for i in items if i["tag"] != "note" and not ticks.get(i["id"]) and (not i["answer"] or i.get("rejected"))]
 
 
 def render(items: List[Dict[str, Any]], ticks: Dict[str, bool], head: str, round_number: int, limit: int, stopped: bool) -> str:
@@ -124,14 +174,21 @@ def render(items: List[Dict[str, Any]], ticks: Dict[str, bool], head: str, round
     if not items:
         lines.append("Nothing to fix.")
     for item in items:
-        note = (" — _answer: %s_" % item["answer"]) if item["answer"] else ""
+        note = (" — _answer: %s_" % plain(item["answer"])) if item["answer"] else ""
+        note += (" — _reviewer accepted (%s)_" % plain(item["accepted"])) if item.get("accepted") else ""
+        note += (" — _rejected: %s_" % plain(item["rejected"])) if item.get("rejected") else ""
         note += " — **blocks the merge**" if blocks_merge(item) and not ticks.get(item["id"]) else ""
         lines.append("- [%s] `%s` **%s** (%s): %s%s" % ("x" if ticks.get(item["id"]) else " ", item["id"], item["tag"], item["raised"],
-                                                       item["text"], note))
+                                                       plain(item["text"]), note))
     lines += ["", "Open for the agent: %d" % (0 if stopped else len(owed))]
     if stopped:
         lines.append(STOPPED_LINE)
     return secretguard.scrub("\n".join(lines)) + "\n"
+
+
+def plain(text: str) -> str:
+    """Free text as a list line shows it: " — " is kept for the kit's own suffixes, so they always read back."""
+    return (text or "").replace(" — ", " - ")
 
 
 def blocks_merge(item: Dict[str, Any]) -> bool:
@@ -143,15 +200,123 @@ def merge_blockers(items: List[Dict[str, Any]], ticks: Dict[str, bool]) -> List[
     from before their latest approval, so an Owner item left here was raised after it and clears only with a tick."""
     waiting = []
     for item in items:
-        if ticks.get(item["id"]) or not blocks_merge(item):
+        if ticks.get(item["id"]) or not blocks_merge(item) or (item["tag"] == "blocker" and item.get("accepted")):
             continue
         waiting.append("`%s` %s (%s)" % (item["id"], item["tag"], item["raised"]))
     return waiting
 
 
+def blockers_cleared(items: List[Dict[str, Any]], ticks: Dict[str, bool]) -> List[str]:
+    """The trusted tools whose "changes" verdict now counts as approval: each raised at least one blocker, and every
+    blocker it raised is ticked by the Owner or accepted by a reviewer. A tool that asked for changes without a blocker
+    is never on the list."""
+    tools: Dict[str, bool] = {}
+    for item in items:
+        if item["tag"] == "blocker" and item.get("trusted") and item.get("tool"):
+            done = bool(ticks.get(item["id"]) or item.get("accepted"))
+            tools[item["tool"]] = tools.get(item["tool"], True) and done
+    return sorted(tool for tool, done in tools.items() if done)
+
+
+def owner_override(comments: List[Dict[str, Any]], owner: str, since: float = 0.0) -> str:
+    """The reason in the Owner's latest `owner-override: <reason>` comment posted at or after `since` (when the Runner
+    first saw the head), or "". A reason given for an earlier head does not carry over to a new push."""
+    reason = ""
+    for comment in comments:
+        match = OVERRIDE.match(comment.get("body") or "")
+        if match and owner and comment.get("author") == owner and not comment.get("tampered") \
+                and (comment.get("created_at") or 0.0) >= since:
+            reason = short(match.group("reason"))
+    return reason
+
+
+def unlogged_notes(items: List[Dict[str, Any]], number: int) -> List[Dict[str, Any]]:
+    """The reviewer notes on this list that no agent answer filed, to keep at merge."""
+    return [{"pr": number, "id": i["id"], "text": i["text"], "raised": i["raised"]} for i in items if i["tag"] == "note" and not i["answer"]]
+
+
+def note_path(note: Dict[str, Any]) -> str:
+    from kit import generate
+    return "%s/new-note-pr%d-%s-%s.md" % (generate.BACKLOG_DIR, note["pr"], note["id"], generate.slug(note["text"], 32))
+
+
+def note_backlog_files(notes: List[Dict[str, Any]], today: str) -> Dict[str, str]:
+    """One backlog ticket per kept reviewer note, in the format `kit backlog add` writes."""
+    files = {}
+    for note in notes:
+        title = " ".join(note["text"].split())[:80] or "Reviewer note"
+        files[note_path(note)] = "# %s\n\nstatus: open\nadded: %s\n\nReviewer note on PR #%d (%s, item %s): %s\n" % (
+            title, today, note["pr"], note["raised"], note["id"], note["text"])
+    return files
+
+
 def open_count(comment_body: str) -> Optional[int]:
     match = OPEN_LINE.search(comment_body or "")
     return int(match.group("count")) if match else None
+
+
+def parse_line(line: str) -> Optional[Dict[str, str]]:
+    """The parts of a rendered item line that the kit writes itself: mark, id, tag, and the answer and rejection
+    suffixes, taken from the end of the line so that words inside the item's own text never count."""
+    match = ITEM_LINE.match(line)
+    if not match:
+        return None
+    rest = line[match.end():]
+    tag = TAG_PART.match(rest)
+    parts = {"mark": match.group("mark"), "id": match.group("id"), "tag": tag.group("tag") if tag else "",
+             "answer": "", "accepted": "", "rejected": ""}
+    rest = rest.rstrip()
+    if rest.endswith(BLOCKS_SUFFIX):
+        rest = rest[:-len(BLOCKS_SUFFIX)]
+    for name, suffix in SUFFIXES:
+        found = suffix.search(rest)
+        if found:
+            parts[name] = found.group("value")
+            rest = rest[:found.start()]
+    return parts
+
+
+def agent_answers(comments: List[Dict[str, Any]], agent: str) -> Dict[str, str]:
+    """{item id: the agent's latest `kit answer` text}."""
+    answers: Dict[str, str] = {}
+    for comment in comments:
+        if agent and comment.get("author") == agent and not comment.get("tampered"):
+            for match in ANSWER.finditer(comment.get("body") or ""):
+                answers[match.group("id")] = short(match.group("text"))
+    return answers
+
+
+def settling_pairs(items: List[Dict[str, Any]], answers: Optional[Dict[str, str]] = None,
+                   reviewed: Optional[List[Dict[str, Any]]] = None) -> List[tuple]:
+    """Sorted (id, answer as the list shows it) for the agent's defer and won't-fix answers to blockers and should-fix
+    items from reviews that count; an advice-only review's accept or reject changes nothing, so its items never start a
+    re-review. An id a counting review already saw an answer for stays in, from the agent's comments, even when that
+    review no longer raises the finding (it accepted the answer), so the key does not move and start another review."""
+    found = {i["id"]: i["answer"] for i in items
+             if i["answer"] and i["tag"] in ("blocker", "should-fix") and i.get("trusted")}
+    seen = {found_id for done in reviewed or [] if done.get("counts") for found_id in (done.get("answered") or {})}
+    for found_id in seen:
+        if found_id not in found and (answers or {}).get(found_id):
+            found[found_id] = answers[found_id]
+    return sorted((found_id, plain(text)) for found_id, text in found.items() if SETTLING.match(text))
+
+
+def open_ids(comment_body: str) -> List[str]:
+    """Ids of the items the list shows as still owed by the agent: not ticked, not a note, and not answered or the
+    answer rejected (a rejected answer keeps its place on the line, so the re-review key does not move; its open id carries
+    a hash of the answer and reason, so each new rejection is a new wake)."""
+    found = []
+    for line in (comment_body or "").splitlines():
+        parts = parse_line(line)
+        if parts and parts["mark"] == " " and parts["tag"] != "note" and (not parts["answer"] or parts["rejected"]):
+            found.append(parts["id"] + (":rejected:" + rejection_tag(parts) if parts["rejected"] else ""))
+    return found
+
+
+def rejection_tag(parts: Dict[str, Any]) -> str:
+    """A short hash of a rejected item's answer and reason: a second rejection of a new answer gives a new open id, so
+    the agent is woken again on the same head."""
+    return hashlib.sha1(("%s\n%s" % (parts["answer"], parts["rejected"])).encode("utf-8")).hexdigest()[:8]
 
 
 def is_for_head(comment_body: str, head: str) -> bool:
@@ -161,4 +326,4 @@ def is_for_head(comment_body: str, head: str) -> bool:
 def loop_sign_off(state: Dict[str, Any]) -> List[tuple]:
     if not state.get("stopped"):
         return []
-    return [("loop", "review loop stopped after %d rounds with To fix items still open: Owner, decide" % state["limit"])]
+    return [("loop", "review loop stopped after %d rounds with To fix items still open: Owner, decide" % state["limit"], "")]

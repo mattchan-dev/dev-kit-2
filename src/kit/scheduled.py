@@ -4,7 +4,8 @@ report (an issue); none merges anything. Output is scrubbed; a quiet run is one 
 - `kit runner nightly`: full check and test-drive on the target's tip, the rules over every file, required docs present.
   A failure is reported to the Owner (issue). Its output is its one-line result, then the hotspots report
   (`kit report hotspots`); a report that cannot be made says why in one line and never stops the run. The machine numbers that belong on main (the flaky list in
-  docs/STATUS.md) arrive as a PR from the Gatekeeper.
+  docs/STATUS.md) arrive as a PR from the Gatekeeper, and so do reviewer notes that merged PRs left unfiled: one
+  backlog ticket each (branch kit/review-notes), for a later PR to pick up.
 - `kit runner release-run`: every feature proof and the verify driver on the tip, like a user going through the whole
   app; the report lists what fails with the reproduce commands, for agents to pick up as fix PRs.
 - `kit runner maintenance`: each due `maintenance <name> run="..." every=daily` row runs as the runner user on a copy
@@ -17,7 +18,7 @@ import subprocess
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
-from kit import automation, checks, errors, gitutil, prcmd, preflight, proofs, review, runas, secretguard, sweep
+from kit import automation, checks, errors, gitutil, prcmd, preflight, proofs, review, runas, secretguard, sweep, tofix
 from kit.runner import Candidate, Workspace, flaky_report, make_bundle, run_level_as_runner
 from kit.settings import Settings
 
@@ -97,9 +98,28 @@ def nightly(ws: Workspace, settings: Settings, runner_user: Optional[str]) -> Di
         if wanted != status_text:
             out["pr"] = gatekeeper_pr(ws, "kit/nightly-numbers", "Nightly: flaky list in STATUS",
                                       "Machine numbers from the nightly run of %s." % candidate.commit[:12], {"docs/STATUS.md": wanted})
-    out["line"] = "nightly %s: %s%s; %s" % (candidate.commit[:10], "ok" if out["ok"] else "FAILED (issue #%s)" % out["report"],
-                                            ", PR #%s" % out["pr"] if out["pr"] else "", hotspots_line)
+    out["notes_pr"] = file_review_notes(ws)
+    out["line"] = "nightly %s: %s%s%s; %s" % (candidate.commit[:10], "ok" if out["ok"] else "FAILED (issue #%s)" % out["report"],
+                                              ", PR #%s" % out["pr"] if out["pr"] else "",
+                                              ", notes PR #%s" % out["notes_pr"] if out["notes_pr"] else "", hotspots_line)
     return out
+
+
+def file_review_notes(ws: Workspace) -> Optional[int]:
+    """Open or refresh the Gatekeeper PR that adds kept reviewer notes to the backlog. A note whose ticket is on the
+    target already is dropped from the state."""
+    tip = ws.tip()
+    kept: List[Dict[str, Any]] = []
+
+    def keep(state: Dict[str, Any]) -> None:
+        kept[:] = [n for n in state.get("review_notes", []) if ws.show(tip, tofix.note_path(n)) is None]
+        state["review_notes"] = list(kept)
+    ws.update_state(keep)
+    if not kept:
+        return None
+    return gatekeeper_pr(ws, "kit/review-notes", "Backlog: reviewer notes from merged PRs",
+                         "%d reviewer note%s that merged PRs left for later, one backlog ticket each." % (len(kept), "" if len(kept) == 1 else "s"),
+                         tofix.note_backlog_files(kept, today()))
 
 
 def hotspots_report(root: str, settings: Settings) -> Tuple[str, List[str]]:
