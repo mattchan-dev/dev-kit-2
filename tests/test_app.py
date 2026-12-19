@@ -93,7 +93,6 @@ class AppCreateTest(unittest.TestCase):
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, **kw)
 
     def wait_until_serving(self, port):
-        # A slow start (a loaded machine, a traced run) must not read as a refused callback.
         for _ in range(100):
             try:
                 return urllib.request.urlopen("http://127.0.0.1:%d/" % port, timeout=5).read().decode()
