@@ -73,7 +73,7 @@ flowchart LR
 ```
 
 1. **The Owner asks for something.** For example, for a hugging robot: "the hug should let go if someone squeezes too hard" (see example 2). If it's something new, the agent first writes a short plan so the idea can be questioned before any work starts.
-2. **The agent works on its own copy.** It never touches the official version. It runs quick checks as it goes; on its own machine a quick check runs only the tests tied to what it just changed (`picked 8 of 600 tests`), while the Runner always runs them all.
+2. **The agent works on its own copy.** It never touches the official version. It runs quick checks as it goes; on its own machine a quick check runs only the tests tied to what it just changed (`picked 34 of 607 tests`), while the Runner always runs them all.
 3. **The agent shows it working.** Each **feature** has a small script, called a **proof**, that uses it the way a person would and saves what happened: screenshots, logs or a chart. That saved material is the **evidence**.
 4. **The agent sends in the proposal.** One command fills in the description, a log entry and a checklist of good habits (the **preflight** list, see [PREFLIGHT.md](../PREFLIGHT.md), one line per habit), and attaches the evidence. The kit ticks every habit it can prove on its own, and `kit marks` says why each tick is there.
 5. **The Runner checks everything again on its own.** It doesn't take the agent's word for anything. It builds exactly what would go in, runs every test, runs the proofs again and posts the evidence on the PR. A fresh reviewer reads the change too.

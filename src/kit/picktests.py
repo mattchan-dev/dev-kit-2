@@ -540,6 +540,10 @@ def edits_between(root: str, base: str, head: str, used: Set[str], pick_all: Lis
     return edits
 
 
+def plural(count: int, word: str) -> str:
+    return "%d %s%s" % (count, word, "" if count == 1 else "s")
+
+
 class Pick:
     def __init__(self, root: str, row: Row, map_file: str, data: Optional[Dict[str, object]], sig: str, tree: str):
         self.root = root
@@ -564,12 +568,13 @@ class Pick:
             return "all tests: %s; the picking map is rebuilt from this run" % self.reason
         what = self.edits.describe() if self.edits else "the edits"
         if self.failed:
-            what += " (with %d test%s that failed before)" % (len(self.failed), "" if len(self.failed) == 1 else "s")
+            what += " (with %s that failed before)" % plural(len(self.failed), "test")
         if self.untraced:
-            what += " (with %d test%s whose processes were not all traced)" % (len(self.untraced), "" if len(self.untraced) == 1 else "s")
+            what += " (with %s whose processes were not all traced)" % plural(len(self.untraced), "test")
+        everything = "the Runner's full check runs all %d" % total
         if not self.ids:
-            return "picked no tests: none is tied to %s since the last pass (new tests still run); the Runner's full check runs all %d" % (what, total)
-        return "picked %d of %d tests for %s since the last pass; the Runner's full check runs all %d" % (len(self.ids), total, what, total)
+            return "picked no tests: none is tied to %s since the last pass (new tests still run); %s" % (what, everything)
+        return "picked %d of %d tests for %s since the last pass; %s" % (len(self.ids), total, what, everything)
 
 
 def suite_tests(settings: Settings, changed: Iterable[str], known: Iterable[str]) -> Set[str]:
@@ -595,7 +600,7 @@ def prepare(root: str, row: Row, settings: Settings, tree: str, env: Optional[Di
         pick.reason = "the check row or its test tools changed"
     elif not tests:
         pick.reason = "the map holds no tests"
-    elif not gitutil.run(["cat-file", "-e", "%s^{tree}" % data.get("tree", "")], cwd=root, check=False).returncode == 0:
+    elif gitutil.run(["cat-file", "-e", "%s^{tree}" % data.get("tree", "")], cwd=root, check=False).returncode != 0:
         pick.reason = "git no longer has the tree of the last pass"
     else:
         used = {u.split("::", 1)[0].split(READ, 1)[0] for found in tests.values() for u in found}
@@ -683,7 +688,7 @@ def fold(pick: Pick, ok: bool, tree_after: str, traced: Dict[str, Set[str]], out
                                                    else "the tests failed and the runner did not say which")]
         tests, base, still, blind = traced, pick.tree, failed, lost
     else:
-        tests = dict(tests_of(data), **traced) if unchanged else tests_of(data)
+        tests = {**tests_of(data), **traced} if unchanged else tests_of(data)
         if traced and unchanged:
             for gone in set(pick.ids) - set(traced):
                 tests.pop(gone, None)

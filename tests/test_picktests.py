@@ -713,21 +713,33 @@ class WhoPicksTest(unittest.TestCase):
 
 
 class RunnerPickTest(unittest.TestCase):
-    def test_the_runner_runs_picked_and_unknown_tests_only(self):
+    def run_folder(self, pick):
         folder = tempfile.mkdtemp(prefix="kit-pickfile-")
         self.addCleanup(shutil.rmtree, folder, True)
-        path = os.path.join(folder, "pick.json")
-        with open(path, "w") as handle:
-            json.dump({"run": ["m.A.test_a"], "known": ["m.A.test_a", "m.A.test_b"]}, handle)
-        pick = run_tests.read_pick(path)
+        for name in ("a", "b", "new"):
+            with open(os.path.join(folder, "test_%s.py" % name), "w") as handle:
+                handle.write("import os\nimport unittest\n\n\nclass T(unittest.TestCase):\n    def test_it(self):\n"
+                             "        self.assertNotIn('KIT_PICK_FILE', os.environ)\n")
+        env = dict(os.environ)
+        if pick is not None:
+            env["KIT_PICK_FILE"] = os.path.join(folder, "pick.json")
+            with open(env["KIT_PICK_FILE"], "w") as handle:
+                json.dump(pick, handle)
+        script = os.path.join(ROOT, "tests", "run_tests.py")
+        return subprocess.run([sys.executable, script, "--folder", folder, "--workers", "1", "--times-file",
+                               os.path.join(folder, "times.json")], env=env, capture_output=True, text=True, timeout=120)
 
-        class Fake:
-            def __init__(self, name):
-                self.name = name
+    def test_the_runner_runs_picked_and_unknown_tests_and_hides_the_pick_from_them(self):
+        done = self.run_folder({"run": ["test_a.T.test_it"], "known": ["test_a.T.test_it", "test_b.T.test_it"]})
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("picked 2 of 3 tests (kit check)", done.stdout)
+        self.assertIn("Ran 2 tests", done.stdout)
 
-            def id(self):
-                return self.name
-        tests = [Fake("m.A.test_a"), Fake("m.A.test_b"), Fake("m.A.test_new")]
-        self.assertEqual([t.id() for t in run_tests.picked_only(tests, pick)], ["m.A.test_a", "m.A.test_new"])
+    def test_a_pick_of_no_tests_runs_none(self):
+        done = self.run_folder({"run": [], "known": ["test_a.T.test_it", "test_b.T.test_it", "test_new.T.test_it"]})
+        self.assertEqual((done.returncode, done.stdout.strip().splitlines()[-1]), (0, "Ran 0 tests: OK"))
+
+    def test_no_pick_file_or_a_broken_one_runs_everything(self):
         self.assertIsNone(run_tests.read_pick(""))
-        self.assertIsNone(run_tests.read_pick(os.path.join(folder, "missing.json")))
+        self.assertIsNone(run_tests.read_pick(os.path.join(tempfile.gettempdir(), "missing-kit-pick.json")))
+        self.assertIn("Ran 3 tests", self.run_folder(None).stdout)
