@@ -3,4 +3,5 @@
 Written by `kit overview confirm`; the Runner folds it into docs/overview/src.md at merge and deletes it.
 
 area: src
-fingerprint: src/=43458f1d993a2c4b63eda1b9db39d36670d7e6ed
+fingerprint: src/=7ac9433de3b3ec7e6ef5d579c6e7937e841f53d4
+no-change: covers= drives hotspots too; same files and roles
