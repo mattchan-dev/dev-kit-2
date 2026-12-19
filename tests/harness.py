@@ -7,14 +7,14 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "src"))
 
 from kit import preflight
 
-_BUILT: Dict[str, str] = {}
+_BUILT: Dict[Tuple[str, int], str] = {}
 # Under /tmp, not $TMPDIR: on macOS that is private to this user, and the sandbox runner user (nobody) must read it.
 BUILD_DIR = tempfile.mkdtemp(prefix="kit-build-", dir="/tmp")
 
@@ -65,16 +65,19 @@ def write_owner_only(path: str, text: str) -> None:
 
 
 def pyz(version: str = "release-1") -> str:
-    if version not in _BUILT:
-        out = os.path.join(BUILD_DIR, version, "kit.pyz")
+    """kit.pyz for version, built once per process. The folder names the process: run_tests.py forks its workers after
+    BUILD_DIR is made, and two workers building into one folder at once broke each other's build."""
+    key = (version, os.getpid())
+    if key not in _BUILT:
+        out = os.path.join(BUILD_DIR, "%s-%d" % key, "kit.pyz")
         subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "build_pyz.py"), "--version", version, "--out", out],
                        check=True, capture_output=True)
         with open(out, "rb") as handle:
             import hashlib
             with open(out + ".sha256", "w") as sha:
                 sha.write(hashlib.sha256(handle.read()).hexdigest() + "\n")
-        _BUILT[version] = out
-    return _BUILT[version]
+        _BUILT[key] = out
+    return _BUILT[key]
 
 
 def can_sudo_nobody() -> bool:

@@ -281,3 +281,21 @@ class RunTestsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def build_in_child(version: str) -> None:
+    import harness
+    harness._BUILT.clear()
+    harness.pyz(version)
+
+
+class ForkedWorkersBuildTest(unittest.TestCase):
+    def test_workers_forked_after_the_build_folder_is_made_each_build_their_own_kit(self) -> None:
+        import multiprocessing
+        context = multiprocessing.get_context("fork")
+        children = [context.Process(target=build_in_child, args=("fork-race",)) for _ in range(6)]
+        for child in children:
+            child.start()
+        for child in children:
+            child.join(60)
+        self.assertEqual([child.exitcode for child in children], [0] * 6)
