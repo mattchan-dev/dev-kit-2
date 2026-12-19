@@ -71,8 +71,11 @@ def pyz(version: str = "release-1") -> str:
                        check=True, capture_output=True)
         with open(out, "rb") as handle:
             import hashlib
-            with open(out + ".sha256", "w") as sha:
-                sha.write(hashlib.sha256(handle.read()).hexdigest() + "\n")
+            digest = hashlib.sha256(handle.read()).hexdigest()
+        tmp = "%s.sha256.%d.tmp" % (out, os.getpid())
+        with open(tmp, "w") as sha:
+            sha.write(digest + "\n")
+        os.replace(tmp, out + ".sha256")
         _BUILT[version] = out
     return _BUILT[version]
 
@@ -169,7 +172,7 @@ class Sandbox:
             env.pop(key, None)
         env.update(KIT_GITHUB_FAKE=self.state, KIT_GITHUB_ACTOR=actor, KIT_QUEUE_DIR=os.path.join(self.dir, "queues"),
                    KIT_QUEUE_LOG_DIR=os.path.join(self.dir, "queue-logs"), KIT_FAKE_PUSHER=actor, KIT_TODAY="2026-12-10",
-                   KIT_HOST_CONFIG=self.hosts[host or next(iter(self.hosts))], GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
+                   KIT_HOST_CONFIG=self.hosts[host or next(iter(self.hosts))], KIT_QUEUE_HEAVY_SLOTS="1", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
                    GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid")
         env.update(extra)
         return env

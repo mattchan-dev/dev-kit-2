@@ -1,4 +1,5 @@
-"""The PR body shows plain ✅/⬜ marks (never checkboxes) that the preflight check still reads, and the Agent's login comes from its own token."""
+"""The PR body shows plain ✅/⬜ marks (never checkboxes) that the preflight check still reads, and the Agent's login comes from its own token and is the user it pushes as."""
+import base64
 import os
 import time
 import unittest
@@ -6,7 +7,7 @@ from unittest import mock
 
 import harness  # puts src/ on the import path
 
-from kit import github, preflight
+from kit import errors, github, preflight
 
 HABITS = ["Plan first", "Script the chore", "Formal model"]
 
@@ -38,7 +39,8 @@ class CheckboxBodyTest(unittest.TestCase):
         self.assertEqual(marks[preflight.norm("Formal model")], ("waived", "Owner agreed"))
 
     def test_a_skip_without_a_reason_still_fails_and_unmarked_stays_unmarked(self):
-        body = "- [x] Plan first: applied\n- [ ] Script the chore: skipped\n" + preflight.template(["Formal model"], {})
+        body = preflight.template(["Formal model"], {}).replace(
+            preflight.SECTION + "\n\n", preflight.SECTION + "\n\n- [x] Plan first: applied\n- [ ] Script the chore: skipped\n")
         problems = preflight.check_body(body, HABITS)
         self.assertEqual(len(problems), 2)
         self.assertTrue(any("Script the chore" in p and "without a reason" in p for p in problems))
@@ -80,6 +82,28 @@ class AgentLoginTest(unittest.TestCase):
         gh, first, _, calls = self.agent({"KIT_AGENT_GITHUB_TOKEN": "tok-3"}, {"agent-login": "named-agent"})
         self.assertEqual(first, "named-agent")
         self.assertEqual(calls, [])
+
+
+class PushAuthTest(unittest.TestCase):
+    def push_user(self, gh):
+        header = gh.git_env()["GIT_CONFIG_VALUE_0"]
+        self.assertTrue(header.startswith("AUTHORIZATION: basic "))
+        return base64.b64decode(header.split(" ", 2)[2]).decode()
+
+    def test_the_agent_pushes_under_its_own_login_so_github_allows_workflow_files(self):
+        gh = github.RealGitHub(lambda: ("agent-tok", time.time() + 3600), "the-agent")
+        self.assertEqual(self.push_user(gh), "the-agent:agent-tok")
+
+    def test_an_empty_login_refuses_instead_of_pushing_as_blank(self):
+        gh = github.RealGitHub(lambda: ("tok", time.time() + 3600), "")
+        with mock.patch.object(github.RealGitHub, "_call", return_value={"login": ""}), \
+                self.assertRaises(errors.KitError) as caught:
+            gh.git_env()
+        self.assertIn("no GitHub login to push as", str(caught.exception))
+
+    def test_the_gatekeeper_app_pushes_as_x_access_token(self):
+        gh = github.RealGitHub(lambda: ("app-tok", time.time() + 3600), "kit-gatekeeper" + github.APP_SUFFIX)
+        self.assertEqual(self.push_user(gh), "x-access-token:app-tok")
 
 
 if __name__ == "__main__":

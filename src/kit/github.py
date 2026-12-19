@@ -479,7 +479,11 @@ class RealGitHub(GitHub):
         return "https://github.com/%s.git" % repo
 
     def git_env(self) -> Dict[str, str]:
-        header = "AUTHORIZATION: basic " + base64.b64encode(("x-access-token:" + self._auth()).encode()).decode()
+        login = self.login
+        if not login:
+            raise errors.KitError("no GitHub login to push as: name it with agent-login in the host config")
+        user = "x-access-token" if login.endswith(APP_SUFFIX) else login
+        header = "AUTHORIZATION: basic " + base64.b64encode((user + ":" + self._auth()).encode()).decode()
         return {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "http.https://github.com/.extraheader", "GIT_CONFIG_VALUE_0": header}
 
 

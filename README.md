@@ -6,7 +6,11 @@
 
 One gate between coding agents and `main`: agents open PRs from their fork, a Runner host checks each PR as an unprivileged user, signs a pass certificate for the exact tree, and only the Gatekeeper App merges that tree after the Owner's yes, once the PR's To fix list has nothing that blocks the merge. Anything else that reaches `main` gets a revert PR. The kit sets every preflight mark it can prove (`kit marks`); the Runner writes those lines into the PR body on each poll and keeps the Owner's sign-off box current.
 
-Review loop: the Runner keeps one To fix comment per PR with failed checks, reviewer findings and the Owner's own PR comments. The agent waits for it with `kit pr --watch`, fixes and pushes, or answers an item with `kit answer`; `kit watch` starts a new agent session when the list gets new items and no session is on it (a new push or a new Owner comment), and `kit watch install` runs it every 2 minutes on the agent's always-on machine. After `option review-rounds` rounds (12 here) the loop stops waking the agent and hands the PR to the Owner. The Owner's items and a trusted reviewer's blockers hold the merge until the Owner ticks them.
+Review loop: the Runner keeps one To fix comment per PR with failed checks, reviewer findings and the Owner's own PR comments. The agent fixes and pushes, or answers an item with `kit answer`. After `option review-rounds` rounds (12 here) the loop stops waking the agent and hands the PR to the Owner.
+
+How the agent is woken: `kit pr --watch` waits for the Runner's results on the agent's commit. `kit watch` starts a new agent session when the list gets new items (a new push or a new Owner comment) and no session is on it, and `kit watch install` runs it every 2 minutes on the agent's always-on machine. A claim comment on the PR keeps a second host off it.
+
+What holds the merge: the Owner's items, until the Owner ticks them. A trusted reviewer's blocker, until it is fixed, the Owner ticks it, or that reviewer accepts the agent's defer or won't-fix answer. A review with only notes ends the loop, and the notes go to the backlog. When peer review still blocks a passing head, the Owner can override it for that head with a tick and an `owner-override: <reason>` comment.
 
 `kit check` on an agent's machine reuses a check's pass on exactly the same code; `kit check --no-cache` or `cache=no` on a check row runs it fresh, and the Runner always runs every check.
 
@@ -54,7 +58,7 @@ flowchart TD
     door[Agent: kit door release-tag] --> yes[Owner: yes in the door issue]
     yes --> again[Agent: kit door release-tag again]
     again --> tag[Gatekeeper: tag release-N]
-    tag --> pyz[kit.pyz published, projects pin it in kit.lock]
+    tag --> pyz["GitHub Actions publishes kit.pyz, projects pin it in kit.lock"]
 ```
 
 On a Runner host the kit runs like this:

@@ -1,4 +1,4 @@
-"""Release 2 commands: `kit test-drive`, `kit verify`, `kit flaky`, `kit report tests` and the iOS helpers."""
+"""Release 2 commands: `kit test-drive`, `kit verify`, `kit flaky`, `kit report tests`, `kit report hotspots` and the iOS helpers."""
 import argparse
 import json
 import os
@@ -6,7 +6,7 @@ import shutil
 import sys
 from typing import Dict, List, Optional
 
-from kit import checks, errors, gitutil, guard, layout, proofs, queues, rules, runner
+from kit import checks, errors, gitutil, guard, layout, proofs, queues, rules, runner, sweep
 from kit.cli import command, opt
 from kit.settings import Settings, load
 
@@ -122,15 +122,12 @@ def old_code_report(root: str, settings: Settings) -> List[Dict]:
     report = []
     for suite in settings.of("suite"):
         folders = suite.list_opt("folders")
-        code = [p for p in tracked if rules.in_any(p, folders) and p not in test_files and os.path.splitext(p)[1] in CODE_EXT]
+        code = [p for p in tracked if rules.in_any(p, folders) and p not in test_files and os.path.splitext(p)[1] in sweep.CODE_EXT]
         untested = [p for p in code if os.path.splitext(os.path.basename(p))[0] not in test_text]
         report.append({"suite": suite.name, "folders": folders, "code_files": len(code), "untested": untested,
                        "checks": [r.name for r in settings.of("check") if r.opts.get("suite") == suite.name],
                        "features": [p.name for p in proofs.all_proofs(settings) if p.suite == suite.name]})
     return report
-
-
-CODE_EXT = {".py", ".js", ".ts", ".tsx", ".jsx", ".swift", ".kt", ".go", ".rb", ".rs", ".java", ".sh", ".m", ".mm", ".c", ".cc", ".cpp"}
 
 
 @command("report tests", "Old-code test report: per suite, code files no test or proof mentions, and its checks and features",
@@ -151,6 +148,15 @@ def cmd_report_tests(args) -> int:
         for path in item["untested"][:50]:
             print("  - %s" % path)
         print("")
+    return 0
+
+
+@command("report hotspots", "Parsers, text round trips and state machines in all of the code, and whether a property or model row covers each",
+         "kit report hotspots", [opt("--json", action="store_true", help="print JSON")])
+def cmd_report_hotspots(args) -> int:
+    root, settings = _root_settings()
+    report = sweep.find(root, settings)
+    print(json.dumps(report, indent=1) if args.json else "\n".join(sweep.render(report)))
     return 0
 
 

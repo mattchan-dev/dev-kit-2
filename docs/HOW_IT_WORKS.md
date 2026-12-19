@@ -77,9 +77,11 @@ flowchart LR
 3. **The agent shows it working.** Each **feature** has a small script, called a **proof**, that uses it the way a person would and saves what happened: screenshots, logs or a chart. That saved material is the **evidence**.
 4. **The agent sends in the proposal.** One command fills in the description, a log entry and a checklist of good habits (the **preflight** list, see [PREFLIGHT.md](../PREFLIGHT.md), one line per habit), and attaches the evidence. The kit ticks every habit it can prove on its own, and `kit marks` says why each tick is there.
 5. **The Runner checks everything again on its own.** It doesn't take the agent's word for anything. It builds exactly what would go in, runs every test, runs the proofs again and posts the evidence on the PR. A fresh reviewer reads the change too.
-6. **Problems come back as one list.** Failed tests, the reviewer's comments and the Owner's own comments all land in one **To fix** list. When new items appear, even a new Owner comment on a version already checked, an agent starts on them by itself within minutes on an always-on machine. The agent fixes each item or explains why not. A reviewer's must-fix item stays in the way until it is fixed, the reviewer accepts the agent's reason, or the Owner ticks it. A review with only small notes ends the loop: the notes go to the backlog (the list of later work). If it still isn't settled after a set number of rounds (twelve, in this repo), the agent stops and the Owner takes over.
-7. **The Owner decides.** They look at the evidence and at a short **sign-off box**, which only lists the habits that were skipped or waived (excused by the Owner), and says how many review rounds ran. Everything the kit could confirm itself is already ticked. Once the Owner says yes, the Runner stamps that exact version as approved (a **pass certificate**), and the Gatekeeper adds it.
-8. **Safety nets keep running.** Every night the Runner tests the whole official version again and raises an alarm if something broke. If anything ever gets in without approval, the kit automatically opens a proposal to undo it.
+6. **Problems come back as one list.** Failed tests, the reviewer's comments and the Owner's own comments all land in one **To fix** list. When new items appear, even a new Owner comment on a version already checked, an agent starts on them by itself within minutes on an always-on machine. The agent fixes each item or explains why not. A reviewer's must-fix item stays in the way until it is fixed, the reviewer accepts the agent's reason, or the Owner ticks it. When a new push fails its tests (a merge conflict, say), no review runs on it, so the reviewer's open items from the last push stay on the list instead of disappearing. A review with only small notes ends the loop: the notes go to the backlog (the list of later work). When a round also has must-fix items, the agent fixes its notes too. If it still isn't settled after a set number of rounds (twelve, in this repo), the agent stops and the Owner takes over.
+7. **The Owner decides.** They look at the evidence and at a short **sign-off box**, which only lists the habits that were skipped or waived (excused by the Owner) and says how many review rounds ran. Everything the kit could confirm itself is already ticked. Once the Owner says yes, the Runner stamps that exact version as approved (a **pass certificate**), and the Gatekeeper adds it.
+8. **Safety nets keep running.** Every night the Runner tests the whole official version again and raises an alarm if something broke. It also lists the places where random-input (property) tests or a model would pay off, such as code that reads text from GitHub or a status that moves through steps, and says which ones a property test or a model already covers (`kit report hotspots` shows the same list on demand). If anything ever gets in without approval, the kit automatically opens a proposal to undo it.
+
+   A model tries every order of events on such a status, like a push after the Owner's approval or a check that fails mid-review, and checks that the rules that must always hold still do; the kit has one for its own merge gate's rules.
 
 ### Risky actions need a yes every time
 
@@ -87,6 +89,8 @@ Some actions cost money or can't be taken back: publishing a release, a paid ser
 
 - A **one-way door** can't be undone, so the Owner has to say yes every single time.
 - A **two-way door** can be undone, so the Owner can say yes once for a day, or until a date they pick.
+
+A kit release is one such door. After the Owner's yes, the Gatekeeper tags the release, and GitHub then builds kit.pyz and publishes it, but only if it is exactly the file the Owner said yes to. A tag made outside the door is published only when the Owner starts the publish by hand.
 
 ## What runs by itself, and what needs you
 
@@ -111,7 +115,7 @@ Some actions cost money or can't be taken back: publishing a release, a paid ser
 Everything the Runner checks is listed in one file, `kit-settings`, and only the Owner can change it. Each line says what kind of check it is and gives it a name. Most lines also name a command to run: if the command finishes without an error, the check passes. A few are simple rules instead, like the `also-update` line in example 4.
 
 ```
-check    tests        run="cd tests && python3 -m unittest discover -s ."
+check    tests        run="cd tests && python3 run_tests.py"
 feature  "review loop"  proof="python3 tests/proofs/review_loop.py"
 door     release-tag  one-way  run="python3 scripts/release_tag.py"
 ```

@@ -122,14 +122,19 @@ def host_repos(args) -> List[str]:
 @command("runner poll", "Runner: check open PRs (full check, sign, comment), merge approved ones, revert uncertified commits",
          "kit runner poll --repo my-org/my-app",
          [opt("--repo"), opt("--all", action="store_true", help="every repo in the host config"),
-          opt("--judged", action="store_true", help=argparse.SUPPRESS), opt("--no-merge", action="store_true")],
+          opt("--judged", action="store_true", help=argparse.SUPPRESS), opt("--pr", type=int, help=argparse.SUPPRESS),
+          opt("--no-merge", action="store_true")],
          runnable_example=False)
 def cmd_runner_poll(args) -> int:
+    if args.pr is not None and args.all:
+        raise errors.KitError("--pr names one PR of one repo; pass --repo with it, not --all")
     host = hostmod.load()
+    failed = False
     for repo in host_repos(args):
-        summary = runner.poll(repo, host, judged=args.judged, merge_ready=not args.no_merge)
+        summary = runner.poll(repo, host, judged=args.judged, merge_ready=not args.no_merge, only_pr=args.pr)
         print(json.dumps(summary, sort_keys=True))
-    return 0
+        failed = failed or bool(summary.get("error") or summary.get("errors"))
+    return 1 if failed else 0
 
 
 @command("install", "Put the kit in a new or existing repo on a branch (old kit removed, docs, rules to-do list, hot-file scan)",
@@ -257,9 +262,11 @@ def cmd_pr(args) -> int:
     gh = github.for_role("agent")
     me = watch.host_name()
     watch.post_claim(gh, result["repo"], result["number"], watch.claim_text("working", me, head, [], "Waiting for the Runner's results."))
-    found = watch.wait(gh, result["repo"], result["number"], head, watch.state_dir(root),
-                       args.watch_timeout, args.watch_interval, gatekeeper=watch.gatekeeper_login(settings_here(root)))
-    watch.post_claim(gh, result["repo"], result["number"], watch.claim_text("done", me, head, [], "`kit pr --watch` finished."))
+    try:
+        found = watch.wait(gh, result["repo"], result["number"], head, watch.state_dir(root),
+                           args.watch_timeout, args.watch_interval, gatekeeper=watch.gatekeeper_login(settings_here(root)))
+    finally:
+        watch.post_claim(gh, result["repo"], result["number"], watch.claim_text("done", me, head, [], "`kit pr --watch` finished."))
     print(found["body"] if found["ready"] else "no results for %s yet; run `kit pr --watch` again later" % head[:10])
     return watch.exit_code(found)
 
@@ -533,7 +540,7 @@ def cmd_secrets_scrub(args) -> int:
     return 0
 
 
-@command("queue", "Run a command in a machine-wide queue: express (15 slots, 10 s cap), standard (3) or heavy (1)",
+@command("queue", "Run a command in a machine-wide queue: express (15 slots, 10 s cap), standard or heavy (slots per host)",
          "kit queue standard -- echo hello",
          [opt("name", choices=list(queues.QUEUES)), opt("--rerun-safe", action="store_true", help="express overrun moves to standard"),
           opt("cmd", nargs="+", help="the command, after --")])

@@ -1,4 +1,4 @@
-"""Machine-wide queues: express (15 slots, 10 s cap), standard (3) and heavy (1).
+"""Machine-wide queues: express (15 slots, 10 s cap), standard and heavy, sized per host (see slots()).
 
 Reused from the old kit's lane tools (lane.py, lane_shared.py). A slot is an fcntl.flock on an open file, so the
 kernel frees it when the holder exits, crashes or is killed; there are no pid files. Every OS user on the Runner host
@@ -23,11 +23,11 @@ import threading
 import time
 from typing import Dict, Iterator, List, Optional
 
-from kit import osusers, secretguard
+from kit import host as hostmod, osusers, secretguard
 
 QUEUES = ("express", "standard", "heavy")
 RANKS = {"express": 1, "standard": 1, "heavy": 2}
-DEFAULT_SLOTS = {"express": 15, "standard": 3, "heavy": 1}
+EXPRESS_SLOTS = 15
 DEFAULT_EXPRESS_CAP_S = 10
 OVERRUN_FLAG_AT = 3
 LOG_KEEP = 50
@@ -64,12 +64,53 @@ def log_dir() -> str:
     return os.environ.get("KIT_QUEUE_LOG_DIR") or os.path.join(os.path.expanduser("~"), ".kit", "queue-logs")
 
 
-def slots(queue: str) -> int:
-    raw = os.environ.get("KIT_QUEUE_%s_SLOTS" % queue.upper(), "")
+def cpu_slots(queue: str, cores: int) -> int:
+    """Slots a host with this many cores gets: heavy one per 6 cores (1 to 3), standard one per 4 cores (at least 3)."""
+    if queue == "heavy":
+        return min(3, max(1, cores // 6))
+    if queue == "standard":
+        return max(3, cores // 4)
+    return EXPRESS_SLOTS
+
+
+def _count(raw: str) -> Optional[int]:
     try:
-        return max(1, int(raw)) if raw else DEFAULT_SLOTS[queue]
+        return max(1, int(raw)) if raw else None
     except ValueError:
-        return DEFAULT_SLOTS[queue]
+        return None
+
+
+def host_slots(queue: str, host: hostmod.Host) -> Optional[int]:
+    """The host config's `queue <name> slots=N` row, if any."""
+    for row in host.rows:
+        if row.kind == "queue" and row.name == queue:
+            return _count(row.opts.get("slots", ""))
+    return None
+
+
+def readable_host() -> hostmod.Host:
+    """The host config, or an empty one when this user may not read it (a missing file already loads as empty)."""
+    try:
+        return hostmod.load()
+    except OSError:
+        return hostmod.Host([])
+
+
+def slots(queue: str, host: Optional[hostmod.Host] = None) -> int:
+    """KIT_QUEUE_<NAME>_SLOTS, else the host config's queue row, else what the host's cores allow."""
+    found = _count(os.environ.get("KIT_QUEUE_%s_SLOTS" % queue.upper(), ""))
+    if found is None and queue != "express":
+        found = host_slots(queue, host or readable_host())
+    return found if found is not None else cpu_slots(queue, os.cpu_count() or 1)
+
+
+def lock_name(queue: str, index: int) -> str:
+    """Heavy slot 0 keeps the file name older kits lock, so an older kit's heavy job and this kit's never overlap."""
+    return "heavy" if queue == "heavy" and index == 0 else "%s-%d" % (queue, index)
+
+
+def cpus_per_heavy_slot(host: Optional[hostmod.Host] = None) -> int:
+    return max(1, (os.cpu_count() or 1) // slots("heavy", host))
 
 
 def express_cap_s() -> float:
@@ -173,6 +214,29 @@ def pid_alive(pid: int) -> bool:
         return True
 
 
+PID_REUSE_SLACK_SECONDS = 5
+
+
+def process_age_seconds(pid: int) -> Optional[float]:
+    """How long the process with this pid has run, from `ps -o etime=` ([[dd-]hh:]mm:ss); None when ps cannot tell."""
+    try:
+        text = subprocess.run(["ps", "-o", "etime=", "-p", str(pid)], capture_output=True, text=True, timeout=5).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    match = re.fullmatch(r"(?:(?:(\d+)-)?(\d+):)?(\d+):(\d+)", text)
+    if not match:
+        return None
+    days, hours, minutes, seconds = (int(part or 0) for part in match.groups())
+    return float(((days * 24 + hours) * 60 + minutes) * 60 + seconds)
+
+
+def pid_reused(record: dict, now: float) -> bool:
+    """A record's pid now names a process that started after the record was written: the run died and the pid came back."""
+    written = record.get("queued_at") or record.get("started_at")
+    age = process_age_seconds(record["pid"])
+    return written is not None and age is not None and now - age > written + PID_REUSE_SLACK_SECONDS
+
+
 def all_meta(root: str) -> List[dict]:
     """Every live run's status record, from every user's u-<uid>/meta folder whose owner matches its name."""
     records = []
@@ -194,7 +258,7 @@ def all_meta(root: str) -> List[dict]:
             continue
         for file_name in files:
             record = read_meta(os.path.join(meta, file_name), uid)
-            if record and pid_alive(record["pid"]):
+            if record and pid_alive(record["pid"]) and not pid_reused(record, time.time()):
                 record["user"] = osusers.name_of(uid)
                 records.append(record)
     return records
@@ -263,7 +327,7 @@ class Ticket:
 
     def acquire(self) -> None:
         count = slots(self.queue)
-        names = ["heavy"] if self.queue == "heavy" else ["%s-%d" % (self.queue, i) for i in range(count)]
+        names = [lock_name(self.queue, i) for i in range(count)]
         handles = [open_lock(self.root, name) for name in names]
         self.write(state="waiting")
         last_notice = time.time()

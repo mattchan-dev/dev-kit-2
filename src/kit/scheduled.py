@@ -1,8 +1,9 @@
 """Scheduled runs (release 4), started by the Runner host's clock as the gatekeeper user. Each opens a PR or posts a
-report (an issue); none merges anything. Output is scrubbed; a quiet run is one line.
+report (an issue); none merges anything. Output is scrubbed; a quiet run is one line (the nightly adds its report).
 
 - `kit runner nightly`: full check and test-drive on the target's tip, the rules over every file, required docs present.
-  A failure is reported to the Owner (issue). The machine numbers that belong on main (the flaky list in
+  A failure is reported to the Owner (issue). Its output is its one-line result, then the hotspots report
+  (`kit report hotspots`); a report that cannot be made says why in one line and never stops the run. The machine numbers that belong on main (the flaky list in
   docs/STATUS.md) arrive as a PR from the Gatekeeper, and so do reviewer notes that merged PRs left unfiled: one
   backlog ticket each (branch kit/review-notes), for a later PR to pick up.
 - `kit runner release-run`: every feature proof and the verify driver on the tip, like a user going through the whole
@@ -15,9 +16,9 @@ import os
 import shutil
 import subprocess
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
-from kit import automation, checks, errors, gitutil, prcmd, preflight, proofs, review, runas, secretguard, tofix
+from kit import automation, checks, errors, gitutil, prcmd, preflight, proofs, review, runas, secretguard, sweep, tofix
 from kit.runner import Candidate, Workspace, flaky_report, make_bundle, run_level_as_runner
 from kit.settings import Settings
 
@@ -80,6 +81,7 @@ def nightly(ws: Workspace, settings: Settings, runner_user: Optional[str]) -> Di
         results, proof_results, _ = run_level_as_runner(ws, wt, candidate, settings, runner_user, "nightly %s" % ws.repo, "", "nightly")
         missing = [p for p in checks.REQUIRED_DOCS if not os.path.exists(os.path.join(wt, p))]
         status_text = open(os.path.join(wt, "docs/STATUS.md"), encoding="utf-8").read() if "docs/STATUS.md" not in missing else ""
+        hotspots_line, out["details"] = hotspots_report(wt, settings)
     ws.record_proofs({"proofs": proof_results, "pr": None, "commit": candidate.commit})
     failed = [r for r in results if not r.ok and not r.advisory]
     out["ok"] = not failed and not missing
@@ -97,9 +99,9 @@ def nightly(ws: Workspace, settings: Settings, runner_user: Optional[str]) -> Di
             out["pr"] = gatekeeper_pr(ws, "kit/nightly-numbers", "Nightly: flaky list in STATUS",
                                       "Machine numbers from the nightly run of %s." % candidate.commit[:12], {"docs/STATUS.md": wanted})
     out["notes_pr"] = file_review_notes(ws)
-    out["line"] = "nightly %s: %s%s%s" % (candidate.commit[:10], "ok" if out["ok"] else "FAILED (issue #%s)" % out["report"],
-                                          ", PR #%s" % out["pr"] if out["pr"] else "",
-                                          ", notes PR #%s" % out["notes_pr"] if out["notes_pr"] else "")
+    out["line"] = "nightly %s: %s%s%s; %s" % (candidate.commit[:10], "ok" if out["ok"] else "FAILED (issue #%s)" % out["report"],
+                                              ", PR #%s" % out["pr"] if out["pr"] else "",
+                                              ", notes PR #%s" % out["notes_pr"] if out["notes_pr"] else "", hotspots_line)
     return out
 
 
@@ -107,13 +109,26 @@ def file_review_notes(ws: Workspace) -> Optional[int]:
     """Open or refresh the Gatekeeper PR that adds kept reviewer notes to the backlog. A note whose ticket is on the
     target already is dropped from the state."""
     tip = ws.tip()
-    kept = [n for n in ws.load_state().get("review_notes", []) if ws.show(tip, tofix.note_path(n)) is None]
-    ws.update_state(lambda state: state.__setitem__("review_notes", kept))
+    kept: List[Dict[str, Any]] = []
+
+    def keep(state: Dict[str, Any]) -> None:
+        kept[:] = [n for n in state.get("review_notes", []) if ws.show(tip, tofix.note_path(n)) is None]
+        state["review_notes"] = list(kept)
+    ws.update_state(keep)
     if not kept:
         return None
     return gatekeeper_pr(ws, "kit/review-notes", "Backlog: reviewer notes from merged PRs",
                          "%d reviewer note%s that merged PRs left for later, one backlog ticket each." % (len(kept), "" if len(kept) == 1 else "s"),
                          tofix.note_backlog_files(kept, today()))
+
+
+def hotspots_report(root: str, settings: Settings) -> Tuple[str, List[str]]:
+    """(summary line, report lines), or one line saying why the report could not be made and no lines."""
+    try:
+        report = sweep.find(root, settings)
+    except Exception as exc:
+        return "hotspots: the report could not be made (%s: %s)" % (type(exc).__name__, str(exc)[:200]), []
+    return sweep.summary(report), sweep.render(report)
 
 
 def release_run(ws: Workspace, settings: Settings, runner_user: Optional[str]) -> Dict[str, Any]:

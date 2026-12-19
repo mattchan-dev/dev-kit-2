@@ -26,7 +26,7 @@ def main() -> int:
     handle_fd, tool = tempfile.mkstemp(prefix="kit-proof-reviewer-", suffix=".sh")
     with os.fdopen(handle_fd, "w") as handle:
         handle.write(FAKE_REVIEWER)
-    sb = Sandbox(extra_settings='reviewer  claude  run="sh %s"  session=json:session_id  trusted=yes\n' % tool)
+    sb = Sandbox(extra_settings='reviewer  claude  run="sh %s"  session=json:session_id  trusted=yes\noption  answer-quiet-seconds  0\n' % tool)
     log, checks = [], []
     try:
         sb.kit_run(["peer-review", "--test", "claude", "--repo", "org/app"], sb.dir, "kit-gatekeeper[bot]")
@@ -43,10 +43,9 @@ def main() -> int:
         body = to_fix(first)
         log += ["== PR #%d: the reviewer blocks" % first, body]
         blocker = [line.split("`")[1] for line in body.splitlines() if "**blocker**" in line][0]
+        says(tool, "changes", "\\nBLOCKER: rename the helper\\nACCEPT: %s" % blocker)
         answer = sb.kit_run(["answer", blocker, "won't fix: the name is part of the public API"], sb.agent, "agent").stdout
         log += ["$ kit answer %s \"won't fix: the name is part of the public API\"" % blocker, answer]
-        sb.poll()
-        says(tool, "changes", "\\nBLOCKER: rename the helper\\nACCEPT: %s" % blocker)
         sb.poll()
         body = to_fix(first)
         log += ["== the reviewer re-reviewed the same head and accepted", body]

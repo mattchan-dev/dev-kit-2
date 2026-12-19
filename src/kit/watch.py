@@ -21,6 +21,7 @@ under the clone's kit-watch folder (kept 14 days).
 import hashlib
 import json
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -47,8 +48,8 @@ CLAUDE_PROMPT = (
     "to merge, so settle every item. A BLOCKER must be fixed, or answered with `kit answer <id> \"defer: <reason>\"` (it "
     "files a backlog item) or `kit answer <id> \"won't fix: <reason>\"` with a reason the reviewer will accept; until the "
     "reviewer accepts it or the Owner ticks it, it still blocks the merge. A rejected answer means fix it or give a "
-    "better reason. Fix a SHOULD-FIX by default, or defer or decline it with a reason. You are pushing anyway, so also fix each small NOTE "
-    "and answer `kit answer <id> \"fixed in <sha>\"`; file any NOTE you do not fix with `kit backlog add \"<the note>\"`, "
+    "better reason. Fix a SHOULD-FIX by default, or defer or decline it with a reason. You are pushing anyway, so also fix each NOTE "
+    "and answer `kit answer <id> \"fixed in <sha>\"`; file only a NOTE that belongs outside this PR with `kit backlog add \"<the note>\"`, "
     "commit it, and answer `kit answer <id> \"logged: <path>\"`, so a later PR can pick it up. Fix the Owner's items. Give all your answers in one `kit answer <id> \"<answer>\" <id> \"<answer>\" ...` call, which posts one comment. Then run `kit check` and push with `kit pr --summary \"<one line>\"`. Do not run `kit pr --watch`: "
     "when the Runner posts new results, a new session starts. Stop when every open item is fixed or answered.")
 
@@ -182,14 +183,25 @@ def live_sessions(folder: str, limit_s: float) -> List[int]:
 def claim_text(state: str, host: str, head: str, ids: List[str], note: str = "", at: Optional[float] = None) -> str:
     at = at or time.time()
     when = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(at))
-    items = ", ".join("`%s`" % i for i in ids) or "none"
+    items = ", ".join(item_label(i) for i in ids) or "none"
     headline = {"working": "Agent working on this PR", "done": "Agent session finished",
                 "stopped": "Agent session stopped"}.get(state, "Agent session")
     lines = [CLAIM_MARKER, "%s: host %s, head `%s`, %s." % (headline, host, head[:10], when), "", "Open items it took: %s" % items]
     if note:
         lines += ["", note]
-    lines += ["", "<!-- claim state=%s host=%s at=%d -->" % (state, host, int(at))]
+    lines += ["", "<!-- claim state=%s host=%s at=%d -->" % (state, host_token(host), int(at))]
     return "\n".join(lines) + "\n"
+
+
+def item_label(item: str) -> str:
+    """One open id as people read it: the wake key's `:rejected` suffix becomes words."""
+    plain_id, _, why = item.partition(":")
+    return "`%s`%s" % (plain_id, " (answer rejected)" if why.startswith("rejected") else "")
+
+
+def host_token(host: str) -> str:
+    """The host name as the claim marker keeps it: one word, so a name with spaces or `=` still reads back."""
+    return re.sub(r"[^A-Za-z0-9._-]", "-", host or "") or "-"
 
 
 def parse_claim(body: str) -> Dict[str, str]:
@@ -204,7 +216,7 @@ def claimed_elsewhere(gh, repo: str, number: int, me: str, limit_s: float, now: 
     """The other host whose agent session claimed this PR within the time limit, or ""."""
     comment = gh.find_comment(repo, number, CLAIM_MARKER, gh.login) if hasattr(gh, "find_comment") else None
     claim = parse_claim(comment["body"]) if comment else {}
-    if claim.get("state") != "working" or claim.get("host") in ("", None, me):
+    if claim.get("state") != "working" or claim.get("host") in ("", None, host_token(me)):
         return ""
     try:
         at = float(claim.get("at", "0"))
@@ -299,7 +311,10 @@ def worktree_for(root: str, branch: str) -> str:
             gitutil.run(["worktree", "add", "-q", path, branch], cwd=root)
         else:
             gitutil.run(["worktree", "add", "-q", "--track", "-b", branch, path, remote], cwd=root)
-    gitutil.run(["merge", "-q", "--ff-only", remote], cwd=path, check=False)
+    merged = gitutil.run(["merge", "-q", "--ff-only", remote], cwd=path, check=False)
+    if merged.returncode != 0:
+        raise OSError("the worktree %s has diverged from the pushed branch %s (an unpushed commit?): %s"
+                      % (path, branch, (merged.stderr or merged.stdout or "").strip()[:200]))
     return path
 
 
