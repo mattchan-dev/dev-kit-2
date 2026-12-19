@@ -88,6 +88,8 @@ Some actions cost money or can't be taken back: publishing a release, a paid ser
 - A **one-way door** can't be undone, so the Owner has to say yes every single time.
 - A **two-way door** can be undone, so the Owner can say yes once for a day, or until a date they pick.
 
+A kit release is one such door. After the Owner's yes, the Gatekeeper tags the release, and GitHub then builds kit.pyz and publishes it, but only if it is exactly the file the Owner said yes to. A tag made outside the door is published only when the Owner starts the publish by hand.
+
 ## What runs by itself, and what needs you
 
 | Happens automatically | Needs the Owner |

@@ -54,7 +54,7 @@ flowchart TD
     door[Agent: kit door release-tag] --> yes[Owner: yes in the door issue]
     yes --> again[Agent: kit door release-tag again]
     again --> tag[Gatekeeper: tag release-N]
-    tag --> pyz[kit.pyz published, projects pin it in kit.lock]
+    tag --> pyz["GitHub Actions publishes kit.pyz, projects pin it in kit.lock"]
 ```
 
 On a Runner host the kit runs like this:
