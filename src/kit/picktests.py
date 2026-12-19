@@ -25,6 +25,7 @@ whole-check pass. The Runner, the Gatekeeper, CI and the scheduler never pick: t
 import ast
 import contextlib
 import fcntl
+import functools
 import hashlib
 import json
 import os
@@ -43,15 +44,12 @@ ALWAYS_ALL = ("kit-settings",)
 READ = "#read"
 
 
+@functools.lru_cache(maxsize=None)
 def hook_source(name: str) -> str:
     data = pkgutil.get_data("kit", name)
     if data is None:
         raise errors.KitError("the kit cannot read its own %s, which picked tests copy out as the trace hook" % name)
     return data.decode("utf-8")
-
-
-HOOK_TRACE = hook_source("trace_hook.py")
-HOOK_SITE = hook_source("trace_site.py")
 
 
 def disabled_reason(role: str, all_tests: bool = False, env: Optional[Dict[str, str]] = None) -> str:
@@ -114,7 +112,7 @@ def hook_dir(changed: Optional[List[str]] = None) -> str:
     found = require_private(folder, checkcache.cache_dir())
     if changed is not None:
         changed.extend(found)
-    for name, text in (("kit_trace.py", HOOK_TRACE), ("sitecustomize.py", HOOK_SITE)):
+    for name, text in (("kit_trace.py", hook_source("trace_hook.py")), ("sitecustomize.py", hook_source("trace_site.py"))):
         path = os.path.join(folder, name)
         try:
             with open(path, encoding="utf-8") as handle:
@@ -136,7 +134,7 @@ def map_path(root: str, row: Row) -> str:
 
 def signature(row: Row, env: Optional[Dict[str, str]] = None) -> str:
     env = dict(os.environ if env is None else env)
-    parts = {"format": FORMAT, "hook": hashlib.sha256((HOOK_TRACE + HOOK_SITE).encode()).hexdigest(), "opts": sorted(row.opts.items()), "tools": checkcache.tool_signs(row.opts.get("run", ""), env),
+    parts = {"format": FORMAT, "hook": hashlib.sha256((hook_source("trace_hook.py") + hook_source("trace_site.py")).encode()).hexdigest(), "opts": sorted(row.opts.items()), "tools": checkcache.tool_signs(row.opts.get("run", ""), env),
              "path": env.get("PATH", ""), "tool_env": sorted((k, v) for k, v in env.items() if k.startswith(checkcache.TOOL_ENV))}
     return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()
 
@@ -469,7 +467,7 @@ def edits_between(root: str, base: str, head: str, used: Set[str], pick_all: Lis
             modified.append(path)
     if edits.all_reason or not modified:
         return edits
-    diff = gitutil.run(["diff", "--no-renames", "-U0", base, head, "--"] + modified, cwd=root, check=False).stdout
+    diff = gitutil.run(["diff", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", "-U0", base, head, "--"] + modified, cwd=root, check=False).stdout
     ranges = hunks(diff)
     for path in modified:
         found = scopes(gitutil.show(base, path, cwd=root) or "") if path.endswith(".py") else None
@@ -628,7 +626,7 @@ def fold(pick: Pick, ok: bool, tree_after: str, traced: Dict[str, Set[str]], out
                                                    else "the tests failed and the runner did not say which")]
         tests, base, still, blind = traced, pick.tree, failed, lost
     else:
-        tests = dict(tests_of(data), **traced)
+        tests = dict(tests_of(data), **traced) if unchanged else tests_of(data)
         if traced:
             for gone in set(pick.ids) - set(traced):
                 tests.pop(gone, None)

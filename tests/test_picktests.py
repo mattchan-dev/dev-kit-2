@@ -110,6 +110,11 @@ class EditsTest(RepoCase):
         self.assertEqual(edits.files, set())
         self.assertEqual(edits.all_reason, "")
 
+    def test_diff_noprefix_in_git_config_keeps_function_edits(self):
+        git(["config", "diff.noprefix", "true"], self.root)
+        self.edit("app/code.py", "    total = a + b\n", "    total = b + a\n")
+        self.assertEqual((self.edits().functions, self.edits().files), ({"app/code.py::decorated"}, set()))
+
     def test_edits_outside_functions_name_the_whole_file(self):
         for old, new in (("LIMIT = 3", "LIMIT = 4"), ("        b=LIMIT):", "        b=1):"),
                          ("def other():\n    return 2\n", "def other():\n    return 2\n\n\nNEW = 1\n")):
@@ -285,6 +290,18 @@ class PickTest(RepoCase):
         self.write_trace(again, "t.b", "M %s/app/other.py" % root)
         picktests.finish(again, True, tree)
         self.assertEqual(picktests.load_map(pick.map_file)["failed"], [])
+
+    def test_a_tree_that_moved_during_a_picked_run_keeps_the_old_map_entries(self):
+        root = os.path.realpath(self.root)
+        self.save({"t.a": ["app/code.py", "app/code.py::plain"], "t.b": ["app/other.py"]})
+        self.edit("app/code.py", "    return a + LIMIT\n", "    return LIMIT + a\n")
+        pick = picktests.prepare(self.root, row(), self.settings, self.tree())
+        self.assertEqual(pick.ids, ["t.a"])
+        self.write_trace(pick, "t.a", "M %s/app/other.py" % root, "fail")
+        self.assertIn("the working tree changed while the tests ran", " ".join(picktests.finish(pick, False, "another-tree")))
+        data = picktests.load_map(pick.map_file)
+        self.assertEqual(picktests.tests_of(data)["t.a"], {"app/code.py", "app/code.py::plain"})
+        self.assertEqual(data["failed"], ["t.a"])
 
     def test_a_picked_test_the_runner_no_longer_has_leaves_the_map(self):
         root = os.path.realpath(self.root)
@@ -583,7 +600,8 @@ class HookTest(unittest.TestCase):
 
     def test_a_changed_hook_changes_the_signature(self):
         before = picktests.signature(row())
-        with mock.patch.object(picktests, "HOOK_TRACE", picktests.HOOK_TRACE + "\n"):
+        changed = picktests.hook_source("trace_hook.py") + "\n"
+        with mock.patch.object(picktests, "hook_source", lambda name: changed if name == "trace_hook.py" else ""):
             self.assertNotEqual(picktests.signature(row()), before)
 
 
