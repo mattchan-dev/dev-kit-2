@@ -65,10 +65,11 @@ has to run everything; the agent's own loop does not, as long as nothing it skip
 | Plain `cd tests && python3.9 run_tests.py`, no trace | 581 | 170 s |
 | `kit check`, traced full run that rebuilds the map | 581 | 233 s |
 | `kit check`, no edits since the last pass | 0 | 0.3 s |
-| `kit check` after an edit inside `picktests.owner_of` | 8 | 1.0 s |
+| `kit check` after an edit inside `picktests.owner_of` | 34 | 4.0 s |
 | `kit check` after an edit to `checkcache.cacheable`, which most kit runs reach | 184 | 163 s |
 
 A full traced run costs about 13–37% more than a plain one (another run with other work on the machine: 221 s plain, 249 s
 traced), and it happens only when the map has to be rebuilt; `--all-tests` turns picking off, so that run is plain
 and leaves the map as it was. A small edit's check printed:
-`picked 8 of 581 tests for 1 edited function since the last pass; the Runner's full check runs all 581`.
+`picked 34 of 607 tests for 1 edited function since the last pass; the Runner's full check runs all 607` (8 tests
+in 1.0 s before tests were also tied to the Python files they read as text).
