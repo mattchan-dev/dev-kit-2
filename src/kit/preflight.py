@@ -37,11 +37,29 @@ SECTION = "## Preflight"
 PENDING_PREFIX = "pending: "
 HINTS_INTRO = "Kit hints for the judgment lines:"
 SIGN_OFF_MARKER = "<!-- kit:sign-off -->"
+SIGN_OFF_LINK_MARKER = "<!-- kit:sign-off-link -->"
 APPLIED_MARK, OPEN_MARK, NOT_USED_MARK = "\u2705", "\u2b1c", "\u2796"
 NOTE_SEP = " \u2014 "
 NOTE = re.compile(re.escape(NOTE_SEP) + r"_(?:reviewer agrees \([^)]*\)|peer review blocks: [^\n]*)_$")
 LINE = re.compile(r"^\s*[-*]\s*(?:\[[ xX]\]\s*|[\u2705\u2b1c\u2796]\ufe0f?\s*)?(?P<name>[^:\n]+?)\s*:\s*(?P<status>applied|not used|skipped|waived)\b\s*[:\-\u2014]*\s*(?P<reason>.*)$", re.I)
 CHECKBOX = re.compile(r"^\s*[-*]\s*\[(?P<mark>[ xX])\]\s*(?P<text>.+?)\s*$")
+
+
+def sign_off_url(repo: str, number: int, comment_id: int) -> str:
+    return "https://github.com/%s/pull/%d#issuecomment-%d" % (repo, number, comment_id)
+
+
+def split_sign_off_link(body: str) -> Tuple[str, str]:
+    """(the PR body's sign-off link line or "", the body without it)."""
+    lines = (body or "").split("\n")
+    if lines and lines[0].startswith(SIGN_OFF_LINK_MARKER):
+        return lines[0], "\n".join(lines[1:]).lstrip("\n")
+    return "", body or ""
+
+
+def with_sign_off_link(body: str, url: str) -> str:
+    """The PR body starting with one line that links the Owner to the sign-off box."""
+    return "%s**Owner:** [sign-off box](%s)\n\n%s" % (SIGN_OFF_LINK_MARKER, url, split_sign_off_link(body)[1])
 
 
 def preflight_md() -> str:
