@@ -1081,7 +1081,8 @@ def check_pr(ws: Workspace, host: hostmod.Host, number: int, merge_ready: bool) 
         summary["prs"] = [pr_view(pr, record, reviews)]
         if record.get("ok") and merge_ready:
             try:
-                merge(ws, number, settings, record, auto_merge_status(ws, settings))
+                with ws.git_lock():
+                    merge(ws, number, settings, record, auto_merge_status(ws, settings))
                 ws.record_proofs(record)
                 summary["merged"].append(number)
             except errors.KitError as exc:
