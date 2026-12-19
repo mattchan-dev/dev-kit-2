@@ -171,6 +171,27 @@ class ParallelPollTest(unittest.TestCase):
         self.assertNotIn("prs", summary)
 
 
+class GitLockTest(unittest.TestCase):
+    PROBE = "import fcntl, sys\nwith open(sys.argv[1], 'a') as handle:\n    try:\n        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)\n        print('got it')\n    except OSError:\n        print('held')\n"
+
+    def test_git_lock_keeps_other_processes_out_and_nests_in_one(self) -> None:
+        state = tempfile.mkdtemp(prefix="kit-git-lock-")
+        self.addCleanup(shutil.rmtree, state, True)
+        ws = runner.Workspace.__new__(runner.Workspace)
+        ws.git_depth = 0
+        ws.state_path = lambda name: os.path.join(state, name)
+        path = ws.state_path("git.lock")
+
+        def probe() -> str:
+            return subprocess.run([sys.executable, "-c", self.PROBE, path], capture_output=True, text=True, check=True).stdout.strip()
+
+        with ws.git_lock():
+            with ws.git_lock():
+                self.assertEqual(probe(), "held")
+            self.assertEqual(probe(), "held", "the outer hold stays after the nested one ends")
+        self.assertEqual(probe(), "got it")
+
+
 class ChildFailureTest(unittest.TestCase):
     def test_a_crashed_pr_check_is_an_error_and_the_poll_exits_nonzero(self) -> None:
         crash = [sys.executable, "-c", "import sys; print('checking'); print('{not json'); sys.exit(3)"]

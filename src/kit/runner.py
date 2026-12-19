@@ -996,10 +996,12 @@ def poll(repo: str, host: hostmod.Host, gh: Optional[github.GitHub] = None, judg
     settings = ws.settings_at(tip)
     me = host.name()
     summary: Dict[str, Any] = {"repo": repo, "kit_version": VERSION, "tip": tip, "host": me, "checked": [], "merged": [], "actions": []}
-    registry = hosts.register(ws.git_dir, me, sys.platform, env=gh.git_env())
+    with ws.git_lock():
+        registry = hosts.register(ws.git_dir, me, sys.platform, env=gh.git_env())
     if not hosts.may_take_jobs(registry, me):
         if registry.get("active") == me and registry.get("state") == "draining":
-            hosts.finish_drain(ws.git_dir, me, env=gh.git_env())
+            with ws.git_lock():
+                hosts.finish_drain(ws.git_dir, me, env=gh.git_env())
             summary["actions"].append("handed over to %s" % registry.get("draining_to"))
         summary["standby"] = True
         return summary
@@ -1018,10 +1020,11 @@ def poll(repo: str, host: hostmod.Host, gh: Optional[github.GitHub] = None, judg
                 summary.setdefault(name, []).extend(child[name])
         if child.get("error"):
             summary.setdefault("errors", []).append(child["error"])
-    registry, _ = hosts.load(ws.git_dir, env=gh.git_env())
-    if registry.get("active") == me and registry.get("state") == "draining":
-        if hosts.finish_drain(ws.git_dir, me, env=gh.git_env()):
-            summary["actions"].append("handed over to %s" % registry.get("draining_to"))
+    with ws.git_lock():
+        registry, _ = hosts.load(ws.git_dir, env=gh.git_env())
+        drained = registry.get("active") == me and registry.get("state") == "draining" and hosts.finish_drain(ws.git_dir, me, env=gh.git_env())
+    if drained:
+        summary["actions"].append("handed over to %s" % registry.get("draining_to"))
     publish_status(ws, {"repo": repo, "updated": time.time(), "kit_version": VERSION, "tip": ws.tip(),
                         "last_poll": summary, "proof_history": ws.proof_history(), "flaky": flaky_report(settings, ws.proof_history()),
                         "stats": automation.stats(ws.load_state()), "auto_merge": auto,
