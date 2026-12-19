@@ -29,6 +29,12 @@ from kit import doors, errors, github, gitutil
 from kit.settings import load_text
 
 CHECKSUM = re.compile(r"sha256:[0-9a-f]{64}")
+TOKEN_VARS = ("GH_TOKEN", "GITHUB_TOKEN")
+
+
+def env_without_tokens():
+    """The tag's tests and build run without the workflow's write token: a hand-started run trusts a tag the door never saw."""
+    return {k: v for k, v in os.environ.items() if k not in TOKEN_VARS}
 
 
 def refuse(message: str) -> None:
@@ -66,7 +72,7 @@ def build_twice(root: str, tag: str, out_dir: str, python: str) -> str:
     with tempfile.TemporaryDirectory(prefix="kit-publish-") as scratch:
         for out in (os.path.join(out_dir, "kit.pyz"), os.path.join(scratch, "kit.pyz")):
             done = subprocess.run([python, os.path.join(root, "scripts", "build_pyz.py"), "--version", tag, "--out", out],
-                                  capture_output=True, text=True, check=True)
+                                  capture_output=True, text=True, check=True, env=env_without_tokens())
             sums.append(done.stdout.strip())
     if sums[0] != sums[1]:
         refuse("two builds of kit.pyz differ (%s, %s); the build is not reproducible" % tuple(sums))
@@ -148,6 +154,8 @@ def publish(tag_checkout: str, tag: str, manual: bool, started_by: str, settings
         releases.create(tag, files, notes)
         say("published %s" % tag)
         return built
+    if "kit.pyz" not in names and "kit.pyz.sha256" in names:
+        refuse("%s has a kit.pyz.sha256 but no kit.pyz, so it was changed by hand; the Owner checks that release" % tag)
     if "kit.pyz" in names:
         have = releases.published_checksum(tag)
         if have != built:
@@ -161,6 +169,12 @@ def publish(tag_checkout: str, tag: str, manual: bool, started_by: str, settings
     releases.upload(tag, files)
     say("attached kit.pyz to the existing %s release" % tag)
     return built
+
+
+def publishing_settings():
+    """Roles come from this checkout (the default branch), never from the tag being published."""
+    with open(os.path.join(ROOT, "kit-settings"), encoding="utf-8") as handle:
+        return load_text(handle.read())
 
 
 def main(argv=None) -> int:
@@ -179,11 +193,9 @@ def main(argv=None) -> int:
         if not token or not repo:
             refuse("needs GH_TOKEN and GH_REPO (the kit release workflow sets both)")
         gh = github.RealGitHub(lambda: (token, time.time() + 3600), "github-actions" + github.APP_SUFFIX)
-        with open(os.path.join(ROOT, "kit-settings"), encoding="utf-8") as handle:
-            settings = load_text(handle.read())
         os.makedirs(args.out, exist_ok=True)
-        publish(os.path.abspath(args.tag_checkout), args.tag, args.manual, args.started_by, settings, gh, repo, GhReleases(),
-                args.out, release_tag.run_tests, release_tag.python39())
+        publish(os.path.abspath(args.tag_checkout), args.tag, args.manual, args.started_by, publishing_settings(), gh, repo,
+                GhReleases(), args.out, lambda root: release_tag.run_tests(root, env_without_tokens()), release_tag.python39())
     except (errors.KitError, subprocess.CalledProcessError) as exc:
         print(str(exc), file=sys.stderr)
         return 1

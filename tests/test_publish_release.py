@@ -3,6 +3,7 @@ tag only when its build matches the kit.pyz the Owner said yes to at the release
 by hand for a tag with no door record), and never replaces a kit.pyz that is already published."""
 import hashlib
 import importlib.util
+import io
 import os
 import re
 import shutil
@@ -10,6 +11,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr
+from unittest import mock
 
 import harness
 
@@ -140,8 +143,30 @@ class PublishReleaseTest(unittest.TestCase):
         self.assertEqual(self.tested, [])
         self.assertEqual(self.releases.calls, [])
 
-    def test_the_owner_comes_from_the_publishing_checkout_not_from_the_tags_kit_settings(self):
-        self.refused("this run was started by mallory", manual=True, started_by="mallory")
+    def test_the_tags_kit_settings_cannot_name_a_new_owner_for_a_hand_started_run(self):
+        owner = load_text(read(os.path.join(harness.ROOT, "kit-settings")).decode()).role_login("owner")
+        self.assertNotEqual(owner, "mallory")
+        stderr = io.StringIO()
+        with mock.patch.dict(os.environ, {"GH_TOKEN": "test-token", "GH_REPO": REPO}), redirect_stderr(stderr):
+            code = publish_release.main(["--tag", TAG, "--tag-checkout", self.root, "--manual", "--started-by", "mallory",
+                                         "--out", self.out])
+        self.assertEqual(code, 1)
+        self.assertIn("only the Owner (%s) may start a publish by hand; this run was started by mallory" % owner,
+                      stderr.getvalue())
+        self.assertEqual(os.listdir(self.out), [])
+
+    def test_the_tags_tests_and_build_never_see_the_workflow_token(self):
+        with mock.patch.dict(os.environ, {"GH_TOKEN": "t", "GITHUB_TOKEN": "t", "PATH": os.environ.get("PATH", "")}):
+            env = publish_release.env_without_tokens()
+        self.assertNotIn("GH_TOKEN", env)
+        self.assertNotIn("GITHUB_TOKEN", env)
+        self.assertIn("PATH", env)
+
+    def test_a_release_with_a_checksum_file_but_no_kit_pyz_is_refused_with_a_clear_reason(self):
+        self.issue.door_tagged(self.commit, self.built)
+        self.releases = FakeReleases({TAG: {"kit.pyz.sha256": b"x  kit.pyz\n"}})
+        self.refused("has a kit.pyz.sha256 but no kit.pyz")
+        self.assertEqual(self.releases.calls, [])
 
     def test_a_tag_made_before_the_publish_script_existed_is_published_from_its_own_checkout(self):
         self.assertFalse(os.path.exists(os.path.join(self.root, "scripts", "publish_release.py")))
