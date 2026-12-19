@@ -142,7 +142,7 @@ def mark_tampered(gh, repo: str, comments: List[Dict]) -> List[Dict]:
 
 
 REQUEST = re.compile(r"<!-- kit:door-request (?P<id>[0-9a-f]{12}) -->\s*\n### Door request `[0-9a-f]{12}`: (?P<name>\S+) "
-                     r"\((?P<kind>one-way|ask-first)\)[\s\S]*?^Commit: `(?P<commit>[0-9a-f]+)`", re.M)
+                     r"\((?P<kind>one-way|two-way|ask-first)\)[\s\S]*?^Commit: `(?P<commit>[0-9a-f]+)`", re.M)
 
 
 def one_way_requests(comments: List[Dict], owner: str, authors: Iterable[str], commits: Iterable[str]) -> List[Tuple[str, bool]]:

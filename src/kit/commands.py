@@ -259,13 +259,19 @@ def cmd_pr(args) -> int:
         return 0
     head = gitutil.rev("HEAD", cwd=root)
     print("waiting for the Runner's results on %s (up to %ds)..." % (head[:10], args.watch_timeout), flush=True)
-    found = watch.wait(github.for_role("agent"), result["repo"], result["number"], head, watch.state_dir(root),
-                       args.watch_timeout, args.watch_interval, gatekeeper=watch.gatekeeper_login(settings_here(root)))
+    gh = github.for_role("agent")
+    me = watch.host_name()
+    watch.post_claim(gh, result["repo"], result["number"], watch.claim_text("working", me, head, [], "Waiting for the Runner's results."))
+    try:
+        found = watch.wait(gh, result["repo"], result["number"], head, watch.state_dir(root),
+                           args.watch_timeout, args.watch_interval, gatekeeper=watch.gatekeeper_login(settings_here(root)))
+    finally:
+        watch.post_claim(gh, result["repo"], result["number"], watch.claim_text("done", me, head, [], "`kit pr --watch` finished."))
     print(found["body"] if found["ready"] else "no results for %s yet; run `kit pr --watch` again later" % head[:10])
     return watch.exit_code(found)
 
 
-@command("answer", "Answer one item of your PR's To fix list (\"fixed in <sha>\" or \"won't fix: reason\")",
+@command("answer", "Answer one item of your PR's To fix list (\"fixed in <sha>\", \"defer: reason\" with a backlog item, or \"won't fix: reason\")",
          "kit answer 1a2b3c4d \"won't fix: the old name is part of the public API\"",
          [opt("id", help="the item's id from the To fix list"), opt("text", help="your answer"),
           opt("--pr", type=int, help="the PR number (default: this branch's PR)")], runnable_example=False)
@@ -280,24 +286,112 @@ def cmd_answer(args) -> int:
         if not found:
             raise errors.KitError("no open PR for this branch; pass --pr <number>")
         number = found["number"]
-    if not tofix.ANSWER.match("kit answer %s: %s" % (args.id, " ".join(args.text.split()))):
+    text = " ".join(args.text.split())
+    if not tofix.ANSWER.match("kit answer %s: %s" % (args.id, text)):
         raise errors.KitError("%r is not an item id; copy the 8-character id from the To fix list" % args.id)
-    gh.add_comment(repo, number, "kit answer %s: %s" % (args.id, " ".join(args.text.split())))
+    if text.lower().startswith("defer:"):
+        reason = text.split(":", 1)[1].strip()
+        if not reason:
+            raise errors.KitError("say why it can wait: kit answer <id> \"defer: <reason>\"")
+        path = changelog_cmd.backlog_add(root, reason[:80], "Deferred from PR #%d, To fix item %s: %s" % (number, args.id, reason))
+        prcmd.commit_paths(root, [path], "Backlog: %s" % reason[:60], prcmd.agent_identity(gh))
+        text = "defer: %s (backlog item %s)" % (reason, path)
+        print("added %s and committed it; push it with `kit pr`" % path)
+    gh.add_comment(repo, number, "kit answer %s: %s" % (args.id, text))
     print("answered %s on PR #%d; the Runner shows it in the To fix list on its next poll" % (args.id, number))
     return 0
 
 
-@command("watch", "Start an agent session for each of your PRs whose To fix list waits on you (for a schedule)",
-         "kit watch --agent-command \"claude -p\"",
-         [opt("--agent-command", required=True, help="a shell command that starts an agent session; it reads the To fix list on stdin")],
-         runnable_example=False)
+WATCH_AGENT_OPTIONS = [
+    opt("--agent", choices=["claude"], help="start Claude Code headless with the kit's prompt and an allowlist of commands"),
+    opt("--agent-command", help="or any shell command that starts an agent session; it reads the PR line and the To fix list on stdin"),
+    opt("--allow", action="append", default=[], help="with --agent claude: one more allowed tool, e.g. \"Bash(make:*)\" (repeatable)"),
+    opt("--limit-minutes", type=float, default=watch.DEFAULT_LIMIT_S / 60, help="stop a session after this many minutes"),
+    opt("--max-sessions", type=int, default=watch.DEFAULT_MAX_SESSIONS, help="sessions running at once, at most"),
+]
+
+
+def agent_command(args) -> str:
+    if args.agent == "claude":
+        return watch.claude_command(args.allow)
+    if args.agent_command:
+        return args.agent_command
+    raise errors.KitError("say which agent to start: --agent claude or --agent-command \"<cmd>\"")
+
+
+@command("watch", "Start an agent session for each of your PRs whose To fix list has new items for you (for a schedule)",
+         "kit watch --agent claude", list(WATCH_AGENT_OPTIONS), runnable_example=False)
 def cmd_watch(args) -> int:
     root = repo_root()
     settings = settings_here(root)
     repo = prcmd.detect_repo(root, settings)
-    started = watch.sweep(github.for_role("agent"), repo, watch.state_dir(root), args.agent_command, root,
-                          gatekeeper=watch.gatekeeper_login(settings))
-    print("started a session for PR %s" % ", ".join("#%d" % n for n in started) if started else "nothing waits on the agent")
+    problems: List[str] = []
+    started = watch.sweep(github.for_role("agent"), repo, watch.state_dir(root), agent_command(args), root,
+                          gatekeeper=watch.gatekeeper_login(settings), limit_s=args.limit_minutes * 60, max_sessions=args.max_sessions,
+                          problems=problems)
+    print("started a session for PR %s" % ", ".join("#%d" % n for n in started) if started else "nothing new waits on the agent")
+    for line in problems:
+        print("could not start a session for " + line, file=sys.stderr)
+    return 1 if problems else 0
+
+
+@command("watch session", "Run one agent session for a PR (kit watch starts this; it claims the PR and keeps a log)",
+         "kit watch session --pr 7 --head abc --branch fix --repo org/app --worktree ../app-pr-fix --input list.md --log run.log --command \"claude -p\"",
+         [opt("--pr", type=int, required=True), opt("--head", required=True), opt("--branch", required=True), opt("--repo", required=True),
+          opt("--worktree", required=True), opt("--input", required=True), opt("--log", required=True), opt("--command", required=True),
+          opt("--limit-minutes", type=float, default=watch.DEFAULT_LIMIT_S / 60), opt("--host", default=""), opt("--items", default="")],
+         runnable_example=False)
+def cmd_watch_session(args) -> int:
+    return watch.run_session(github.for_role("agent"), number=args.pr, head=args.head, branch=args.branch, repo=args.repo,
+                             worktree=args.worktree, input_path=args.input, log=args.log, limit_s=args.limit_minutes * 60,
+                             host=args.host or watch.host_name(), ids=[i for i in args.items.split(",") if i], command=args.command,
+                             folder=watch.state_dir(args.worktree))
+
+
+def watch_plan(args) -> dict:
+    root = repo_root()
+    argv = watch.which_kit() + ["watch"]
+    if args.agent == "claude":
+        argv += ["--agent", "claude"] + ["--allow=%s" % a for a in args.allow]
+    elif args.agent_command:
+        argv += ["--agent-command", args.agent_command]
+    else:
+        raise errors.KitError("say which agent to start: --agent claude or --agent-command \"<cmd>\"")
+    argv += ["--limit-minutes", "%g" % args.limit_minutes, "--max-sessions", str(args.max_sessions)]
+    return watch.schedule(watch.system_name(), os.path.expanduser("~"), root, argv)
+
+
+@command("watch install", "Run `kit watch` every 2 minutes from this clone, as this user (systemd user timer or launchd agent)",
+         "kit watch install --agent claude", list(WATCH_AGENT_OPTIONS) + [opt("--dry-run", action="store_true", help="only print the plan")],
+         runnable_example=False)
+def cmd_watch_install(args) -> int:
+    plan = watch_plan(args)
+    if args.dry_run:
+        for path, text in plan["files"].items():
+            print("== %s\n%s" % (path, text))
+        for argv in plan["install"]:
+            print("$ " + " ".join(argv))
+    else:
+        for line in watch.apply(plan, "install"):
+            print(line)
+    for line in plan["hints"]:
+        print("note: " + line)
+    return 0
+
+
+@command("watch uninstall", "Stop and remove the `kit watch` schedule for this user", "kit watch uninstall", [], runnable_example=False)
+def cmd_watch_uninstall(args) -> int:
+    plan = watch.schedule(watch.system_name(), os.path.expanduser("~"), repo_root(), ["kit", "watch"])
+    for line in watch.apply(plan, "uninstall"):
+        print(line)
+    return 0
+
+
+@command("watch status", "Show the last `kit watch` run, live agent sessions and recent session logs for this clone",
+         "kit watch status", [opt("--limit-minutes", type=float, default=watch.DEFAULT_LIMIT_S / 60)], runnable_example=False)
+def cmd_watch_status(args) -> int:
+    for line in watch.status(watch.state_dir(repo_root()), args.limit_minutes * 60):
+        print(line)
     return 0
 
 

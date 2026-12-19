@@ -10,6 +10,8 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 
 - `layout_cases.py`: the ported iOS layout cases used by `test_layout.py`.
 
+- `proofs/agent_wakes.py`: the `agent wakes on To fix` feature proof: on a sandbox, an Owner comment on a checked head makes `kit watch` start a stand-in agent in a worktree of the PR's branch with the PR and its To fix list; a rerun starts nothing, a second comment starts a new session, another host's fresh claim holds it back.
+
 - `proofs/check_cache.py`: the `check cache` feature proof: on a sandbox with a 4-second project check, times a cold `kit check`, a re-run on the same code (reuses the pass), a 1-line edit (runs fresh), the edit undone (reuses the pass) and `--no-cache`. It gives kit a fake OS users file, so the Runner's own users, which never use the cache, get the same result.
 
 - `proofs/dashboard_open_anywhere.py`: the `dashboard open anywhere` feature proof, using the fakes in `proofs/remote_fakes.py`.
@@ -36,6 +38,8 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 
 - `proofs/review_loop.py`: the `review loop` feature proof: a reviewer blocker and an Owner comment reach the agent (a stranger's comment is ignored), the agent answers with `kit answer`, `kit pr --watch` wakes, and the round limit stops the loop.
 
+- `proofs/reviewer_agreement.py`: the `reviewer agreement` feature proof: a declined blocker accepted on a re-review of the same head merges with the Owner's approval; a changes verdict with nothing to answer merges after the Owner's override tick and reason.
+
 - `proofs/scripted_marks.py`: the `scripted marks` feature proof: the kit sets the marks it can prove, the agent types over one, and the Runner writes it back and keeps the sign-off box in step. Runs on the verify driver.
 
 - `props/pr_body_marks.py`: the `pr body marks` property row: marks the kit writes read back on the new and old habit lists, and a mark pasted or quoted outside the preflight section never adds a mark or a sign-off line.
@@ -49,6 +53,8 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 - `props/to_fix_list.py`: the `to fix list` property row: items, ids and Owner ticks survive render and the readers, and a failed check keeps the reviewer items.
 
 - `run_tests.py`: the parallel test runner the `tests` check uses; one combined report and a nonzero exit on any failure.
+
+- `test_agent_wake.py`: the scheduled watcher: open item ids (never decided by words in an item's own text; generated texts parse back), the re-review key (ids and answers only), per-tool blocker clearing, an override reason only from after the head, claim host names that read back, a new Owner comment on the same head starts a new session and the same items never two, a stopped loop starts nothing, claims from other hosts (fresh, stale, done) and this host, the session cap; a session's input, environment, claims, time limit and broken claim; the branch worktree; the Claude allowlist command and the systemd and launchd schedules; `kit pr --title` lives in `test_kit_made_prs.py`; the evidence comment after a check with no proofs; the Runner's re-test after a tool's version changes; on a sandbox, the reviewer accepting a won't-fix (and its changes verdict no longer blocking, with no further review or round after later polls or an Owner tick), a rejected defer open again with its backlog item filed (no further review until a new answer, which is reviewed and accepted; none at all once the loop stops), another tool's ACCEPT not counting, a re-review waiting for the agent to go quiet, and the Owner's per-head override with a reason; a notes-only review waking nobody, unanswered notes kept at merge and filed by the nightly run's Gatekeeper PR.
 
 - `test_app.py`: the App manifest flow against a fake GitHub.
 

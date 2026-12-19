@@ -134,15 +134,19 @@ def preview(root: str, base: str, gh: Optional[github.GitHub] = None, repo: str 
 
 
 def open_or_update(gh: github.GitHub, repo: str, head: str, base: str, title: str, body: str,
-                   habits: Optional[List[str]] = None) -> Tuple[int, bool]:
-    """The one place the kit opens or updates a PR. With habits, it refuses a body whose preflight list is incomplete."""
+                   habits: Optional[List[str]] = None, rename: bool = False) -> Tuple[int, bool]:
+    """The one place the kit opens or updates a PR. With habits, it refuses a body whose preflight list is incomplete.
+    An open PR keeps its title unless rename is set (`kit pr --title`)."""
     if habits is not None:
         problems = preflight.check_body(body, habits)
         if problems:
             raise errors.KitError("the kit will not open a PR with an incomplete preflight list:\n  " + "\n  ".join(problems))
     existing = gh.find_pr(repo, head)
     if existing:
-        gh.update_pr(repo, existing["number"], body=body)
+        if rename and title and title != existing.get("title"):
+            gh.update_pr(repo, existing["number"], title=title, body=body)
+        else:
+            gh.update_pr(repo, existing["number"], body=body)
         return existing["number"], True
     return gh.create_pr(repo, head, base, title, body), False
 
@@ -151,11 +155,13 @@ def build_body(title: str, summary: str, session: str, plans: List[str], habits:
                extra_marks: Optional[List[str]] = None, evidence: Optional[List[str]] = None,
                kit_marks: Optional[Dict[str, Tuple[str, str]]] = None, hint_lines: Optional[List[str]] = None,
                kit_made: str = "") -> str:
+    """The PR body. Its first line is the summary; an update without --summary keeps the open PR's own first line."""
     agent_marks = preflight.kit_made(habits, kit_made) if kit_made else {}
     agent_marks.update(preflight.parse_marks(previous))
     agent_marks.update(preflight.parse_marks("\n".join("- " + m for m in extra_marks or [])))
     decided = marksmod.decide(agent_marks, kit_marks or {})
-    parts = [summary or title, "", session]
+    first = (previous or "").strip().split("\n")[0].strip()
+    parts = [summary or (first if first and not first.startswith(("session:", "- ", "#", "<!--")) else "") or title, "", session]
     if plans:
         parts += ["", "Plan: " + ", ".join("[%s](%s)" % (p, p) for p in plans)]
     if evidence:
@@ -210,6 +216,7 @@ def run(root: str, settings: Settings, summary: str = "", title: str = "", sessi
     if found:
         raise errors.KitError(secretguard.report(found))
     plans = sorted(p for p in gitutil.changed_paths(base, "HEAD", cwd=root) if p.startswith("docs/plans/") and p.endswith(".md"))
+    rename = bool(title)
     title = title or summary.strip().split("\n")[0] or gitutil.out(["log", "--reverse", "--format=%s", "%s..HEAD" % base], cwd=root).split("\n")[0]
     if push:
         gitutil.run(["push", "-q", "-u", "origin", "HEAD:refs/heads/%s" % branch], cwd=root, env=gh.git_env())
@@ -234,7 +241,7 @@ def run(root: str, settings: Settings, summary: str = "", title: str = "", sessi
                           proofs.body_section(drive, fresh) + (note or []), kit_marks, marksmod.hints(found), kit_made)
 
     body = body_for()
-    number, updated = open_or_update(gh, repo, head, targets[0], title, body, check_habits)
+    number, updated = open_or_update(gh, repo, head, targets[0], title, body, check_habits, rename)
     evidence = publish_author_evidence(root, gh, repo, number, drive, fresh) if push else {}
     if evidence.get("link"):
         body = body_for(evidence_link=str(evidence["link"]))
