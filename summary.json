@@ -1,0 +1,41 @@
+{
+ "pr": 57,
+ "results": [
+  {
+   "feature": "pr body marks",
+   "kind": "property",
+   "required": false,
+   "ok": true,
+   "retried": false,
+   "attempts": 1,
+   "seconds": 0.1,
+   "evidence_dir": "pr-body-marks",
+   "tail": [
+    "pr body marks: seed 1130856311, 100 cases. Reproduce: kit test-drive --feature \"pr body marks\" --seed 1130856311  (or KIT_SEED=1130856311 KIT_RUNS=100 python3 tests/props/pr_body_marks.py)",
+    "pr body marks: all 100 cases hold"
+   ],
+   "command": "python3 tests/props/pr_body_marks.py",
+   "seed": 1130856311,
+   "reproduce": "kit test-drive --feature 'pr body marks' --seed 1130856311",
+   "flaky": false
+  },
+  {
+   "feature": "sign-off box",
+   "kind": "property",
+   "required": false,
+   "ok": true,
+   "retried": false,
+   "attempts": 1,
+   "seconds": 0.4,
+   "evidence_dir": "sign-off-box",
+   "tail": [
+    "sign-off box: seed 1296420904, 40 cases. Reproduce: kit test-drive --feature \"sign-off box\" --seed 1296420904  (or KIT_SEED=1296420904 KIT_RUNS=40 python3 tests/props/sign_off_box.py)",
+    "sign-off box: all 40 cases hold"
+   ],
+   "command": "python3 tests/props/sign_off_box.py",
+   "seed": 1296420904,
+   "reproduce": "kit test-drive --feature 'sign-off box' --seed 1296420904",
+   "flaky": false
+  }
+ ]
+}
