@@ -38,7 +38,8 @@ class CheckboxBodyTest(unittest.TestCase):
         self.assertEqual(marks[preflight.norm("Formal model")], ("waived", "Owner agreed"))
 
     def test_a_skip_without_a_reason_still_fails_and_unmarked_stays_unmarked(self):
-        body = "- [x] Plan first: applied\n- [ ] Script the chore: skipped\n" + preflight.template(["Formal model"], {})
+        body = preflight.template(["Formal model"], {}).replace(
+            preflight.SECTION + "\n\n", preflight.SECTION + "\n\n- [x] Plan first: applied\n- [ ] Script the chore: skipped\n")
         problems = preflight.check_body(body, HABITS)
         self.assertEqual(len(problems), 2)
         self.assertTrue(any("Script the chore" in p and "without a reason" in p for p in problems))
