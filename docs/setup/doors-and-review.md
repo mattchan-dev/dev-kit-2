@@ -67,7 +67,7 @@ reviewer codex   run="codex exec --json --sandbox read-only --skip-git-repo-chec
 A review counts only when:
 
 1. its row has `trusted=yes` (the Owner's call), and
-2. `kit peer-review --test <name>` passed on the Runner host for the row's current command and the tool's current version (it runs the tool as the reviewer user, reads a session id, checks `min-version`). Change the row, and the row is advice until you test it again. When only the tool's version changes, the Runner runs the test again itself before the next review and says so in the sign-off box; if that test fails, the row is advice until it passes, and
+2. `kit peer-review --test <name>` passed on the Runner host for the row's current command and the tool's current version (it runs the tool as the reviewer user, reads a session id, checks `min-version`). Change the row, and the row is advice until you test it again. When only the tool's version changes, the Runner runs the test again itself before the next review and says so in the sign-off box; if that test fails, the row stays advice until you run `kit peer-review --test <name>` again by hand (the Runner does not retry), and
 3. its session is not the author's: the `session: <tool>:<id>` line `kit pr` writes in the PR body. A PR with no session line gets advice only, and the review says to add the line, and
 4. the tool ran as the separate reviewer user. With `runner mode=same-user` (development only) reviews are always advice.
 

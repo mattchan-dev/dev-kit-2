@@ -183,7 +183,7 @@ def live_sessions(folder: str, limit_s: float) -> List[int]:
 def claim_text(state: str, host: str, head: str, ids: List[str], note: str = "", at: Optional[float] = None) -> str:
     at = at or time.time()
     when = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(at))
-    items = ", ".join("`%s`" % i for i in ids) or "none"
+    items = ", ".join(item_label(i) for i in ids) or "none"
     headline = {"working": "Agent working on this PR", "done": "Agent session finished",
                 "stopped": "Agent session stopped"}.get(state, "Agent session")
     lines = [CLAIM_MARKER, "%s: host %s, head `%s`, %s." % (headline, host, head[:10], when), "", "Open items it took: %s" % items]
@@ -191,6 +191,12 @@ def claim_text(state: str, host: str, head: str, ids: List[str], note: str = "",
         lines += ["", note]
     lines += ["", "<!-- claim state=%s host=%s at=%d -->" % (state, host_token(host), int(at))]
     return "\n".join(lines) + "\n"
+
+
+def item_label(item: str) -> str:
+    """One open id as people read it: the wake key's `:rejected` suffix becomes words."""
+    plain_id, _, why = item.partition(":")
+    return "`%s`%s" % (plain_id, " (answer rejected)" if why == "rejected" else "")
 
 
 def host_token(host: str) -> str:

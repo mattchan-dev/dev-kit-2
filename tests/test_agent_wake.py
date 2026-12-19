@@ -175,6 +175,11 @@ class ClaimTest(unittest.TestCase):
             self.assertEqual((claim["state"], claim["host"], claim["at"]), ("working", watch.host_token(host), "1000"), host)
             self.assertEqual(watch.host_token(watch.host_token(host)), watch.host_token(host))
 
+    def test_a_rejected_item_reads_as_words_in_the_claim(self):
+        text = watch.claim_text("working", "box", HEAD, ["aaaaaaaa:rejected", "bbbbbbbb"], at=1000.0)
+        self.assertIn("`aaaaaaaa` (answer rejected), `bbbbbbbb`", text)
+        self.assertNotIn(":rejected", text)
+
 
 class SweepTest(unittest.TestCase):
     def setUp(self):
@@ -500,6 +505,20 @@ class AgreementSandboxTest(ReviewBase):
         self.assertNotIn("_rejected:", body, "the rejection was for the old answer")
         self.assertIn("_reviewer accepted (", body, self.review_comment(number))
         self.assertEqual(tofix.open_count(body), 0)
+
+    def test_an_accept_that_drops_the_finding_starts_no_further_review(self):
+        sb = self.sb
+        number = self.start("\\nBLOCKER: rename the helper")
+        ids = self.blockers(self.to_fix(number))
+        self.reviewer_says(session="fresh-20", verdict="approve", note="".join("\\nACCEPT: %s" % i for i in ids))
+        self.answer_all(number, ids, "won't fix: the name is part of the public API")
+        self.assertEqual(self.blockers(self.to_fix(number)), [], "the reviewer accepted and raised nothing")
+        self.reviewer_says(session="fresh-21", verdict="changes", note="\\nNOTE: a second look")
+        sb.poll()
+        sb.poll()
+        body = self.to_fix(number)
+        self.assertNotIn("a second look", body, "no review ran again once the finding was gone")
+        self.assertIn("Round 2 of", body)
 
     def test_a_loop_stopped_on_a_rejected_answer_reviews_no_more(self):
         sb = self.sb

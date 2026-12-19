@@ -104,11 +104,7 @@ def collect(record: Dict[str, Any], reviews: List[Dict[str, Any]], comments: Lis
             continue
         if owner and done.get("user") == owner and done.get("state") == "CHANGES_REQUESTED":
             add("owner", "Owner request-changes review", done.get("body") or "changes requested (no text)", "review:%s" % done.get("id"))
-    answers: Dict[str, str] = {}
-    for comment in comments:
-        if agent and comment.get("author") == agent and not comment.get("tampered"):
-            for match in ANSWER.finditer(comment.get("body") or ""):
-                answers[match.group("id")] = short(match.group("text"))
+    answers = agent_answers(comments, agent)
     accepted: Dict[tuple, str] = {}
     rejected: Dict[tuple, tuple] = {}
     for done in review.current(reviews, head, base):
@@ -271,10 +267,27 @@ def parse_line(line: str) -> Optional[Dict[str, str]]:
     return parts
 
 
-def settling_pairs(items: List[Dict[str, Any]]) -> List[tuple]:
-    """Sorted (id, answer as the list shows it) for the defer and won't-fix answers to blockers and should-fix items."""
-    return sorted((i["id"], plain(i["answer"])) for i in items
-                  if i["answer"] and SETTLING.match(i["answer"]) and i["tag"] in ("blocker", "should-fix"))
+def agent_answers(comments: List[Dict[str, Any]], agent: str) -> Dict[str, str]:
+    """{item id: the agent's latest `kit answer` text}."""
+    answers: Dict[str, str] = {}
+    for comment in comments:
+        if agent and comment.get("author") == agent and not comment.get("tampered"):
+            for match in ANSWER.finditer(comment.get("body") or ""):
+                answers[match.group("id")] = short(match.group("text"))
+    return answers
+
+
+def settling_pairs(items: List[Dict[str, Any]], answers: Optional[Dict[str, str]] = None,
+                   reviewed: Optional[List[Dict[str, Any]]] = None) -> List[tuple]:
+    """Sorted (id, answer as the list shows it) for the agent's defer and won't-fix answers to blockers and should-fix
+    items. An id a stored review already saw an answer for stays in, from the agent's comments, even when that review
+    no longer raises the finding (it accepted the answer), so the key does not move and start another review."""
+    found = {i["id"]: i["answer"] for i in items if i["answer"] and i["tag"] in ("blocker", "should-fix")}
+    seen = {found_id for done in reviewed or [] for found_id in (done.get("answered") or {})}
+    for found_id in seen:
+        if found_id not in found and (answers or {}).get(found_id):
+            found[found_id] = answers[found_id]
+    return sorted((found_id, plain(text)) for found_id, text in found.items() if SETTLING.match(text))
 
 
 def open_ids(comment_body: str) -> List[str]:

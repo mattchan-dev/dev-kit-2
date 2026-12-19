@@ -583,7 +583,7 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
     fix = to_fix_state(ws, pr, record, done, settings)
     if done and fix["stopped"]:
         return done
-    pairs = tofix.settling_pairs(fix["items"])
+    pairs = tofix.settling_pairs(fix["items"], fix["answers"], done)
     answers = answers_key(pairs)
     if done and len(done) >= len(rows) and all(r.get("answers", "") == answers for r in done):
         return done
@@ -722,7 +722,8 @@ def to_fix_state(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], revi
     stopped = round_number >= limit and bool(tofix.open_for_agent(items, ticks))
     return {"items": items, "ticks": ticks, "round": round_number, "limit": limit, "stopped": stopped,
             "override": tofix.owner_override(comments, owner, head_seen(ws, pr)),
-            "last_answer": tofix.last_answer_at(comments, settings.role_login("agent"))}
+            "last_answer": tofix.last_answer_at(comments, settings.role_login("agent")),
+            "answers": tofix.agent_answers(comments, settings.role_login("agent"))}
 
 
 def override_line(head: str) -> str:
