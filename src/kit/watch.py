@@ -48,8 +48,8 @@ CLAUDE_PROMPT = (
     "to merge, so settle every item. A BLOCKER must be fixed, or answered with `kit answer <id> \"defer: <reason>\"` (it "
     "files a backlog item) or `kit answer <id> \"won't fix: <reason>\"` with a reason the reviewer will accept; until the "
     "reviewer accepts it or the Owner ticks it, it still blocks the merge. A rejected answer means fix it or give a "
-    "better reason. Fix a SHOULD-FIX by default, or defer or decline it with a reason. You are pushing anyway, so also fix each small NOTE "
-    "and answer `kit answer <id> \"fixed in <sha>\"`; file any NOTE you do not fix with `kit backlog add \"<the note>\"`, "
+    "better reason. Fix a SHOULD-FIX by default, or defer or decline it with a reason. You are pushing anyway, so also fix each NOTE "
+    "and answer `kit answer <id> \"fixed in <sha>\"`; file only a NOTE that belongs outside this PR with `kit backlog add \"<the note>\"`, "
     "commit it, and answer `kit answer <id> \"logged: <path>\"`, so a later PR can pick it up. Fix the Owner's items. Then run `kit check` and push with `kit pr --summary \"<one line>\"`. Do not run `kit pr --watch`: "
     "when the Runner posts new results, a new session starts. Stop when every open item is fixed or answered.")
 
@@ -196,7 +196,7 @@ def claim_text(state: str, host: str, head: str, ids: List[str], note: str = "",
 def item_label(item: str) -> str:
     """One open id as people read it: the wake key's `:rejected` suffix becomes words."""
     plain_id, _, why = item.partition(":")
-    return "`%s`%s" % (plain_id, " (answer rejected)" if why == "rejected" else "")
+    return "`%s`%s" % (plain_id, " (answer rejected)" if why.startswith("rejected") else "")
 
 
 def host_token(host: str) -> str:
