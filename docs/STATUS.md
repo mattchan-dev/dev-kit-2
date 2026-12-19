@@ -23,6 +23,10 @@ Kit release: release-7
 
 - Publish on tag built (plan docs/plans/publish-on-tag.md): `.github/workflows/kit-release.yml` runs `scripts/publish_release.py` from the default branch on each `release-*` tag (or, started by the Owner by hand, for an existing tag): a read-only build job runs the tag's tests on Python 3.9 and makes two identical builds; the publish job, the only one that can write, runs no code from the tag and checks the sha256 against the tag request the Gatekeeper honoured, then attaches `kit.pyz` and `kit.pyz.sha256` to the GitHub release, never replacing a published kit.pyz. The agent now pushes under its own login (GitHub refused workflow-file pushes sent as `x-access-token`). Feature proof `publish on tag` (tests/proofs/publish_on_tag.py); "done when" `tests/test_publish_release.py`.
 
+- Skipped habits, PR 1 (branch feat/skipped-marks; plan docs/plans/skipped-marks.md): `kit report hotspots` (also in the nightly output), the reusable verify driver `tests/verify.py` (three proofs moved onto it), property rows in `tests/props/`, To fix keeps review items when a new head's check fails, marks read only from the preflight section, Formal model never on the sign-off box.
+
+- Model rows, PR 2 (branch feat/model-rows, PR #57, main merged in; plan docs/plans/model-rows.md): the `model` row kind, Formal model applied when a model row ran and held, the hotspots report counting model rows for state machines, and `tests/models/pr_lifecycle.py`, a model check of the Runner's PR lifecycle (row "runner pr lifecycle"). Formal model skips reach the sign-off box again. Next: property rows for more of the parsers the report lists, and a model for the host handover state.
+
 ## Pending (needs the Owner or real infrastructure)
 
 - Release door and publish on tag, required: the Owner adds a GitHub tag ruleset for `release-*` that lets only the kit-gatekeeper App create a release tag and blocks deleting or moving one. A tag push runs the workflow file from the tagged commit, so without the ruleset anyone who can tag a commit of their own can change the check. Optional: immutable releases in the repo settings.

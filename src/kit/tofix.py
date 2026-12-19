@@ -6,7 +6,8 @@ Items, each with who raised it:
                                 `CHALLENGE: <habit>: why` challenges a preflight mark and counts as should-fix
     owner                       an Owner comment on the PR, or the text of an Owner request-changes review
 Only the Owner's own comments and the Gatekeeper's own results count: on a public repo anyone else's comment is ignored.
-Check and review items belong to one head, so a new push brings fresh ones. Owner items stay until the Owner ticks
+Check and review items belong to one head, so a new push brings fresh ones; until the new head has a review (its full
+check failed, so none ran), the reviewer items of the last reviewed head stay, marked "earlier head". Owner items stay until the Owner ticks
 them or approves the PR; an Owner approval also settles every Owner comment and request-changes review made before it,
 so only what the Owner says after their latest approval is still owed. The Agent answers in a PR comment line `kit answer <id>: <text>` ("fixed in <sha>" or
 "won't fix: <reason>"), which `kit answer` posts. A tick counts only when the Owner made it.
@@ -34,6 +35,8 @@ OPEN_LINE = re.compile(r"^Open for the agent: (?P<count>\d+)", re.M)
 HEAD_LINE = "head `%s`"
 STOPPED_LINE = "Loop stopped: the Owner decides."
 TEXT_LIMIT = 400
+ADVICE = ", advice only"
+EARLIER = ", earlier head"
 
 
 def item_id(*parts: str) -> str:
@@ -52,8 +55,11 @@ def rounds_limit(settings: Settings) -> int:
 
 
 def collect(record: Dict[str, Any], reviews: List[Dict[str, Any]], comments: List[Dict[str, Any]],
-            pr_reviews: List[Dict[str, Any]], owner: str, agent: str) -> List[Dict[str, Any]]:
-    """Every item for this PR as it is now, with the Agent's latest answer to each."""
+            pr_reviews: List[Dict[str, Any]], owner: str, agent: str,
+            earlier: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
+    """Every item for this PR as it is now, with the Agent's latest answer to each. earlier is the Runner's stored
+    reviews of the last head it reviewed: while this head and target tip have none (the full check failed, so no review
+    ran), their findings stay, with the ids they had, so a failed check never drops open review items."""
     head, base = record.get("pr_head", ""), record.get("base")
     items: List[Dict[str, Any]] = []
 
@@ -65,11 +71,13 @@ def collect(record: Dict[str, Any], reviews: List[Dict[str, Any]], comments: Lis
         if not result.get("ok") and not result.get("advisory"):
             lines = result.get("lines") or []
             add("check", "Runner full check", "%s failed%s" % (result["name"], (": " + lines[0]) if lines else ""), head)
-    for done in review.current(reviews, head, base):
+    current = review.current(reviews, head, base)
+    for done in current or earlier or []:
         trusted = bool(done.get("counts"))
+        raised = "reviewer %s%s%s" % (done.get("tool"), "" if trusted else ADVICE, "" if current else EARLIER)
         for finding in done.get("findings") or []:
             if finding.get("tag") in review.FINDING_TAGS:
-                add(finding["tag"], "reviewer %s%s" % (done.get("tool"), "" if trusted else ", advice only"), finding["text"], "%s:%s" % (head, done.get("tool")), trusted)
+                add(finding["tag"], raised, finding["text"], "%s:%s" % (done.get("head"), done.get("tool")), trusted)
     approvals = [r.get("submitted_at") or 0.0 for r in pr_reviews if owner and r.get("user") == owner and r.get("state") == "APPROVED"]
     approved_at = max(approvals) if approvals else None
     for comment in comments:
