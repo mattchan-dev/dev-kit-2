@@ -107,8 +107,12 @@ def file_review_notes(ws: Workspace) -> Optional[int]:
     """Open or refresh the Gatekeeper PR that adds kept reviewer notes to the backlog. A note whose ticket is on the
     target already is dropped from the state."""
     tip = ws.tip()
-    kept = [n for n in ws.load_state().get("review_notes", []) if ws.show(tip, tofix.note_path(n)) is None]
-    ws.update_state(lambda state: state.__setitem__("review_notes", kept))
+    kept: List[Dict[str, Any]] = []
+
+    def keep(state: Dict[str, Any]) -> None:
+        kept[:] = [n for n in state.get("review_notes", []) if ws.show(tip, tofix.note_path(n)) is None]
+        state["review_notes"] = list(kept)
+    ws.update_state(keep)
     if not kept:
         return None
     return gatekeeper_pr(ws, "kit/review-notes", "Backlog: reviewer notes from merged PRs",

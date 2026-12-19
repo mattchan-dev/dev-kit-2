@@ -43,7 +43,7 @@ DEFAULT_QUIET = 300
 DEFAULT_ROUNDS = 3
 ANSWER = re.compile(r"^\s*kit answer\s+(?P<id>[0-9a-f]{8})\s*:\s*(?P<text>.+?)\s*$", re.M)
 OVERRIDE = re.compile(r"^\s*owner-override:\s*(?P<reason>\S.*?)\s*$", re.M | re.I)
-SETTLING = re.compile(r"^(defer|won't fix|wont fix)\b", re.I)
+SETTLING = re.compile(r"^(defer|won['\u2019]t fix|wont fix)\b", re.I)
 ITEM_LINE = re.compile(r"^\s*[-*]\s*\[(?P<mark>[ xX])\]\s*`(?P<id>[0-9a-f]{8})`")
 TAG_PART = re.compile(r"\s*\*\*(?P<tag>[a-z-]+)\*\*")
 BLOCKS_SUFFIX = " — **blocks the merge**"
@@ -294,4 +294,4 @@ def is_for_head(comment_body: str, head: str) -> bool:
 def loop_sign_off(state: Dict[str, Any]) -> List[tuple]:
     if not state.get("stopped"):
         return []
-    return [("loop", "review loop stopped after %d rounds with To fix items still open: Owner, decide" % state["limit"])]
+    return [("loop", "review loop stopped after %d rounds with To fix items still open: Owner, decide" % state["limit"], "")]

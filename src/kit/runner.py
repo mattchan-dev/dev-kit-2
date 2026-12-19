@@ -682,7 +682,7 @@ def refresh_marks(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], rev
     return new_body
 
 
-def sign_off_items(record: Dict[str, Any], reviews: List[Dict[str, Any]], body: str, extra: Optional[List[tuple]] = None) -> List[Tuple[str, str, str]]:
+def sign_off_items(record: Dict[str, Any], reviews: List[Dict[str, Any]], body: str, extra: Optional[List[Tuple[str, str, str]]] = None) -> List[Tuple[str, str, str]]:
     """(kind, text, note) for every sign-off line: skipped and waived marks read from the PR body as it is now (so
     the box follows every edit), and the owner-only files and to-do items of the checked commit. Every line stays the
     Owner's to clear; a skip that an approving trusted reviewer agreed with only carries a note saying so."""
@@ -690,10 +690,10 @@ def sign_off_items(record: Dict[str, Any], reviews: List[Dict[str, Any]], body: 
     habits = record.get("habits") or [name for name, _ in preflight.HABITS]
     fixed = [tuple(i) for i in record.get("sign_off", []) if i[0] not in ("skip", "waiver")]
     items = []
-    for kind, text in preflight.sign_off_items(body, habits, [], []) + fixed + [tuple(e[:2]) for e in extra or [] if len(e) == 2]:
+    for kind, text in preflight.sign_off_items(body, habits, [], []) + fixed:
         tools = agreed.get(preflight.norm(text.split(": skipped:", 1)[0])) if kind == "skip" else None
         items.append((kind, text, "reviewer agrees (%s)" % ", ".join(sorted(set(tools))) if tools else ""))
-    items += [tuple(e) for e in extra or [] if len(e) == 3]
+    items += [(kind, text, note) for kind, text, note in extra or []]
     return items + changed_after_check(record, body)
 
 
@@ -736,7 +736,7 @@ def review_extra(pr: Dict[str, Any], record: Dict[str, Any], reviews: List[Dict[
     items: List[tuple] = []
     for done in review.current(reviews, pr["head_sha"], record.get("base")):
         if done.get("retest"):
-            items.append(("info", done["retest"]))
+            items.append(("info", done["retest"], ""))
     if record.get("ok"):
         problem = review.merge_problem(reviews, pr["head_sha"], settings, owner_files_in(record), record.get("base"),
                                        tofix.blockers_cleared(fix["items"], fix["ticks"]))

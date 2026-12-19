@@ -257,9 +257,11 @@ def cmd_pr(args) -> int:
     gh = github.for_role("agent")
     me = watch.host_name()
     watch.post_claim(gh, result["repo"], result["number"], watch.claim_text("working", me, head, [], "Waiting for the Runner's results."))
-    found = watch.wait(gh, result["repo"], result["number"], head, watch.state_dir(root),
-                       args.watch_timeout, args.watch_interval, gatekeeper=watch.gatekeeper_login(settings_here(root)))
-    watch.post_claim(gh, result["repo"], result["number"], watch.claim_text("done", me, head, [], "`kit pr --watch` finished."))
+    try:
+        found = watch.wait(gh, result["repo"], result["number"], head, watch.state_dir(root),
+                           args.watch_timeout, args.watch_interval, gatekeeper=watch.gatekeeper_login(settings_here(root)))
+    finally:
+        watch.post_claim(gh, result["repo"], result["number"], watch.claim_text("done", me, head, [], "`kit pr --watch` finished."))
     print(found["body"] if found["ready"] else "no results for %s yet; run `kit pr --watch` again later" % head[:10])
     return watch.exit_code(found)
 

@@ -103,6 +103,8 @@ class AnswersKeyTest(unittest.TestCase):
         changed = [dict(items[0], answer="won't fix: other reason")] + items[1:]
         self.assertNotEqual(runner.answers_key(tofix.settling_pairs(changed)), key, "a new answer")
         self.assertEqual(runner.answers_key([]), "")
+        curly = [item("eeeeeeee", tag="blocker", answer="won\u2019t fix: typed on a phone")]
+        self.assertEqual(len(tofix.settling_pairs(curly)), 1, "a curly apostrophe still settles")
 
 
 class ClearingTest(unittest.TestCase):
