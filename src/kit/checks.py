@@ -145,6 +145,7 @@ def run_builtin(name: str, ctx: Context) -> Result:
     if name == "settings":
         lines += ["warning: " + w for w in ctx.settings.warnings + doors.settings_notes(ctx.settings)]
         found = (proofs.problems(ctx.settings, ctx.root) + doors.settings_problems(ctx.settings) + review.settings_problems(ctx.settings)
+                 + review.guide_problems(ctx.settings, ctx.root)
                  + fixproof.settings_problems(ctx.settings))
         lines += found
         ok = not found

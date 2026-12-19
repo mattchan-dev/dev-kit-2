@@ -48,6 +48,8 @@ no-skip  in={code_scope}
 # reviewer agy     run="agy -p --output-format json"  session=json:session_id  version="agy --version"  min-version=1.1.8  trusted=no
 # changes to owner-only files need approvals from this many different trusted tools (default 1; 2 = a second model):
 # option   owner-only-review-tools  2
+# the project's review checklist, read from the target branch and given to every reviewer as guide.md:
+# option   review-guide  docs/REVIEW.md
 
 # maintenance bots: routine chores run by the Runner host as the runner user; a change becomes a PR (never merged by the bot)
 # maintenance  refresh-data  run="python3 scripts/refresh.py"  every=daily  title="refresh data"
