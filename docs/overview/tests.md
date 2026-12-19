@@ -38,11 +38,11 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 
 - `proofs/remote_fakes.py`: fake ssh, sudo, tailscale and browser for `test_dashboard_remote.py` and the `dashboard open anywhere` proof.
 
+- `proofs/review_guide.py`: the `review guide` feature proof: the stand-in reviewer gets main's guide as guide.md even when the PR rewrites it, and `kit check` names a missing guide file.
+
 - `proofs/review_items_survive.py`: the `review items survive a failed check` feature proof, on the verify driver: a reviewer raises two items, the next push breaks the tests, and the To fix list keeps both beside the failed check.
 
 - `proofs/review_loop.py`: the `review loop` feature proof: a reviewer blocker and an Owner comment reach the agent (a stranger's comment is ignored), the agent answers with `kit answer`, `kit pr --watch` wakes, and the round limit stops the loop.
-
-- `proofs/review_guide.py`: the `review guide` feature proof: the stand-in reviewer gets main's guide as guide.md even when the PR rewrites it, and `kit check` names a missing guide file.
 
 - `proofs/reviewer_agreement.py`: the `reviewer agreement` feature proof: a declined blocker accepted on a re-review of the same head merges with the Owner's approval; a changes verdict with nothing to answer merges after the Owner's override tick and reason.
 
