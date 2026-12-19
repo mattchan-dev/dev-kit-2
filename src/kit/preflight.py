@@ -30,6 +30,7 @@ HABITS = [
     ("Script the chore", "if a step is too tedious for a human to do by hand every time, it is too tedious for an agent too: "
                          "make it a command, a generated file or a check."),
 ]
+NO_ROW_HABITS = {"formal model for hard state machines"}
 ALIASES = {"design first": "plan and design first", "plan first": "plan and design first", "doors": "one way doors"}
 STATUSES = ("applied", "not used", "skipped", "waived")
 NOT_USED = "not used"
@@ -69,9 +70,43 @@ def is_open(status: str) -> bool:
     return status in ("skipped", "waived")
 
 
+def section_span(lines: List[str]) -> Optional[Tuple[int, int]]:
+    """(heading index, end of its list) of the first `## Preflight` heading outside a code fence (``` or ~~~), or None. The list is
+    the bullet lines after the heading, past any blank lines; the kit's hint lines that follow it belong to it too."""
+    fence, start = "", None
+    for index, line in enumerate(lines):
+        marker = line.lstrip()[:3]
+        if marker in ("```", "~~~") and fence in ("", marker):
+            fence = "" if fence else marker
+        elif not fence and line.strip() == SECTION:
+            start = index
+            break
+    if start is None:
+        return None
+
+    def skip(i: int, keep: Callable[[str], bool]) -> int:
+        while i < len(lines) and keep(lines[i]):
+            i += 1
+        return i
+
+    end = skip(skip(start + 1, lambda l: not l.strip()), lambda l: l.startswith(("- ", "* ")))
+    after = skip(end, lambda l: not l.strip())
+    if after < len(lines) and lines[after] == HINTS_INTRO:
+        end = skip(after + 1, lambda l: l.startswith("- _"))
+    return start, end
+
+
+def mark_lines(body: str) -> List[str]:
+    """The lines that may hold marks: the preflight section's list when the body has one, so a mark pasted or quoted
+    anywhere else in the body never counts; the whole text when it has none (marks given one per line)."""
+    lines = (body or "").splitlines()
+    span = section_span(lines)
+    return lines[span[0] + 1:span[1]] if span else lines
+
+
 def parse_marks(body: str) -> Dict[str, Tuple[str, str]]:
     marks = {}
-    for line in (body or "").splitlines():
+    for line in mark_lines(body):
         match = LINE.match(line)
         if match:
             key = norm(match.group("name"))
@@ -157,18 +192,10 @@ def replace_section(body: str, section: str) -> str:
     """The body with its preflight section swapped for section: the `## Preflight` heading, its list and the kit's hint
     lines. Text after the list (another heading, a paragraph or bullets the agent wrote) is kept."""
     lines = (body or "").splitlines()
-    start = next((i for i, line in enumerate(lines) if line.strip() == SECTION), None)
-    if start is None:
+    span = section_span(lines)
+    if span is None:
         return (body or "").rstrip("\n") + "\n\n" + section.rstrip("\n") + "\n"
-    def skip(i: int, keep: Callable[[str], bool]) -> int:
-        while i < len(lines) and keep(lines[i]):
-            i += 1
-        return i
-
-    end = skip(skip(start + 1, lambda l: not l.strip()), lambda l: l.startswith(("- ", "* ")))
-    after = skip(end, lambda l: not l.strip())
-    if after < len(lines) and lines[after] == HINTS_INTRO:
-        end = skip(after + 1, lambda l: l.startswith("- _"))
+    start, end = span
     rest = lines[end:]
     while rest and not rest[0].strip():
         rest.pop(0)
@@ -184,11 +211,15 @@ def kit_made(habits: List[str], reason: str) -> Dict[str, Tuple[str, str]]:
 
 def sign_off_items(body: str, habits: List[str], owner_files: List[str], todo_items: List[str]) -> List[Tuple[str, str]]:
     """(kind, text) for every line the Owner must clear: skipped (`skip`) and waived (`waiver`) habits, owner-only files,
-    new to-do items. All of them stay with the Owner; a reviewer's agreement is only a note (runner.sign_off_items)."""
+    new to-do items. All of them stay with the Owner; a reviewer's agreement is only a note (runner.sign_off_items).
+    A habit no kit-settings row can serve yet (NO_ROW_HABITS) is never a line: on an old habit list its "not used" is
+    written as a skip, and there is nothing the Owner could ask for instead."""
     marks = parse_marks(body)
     items = []
     for habit in unique_habits(habits):
         mark = marks.get(norm(habit))
+        if norm(habit) in NO_ROW_HABITS:
+            continue
         if mark and mark[0] in ("skipped", "waived") and not mark[1].startswith(PENDING_PREFIX):
             items.append(("skip" if mark[0] == "skipped" else "waiver", "%s: %s: %s" % (habit, mark[0], " ".join(mark[1].split()))))
     items += [("owner-file", "owner-only file changed: %s" % path) for path in owner_files]

@@ -51,8 +51,12 @@ class ScheduledRunsTest(SandboxTest):
         sb = self.sb
         tip = sb.main_tip()
         gh = sb.fake("x")
-        nightly = self.gk("runner", "nightly")
+        printed = sb.kit_run(["runner", "nightly", "--repo", "org/app"], sb.dir, "kit-gatekeeper[bot]").stdout
+        nightly = json.loads([l for l in printed.splitlines() if l.startswith("{")][-1])
         self.assertTrue(nightly["pr"] or nightly["report"], nightly)
+        self.assertIn("hotspots: ", nightly["line"])
+        self.assertIn("# Hotspots: parsers, text round trips and state machines", printed)
+        self.assertNotIn("details", nightly, "the report prints once, not again in the JSON line")
         if nightly["pr"]:
             pr = gh.get_pr("org/app", nightly["pr"])
             self.assertEqual(pr["title"], "Nightly: flaky list in STATUS")

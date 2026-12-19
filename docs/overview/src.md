@@ -1,8 +1,8 @@
 # src
 
 covers: src/
-fingerprint: src/=51975c8ed8078fb6ed38cd98e9fb0c025179e5ac
-last-confirmed: feat-parallel-runner
+fingerprint: src/=0d322b43b75f2c99e429733d2d1befd9167437a4
+last-confirmed: feat-skipped-marks
 
 The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9+, standard library only).
 
@@ -68,9 +68,9 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 
 - `kit/prcmd.py`: `kit pr` (`--feature` test-drives a feature the PR fixes or adds and names it in the Feature proof mark); refuses a branch with no commits before making any commit, titles a new PR from the first line of `--summary` or else its first commit, and its own changelog and overview commits name the Agent; writes this branch's overview note for each area whose text it edited; `open_or_update` is the one step that opens every PR the kit makes, refusing an incomplete preflight list, and a PR the kit opens for itself (`kit upgrade`) may change only kit.pyz and kit.lock; after a fresh `kit test-drive` it pushes the author's evidence ref to the fork and keeps one `kit:author-evidence` comment.
 
-- `kit/preflight.py`: habit marks, sign-off box (with a plain "Peer review: N rounds" line, never a tick box).
+- `kit/preflight.py`: habit marks (read only from the PR body's preflight section), sign-off box (with a plain "Peer review: N rounds" line, never a tick box; never a habit no row can serve).
 
-- `kit/proofcmd.py`: `kit test-drive` (touched features by default, `--all` for every one), `kit verify`, `kit flaky`, `kit report tests`, `kit ios ...` (release 2).
+- `kit/proofcmd.py`: `kit test-drive` (touched features by default, `--all` for every one), `kit verify`, `kit flaky`, `kit report tests`, `kit report hotspots`, `kit ios ...` (release 2).
 
 - `kit/proofs.py`: feature and property rows, retry once, required or advisory, evidence collection, the PR comment with text evidence shown as its last lines, and `publish_evidence`: the one step that writes `refs/kit/evidence/pr-<n>` for the Runner and for `kit pr` (release 2); a PR runs and shows only the features it touches (a new or changed row, a changed proof script, or a changed helper beside it) or names in its Feature proof mark, while the nightly and release runs drive every feature and count toward graduation.
 
@@ -88,7 +88,7 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 
 - `kit/runner.py`: the gate: hand-over to the kit `kit.lock` pins on the newest commit the gate let through (one hand-over at most, run as a child so `--all` reaches every repo; poll, nightly, release run, maintenance, dashboard; not the sweep or the audit; checksum-checked), poll (each PR checked in its own `runner poll --pr N` process, as many at once as heavy slots; the shared clone's git writes go one at a time under `Workspace.git_lock`), release tags after the Owner's yes for the release-tag door, supervise the full check as the runner user via `runas.py`, sign with `signer.py`, store `certs.py`, merge, auto-revert.
 
-- `kit/scheduled.py`: nightly run, release run, maintenance bots; each opens a PR or a report and merges nothing (release 4).
+- `kit/scheduled.py`: nightly run (it prints the hotspots report), release run, maintenance bots; each opens a PR or a report and merges nothing (release 4).
 
 - `kit/secretguard.py`: block and scrub secrets.
 
@@ -96,9 +96,11 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 
 - `kit/signer.py`: signs certificates.
 
+- `kit/sweep.py`: the hotspots report over all of the code: parsers, text round trips and state machines (Python by `ast`, other languages by name), and which `property` row covers each.
+
 - `kit/templates.py`: starting files for `kit install`.
 
-- `kit/tofix.py`: the To fix list: failed checks, tagged reviewer findings and the Owner's comments, the agent's answers, the Owner's ticks, the round limit, the merge gate.
+- `kit/tofix.py`: the To fix list: failed checks, tagged reviewer findings and the Owner's comments, the agent's answers, the Owner's ticks, the round limit, the merge gate; reviewer items stay while a new head has no review (its check failed).
 
 - `kit/upgrade.py`: `kit upgrade`.
 

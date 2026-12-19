@@ -31,6 +31,15 @@ feature  "kit pr posts evidence"  proof="python3 tests/proofs/pr_evidence.py"
 feature  release-door  proof="python3 tests/proofs/release_door.py"
 feature  "parallel full checks"  proof="python3 tests/proofs/parallel_checks.py"
 feature  "publish on tag"  proof="python3 tests/proofs/publish_on_tag.py"
+feature  "hotspots report"  proof="python3 tests/proofs/hotspots.py"  suite=src
+feature  "review items survive a failed check"  proof="python3 tests/proofs/review_items_survive.py"  suite=src
+# the shared verify driver: `kit verify -- <scenario>` runs one of the proofs built on it (`kit verify -- list` names them)
+verify   driver=tests/verify.sh
+# property rows: generated cases seeded from KIT_SEED and KIT_RUNS; each prints the line that reproduces its run
+property  "pr body marks"  run="python3 tests/props/pr_body_marks.py"  suite=src
+property  "to fix list"  run="python3 tests/props/to_fix_list.py"  suite=src
+property  "sign-off box"  run="python3 tests/props/sign_off_box.py"  runs=40  suite=src
+property  "settings rows"  run="python3 tests/props/settings_rows.py"  suite=src
 # rules (every rule names its scope; errors say what to do instead)
 no-skip  in=scripts/,src/,tests/  except=src/kit/rules.py,tests/test_rules.py
 # forbid   "console.log"   in=server/  except=server/logger.js  msg="use the logger; logs are scrubbed"

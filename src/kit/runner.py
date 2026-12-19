@@ -682,13 +682,23 @@ def to_fix_state(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], revi
     gh, number = ws.gh, pr["number"]
     owner = settings.role_login("owner")
     comments = doors.mark_tampered(gh, ws.repo, gh.list_comments(ws.repo, number))
-    items = tofix.collect(record, reviews, comments, gh.reviews(ws.repo, number), owner, settings.role_login("agent"))
+    items = tofix.collect(record, reviews, comments, gh.reviews(ws.repo, number), owner, settings.role_login("agent"),
+                          earlier_reviews(ws, pr, record.get("base", "")))
     existing = gh.find_comment(ws.repo, number, tofix.MARKER, gh.login)
     ticks = tofix.owner_ticks(gh.comment_revisions(ws.repo, existing["id"]), owner) if existing and existing["author"] == gh.login else {}
     round_number = review_round(ws, pr)
     limit = tofix.rounds_limit(settings)
     stopped = round_number >= limit and bool(tofix.open_for_agent(items, ticks))
     return {"items": items, "ticks": ticks, "round": round_number, "limit": limit, "stopped": stopped}
+
+
+def earlier_reviews(ws: Workspace, pr: Dict[str, Any], base: str) -> List[Dict[str, Any]]:
+    """The stored reviews of the last other head (or target tip) of this PR the Runner reviewed, skipping heads stored
+    with no review, so failed checks in a row still carry the items."""
+    current = review_key(pr, base)
+    stored = ws.load_state().get("reviews", {})
+    found = [done for key, done in stored.items() if key.startswith("%d:" % pr["number"]) and key != current and done]
+    return found[-1] if found else []
 
 
 def review_round(ws: Workspace, pr: Dict[str, Any]) -> int:
