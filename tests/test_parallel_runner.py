@@ -127,8 +127,8 @@ class SlotCountTest(unittest.TestCase):
         second.acquire()
         self.addCleanup(first.release)
         self.addCleanup(second.release)
-        self.assertEqual(sorted([first.meta["slot"], second.meta["slot"]]), ["heavy-0", "heavy-1"])
-        third = queues.open_lock(folder, "heavy-0")
+        self.assertEqual(sorted([first.meta["slot"], second.meta["slot"]]), ["heavy", "heavy-1"])
+        third = queues.open_lock(folder, "heavy")
         self.addCleanup(third.close)
         self.assertFalse(queues._try_lock(third))
 
@@ -234,6 +234,14 @@ class RunTestsTest(unittest.TestCase):
         self.assertIn("with 2 workers: FAILED (failures=1, errors=1, skipped=0)", proc.stdout)
         with open(self.times) as handle:
             self.assertGreater(json.load(handle)["test_fake.T.test_good"], 0.1)
+
+    def test_a_module_that_fails_to_import_shows_its_import_error(self) -> None:
+        with open(os.path.join(self.folder, "test_broken_import.py"), "w") as handle:
+            handle.write("import no_such_module_here\n")
+        proc = self.run_tests("--workers", "2")
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("ERROR: unittest.loader._FailedTest.test_broken_import", proc.stdout)
+        self.assertIn("No module named 'no_such_module_here'", proc.stdout)
 
     def test_passing_tests_exit_zero_with_kit_cpus_workers(self) -> None:
         proc = subprocess.run([sys.executable, os.path.join(HERE, "run_tests.py"), "--folder", self.folder, "--times-file", self.times,

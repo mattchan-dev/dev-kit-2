@@ -27,8 +27,11 @@ def flatten(suite: unittest.TestSuite) -> Iterator[unittest.TestCase]:
             yield item
 
 
-def discover(folder: str) -> List[str]:
-    return [test.id() for test in flatten(unittest.defaultTestLoader.discover(folder, top_level_dir=folder))]
+FAILED_IMPORT = "unittest.loader._FailedTest."
+
+
+def discover(folder: str) -> List[unittest.TestCase]:
+    return list(flatten(unittest.defaultTestLoader.discover(folder, top_level_dir=folder)))
 
 
 def load_times(path: str) -> Dict[str, float]:
@@ -72,8 +75,11 @@ def start_worker(folder: str) -> None:
 
 def run_one(test_id: str) -> Tuple[str, str, float, str]:
     """(id, outcome, seconds, report) for one test, run in a worker. outcome: ok, skip, fail or error."""
+    return run_suite(test_id, unittest.defaultTestLoader.loadTestsFromName(test_id))
+
+
+def run_suite(test_id: str, suite: unittest.TestSuite) -> Tuple[str, str, float, str]:
     started = time.time()
-    suite = unittest.defaultTestLoader.loadTestsFromName(test_id)
     result = unittest.TextTestRunner(stream=io.StringIO(), verbosity=0, buffer=True).run(suite)
     seconds = time.time() - started
     if result.errors:
@@ -122,12 +128,14 @@ def main(argv: List[str]) -> int:
     args = parser.parse_args(argv)
     folder = os.path.abspath(args.folder)
     start_worker(folder)
-    ids = [i for i in discover(folder) if not args.filters or any(f in i for f in args.filters)]
-    if not ids:
+    tests = [t for t in discover(folder) if not args.filters or any(f in t.id() for f in args.filters)]
+    if not tests:
         print("no tests found in %s" % folder)
         return 1
+    broken = [run_suite(t.id(), unittest.TestSuite([t])) for t in tests if t.id().startswith(FAILED_IMPORT)]
     workers = worker_count(args.workers)
-    text, ok = report(*run_all(folder, ids, workers, args.times_file), workers)
+    outcomes, seconds = run_all(folder, [t.id() for t in tests if not t.id().startswith(FAILED_IMPORT)], workers, args.times_file)
+    text, ok = report(outcomes + broken, seconds, workers)
     print(text)
     return 0 if ok else 1
 

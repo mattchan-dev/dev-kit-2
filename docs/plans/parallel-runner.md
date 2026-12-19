@@ -10,7 +10,7 @@ Bug found on the way: `kit runner poll --all` called `poll` per repo, and `poll`
 
 Per-host slots:
 - Heavy slots default to `os.cpu_count() // 6`, at least 1 and at most 3 (ThinkPad 2, a Mac under 12 cores 1). Standard slots default to `max(3, os.cpu_count() // 4)` (ThinkPad 4, smaller hosts 3). Express stays at 15.
-- A host config row `queue heavy slots=N` or `queue standard slots=N` overrides the default (host file, not kit-settings: it is about the machine). `KIT_QUEUE_<NAME>_SLOTS` still wins. Heavy lock files become `heavy-0` to `heavy-<N-1>`, like standard's.
+- A host config row `queue heavy slots=N` or `queue standard slots=N` overrides the default (host file, not kit-settings: it is about the machine). `KIT_QUEUE_<NAME>_SLOTS` still wins. Heavy lock files are `heavy` (the name older kits lock, so their heavy jobs and this kit's never overlap during a hand-over) and `heavy-1` to `heavy-<N-1>`.
 - The dashboard says how many run at a time ("2 at a time", "one at a time").
 
 Poll:
@@ -31,7 +31,6 @@ Tests:
 - The Runner runs the tests in a fresh copy, so it has no times file and uses discovery order (still split per test).
 - On a host with 2 or more heavy slots, two simulator or Xcode jobs can run at once. The Mac stays at 1.
 - The template sandbox's test row is out of scope.
-- The heavy lock file is renamed from `heavy` to `heavy-0`. While a host moves from an older pinned kit to this one, a heavy job of each kit can run at once (each locks a different file); on the 1-slot Mac that can mean two simulator or Xcode jobs at once until the older kit's job ends.
 
 ## Done when
 

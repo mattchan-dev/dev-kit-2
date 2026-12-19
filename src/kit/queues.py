@@ -104,6 +104,11 @@ def slots(queue: str, host: Optional[hostmod.Host] = None) -> int:
     return found if found is not None else cpu_slots(queue, os.cpu_count() or 1)
 
 
+def lock_name(queue: str, index: int) -> str:
+    """Heavy slot 0 keeps the file name older kits lock, so an older kit's heavy job and this kit's never overlap."""
+    return "heavy" if queue == "heavy" and index == 0 else "%s-%d" % (queue, index)
+
+
 def cpus_per_heavy_slot(host: Optional[hostmod.Host] = None) -> int:
     return max(1, (os.cpu_count() or 1) // slots("heavy", host))
 
@@ -299,7 +304,7 @@ class Ticket:
 
     def acquire(self) -> None:
         count = slots(self.queue)
-        names = ["%s-%d" % (self.queue, i) for i in range(count)]
+        names = [lock_name(self.queue, i) for i in range(count)]
         handles = [open_lock(self.root, name) for name in names]
         self.write(state="waiting")
         last_notice = time.time()
