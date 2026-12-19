@@ -10,6 +10,7 @@ host only, never in a repo. Example:
     main-clone path=~/Projects/my-app
     runner   mode=same-user     # development and tests only: PR code runs as the gatekeeper user, no separation
     releases source=https://github.com/my-org/dev-kit-2/releases/download
+    queue    heavy slots=2      # full checks at once (default: one per 6 cores, 1 to 3); `queue standard slots=N` too
 """
 import getpass
 import os
