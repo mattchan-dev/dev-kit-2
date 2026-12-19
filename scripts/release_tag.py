@@ -53,9 +53,9 @@ def python39() -> str:
     return ""
 
 
-def run_tests(root: str = ROOT, env=None) -> None:
+def run_tests(root: str = ROOT) -> None:
     proc = subprocess.run([python39(), "-m", "unittest", "discover", "-s", "."], cwd=os.path.join(root, "tests"),
-                          capture_output=True, text=True, env=dict(os.environ if env is None else env, PYTHONDONTWRITEBYTECODE="1"))
+                          capture_output=True, text=True, env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
     if proc.returncode != 0:
         tail = "\n".join((proc.stdout + proc.stderr).strip().splitlines()[-20:])
         refuse("the tests failed on Python 3.9:\n" + tail)

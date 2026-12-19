@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
-"""Publish kit.pyz for a release-N tag as a GitHub release. Run by the kit-release workflow; `--help` for use.
+"""Publish kit.pyz for a release-N tag as a GitHub release, in two steps run by the kit-release workflow's two jobs.
 
-Runs from the default branch's checkout and checks out nothing itself: the tag checkout's HEAD must be the tag's
-commit, so a tag made before this script existed is published too. Runs the tag's tests on Python 3.9, builds its
-kit.pyz twice and refuses if the builds differ. The sha256 must match the one in the tag request the Gatekeeper
-honoured in "kit: door requests" (the kit.pyz the Owner said yes to). A tag with no such record is published only
-from a run the Owner started by hand. Roles come from this checkout's kit-settings, not the tag's. Attaches kit.pyz
-and kit.pyz.sha256 to the release; a published kit.pyz is never replaced.
+Both run from the default branch's checkout, never from the tag, and check out nothing themselves: the tag checkout's
+HEAD must be the tag's commit, so a tag made before this script existed is published too. Roles come from this
+checkout's kit-settings. A run started by hand is honoured only for the Owner.
 
-    python3 scripts/publish_release.py --tag release-8 --tag-checkout ../release [--manual --started-by LOGIN]
+`build` (a job with read-only access) runs the tag's tests on Python 3.9, builds its kit.pyz twice, refuses if the
+builds differ, and writes kit.pyz and kit.pyz.sha256 to --out.
+`publish` (the only job that can write) runs no code from the tag: it checks the built files against each other and
+against the sha256 in the tag request the Gatekeeper honoured in "kit: door requests" (the kit.pyz the Owner said yes
+to). A tag with no such record is published only from a run the Owner started by hand. It attaches kit.pyz and
+kit.pyz.sha256 to the release; a published kit.pyz is never replaced.
+
+    python3 scripts/publish_release.py build --tag release-8 --tag-checkout ../release --out dist
+    python3 scripts/publish_release.py publish --tag release-8 --tag-checkout ../release --built dist
 """
 import argparse
 import hashlib
@@ -29,12 +34,6 @@ from kit import doors, errors, github, gitutil
 from kit.settings import load_text
 
 CHECKSUM = re.compile(r"sha256:[0-9a-f]{64}")
-TOKEN_VARS = ("GH_TOKEN", "GITHUB_TOKEN")
-
-
-def env_without_tokens():
-    """The tag's tests and build run without the workflow's write token: a hand-started run trusts a tag the door never saw."""
-    return {k: v for k, v in os.environ.items() if k not in TOKEN_VARS}
 
 
 def refuse(message: str) -> None:
@@ -72,7 +71,7 @@ def build_twice(root: str, tag: str, out_dir: str, python: str) -> str:
     with tempfile.TemporaryDirectory(prefix="kit-publish-") as scratch:
         for out in (os.path.join(out_dir, "kit.pyz"), os.path.join(scratch, "kit.pyz")):
             done = subprocess.run([python, os.path.join(root, "scripts", "build_pyz.py"), "--version", tag, "--out", out],
-                                  capture_output=True, text=True, check=True, env=env_without_tokens())
+                                  capture_output=True, text=True, check=True)
             sums.append(done.stdout.strip())
     if sums[0] != sums[1]:
         refuse("two builds of kit.pyz differ (%s, %s); the build is not reproducible" % tuple(sums))
@@ -122,20 +121,46 @@ def door_record(gh, repo: str, settings, tag: str, commit: str):
     return door_checksum(comments, tag, commit, owner, agent, gatekeeper)
 
 
-def publish(tag_checkout: str, tag: str, manual: bool, started_by: str, settings, gh, repo: str, releases, out_dir: str,
-            run_tests, find_python, say=print) -> str:
+def checked_commit(tag_checkout: str, tag: str, manual: bool, started_by: str, settings) -> str:
     if not doors.RELEASE_TAG.match(tag):
         refuse("%s is not a release-N tag" % tag)
     owner = settings.role_login("owner")
-    if manual and (not owner or started_by != owner):
+    if manual and (not owner or started_by.lower() != owner.lower()):
         refuse("only the Owner (%s) may start a publish by hand; this run was started by %s" % (owner or "no owner role",
                                                                                                 started_by or "nobody"))
     commit = gitutil.rev(tag + "^{commit}", cwd=tag_checkout)
     if not commit or gitutil.rev("HEAD", cwd=tag_checkout) != commit:
         refuse("HEAD is not the commit of %s; check out the tag first" % tag)
+    return commit
+
+
+def build(tag_checkout: str, tag: str, manual: bool, started_by: str, settings, out_dir: str, run_tests, find_python,
+          say=print) -> str:
+    commit = checked_commit(tag_checkout, tag, manual, started_by, settings)
     run_tests(tag_checkout)
     built = build_twice(tag_checkout, tag, out_dir, find_python())
     say("built %s for %s at %s" % (built, tag, commit[:12]))
+    return built
+
+
+def built_checksum(built_dir: str) -> str:
+    try:
+        with open(os.path.join(built_dir, "kit.pyz"), "rb") as handle:
+            digest = hashlib.sha256(handle.read()).hexdigest()
+        with open(os.path.join(built_dir, "kit.pyz.sha256"), encoding="utf-8") as handle:
+            line = handle.read()
+    except OSError as exc:
+        refuse("the build job's files are missing from %s: %s" % (built_dir, exc))
+    if line != "%s  kit.pyz\n" % digest:
+        refuse("kit.pyz.sha256 from the build job does not name the built kit.pyz (sha256:%s)" % digest)
+    return "sha256:" + digest
+
+
+def publish(tag_checkout: str, tag: str, manual: bool, started_by: str, settings, gh, repo: str, releases, built_dir: str,
+            say=print) -> str:
+    commit = checked_commit(tag_checkout, tag, manual, started_by, settings)
+    owner = settings.role_login("owner")
+    built = built_checksum(built_dir)
     approved = door_record(gh, repo, settings, tag, commit)
     if approved is None:
         if not manual:
@@ -146,7 +171,7 @@ def publish(tag_checkout: str, tag: str, manual: bool, started_by: str, settings
         refuse("built %s, but the Owner said yes to %s at the release door" % (built, approved))
     else:
         say("matches the kit.pyz the Owner said yes to at the release door")
-    files = [os.path.join(out_dir, "kit.pyz"), os.path.join(out_dir, "kit.pyz.sha256")]
+    files = [os.path.join(built_dir, "kit.pyz"), os.path.join(built_dir, "kit.pyz.sha256")]
     names = releases.assets(tag)
     if names is None:
         notes = ("kit.pyz for %s (%s).\n\nUpgrade a project with:\n\n    kit upgrade --to %s --source "
@@ -179,23 +204,32 @@ def publishing_settings():
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--tag", required=True)
-    parser.add_argument("--manual", action="store_true", help="this run was started by hand (honoured only for the Owner)")
-    parser.add_argument("--started-by", default=os.environ.get("GITHUB_TRIGGERING_ACTOR", ""),
-                        help="login that started or re-ran this run (default: GITHUB_TRIGGERING_ACTOR)")
-    parser.add_argument("--tag-checkout", default=ROOT, help="checkout of the tag to publish (default: this checkout)")
-    parser.add_argument("--out", default=os.path.join(ROOT, "dist"))
+    steps = parser.add_subparsers(dest="step", required=True)
+    for name, folder, what in (("build", "--out", "folder to write kit.pyz and kit.pyz.sha256 to"),
+                               ("publish", "--built", "folder with the build job's kit.pyz and kit.pyz.sha256")):
+        step = steps.add_parser(name)
+        step.add_argument("--tag", required=True)
+        step.add_argument("--tag-checkout", required=True, help="checkout of the tag, HEAD at its commit")
+        step.add_argument(folder, required=True, dest="folder", help=what)
+        step.add_argument("--manual", action="store_true", help="this run was started by hand (honoured only for the Owner)")
+        step.add_argument("--started-by", default=os.environ.get("GITHUB_TRIGGERING_ACTOR", ""),
+                          help="login that started or re-ran this run (default: GITHUB_TRIGGERING_ACTOR)")
     args = parser.parse_args(argv)
+    tag_checkout = os.path.abspath(args.tag_checkout)
     try:
-        import release_tag
+        if args.step == "build":
+            import release_tag
+            os.makedirs(args.folder, exist_ok=True)
+            build(tag_checkout, args.tag, args.manual, args.started_by, publishing_settings(), args.folder,
+                  release_tag.run_tests, release_tag.python39)
+            return 0
         token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
         repo = os.environ.get("GH_REPO") or os.environ.get("GITHUB_REPOSITORY")
         if not token or not repo:
             refuse("needs GH_TOKEN and GH_REPO (the kit release workflow sets both)")
         gh = github.RealGitHub(lambda: (token, time.time() + 3600), "github-actions" + github.APP_SUFFIX)
-        os.makedirs(args.out, exist_ok=True)
-        publish(os.path.abspath(args.tag_checkout), args.tag, args.manual, args.started_by, publishing_settings(), gh, repo,
-                GhReleases(), args.out, lambda root: release_tag.run_tests(root, env_without_tokens()), release_tag.python39)
+        publish(tag_checkout, args.tag, args.manual, args.started_by, publishing_settings(), gh, repo, GhReleases(),
+                args.folder)
     except (errors.KitError, subprocess.CalledProcessError) as exc:
         print(str(exc), file=sys.stderr)
         return 1

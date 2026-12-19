@@ -1,7 +1,8 @@
-# Owner-only. Publishes kit.pyz for a release-N tag: scripts/publish_release.py, from the default branch, runs the
-# tag's tests, builds it twice, checks it against the kit.pyz the Owner said yes to at the release door, and attaches
-# it to the GitHub release. Started by hand by the Owner for an existing tag ("Run workflow"), it also publishes a tag
-# that did not come through the door; a hand-started run by anyone else is refused.
+# Owner-only. Publishes kit.pyz for a release-N tag with scripts/publish_release.py from the default branch. The build
+# job, which can only read, runs the tag's tests and builds kit.pyz twice; the publish job, the only one that can write,
+# runs no code from the tag: it checks the build against the kit.pyz the Owner said yes to at the release door and
+# attaches it to the GitHub release. Started by hand by the Owner for an existing tag ("Run workflow"), it also
+# publishes a tag that did not come through the door; a hand-started run by anyone else is refused.
 name: kit release
 on:
   push:
@@ -11,22 +12,20 @@ on:
       tag:
         description: "Existing release tag to publish, e.g. release-7"
         required: true
-permissions:
-  contents: write
-  issues: read
+permissions: {}
 concurrency:
   group: kit-release-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+  MANUAL: ${{ github.event_name == 'workflow_dispatch' }}
+  STARTED_BY: ${{ github.triggering_actor }}
 jobs:
-  publish:
+  build:
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    env:
-      TAG: ${{ inputs.tag || github.ref_name }}
-      MANUAL: ${{ github.event_name == 'workflow_dispatch' }}
-      STARTED_BY: ${{ github.triggering_actor }}
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
+    permissions:
+      contents: read
     steps:
       - run: echo "$TAG" | grep -Eq '^release-[1-9][0-9]*$' || { echo "$TAG is not a release-N tag"; exit 1; }
       - name: Publish script from the default branch (actions/checkout v4.4.0)
@@ -35,7 +34,7 @@ jobs:
           ref: ${{ github.event.repository.default_branch }}
           path: kit-tools
           persist-credentials: false
-      - name: The tag to publish (actions/checkout v4.4.0)
+      - name: The tag to build (actions/checkout v4.4.0)
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: refs/tags/${{ env.TAG }}
@@ -46,7 +45,48 @@ jobs:
         uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e
       - run: uv python install 3.9 && echo "$(dirname "$(uv python find 3.9)")" >> "$GITHUB_PATH"
       - run: python3 --version | grep -q "^Python 3\.9\."
+      - name: Test and build kit.pyz
+        run: |
+          if [ "$MANUAL" = true ]; then manual=--manual; else manual=; fi
+          python3 kit-tools/scripts/publish_release.py build --tag "$TAG" --tag-checkout release --out dist --started-by "$STARTED_BY" $manual
+      - name: Hand kit.pyz to the publish job (actions/upload-artifact v4.6.2)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: kit-pyz
+          path: dist/
+          if-no-files-found: error
+          retention-days: 1
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      issues: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - run: echo "$TAG" | grep -Eq '^release-[1-9][0-9]*$' || { echo "$TAG is not a release-N tag"; exit 1; }
+      - name: Publish script from the default branch (actions/checkout v4.4.0)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: kit-tools
+          persist-credentials: false
+      - name: The tag, read only for its commit (actions/checkout v4.4.0)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          path: release
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The build job's kit.pyz (actions/download-artifact v4.3.0)
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: kit-pyz
+          path: dist
       - name: Publish kit.pyz
         run: |
           if [ "$MANUAL" = true ]; then manual=--manual; else manual=; fi
-          python3 kit-tools/scripts/publish_release.py --tag "$TAG" --tag-checkout release --started-by "$STARTED_BY" $manual
+          python3 kit-tools/scripts/publish_release.py publish --tag "$TAG" --tag-checkout release --built dist --started-by "$STARTED_BY" $manual

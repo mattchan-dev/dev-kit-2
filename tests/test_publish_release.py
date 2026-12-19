@@ -106,8 +106,11 @@ class PublishReleaseTest(unittest.TestCase):
         self.issue, self.releases, self.said, self.tested = FakeIssue(), FakeReleases(), [], []
 
     def publish(self, manual=False, tag=TAG, started_by="owner"):
-        return publish_release.publish(self.root, tag, manual, started_by, load_text(SETTINGS), self.issue, REPO,
-                                       self.releases, self.out, self.tested.append, lambda: sys.executable, self.said.append)
+        settings = load_text(SETTINGS)
+        publish_release.build(self.root, tag, manual, started_by, settings, self.out, self.tested.append,
+                              lambda: sys.executable, self.said.append)
+        return publish_release.publish(self.root, tag, manual, started_by, settings, self.issue, REPO, self.releases,
+                                       self.out, self.said.append)
 
     def refused(self, needle, **kwargs):
         with self.assertRaises(errors.KitError) as caught:
@@ -146,22 +149,35 @@ class PublishReleaseTest(unittest.TestCase):
     def test_the_tags_kit_settings_cannot_name_a_new_owner_for_a_hand_started_run(self):
         owner = load_text(read(os.path.join(harness.ROOT, "kit-settings")).decode()).role_login("owner")
         self.assertNotEqual(owner, "mallory")
-        stderr = io.StringIO()
-        with mock.patch.dict(os.environ, {"GH_TOKEN": "test-token", "GH_REPO": REPO}), redirect_stderr(stderr), \
-                mock.patch("shutil.which", return_value=None):
-            code = publish_release.main(["--tag", TAG, "--tag-checkout", self.root, "--manual", "--started-by", "mallory",
-                                         "--out", self.out])
-        self.assertEqual(code, 1)
-        self.assertIn("only the Owner (%s) may start a publish by hand; this run was started by mallory" % owner,
-                      stderr.getvalue())
+        for step, folder in (("build", "--out"), ("publish", "--built")):
+            stderr = io.StringIO()
+            with mock.patch.dict(os.environ, {"GH_TOKEN": "test-token", "GH_REPO": REPO}), redirect_stderr(stderr), \
+                    mock.patch("shutil.which", return_value=None):
+                code = publish_release.main([step, "--tag", TAG, "--tag-checkout", self.root, folder, self.out, "--manual",
+                                             "--started-by", "mallory"])
+            self.assertEqual(code, 1, step)
+            self.assertIn("only the Owner (%s) may start a publish by hand; this run was started by mallory" % owner,
+                          stderr.getvalue())
         self.assertEqual(os.listdir(self.out), [])
 
-    def test_the_tags_tests_and_build_never_see_the_workflow_token(self):
-        with mock.patch.dict(os.environ, {"GH_TOKEN": "t", "GITHUB_TOKEN": "t", "PATH": os.environ.get("PATH", "")}):
-            env = publish_release.env_without_tokens()
-        self.assertNotIn("GH_TOKEN", env)
-        self.assertNotIn("GITHUB_TOKEN", env)
-        self.assertIn("PATH", env)
+    def test_the_owners_login_matches_whatever_its_capitals(self):
+        self.assertEqual(self.publish(manual=True, started_by="OWNER"), self.built)
+
+    def test_the_publish_step_refuses_build_files_that_do_not_match_each_other_or_are_missing(self):
+        self.issue.door_tagged(self.commit, self.built)
+        settings = load_text(SETTINGS)
+        publish_release.build(self.root, TAG, False, "", settings, self.out, self.tested.append, lambda: sys.executable,
+                              self.said.append)
+        with open(os.path.join(self.out, "kit.pyz"), "ab") as handle:
+            handle.write(b"changed after the build")
+        with self.assertRaises(errors.KitError) as caught:
+            publish_release.publish(self.root, TAG, False, "", settings, self.issue, REPO, self.releases, self.out)
+        self.assertIn("kit.pyz.sha256 from the build job does not name the built kit.pyz", str(caught.exception))
+        os.remove(os.path.join(self.out, "kit.pyz"))
+        with self.assertRaises(errors.KitError) as caught:
+            publish_release.publish(self.root, TAG, False, "", settings, self.issue, REPO, self.releases, self.out)
+        self.assertIn("the build job's files are missing", str(caught.exception))
+        self.assertEqual(self.releases.calls, [])
 
     def test_a_release_with_a_checksum_file_but_no_kit_pyz_is_refused_with_a_clear_reason(self):
         self.issue.door_tagged(self.commit, self.built)
@@ -223,11 +239,19 @@ class KitReleaseWorkflowTest(unittest.TestCase):
         for action in uses:
             self.assertRegex(action, r"@[0-9a-f]{40}$")
 
-    def test_the_script_runs_from_the_default_branch_on_the_tag_checkout_with_whoever_started_the_run(self):
-        self.assertIn("ref: ${{ github.event.repository.default_branch }}", self.workflow)
-        self.assertIn("STARTED_BY: ${{ github.triggering_actor }}", self.workflow)
-        self.assertIn('python3 kit-tools/scripts/publish_release.py --tag "$TAG" --tag-checkout release '
-                      '--started-by "$STARTED_BY" $manual', self.workflow)
+    def test_the_tags_code_runs_only_in_a_job_that_cannot_write(self):
+        top, jobs = self.workflow.split("\njobs:\n")
+        build_job, publish_job = jobs.split("\n  publish:\n")
+        self.assertIn("permissions: {}", top)
+        self.assertIn("contents: read", build_job)
+        self.assertNotIn("write", build_job)
+        self.assertNotIn("GH_TOKEN", build_job)
+        self.assertIn("publish_release.py build ", build_job)
+        self.assertIn("contents: write", publish_job)
+        self.assertIn("publish_release.py publish ", publish_job)
+        self.assertNotIn("setup-uv", publish_job)
+        self.assertEqual(self.workflow.count("ref: ${{ github.event.repository.default_branch }}"), 2)
+        self.assertIn("STARTED_BY: ${{ github.triggering_actor }}", top)
 
 
 class GhReleasesTest(unittest.TestCase):

@@ -88,16 +88,19 @@ def run(evidence):
             clone = checkout(sb, tag, work)
             said = []
             try:
+                dist = os.path.join(clone, "dist")
+                publish_release.build(clone, tag, manual, started_by, settings, dist, lambda root: None,
+                                      lambda: sys.executable, said.append)
                 built = publish_release.publish(clone, tag, manual, started_by, settings, sb.fake("github-actions[bot]"),
-                                                "org/app", releases, os.path.join(clone, "dist"), lambda root: None,
-                                                lambda: sys.executable, said.append)
+                                                "org/app", releases, dist, said.append)
                 outcome = (True, built)
             except errors.KitError as exc:
                 said.append(str(exc))
                 outcome = (False, str(exc))
             how = " --manual --started-by %s" % started_by if manual else ""
-            proof.say("$ python3 kit-tools/scripts/publish_release.py --tag %s --tag-checkout release%s\n  %s"
-                      % (tag, how, "\n  ".join(said)))
+            proof.say("$ python3 kit-tools/scripts/publish_release.py build --tag %s --tag-checkout release --out dist%s\n"
+                      "$ python3 kit-tools/scripts/publish_release.py publish --tag %s --tag-checkout release --built dist%s\n  %s"
+                      % (tag, how, tag, how, "\n  ".join(said)))
             return outcome
 
         ok, built = publish("release-1", False)
