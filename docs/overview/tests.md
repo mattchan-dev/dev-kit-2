@@ -22,6 +22,8 @@ Run them with `python3 -m unittest discover -s tests`. Most tests drive the real
 
 - `proofs/merge_gate.py`: the `merge gate` feature proof: a trusted reviewer raises a blocker, the Owner approves and the Runner still holds the merge until the Owner ticks it. Runs on the verify driver.
 
+- `proofs/model_row.py`: the `model rows` feature proof, on the verify driver: a project with an order status and a `model` row; the hotspots report names the row and the Runner writes Formal model applied.
+
 - `proofs/overview_merges_cleanly.py`: the `overview merges cleanly` feature proof: runs the two-PR scenario of `test_overview_notes.py` on a sandbox and saves the Runner's poll log, status comments and the resulting fingerprint lines to `KIT_EVIDENCE_DIR`.
 
 - `proofs/pr_evidence.py`: the `kit pr posts evidence` feature proof: runs `kit test-drive` and `kit pr` against the fake GitHub and keeps the output, the comment, the PR body and the evidence ref as text.
@@ -35,6 +37,8 @@ Run them with `python3 -m unittest discover -s tests`. Most tests drive the real
 - `proofs/review_loop.py`: the `review loop` feature proof: a reviewer blocker and an Owner comment reach the agent (a stranger's comment is ignored), the agent answers with `kit answer`, `kit pr --watch` wakes, and the round limit stops the loop.
 
 - `proofs/scripted_marks.py`: the `scripted marks` feature proof: the kit sets the marks it can prove, the agent types over one, and the Runner writes it back and keeps the sign-off box in step. Runs on the verify driver.
+
+- `models/pr_lifecycle.py`: the `runner pr lifecycle` model row: an explicit-state check of the Runner's PR lifecycle over every order of poll, push, approve, tick, answer, merge and main moving on, with the kit's own merge gate and To fix list; prints the shortest trace that breaks an invariant (`--old-carry` shows the Dec 18 bug).
 
 - `props/pr_body_marks.py`: the `pr body marks` property row: marks the kit writes read back on the new and old habit lists, and a mark pasted or quoted outside the preflight section never adds a mark or a sign-off line.
 
@@ -86,6 +90,8 @@ Run them with `python3 -m unittest discover -s tests`. Most tests drive the real
 
 - `test_merge_gate.py`: the To fix merge gate (Owner items, trusted blockers, the Owner's tick override, an Owner comment after approval still holds the merge).
 
+- `test_model_rows.py`: the `model` row kind, the Formal model mark it earns, model rows in the hotspots report, and the lifecycle model holding, with each invariant breaking when the gate drops the check it stands for.
+
 - `test_osusers.py`: fails if any module asks the machine for OS users directly (`import pwd`, `from pwd import ...`, `os.geteuid`, `from os import geteuid`), and checks that a fake file owned by someone else or writable by others is refused; a broken record (null, a number, a text or negative uid, an empty home) or a file of the wrong shape is a plain error for every lookup; `harness.fake_os_users` writes it mode 600 whatever the umask.
 
 - `test_overview_notes.py`: overview notes: two PRs that both change the code and the overview both merge with no new push, a PR without a note fails, a stale note fails until the author confirms again, a branch holding a fresh note passes the local quick-check and keeps its note, a note for a missing area fails, a legacy fresh fingerprint line still passes, `kit overview migrate` moves a conflicting legacy branch onto notes writes no note for an area the branch never confirmed and saves text edits it cannot fold, the Runner checks the layout of area text the PR changed; the bullet layout check (including this repo's own area files) and the fold step, in and outside git, against the real tree hash; round-trip property cases for fingerprint values, note names and a repeated fold.
@@ -108,7 +114,7 @@ Run them with `python3 -m unittest discover -s tests`. Most tests drive the real
 
 - `test_rules.py`: small rule cases.
 
-- `test_skipped_marks.py`: marks read only from the preflight section, Formal model never on the sign-off box, a failed check keeping the review items (the Dec 18 case), the hotspots sweep, the verify driver's scenarios, and each property row on a fixed seed.
+- `test_skipped_marks.py`: marks read only from the preflight section, a failed check keeping the review items (the Dec 18 case), the hotspots sweep, the verify driver's scenarios, and each property row on a fixed seed.
 
 - `verify.py`: the reusable verify driver: `Drive` runs a scenario on the harness Sandbox and writes the user's log; `verify.py list` names the proofs built on it.
 
