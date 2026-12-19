@@ -13,7 +13,7 @@ from harness import ROOT, git
 sys.path.insert(0, os.path.join(ROOT, "src"))
 
 import run_tests
-from kit import checks, picktests
+from kit import checks, errors, picktests
 from kit.settings import Row, load_text
 
 CODE = '''import os
@@ -363,6 +363,27 @@ class HookTest(unittest.TestCase):
                 os.remove(os.path.join(self.folder, name))
         self.assertEqual(self.ended("os._exit(0)\n"), 0)
         self.assertEqual(picktests.untraced(self.folder), {"t.child"})
+
+    def test_a_fork_based_multiprocessing_child_writes_its_trace_and_leaves_no_marker(self):
+        with open(self.script, "w") as handle:
+            handle.write("import multiprocessing\n\n\ndef work():\n    return 1\n\n\nif __name__ == '__main__':\n"
+                         "    child = multiprocessing.get_context('fork').Process(target=work)\n    child.start()\n    child.join()\n"
+                         "    print('ready', flush=True)\n")
+        proc = subprocess.Popen([sys.executable, self.script], env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        out, err = proc.communicate(timeout=60)
+        self.assertEqual((proc.returncode, out.strip(), err), (0, "ready", ""))
+        self.assertTrue(self.traced_work())
+        self.assertEqual(picktests.untraced(self.folder), set())
+
+    def test_the_hook_folder_lives_in_kit_cache_dir_and_must_be_private(self):
+        chosen = tempfile.mkdtemp(prefix="kit-chosen-")
+        self.addCleanup(shutil.rmtree, chosen, True)
+        with mock.patch.dict(os.environ, {"KIT_CACHE_DIR": chosen}):
+            self.assertEqual(picktests.picks_dir(), os.path.join(chosen, "picks"))
+            os.chmod(os.path.join(chosen, "picks"), 0o777)
+            with self.assertRaises(errors.KitError) as caught:
+                picktests.hook_dir()
+            self.assertIn("not a private folder of yours", str(caught.exception))
 
     def test_a_changed_hook_changes_the_signature(self):
         before = picktests.signature(row())

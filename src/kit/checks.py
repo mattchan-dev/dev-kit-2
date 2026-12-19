@@ -346,7 +346,12 @@ def run_level(level: str, ctx: Context, project_runner: Optional[ProjectRunner] 
             picked = picktests.prepare(ctx.root, row, ctx.settings, tree[0])
             run_row = local_project_runner(ctx.root, picked.env)
         started = time.time()
-        outcome = run_row(row, queue, None)
+        try:
+            outcome = run_row(row, queue, None)
+        except BaseException:
+            if picked is not None:
+                picktests.discard(picked)
+            raise
         seconds = time.time() - started
         tail = [l for l in secretguard.scrub(outcome.output).splitlines() if l.strip()][-40:]
         lines = tail if outcome.code else tail[-3:]

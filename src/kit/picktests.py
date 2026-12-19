@@ -15,8 +15,9 @@ Tests that failed are kept in the map and run every time until they pass. A proc
 trace when it exits, execs or gets SIGTERM; one that never writes it (SIGKILL, os._exit, still running at the end) leaves
 a marker, and its test runs every time until a run traces it fully. A Python started without PYTHONPATH (`sudo`, `-I`,
 `-E`) or a program that is not Python is not traced at all: edits to code that only such a process runs are not seen,
-and the Runner's full check is what catches them. A runner started inside a traced test does
-not split its own tests out: everything it runs counts for the outer test. A picked pass is never saved as a
+and the Runner's full check is what catches them. A test runner started inside a traced test
+does not split its own tests out: everything it runs counts for the outer test (a `pick=trace` kit check started there
+traces into its own folder instead). A picked pass is never saved as a
 whole-check pass. The Runner, the Gatekeeper, CI and the scheduler never pick: their full check runs every test.
 """
 import ast
@@ -28,7 +29,7 @@ import tempfile
 import time
 from typing import Dict, Iterable, List, Optional, Set, Tuple
 
-from kit import checkcache, gitutil, rules
+from kit import checkcache, errors, gitutil, rules
 from kit.settings import Row, Settings
 
 FORMAT = 1
@@ -120,6 +121,9 @@ def _forked():
     _opens.clear()
     _mark[0] = ""
     _open_mark()
+    util = sys.modules.get("multiprocessing.util")
+    if util is not None and _mark[0]:
+        util.register_after_fork(_close, lambda _: util.Finalize(None, _close, exitpriority=100))
 
 
 def flush():
@@ -224,8 +228,15 @@ def pickable(row: Row) -> bool:
 
 
 def picks_dir() -> str:
-    folder = os.path.join(os.path.dirname(checkcache.cache_dir()), "picks")
+    """`picks` beside the check cache in the kit cache folder, or inside KIT_CACHE_DIR when that is set. Every traced Python
+    loads the hook from here, so it must be this user's own folder that no one else can write."""
+    chosen = os.environ.get("KIT_CACHE_DIR")
+    folder = os.path.join(chosen, "picks") if chosen else os.path.join(os.path.dirname(checkcache.cache_dir()), "picks")
     os.makedirs(folder, mode=0o700, exist_ok=True)
+    info = os.stat(folder)
+    if info.st_uid != os.getuid() or info.st_mode & 0o022:
+        raise errors.KitError("%s is not a private folder of yours, and every traced test would load code from it: remove it, "
+                              "or set KIT_CACHE_DIR to a folder only you can write" % folder)
     return folder
 
 
@@ -600,6 +611,10 @@ def prepare(root: str, row: Row, settings: Settings, tree: str, env: Optional[Di
     return pick
 
 
+def discard(pick: Pick) -> None:
+    shutil.rmtree(pick.trace_dir, ignore_errors=True)
+
+
 def finish(pick: Pick, ok: bool, tree_after: str) -> List[str]:
     """Fold this run's traces into the map. Only a pass on an unchanged tree moves the map's base to this tree."""
     notes: List[str] = []
@@ -607,7 +622,7 @@ def finish(pick: Pick, ok: bool, tree_after: str) -> List[str]:
         traced, outcomes = read_traces(pick.trace_dir, Resolver(pick.root, repo_files(pick.root)))
         lost = untraced(pick.trace_dir)
     finally:
-        shutil.rmtree(pick.trace_dir, ignore_errors=True)
+        discard(pick)
     failed = {t for t, outcome in outcomes.items() if outcome in ("fail", "error")}
     known_outcome = ok or bool(failed)
     for test in lost:
