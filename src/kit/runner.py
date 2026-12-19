@@ -631,7 +631,7 @@ def agent_answers(ws: Workspace, number: int, agent: str) -> str:
 def answers_key(pairs: List[Tuple[str, str]]) -> str:
     """A key for the agent's defer and won't-fix answers, from (item id, answer) pairs the Runner works out from the
     items, the agent's `kit answer` comments and the stored reviews (never from the list it rendered), so an Owner tick
-    or the Runner's own notes never start another review ("" when there are none or the round limit stopped the loop)."""
+    or the Runner's own notes never start another review ("" when there are none)."""
     return hashlib.sha1(json.dumps(sorted(pairs)).encode()).hexdigest()[:12] if pairs else ""
 
 

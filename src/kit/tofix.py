@@ -26,8 +26,9 @@ review with only notes ends the loop. An agent session that pushes for other ite
 (`fixed in <sha>`) and files the rest with `kit backlog add` (`logged: <path>`); at merge the Runner keeps every note left unanswered, and the nightly
 run opens one Gatekeeper PR that adds them to the backlog for a later PR (`unlogged_notes`, `note_backlog_files`).
 
-Rounds: each new head the Runner checks is a round. After `option review-rounds` rounds (default 3) the loop stops:
-nothing wakes the agent again, and the sign-off box asks the Owner.
+Rounds: each new head the Runner checks is a round, and so is a same-head re-review after the agent's defer or won't-fix
+answers. After `option review-rounds` rounds (default 3) the loop stops: nothing wakes the agent again, no more
+reviews run on that head, and the sign-off box asks the Owner.
 """
 import hashlib
 import re
