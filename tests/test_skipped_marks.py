@@ -1,0 +1,203 @@
+"""The always-skipped habits: the hotspots sweep, the verify driver, the property rows, a failed check that keeps the
+review items (seen live on Dec 18), marks read only from the preflight section, and a habit no row can serve never
+reaching the sign-off box (seen as skipped on old habit lists)."""
+import contextlib
+import importlib
+import io
+import os
+import random
+import subprocess
+import sys
+import unittest
+from unittest import mock
+
+from harness import ROOT
+
+from kit import marks, preflight, sweep, tofix
+from kit.settings import load_text
+
+TESTS = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(TESTS, "props"))
+OLD_HABITS = ["Design first", "Every correction becomes a check", "Feature proof with evidence", "Peer review (fresh session)",
+              "Doors", "No comments", "Clean up old patterns", "Property tests where useful",
+              "Formal model for hard state machines", "Reusable verify driver", "Ban what is easy to misuse",
+              "Keep written rules thin", "Plan first", "Script the chore"]
+NEW_HABITS = [name for name, _ in preflight.HABITS]
+ORDERS = '''import json
+
+STATUS_LINE = "status: %s"
+
+
+def parse_order(text):
+    return json.loads(text)
+
+
+def render_status(order):
+    return STATUS_LINE % order["status"]
+
+
+def read_status(line):
+    return line[8:]
+
+
+def advance(order):
+    if order["status"] == "new":
+        order["status"] = "paid"
+    elif order["status"] == "paid":
+        order["status"] = "shipped"
+'''
+
+
+class MarksOnlyInTheSectionTest(unittest.TestCase):
+    def body(self, before: str) -> str:
+        section = preflight.template(NEW_HABITS, {preflight.norm(h): ("applied", "") for h in NEW_HABITS})
+        return "Summary\n\n" + before + "\n\n" + section + "\n"
+
+    def test_a_pasted_or_fenced_skip_adds_no_mark_and_no_sign_off_line(self):
+        for pasted in ("- Script the chore: skipped: pasted from the old PR",
+                       "```\n## Preflight\n\n- Script the chore: skipped: in a log\n```",
+                       "> - Script the chore: waived: quoted"):
+            body = self.body(pasted)
+            self.assertEqual(preflight.parse_marks(body)[preflight.norm("Script the chore")], ("applied", ""), pasted)
+            self.assertEqual(preflight.sign_off_items(body, NEW_HABITS, [], []), [], pasted)
+
+    def test_marks_without_a_section_still_read_one_per_line(self):
+        self.assertEqual(preflight.parse_marks("- Script the chore: skipped: why"), {"script the chore": ("skipped", "why")})
+
+    def test_a_rewrite_keeps_the_pasted_text_and_writes_the_real_section(self):
+        body = self.body("```\n## Preflight\n- Script the chore: skipped: in a log\n```")
+        rewritten = marks.rewrite_body(body, NEW_HABITS, {marks.THIN: ("applied", "kit: none")}, [])
+        self.assertIn("- Script the chore: skipped: in a log", rewritten)
+        self.assertEqual(preflight.parse_marks(rewritten)[marks.THIN], ("applied", "kit: none"))
+
+
+class NoRowHabitTest(unittest.TestCase):
+    def test_formal_model_never_reaches_the_box_on_an_old_habit_list(self):
+        decided = marks.compute(marks.Evidence())
+        body = marks.section(OLD_HABITS, decided, [])
+        self.assertIn("Formal model for hard state machines: skipped", body, "old lists write not used as a skip")
+        texts = [text for _, text in preflight.sign_off_items(body, OLD_HABITS, [], [])]
+        self.assertFalse([t for t in texts if t.startswith("Formal model")], texts)
+        self.assertTrue([t for t in texts if t.startswith("Property tests")], "other kit skips on old lists stay")
+
+    def test_an_agent_skip_on_formal_model_is_not_a_line_either(self):
+        body = "- Formal model for hard state machines: skipped: no time"
+        self.assertEqual(preflight.sign_off_items(body, NEW_HABITS, [], []), [])
+
+
+class CheckFailureKeepsReviewItemsTest(unittest.TestCase):
+    def test_the_dec_18_case_ten_open_review_items_and_a_merge_conflict(self):
+        review_items = [{"id": "%08x" % (0xa0000000 + n), "tag": ("blocker", "should-fix", "note")[n % 3], "raised": "reviewer claude",
+                         "text": "finding %d" % n, "trusted": True, "answer": ""} for n in range(10)]
+        earlier = tofix.render(review_items, {}, "a" * 40, 3, 12, False)
+        record = {"pr_head": "b" * 40, "base": "c" * 40, "results": [{"name": "merge", "ok": False, "lines": ["conflict in docs/STATUS.md"]}]}
+        found = tofix.collect(record, [], [], [], "owner", "agent", earlier)
+        self.assertEqual([i["tag"] for i in found][0], "check")
+        self.assertEqual([i["id"] for i in found[1:]], [i["id"] for i in review_items])
+        self.assertEqual(tofix.open_count(tofix.render(found, {}, "b" * 40, 4, 12, False)), 8,
+                         "seven review items and the check; notes are never owed")
+
+    def test_a_reviewed_head_replaces_the_earlier_items(self):
+        earlier = tofix.render([{"id": "deadbeef", "tag": "blocker", "raised": "reviewer claude", "text": "old", "trusted": True, "answer": ""}],
+                               {}, "a" * 40, 1, 3, False)
+        reviews = [{"tool": "claude", "head": "b" * 40, "base": "c", "counts": True, "findings": []}]
+        self.assertEqual(tofix.collect({"pr_head": "b" * 40, "base": "c", "results": []}, reviews, [], [], "owner", "agent", earlier), [])
+
+    def test_owner_and_check_items_of_the_earlier_list_are_not_carried(self):
+        earlier = tofix.render([{"id": "0000000a", "tag": "owner", "raised": "Owner comment", "text": "x", "answer": ""},
+                                {"id": "0000000b", "tag": "check", "raised": "Runner full check", "text": "y", "answer": ""}],
+                               {}, "a" * 40, 1, 3, False)
+        self.assertEqual(tofix.collect({"pr_head": "b" * 40, "results": []}, [], [], [], "owner", "agent", earlier), [])
+
+    def test_item_text_loses_em_dashes_so_the_notes_read_back(self):
+        self.assertEqual(tofix.short("a \u2014 b\u2014"), "a - b-")
+
+
+class SweepTest(unittest.TestCase):
+    def test_python_parsers_round_trips_and_status_strings(self):
+        parsers, machines = sweep.python_hotspots("app/orders.py", ORDERS)
+        self.assertEqual([(p["kind"], p["names"]) for p in parsers],
+                         [("parser", ["parse_order"]), ("round trip", ["render_status", "read_status"])])
+        self.assertEqual([(m["names"], m["values"]) for m in machines], [(["status"], ["new", "paid", "shipped"])])
+
+    def test_a_function_matching_a_comment_body_is_a_parser_and_plain_string_work_is_not(self):
+        code = "import re\n\ndef answers(comment_body):\n    return re.findall('x', comment_body)\n\n" \
+               "def title(words):\n    return ' '.join(words).split(',')\n"
+        self.assertEqual([p["names"] for p in sweep.python_hotspots("a.py", code)[0]], [["answers"]])
+
+    def test_two_values_are_not_a_state_machine(self):
+        code = "def go(job):\n    job['state'] = 'waiting'\n    job['state'] = 'running'\n"
+        self.assertEqual(sweep.python_hotspots("q.py", code)[1], [])
+
+    def test_other_languages_by_name_only(self):
+        parsers, machines = sweep.named_hotspots("web/app.js", "function parseCart(t) {}\nconst ORDER_STATES = ['a']\n")
+        self.assertEqual([p["names"] for p in parsers], [["parseCart"]])
+        self.assertEqual([m["names"] for m in machines], [["ORDER_STATES"]])
+
+    def test_coverage_needs_the_file_stem_and_the_names(self):
+        item = sweep.python_hotspots("app/orders.py", ORDERS)[0][0]
+        self.assertTrue(sweep.covers(item, "from app import orders\norders.parse_order('{}')"))
+        self.assertFalse(sweep.covers(item, "parse_order('{}')"), "another file's parse_order")
+        machine = sweep.python_hotspots("app/orders.py", ORDERS)[1][0]
+        self.assertTrue(sweep.covers(machine, "orders.advance({'status': 'new'}) == 'paid'"))
+
+    def test_the_kit_finds_its_own_hotspots_and_its_property_rows_cover_some(self):
+        with open(os.path.join(ROOT, "kit-settings"), encoding="utf-8") as handle:
+            report = sweep.find(ROOT, load_text(handle.read()))
+        covered = {name for item in report["parsers"] if item["covered_by"] for name in item["names"]}
+        self.assertTrue({"parse_marks", "parse_items", "open_count", "parse_rows", "checkbox_lines"} <= covered, covered)
+        self.assertTrue(report["state_machines"])
+        self.assertIn("without a property row", sweep.summary(report))
+        self.assertTrue(all("no model row" in sweep.coverage(m) for m in report["state_machines"] if not m["covered_by"]))
+
+
+class VerifyDriverTest(unittest.TestCase):
+    def test_the_driver_lists_the_proofs_built_on_it(self):
+        out = subprocess.run(["/bin/sh", os.path.join(TESTS, "verify.sh"), "list"], capture_output=True, text=True, cwd=ROOT)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertTrue({"scripted-marks", "fix-proof", "merge-gate", "hotspots", "review-items-survive"} <= set(out.stdout.split()))
+
+    def test_an_unknown_scenario_says_which_exist(self):
+        out = subprocess.run([sys.executable, os.path.join(TESTS, "verify.py"), "nope"], capture_output=True, text=True, cwd=ROOT)
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("merge-gate", out.stderr)
+
+    def test_kit_settings_names_the_driver_and_the_property_rows(self):
+        with open(os.path.join(ROOT, "kit-settings"), encoding="utf-8") as handle:
+            settings = load_text(handle.read())
+        self.assertEqual(settings.of("verify")[0].opts["driver"], "tests/verify.sh")
+        for row in settings.of("property"):
+            path = row.opts["run"].split()[-1]
+            self.assertTrue(os.path.isfile(os.path.join(ROOT, path)), path)
+        self.assertEqual(len(settings.of("property")), 4)
+
+
+class PropertyRowsTest(unittest.TestCase):
+    def test_each_property_holds_for_a_fixed_seed(self):
+        for name in ("pr_body_marks", "to_fix_list", "sign_off_box", "settings_rows"):
+            module = importlib.import_module(name)
+            rng = random.Random(1218)
+            for _ in range(5):
+                module.check(random.Random(rng.randrange(2 ** 31)))
+
+    def test_a_run_prints_its_reproduce_line_and_honours_the_seed(self):
+        env = dict(os.environ, KIT_SEED="7", KIT_RUNS="3")
+        out = subprocess.run([sys.executable, os.path.join(TESTS, "props", "settings_rows.py")], capture_output=True, text=True, env=env)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn('kit test-drive --feature "settings rows" --seed 7', out.stdout)
+        self.assertIn("all 3 cases hold", out.stdout)
+
+    def test_a_failing_case_names_its_number(self):
+        sys.path.insert(0, os.path.join(TESTS, "props"))
+        import prop
+
+        def fails(rng):
+            assert rng.random() < 0, "never"
+        printed = io.StringIO()
+        with mock.patch.dict(os.environ, {"KIT_SEED": "3", "KIT_RUNS": "2"}), contextlib.redirect_stdout(printed):
+            self.assertEqual(prop.run("demo", "x.py", fails), 1)
+        self.assertIn("FAILED: case 1 of 2", printed.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()
