@@ -21,7 +21,7 @@ ROW = 'model  "orders lifecycle"  run="python3 tests/models/orders.py"\n'
 ORDERS = 'def advance(order):\n    if order["status"] == "new":\n        order["status"] = "paid"\n    elif order["status"] == "paid":\n        order["status"] = "shipped"\n'
 
 
-def handle_text():
+def kit_settings_text():
     with open(os.path.join(ROOT, "kit-settings")) as handle:
         return handle.read()
 
@@ -33,11 +33,16 @@ def small(**bounds):
 
 
 class ModelRowTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.evidence = folder.name
+
     def test_a_model_row_runs_like_a_property_row_without_a_seed(self):
         settings = load_text(ROW)
         found = proofs.all_proofs(settings)
         self.assertEqual([(p.kind, p.name, p.command) for p in found], [("model", "orders lifecycle", "python3 tests/models/orders.py")])
-        results = proofs.run_all(settings, lambda command, label: (0, "3 states"), "/tmp/kit-model-evidence", [], seed=7)
+        results = proofs.run_all(settings, lambda command, label: (0, "3 states"), self.evidence, [], seed=7)
         self.assertEqual((results[0]["kind"], results[0]["ok"], "seed" in results[0]), ("model", True, False))
         self.assertEqual(proofs.verdict_lines(results), ['model "orders lifecycle": works [advisory]'])
 
@@ -66,15 +71,14 @@ class ModelRowTest(unittest.TestCase):
             self.assertIn("covers= is only for model rows", proofs.problems(on_property, root)[0])
 
     def test_the_lifecycle_row_covers_the_kit_modules_the_model_imports_and_the_pr_states(self):
-        with open(os.path.join(ROOT, "kit-settings")) as handle:
-            row = [r for r in load_text(handle.read()).of("model") if r.name == "runner pr lifecycle"][0]
+        row = [r for r in load_text(kit_settings_text()).of("model") if r.name == "runner pr lifecycle"][0]
         with open(os.path.join(ROOT, "tests", "models", "pr_lifecycle.py")) as handle:
             tree = ast.parse(handle.read())
         imported = {"src/kit/%s.py" % alias.name for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)
                     and node.module == "kit" for alias in node.names}
         self.assertEqual(imported, {"src/kit/preflight.py", "src/kit/runner.py", "src/kit/tofix.py"})
         self.assertEqual(set(row.list_opt("covers")), imported | {"src/kit/github.py", "src/kit/review.py"})
-        self.assertEqual(proofs.touched_features(handle_text(), handle_text(), ["src/kit/github.py"]),
+        self.assertEqual(proofs.touched_features(kit_settings_text(), kit_settings_text(), ["./src/kit/github.py"]),
                          {"runner pr lifecycle": proofs.MODELLED_WHY})
 
     def test_a_formal_model_skip_reaches_the_sign_off_box_again(self):
@@ -90,7 +94,7 @@ class HotspotsCountModelRowsTest(unittest.TestCase):
 
     def test_a_state_machine_names_its_model_row_and_a_parser_never_counts_one(self):
         text = 'from app import orders\nfor s in ("new", "paid"):\n    orders.advance({"status": s})\n'
-        with mock.patch.object(sweep, "row_texts", return_value=[("model", "orders lifecycle", text)]), \
+        with mock.patch.object(sweep, "row_texts", return_value=[("model", "orders lifecycle", text, [])]), \
                 mock.patch.object(sweep, "code_files", return_value=["app/orders.py"]), \
                 mock.patch.object(sweep, "read", return_value=ORDERS + "\ndef parse_order(t):\n    return orders\n"):
             report = sweep.find("/nowhere", load_text(""))
@@ -99,6 +103,14 @@ class HotspotsCountModelRowsTest(unittest.TestCase):
         self.assertEqual(sweep.coverage(machine), "model: orders lifecycle")
         self.assertEqual([p["covered_by"] for p in report["parsers"]], [[]])
         self.assertIn("1 state machines (0 without a model row)", sweep.summary(report))
+
+    def test_covers_decides_which_state_machines_a_model_row_covers(self):
+        text = 'from app import orders\nfor s in ("new", "paid"):\n    orders.advance({"status": s})\n'
+        self.assertTrue(sweep.row_covers(self.entry(), "model", "", ["app/orders.py"]))
+        self.assertFalse(sweep.row_covers(self.entry(), "model", text, ["app/billing.py"]))
+        self.assertTrue(sweep.row_covers(self.entry(), "model", text, []))
+        parser = dict(self.entry(), kind="parser")
+        self.assertFalse(sweep.row_covers(parser, "model", text, ["app/orders.py"]))
 
     def test_a_property_row_alone_still_says_no_model_row(self):
         item = dict(self.entry(), covered_by=["property: orders round trip"])

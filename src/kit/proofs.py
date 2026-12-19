@@ -103,6 +103,11 @@ def proof_files(command: str) -> List[str]:
     return found
 
 
+def covered_files(row: Row) -> List[str]:
+    """The files a model row's covers= names, in one spelling; none for other rows."""
+    return [os.path.normpath(path) for path in row.list_opt("covers")] if row.kind == "model" else []
+
+
 def _command(row: Row) -> str:
     return row.opts.get("proof") if row.kind == "feature" else row.opts.get("run")
 
@@ -128,7 +133,7 @@ def touched_features(base_settings: Optional[str], head_settings: Optional[str],
             touched[name] = "its proof changed"
         elif any(path not in named and any(path.startswith(folder + "/") for folder in folders) for path in changed):
             touched[name] = "a helper next to its proof changed"
-        elif row.kind == "model" and set(row.list_opt("covers")) & set(changed):
+        elif set(covered_files(row)) & {os.path.normpath(path) for path in changed}:
             touched[name] = MODELLED_WHY
     return touched
 

@@ -51,6 +51,6 @@ report found the state machines where a model pays off; the most important one i
 ## Done when
 
 - `tests/test_model_rows.py`: the row kind runs and is touched, Formal model skips reach the box, the report counts model
-  rows, the lifecycle model holds, and each of approval, cleared, certified and carry breaks when the gate drops the
-  check it stands for.
+  rows, the lifecycle model holds, and each of approval, cleared, certified and carry breaks when the kit helper or
+  model rule it rests on is dropped.
 - `kit test-drive` runs the "runner pr lifecycle" model row and the "model rows" feature proof.

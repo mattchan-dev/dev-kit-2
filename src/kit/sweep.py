@@ -65,18 +65,25 @@ def find(root: str, settings: Settings) -> Dict[str, Any]:
         machines += found_machines
     rows = row_texts(root, settings)
     for entry in parsers + machines:
-        entry["covered_by"] = ["%s: %s" % (kind, name) for kind, name, text in rows
-                               if (kind == "property" or entry["kind"] == "state machine") and covers(entry, text)]
+        entry["covered_by"] = ["%s: %s" % (kind, name) for kind, name, text, covered in rows
+                               if row_covers(entry, kind, text, covered)]
     return {"parsers": parsers, "state_machines": machines}
 
 
-def row_texts(root: str, settings: Settings) -> List[Tuple[str, str, str]]:
+def row_texts(root: str, settings: Settings) -> List[Tuple[str, str, str, List[str]]]:
     found = []
     for kind in ROW_KINDS:
         for row in settings.of(kind):
             files = proofs.proof_files(row.opts.get("run", ""))
-            found.append((kind, row.name, "\n".join(read(root, p) for p in files)))
+            found.append((kind, row.name, "\n".join(read(root, p) for p in files), proofs.covered_files(row)))
     return found
+
+
+def row_covers(entry: Dict[str, Any], kind: str, text: str, covered: List[str]) -> bool:
+    """A model row with covers= covers exactly the files it names; any other row is matched by its text."""
+    if covered:
+        return entry["kind"] == "state machine" and os.path.normpath(entry["path"]) in covered
+    return (kind == "property" or entry["kind"] == "state machine") and covers(entry, text)
 
 
 def covers(entry: Dict[str, Any], text: str) -> bool:
