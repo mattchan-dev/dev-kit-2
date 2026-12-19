@@ -92,8 +92,9 @@ class OpenIdsTest(unittest.TestCase):
 
 class AnswersKeyTest(unittest.TestCase):
     def test_the_key_follows_ids_and_answers_only(self):
-        items = [item("aaaaaaaa", tag="blocker", answer="won't fix: public API"), item("bbbbbbbb", tag="should-fix", answer="defer: later"),
-                 item("cccccccc", tag="owner", answer="won't fix: no"), item("dddddddd", tag="blocker", answer="fixed in abc")]
+        items = [dict(i, trusted=True) for i in (
+            item("aaaaaaaa", tag="blocker", answer="won't fix: public API"), item("bbbbbbbb", tag="should-fix", answer="defer: later"),
+            item("cccccccc", tag="owner", answer="won't fix: no"), item("dddddddd", tag="blocker", answer="fixed in abc"))]
         key = runner.answers_key(tofix.settling_pairs(items))
         self.assertTrue(key)
         self.assertEqual(tofix.settling_pairs(items), [("aaaaaaaa", "won't fix: public API"), ("bbbbbbbb", "defer: later")])
@@ -103,8 +104,16 @@ class AnswersKeyTest(unittest.TestCase):
         changed = [dict(items[0], answer="won't fix: other reason")] + items[1:]
         self.assertNotEqual(runner.answers_key(tofix.settling_pairs(changed)), key, "a new answer")
         self.assertEqual(runner.answers_key([]), "")
-        curly = [item("eeeeeeee", tag="blocker", answer="won\u2019t fix: typed on a phone")]
+        curly = [dict(item("eeeeeeee", tag="blocker", answer="won\u2019t fix: typed on a phone"), trusted=True)]
         self.assertEqual(len(tofix.settling_pairs(curly)), 1, "a curly apostrophe still settles")
+
+    def test_an_answer_to_advice_only_findings_starts_no_review(self):
+        advice = [item("aaaaaaaa", tag="should-fix", answer="defer: later"), item("bbbbbbbb", tag="blocker", answer="won't fix: no")]
+        self.assertEqual(tofix.settling_pairs(advice), [], "advice-only items")
+        stored = [{"counts": False, "answered": {"cccccccc": "defer: x"}}]
+        self.assertEqual(tofix.settling_pairs([], {"cccccccc": "defer: x"}, stored), [], "an advice-only review's answered ids")
+        stored[0]["counts"] = True
+        self.assertEqual(tofix.settling_pairs([], {"cccccccc": "defer: x"}, stored), [("cccccccc", "defer: x")])
 
 
 class ClearingTest(unittest.TestCase):

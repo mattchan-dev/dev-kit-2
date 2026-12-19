@@ -95,7 +95,7 @@ def collect(record: Dict[str, Any], reviews: List[Dict[str, Any]], comments: Lis
     for comment in comments:
         if approved_at is not None and (comment.get("created_at") or 0.0) <= approved_at:
             continue
-        if OVERRIDE.match(comment.get("body") or ""):
+        if owner and comment.get("author") == owner and OVERRIDE.match(comment.get("body") or ""):
             continue
         if owner and comment.get("author") == owner and not comment.get("tampered") and "<!-- kit:" not in (comment.get("body") or ""):
             add("owner", "Owner comment", comment.get("body") or "", "comment:%s" % comment.get("id"))
@@ -280,10 +280,12 @@ def agent_answers(comments: List[Dict[str, Any]], agent: str) -> Dict[str, str]:
 def settling_pairs(items: List[Dict[str, Any]], answers: Optional[Dict[str, str]] = None,
                    reviewed: Optional[List[Dict[str, Any]]] = None) -> List[tuple]:
     """Sorted (id, answer as the list shows it) for the agent's defer and won't-fix answers to blockers and should-fix
-    items. An id a stored review already saw an answer for stays in, from the agent's comments, even when that review
-    no longer raises the finding (it accepted the answer), so the key does not move and start another review."""
-    found = {i["id"]: i["answer"] for i in items if i["answer"] and i["tag"] in ("blocker", "should-fix")}
-    seen = {found_id for done in reviewed or [] for found_id in (done.get("answered") or {})}
+    items from reviews that count; an advice-only review's accept or reject changes nothing, so its items never start a
+    re-review. An id a counting review already saw an answer for stays in, from the agent's comments, even when that
+    review no longer raises the finding (it accepted the answer), so the key does not move and start another review."""
+    found = {i["id"]: i["answer"] for i in items
+             if i["answer"] and i["tag"] in ("blocker", "should-fix") and i.get("trusted")}
+    seen = {found_id for done in reviewed or [] if done.get("counts") for found_id in (done.get("answered") or {})}
     for found_id in seen:
         if found_id not in found and (answers or {}).get(found_id):
             found[found_id] = answers[found_id]
