@@ -61,7 +61,7 @@ class Workspace:
     @contextlib.contextmanager
     def git_lock(self):
         """One writer at a time in the shared clone (fetch, worktrees, ref updates, pushes): PR checks run side by side
-        in separate processes. Re-entrant within one process."""
+        in separate processes. Re-entrant within one Workspace; one process keeps one Workspace per repo."""
         if self.git_depth:
             self.git_depth += 1
             try:
@@ -927,7 +927,7 @@ def last_json_line(text: str) -> Optional[Dict[str, Any]]:
             try:
                 return json.loads(line)
             except ValueError:
-                return None
+                continue
     return None
 
 

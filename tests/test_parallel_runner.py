@@ -11,7 +11,7 @@ from unittest import mock
 
 from harness import Sandbox, pyz
 
-from kit import dashboard, queues, runas
+from kit import commands, dashboard, queues, runas, runner
 from kit import host as hostmod
 from kit.settings import parse_rows
 
@@ -169,6 +169,19 @@ class ParallelPollTest(unittest.TestCase):
         summary = json.loads([line for line in out.stdout.splitlines() if line.startswith("{")][-1])
         self.assertEqual(summary["checked"], [])
         self.assertNotIn("prs", summary)
+
+
+class ChildFailureTest(unittest.TestCase):
+    def test_a_crashed_pr_check_is_an_error_and_the_poll_exits_nonzero(self) -> None:
+        crash = [sys.executable, "-c", "import sys; print('checking'); print('{not json'); sys.exit(3)"]
+        with mock.patch.object(runner, "kit_argv", return_value=(crash, dict(os.environ))):
+            found = runner.check_prs_at_once("org/app", [7], True, 1)
+        self.assertEqual(found, [{"error": "the check of PR #7 exited with 3"}])
+        self.assertEqual(runner.last_json_line('{"a": 1}\n{broken\n'), {"a": 1})
+        args = mock.Mock(pr=None, all=False, repo="org/app", judged=True, no_merge=False)
+        for summary, code in (({"repo": "org/app", "errors": ["the check of PR #7 exited with 3"]}, 1), ({"repo": "org/app"}, 0)):
+            with mock.patch.object(runner, "poll", return_value=summary), mock.patch("sys.stdout"):
+                self.assertEqual(commands.cmd_runner_poll(args), code)
 
 
 class PollAllHandOverTest(unittest.TestCase):

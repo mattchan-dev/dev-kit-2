@@ -129,10 +129,12 @@ def cmd_runner_poll(args) -> int:
     if args.pr is not None and args.all:
         raise errors.KitError("--pr names one PR of one repo; pass --repo with it, not --all")
     host = hostmod.load()
+    failed = False
     for repo in host_repos(args):
         summary = runner.poll(repo, host, judged=args.judged, merge_ready=not args.no_merge, only_pr=args.pr)
         print(json.dumps(summary, sort_keys=True))
-    return 0
+        failed = failed or bool(summary.get("error") or summary.get("errors"))
+    return 1 if failed else 0
 
 
 @command("install", "Put the kit in a new or existing repo on a branch (old kit removed, docs, rules to-do list, hot-file scan)",
