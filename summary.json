@@ -1,0 +1,80 @@
+{
+ "pr": 52,
+ "results": [
+  {
+   "feature": "scripted marks",
+   "kind": "feature",
+   "required": false,
+   "ok": true,
+   "retried": false,
+   "attempts": 1,
+   "seconds": 3.9,
+   "evidence_dir": "scripted-marks",
+   "tail": [
+    "- \u2796 Reusable verify driver: not used: kit: no feature rows ran",
+    "- \u2705 Ban what is easy to misuse: applied: nothing to ban",
+    "- \u2705 Keep written rules thin: applied: kit: no prose rules added to AGENTS.md, CLAUDE.md or PREFLIGHT.md",
+    "- \u2b1c Script the chore: skipped: nothing to script",
+    "Kit hints for the judgment lines:",
+    "- _Clean up old patterns_ \u2014 this PR removes no lines",
+    "- _Ban what is easy to misuse_ \u2014 no new forbid, restrict, no-skip or also-update rows",
+    "sign-off box:",
+    "<!-- kit:sign-off -->",
+    "### Sign-off box",
+    "Owner: tick each line, or approve the PR. To-do items need a tick each. Only the Owner's own edits count.",
+    "- [ ] Feature proof with evidence: skipped: no feature row in this sandbox",
+    "- [ ] Peer review (fresh session): skipped: kit: main's kit-settings has no reviewer rows",
+    "- [ ] Script the chore: skipped: nothing to script",
+    "RESULT: works"
+   ],
+   "command": "python3 tests/proofs/scripted_marks.py",
+   "flaky": false
+  },
+  {
+   "feature": "fix proof",
+   "kind": "feature",
+   "required": false,
+   "ok": true,
+   "retried": false,
+   "attempts": 1,
+   "seconds": 5.7,
+   "evidence_dir": "fix-proof",
+   "tail": [
+    "main: app/main.py prints 'hello'; tests/check_hello.sh greps for it",
+    "kit-settings on main: fix-proof  checks  run=\"sh {file}\"  files=tests/check_*.sh",
+    "PR changes app/main.py to print 'hi' and the check to grep for 'hi'; the agent wrote \"applied: trust me\"",
+    "$ kit pr   ->  Every correction becomes a check: skipped: pending: the Runner runs the changed tests on main: tests/check_hello.sh",
+    "$ kit runner poll   ->  Every correction becomes a check: applied: kit: tests/check_hello.sh fails (or cannot run) on main and passes on this PR",
+    "second PR only loosens the check (it passes on main too)",
+    "$ kit runner poll   ->  Every correction becomes a check: not used: kit: no changed test fails on main (1 ran)",
+    "RESULT: works"
+   ],
+   "command": "python3 tests/proofs/fix_proof.py",
+   "flaky": false
+  },
+  {
+   "feature": "merge gate",
+   "kind": "feature",
+   "required": false,
+   "ok": true,
+   "retried": false,
+   "attempts": 1,
+   "seconds": 4.9,
+   "evidence_dir": "merge-gate",
+   "tail": [
+    "== the reviewer approved with a blocker; the Owner approved",
+    "<!-- kit:to-fix -->",
+    "### To fix",
+    "Round 1 of 3, head `fa09c1f1fb`. Agent: fix each item and push, or answer it with `kit answer <id> \"won't fix: reason\"`. Owner: tick an item to accept or override it.",
+    "- [ ] `a16d0467` **blocker** (reviewer claude): handle an empty list \u2014 **blocks the merge**",
+    "Open for the agent: 1",
+    "$ kit runner poll  ->  merged: []; waiting: [{\"pr\": 1, \"why\": \"PR #1: the To fix list still blocks the merge: `a16d0467` blocker (reviewer claude)\"}]",
+    "== the Owner ticked `a16d0467`",
+    "$ kit runner poll  ->  merged: [1]",
+    "RESULT: works"
+   ],
+   "command": "python3 tests/proofs/merge_gate.py",
+   "flaky": false
+  }
+ ]
+}
