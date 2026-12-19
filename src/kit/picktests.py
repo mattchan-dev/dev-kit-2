@@ -627,7 +627,7 @@ def fold(pick: Pick, ok: bool, tree_after: str, traced: Dict[str, Set[str]], out
         tests, base, still, blind = traced, pick.tree, failed, lost
     else:
         tests = dict(tests_of(data), **traced) if unchanged else tests_of(data)
-        if traced:
+        if traced and unchanged:
             for gone in set(pick.ids) - set(traced):
                 tests.pop(gone, None)
         moved = unchanged and known_outcome

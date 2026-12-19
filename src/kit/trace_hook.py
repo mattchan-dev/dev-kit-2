@@ -18,6 +18,8 @@ _before = [set()]
 _mark = [""]
 _image = os.urandom(4).hex()
 _nested = bool(os.environ.get("KIT_TRACE_TEST"))
+_folder = os.environ.get("KIT_TRACE_DIR", "")
+_test = [os.environ.get("KIT_TRACE_TEST", "")]
 
 
 def _profile(frame, event, arg):
@@ -86,10 +88,12 @@ def _is_python(program, argv):
 
 
 def _check_child(program, argv, env):
-    test = os.environ.get("KIT_TRACE_TEST", "")
-    folder = os.environ.get("KIT_TRACE_DIR", "")
-    if not test or not folder or env is None:
+    test = _test[0]
+    folder = _folder
+    if not test or not folder:
         return
+    if env is None:
+        env = os.environ
     try:
         values = {_text(k): _text(v) for k, v in env.items()}
         entries = {os.path.realpath(p) for p in values.get("PYTHONPATH", "").split(os.pathsep) if p}
@@ -127,8 +131,8 @@ def _catch_term():
 
 
 def _open_mark():
-    folder = os.environ.get("KIT_TRACE_DIR", "")
-    test = os.environ.get("KIT_TRACE_TEST", "")
+    folder = _folder
+    test = _test[0]
     if not folder or not test:
         return
     path = os.path.join(folder, "%d.open" % os.getpid())
@@ -173,8 +177,8 @@ def _forked():
 
 
 def flush():
-    test = os.environ.get("KIT_TRACE_TEST", "")
-    folder = os.environ.get("KIT_TRACE_DIR", "")
+    test = _test[0]
+    folder = _folder
     calls, opens, lists = list(_calls), list(_opens), list(_lists)
     _calls.clear()
     _opens.clear()
@@ -228,6 +232,7 @@ def begin(test_id):
     flush()
     _before[0] = set(sys.modules)
     os.environ["KIT_TRACE_TEST"] = test_id
+    _test[0] = test_id
 
 
 def end(outcome=""):
@@ -236,3 +241,4 @@ def end(outcome=""):
     _outcome[0] = outcome
     flush()
     os.environ["KIT_TRACE_TEST"] = ""
+    _test[0] = ""

@@ -515,6 +515,13 @@ class HookTest(unittest.TestCase):
                     lines += handle.read().splitlines()
         self.assertIn("L " + listed, lines)
 
+    def test_a_python_child_that_inherits_an_environ_the_test_stripped_keeps_its_test_picked(self):
+        stripped = ("import subprocess\nos.environ.pop('KIT_TRACE_DIR')\nos.environ['PYTHONPATH'] = '/nowhere'\n"
+                    "subprocess.run([sys.executable, '-c', 'pass'])\n")
+        self.assertEqual(self.ended(stripped), 0)
+        self.assertEqual(picktests.untraced(self.folder), {"t.child"})
+        self.assertTrue(self.traced_work())
+
     def test_a_python_child_with_the_trace_variables_or_a_program_that_is_not_python_is_fine(self):
         kept = ("import subprocess\nsubprocess.run([sys.executable, '-c', 'pass'], env=dict(os.environ))\n"
                 "subprocess.run(['true'], env={'PATH': os.environ.get('PATH', '')})\n")
