@@ -87,36 +87,49 @@ class NoRowHabitTest(unittest.TestCase):
         self.assertEqual(preflight.sign_off_items(body, NEW_HABITS, [], []), [])
 
 
+def stored(head, tool="claude", counts=True, findings=()):
+    return {"tool": tool, "head": head, "base": "c" * 40, "counts": counts, "findings": list(findings)}
+
+
 class CheckFailureKeepsReviewItemsTest(unittest.TestCase):
     def test_the_dec_18_case_ten_open_review_items_and_a_merge_conflict(self):
-        review_items = [{"id": "%08x" % (0xa0000000 + n), "tag": ("blocker", "should-fix", "note")[n % 3], "raised": "reviewer claude",
-                         "text": "finding %d" % n, "trusted": True, "answer": ""} for n in range(10)]
-        earlier = tofix.render(review_items, {}, "a" * 40, 3, 12, False)
+        findings = [{"tag": ("blocker", "should-fix", "note")[n % 3], "text": "finding %d" % n} for n in range(10)]
+        earlier = [stored("a" * 40, findings=findings)]
+        before = tofix.collect({"pr_head": "a" * 40, "base": "c" * 40, "results": []}, earlier, [], [], "owner", "agent")
         record = {"pr_head": "b" * 40, "base": "c" * 40, "results": [{"name": "merge", "ok": False, "lines": ["conflict in docs/STATUS.md"]}]}
         found = tofix.collect(record, [], [], [], "owner", "agent", earlier)
         self.assertEqual([i["tag"] for i in found][0], "check")
-        self.assertEqual([i["id"] for i in found[1:]], [i["id"] for i in review_items])
+        self.assertEqual([i["id"] for i in found[1:]], [i["id"] for i in before])
+        self.assertEqual(found[1]["raised"], "reviewer claude" + tofix.EARLIER)
         self.assertEqual(tofix.open_count(tofix.render(found, {}, "b" * 40, 4, 12, False)), 8,
                          "seven review items and the check; notes are never owed")
 
     def test_a_reviewed_head_replaces_the_earlier_items(self):
-        earlier = tofix.render([{"id": "deadbeef", "tag": "blocker", "raised": "reviewer claude", "text": "old", "trusted": True, "answer": ""}],
-                               {}, "a" * 40, 1, 3, False)
-        reviews = [{"tool": "claude", "head": "b" * 40, "base": "c", "counts": True, "findings": []}]
-        self.assertEqual(tofix.collect({"pr_head": "b" * 40, "base": "c", "results": []}, reviews, [], [], "owner", "agent", earlier), [])
+        earlier = [stored("a" * 40, findings=[{"tag": "blocker", "text": "old"}])]
+        reviews = [stored("b" * 40)]
+        self.assertEqual(tofix.collect({"pr_head": "b" * 40, "base": "c" * 40, "results": []}, reviews, [], [], "owner", "agent", earlier), [])
 
-    def test_owner_and_check_items_of_the_earlier_list_are_not_carried(self):
-        earlier = tofix.render([{"id": "0000000a", "tag": "owner", "raised": "Owner comment", "text": "x", "answer": ""},
-                                {"id": "0000000b", "tag": "check", "raised": "Runner full check", "text": "y", "answer": ""}],
-                               {}, "a" * 40, 1, 3, False)
-        self.assertEqual(tofix.collect({"pr_head": "b" * 40, "results": []}, [], [], [], "owner", "agent", earlier), [])
-
-    def test_item_text_loses_em_dashes_so_the_notes_read_back(self):
-        self.assertEqual(tofix.short("a \u2014 b\u2014"), "a - b-")
+    def test_advice_only_stays_advice_only(self):
+        earlier = [stored("a" * 40, counts=False, findings=[{"tag": "should-fix", "text": "x"}])]
+        found = tofix.collect({"pr_head": "b" * 40, "base": "c" * 40, "results": []}, [], [], [], "owner", "agent", earlier)
+        self.assertEqual([(i["raised"], i["trusted"]) for i in found], [("reviewer claude" + tofix.ADVICE + tofix.EARLIER, False)])
 
 
-class CarriedFromTheGatekeepersOwnListTest(unittest.TestCase):
-    def test_someone_elses_edit_of_the_list_is_never_carried(self):
+class EarlierReviewsFromTheRunnersStateTest(unittest.TestCase):
+    def workspace(self, reviews):
+        class Workspace:
+            def load_state(self):
+                return {"reviews": reviews}
+        return Workspace()
+
+    def test_the_last_other_key_of_this_pr_and_nothing_from_other_prs(self):
+        from kit import runner
+        first, second = [stored("a" * 40, tool="one")], [stored("b" * 40, tool="two")]
+        ws = self.workspace({"5:c:a": first, "5:c:b": second, "50:c:z": [stored("z", tool="other")], "5:c:d": []})
+        self.assertEqual(runner.earlier_reviews(ws, {"number": 5, "head_sha": "d"}, "c"), second)
+        self.assertEqual(runner.earlier_reviews(ws, {"number": 7, "head_sha": "d"}, "c"), [])
+
+    def test_a_comment_edited_by_anyone_carries_nothing(self):
         import shutil
         import tempfile
         from sign_off_box import fake_github
@@ -125,21 +138,14 @@ class CarriedFromTheGatekeepersOwnListTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, folder, True)
         state = fake_github(folder)
         bot, stranger = github.FakeGitHub(state, "kit-gatekeeper[bot]"), github.FakeGitHub(state, "stranger")
-        item = {"id": "aaaaaaaa", "tag": "should-fix", "raised": "reviewer claude, advice only", "text": "real", "answer": ""}
-        comment = bot.add_comment("org/app", 1, tofix.render([item], {}, "a" * 40, 1, 3, False))
-        forged = dict(item, id="bbbbbbbb", text="forged", raised="reviewer claude")
-        stranger.edit_comment(comment, tofix.render([item, forged], {}, "a" * 40, 1, 3, False))
-
-        class Workspace:
-            gh, repo = bot, "org/app"
-
-            def load_state(self):
-                return {}
-
-        record = {"pr_head": "b" * 40, "results": [{"name": "tests", "ok": False, "lines": []}]}
-        found = runner.to_fix_state(Workspace(), {"number": 1, "head_sha": "b" * 40}, record, [], load_text("role owner github=owner\n"))
-        self.assertEqual([i["id"] for i in found["items"] if i["tag"] != "check"], ["aaaaaaaa"])
-        self.assertFalse(found["items"][1]["trusted"], "advice only stays advice only")
+        item = {"id": "aaaaaaaa", "tag": "should-fix", "raised": "reviewer claude", "text": "forged", "answer": ""}
+        comment = bot.add_comment("org/app", 1, tofix.render([], {}, "a" * 40, 1, 3, False))
+        stranger.edit_comment(comment, tofix.render([item], {}, "a" * 40, 1, 3, False))
+        ws = self.workspace({"1:c:a": [stored("a" * 40, findings=[{"tag": "should-fix", "text": "real"}])]})
+        ws.gh, ws.repo = bot, "org/app"
+        record = {"pr_head": "b" * 40, "base": "c", "results": [{"name": "tests", "ok": False, "lines": []}]}
+        found = runner.to_fix_state(ws, {"number": 1, "head_sha": "b" * 40}, record, [], load_text("role owner github=owner\n"))
+        self.assertEqual([i["text"] for i in found["items"] if i["tag"] != "check"], ["real"])
 
 
 class NightlyHotspotsTest(unittest.TestCase):
@@ -187,7 +193,7 @@ class SweepTest(unittest.TestCase):
         with open(os.path.join(ROOT, "kit-settings"), encoding="utf-8") as handle:
             report = sweep.find(ROOT, load_text(handle.read()))
         covered = {name for item in report["parsers"] if item["covered_by"] for name in item["names"]}
-        self.assertTrue({"parse_marks", "parse_items", "open_count", "parse_rows", "checkbox_lines"} <= covered, covered)
+        self.assertTrue({"parse_marks", "open_count", "parse_rows", "checkbox_lines"} <= covered, covered)
         self.assertTrue(report["state_machines"])
         self.assertIn("without a property row", sweep.summary(report))
         self.assertTrue(all("no model row" in sweep.coverage(m) for m in report["state_machines"] if not m["covered_by"]))

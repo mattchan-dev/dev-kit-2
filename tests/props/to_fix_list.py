@@ -1,7 +1,8 @@
-"""Property row "to fix list": what tofix.render writes, its readers (parse_items, open_count, is_for_head, owner_ticks)
-read back. Ids, tags, who raised an item and its text survive the round trip; the open count is what the agent owes; only
-the Owner's own ticks count, whoever else edits the comment and in whatever order; and when the next head's full check
-fails (no review runs on it), collect keeps every reviewer item of the last list with its id, beside the failed check."""
+"""Property row "to fix list": what tofix.render writes, its readers (ITEM_LINE, open_count, is_for_head, owner_ticks)
+read back. Ids come back in order with the tag, who raised each item and its text on the same line; the open count is
+what the agent owes; only the Owner's own ticks count, whoever else edits the comment and in whatever order; and when the
+next head's full check fails (no review runs on it), collect keeps every finding of the Runner's stored reviews of the
+last reviewed head, with the id it had, beside the failed check."""
 import random
 import sys
 from typing import Any, Dict, List
@@ -14,6 +15,7 @@ OWNER, AGENT, BOT, STRANGER = "owner", "agent", "kit-gatekeeper[bot]", "stranger
 RAISED = {"check": ["Runner full check"], "owner": ["Owner comment", "Owner request-changes review"],
           "blocker": ["reviewer claude", "reviewer codex" + tofix.ADVICE], "should-fix": ["reviewer claude", "reviewer agy" + tofix.ADVICE],
           "note": ["reviewer claude", "reviewer claude" + tofix.EARLIER]}
+TOOLS = ["claude", "codex", "agy"]
 
 
 def hexid(rng: random.Random, size: int) -> str:
@@ -46,10 +48,10 @@ def round_trip(rng: random.Random) -> None:
     limit = rng.randint(1, 12)
     stopped = rng.random() < 0.2
     text = tofix.render(items, ticks, head, rng.randint(1, limit), limit, stopped)
-    read = tofix.parse_items(text)
-    assert [(i["id"], i["tag"], i["raised"], i["text"]) for i in read] == [(i["id"], i["tag"], i["raised"], i["text"]) for i in items], \
-        "items changed in the round trip:\n%s" % text
-    assert [i["trusted"] for i in read if i["tag"] != "check"] == [i["trusted"] for i in items if i["tag"] != "check"]
+    lines = [line for line in text.splitlines() if tofix.ITEM_LINE.match(line)]
+    assert [tofix.ITEM_LINE.match(line).group("id") for line in lines] == [i["id"] for i in items], "ids changed in the round trip:\n%s" % text
+    for line, item in zip(lines, items):
+        assert "**%s** (%s): %s" % (item["tag"], item["raised"], item["text"]) in line, "item changed in the round trip: %s" % line
     assert tofix.open_count(text) == (0 if stopped else len(tofix.open_for_agent(items, ticks)))
     assert tofix.is_for_head(text, head) and not tofix.is_for_head(text, other)
     assert tofix.owner_ticks([{"editor": BOT, "body": text}], OWNER) == {i["id"]: False for i in items}, "the bot's own ticks counted"
@@ -78,21 +80,31 @@ def only_owner_ticks(rng: random.Random) -> None:
     assert got == want, "ticks %r, the Owner's own %r" % (got, want)
 
 
+def stored_reviews(rng: random.Random, head: str, base: str, least: int = 0) -> List[Dict[str, Any]]:
+    reviews = []
+    for tool in rng.sample(TOOLS, rng.randint(least, len(TOOLS))):
+        findings = [{"tag": rng.choice(["blocker", "should-fix", "note", "praise"]), "text": words(rng, 1, 8)} for _ in range(rng.randint(0, 5))]
+        reviews.append({"tool": tool, "head": head, "base": base, "counts": rng.random() < 0.5, "findings": findings})
+    return reviews
+
+
 def check_failure_keeps_review_items(rng: random.Random) -> None:
-    items = some_items(rng, rng.randint(0, 12))
-    earlier = tofix.render(items, {}, hexid(rng, 40), 1, 3, False)
-    head = hexid(rng, 40)
-    record = {"pr_head": head, "base": hexid(rng, 40), "results": [{"name": rng.choice(["merge", "tests"]), "ok": False, "lines": ["conflict"]}]}
-    answers = [i for i in items if rng.random() < 0.3]
+    earlier_head, base, head = hexid(rng, 40), hexid(rng, 40), hexid(rng, 40)
+    earlier = stored_reviews(rng, earlier_head, base)
+    record = {"pr_head": earlier_head, "base": base, "results": []}
+    before = tofix.collect(record, earlier, [], [], OWNER, AGENT)
+    failed = dict(record, pr_head=head, results=[{"name": rng.choice(["merge", "tests"]), "ok": False, "lines": ["conflict"]}])
+    answers = [i for i in before if rng.random() < 0.3]
     comments = [{"id": 1, "author": AGENT, "body": "\n".join("kit answer %s: fixed" % i["id"] for i in answers)}]
-    found = tofix.collect(record, [], comments, [], OWNER, AGENT, earlier)
-    reviewer = [i["id"] for i in items if i["tag"] in ("blocker", "should-fix", "note")]
-    assert [i["id"] for i in found if i["tag"] != "check"] == reviewer, "review items dropped by a failed check"
+    found = tofix.collect(failed, [], comments, [], OWNER, AGENT, earlier)
+    assert [(i["id"], i["text"], i["trusted"]) for i in found if i["tag"] != "check"] == [(i["id"], i["text"], i["trusted"]) for i in before], \
+        "review items dropped or changed by a failed check"
     assert len([i for i in found if i["tag"] == "check"]) == 1
     assert all(i["raised"].endswith(tofix.EARLIER) for i in found if i["tag"] != "check")
-    assert {i["id"] for i in found if i["answer"]} == {i["id"] for i in answers if i["id"] in reviewer}
-    again = tofix.collect(record, [], comments, [], OWNER, AGENT, tofix.render(found, {}, head, 2, 3, False))
-    assert [(i["id"], i["raised"]) for i in again] == [(i["id"], i["raised"]) for i in found], "a second failed check changed the items"
+    assert {i["id"] for i in found if i["answer"]} == {i["id"] for i in answers}
+    reviewed = stored_reviews(rng, head, base, 1)
+    assert tofix.collect(dict(failed, results=[]), reviewed, [], [], OWNER, AGENT, earlier) == tofix.collect(dict(failed, results=[]), reviewed, [], [], OWNER, AGENT), \
+        "a reviewed head still carried the earlier items"
 
 
 def check(rng: random.Random) -> None:

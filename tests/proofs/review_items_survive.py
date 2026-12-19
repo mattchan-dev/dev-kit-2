@@ -16,7 +16,7 @@ SANDBOX = {"reviewer": "FAKE_SESSION='fresh-3'\nFAKE_VERDICT='changes'\nFAKE_NOT
 
 
 def ids(text: str, tag: str):
-    return [item["id"] for item in tofix.parse_items(text) if item["tag"] == tag]
+    return [match.group("id") for match in map(tofix.ITEM_LINE.match, text.splitlines()) if match and "**%s**" % tag in match.string]
 
 
 def scenario(drive: Drive) -> bool:

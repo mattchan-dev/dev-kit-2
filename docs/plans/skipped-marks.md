@@ -26,8 +26,8 @@ from it.
   - Marks are read only from the PR body's preflight section. A mark pasted or quoted elsewhere (a bullet in the
     summary, a code block holding an old preflight list) no longer adds a mark or a sign-off line.
   - When the Runner's full check fails on a new head (Dec 18: a merge conflict), no review runs on it; the To fix list
-    now keeps the reviewer items of the last list (marked "earlier head") instead of showing only the check item.
-  - Item text in the To fix list loses its em dashes, so the answer and merge notes after it read back exactly.
+    now keeps the reviewer items of the last reviewed head, read from the Runner's own stored reviews (marked "earlier
+    head", same ids), instead of showing only the check item.
   - A habit no row can serve yet (Formal model) never reaches the sign-off box, also on targets with the old habit
     list, where its "not used" is written as a skip.
 

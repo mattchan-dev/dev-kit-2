@@ -654,16 +654,21 @@ def to_fix_state(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], revi
     gh, number = ws.gh, pr["number"]
     owner = settings.role_login("owner")
     comments = doors.mark_tampered(gh, ws.repo, gh.list_comments(ws.repo, number))
-    existing = gh.find_comment(ws.repo, number, tofix.MARKER, gh.login)
-    revisions = gh.comment_revisions(ws.repo, existing["id"]) if existing and existing["author"] == gh.login else []
-    own = [r["body"] for r in revisions if github.same_login(r["editor"], gh.login)]
     items = tofix.collect(record, reviews, comments, gh.reviews(ws.repo, number), owner, settings.role_login("agent"),
-                          own[-1] if own else "")
-    ticks = tofix.owner_ticks(revisions, owner) if revisions else {}
+                          earlier_reviews(ws, pr, record.get("base", "")))
+    existing = gh.find_comment(ws.repo, number, tofix.MARKER, gh.login)
+    ticks = tofix.owner_ticks(gh.comment_revisions(ws.repo, existing["id"]), owner) if existing and existing["author"] == gh.login else {}
     round_number = review_round(ws, pr)
     limit = tofix.rounds_limit(settings)
     stopped = round_number >= limit and bool(tofix.open_for_agent(items, ticks))
     return {"items": items, "ticks": ticks, "round": round_number, "limit": limit, "stopped": stopped}
+
+
+def earlier_reviews(ws: Workspace, pr: Dict[str, Any], base: str) -> List[Dict[str, Any]]:
+    """The stored reviews of the last other head (or target tip) of this PR the Runner reviewed (the last one stored)."""
+    current = review_key(pr, base)
+    keys = [k for k in ws.load_state().get("reviews", {}) if k.startswith("%d:" % pr["number"]) and k != current]
+    return ws.load_state()["reviews"][keys[-1]] if keys else []
 
 
 def review_round(ws: Workspace, pr: Dict[str, Any]) -> int:

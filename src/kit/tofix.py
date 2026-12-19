@@ -7,7 +7,7 @@ Items, each with who raised it:
     owner                       an Owner comment on the PR, or the text of an Owner request-changes review
 Only the Owner's own comments and the Gatekeeper's own results count: on a public repo anyone else's comment is ignored.
 Check and review items belong to one head, so a new push brings fresh ones; until the new head has a review (its full
-check failed, so none ran), the open reviewer items of the last list stay, marked "earlier head". Owner items stay until the Owner ticks
+check failed, so none ran), the reviewer items of the last reviewed head stay, marked "earlier head". Owner items stay until the Owner ticks
 them or approves the PR; an Owner approval also settles every Owner comment and request-changes review made before it,
 so only what the Owner says after their latest approval is still owed. The Agent answers in a PR comment line `kit answer <id>: <text>` ("fixed in <sha>" or
 "won't fix: <reason>"), which `kit answer` posts. A tick counts only when the Owner made it.
@@ -31,14 +31,12 @@ ROUNDS_OPTION = "review-rounds"
 DEFAULT_ROUNDS = 3
 ANSWER = re.compile(r"^\s*kit answer\s+(?P<id>[0-9a-f]{8})\s*:\s*(?P<text>.+?)\s*$", re.M)
 ITEM_LINE = re.compile(r"^\s*[-*]\s*\[(?P<mark>[ xX])\]\s*`(?P<id>[0-9a-f]{8})`")
-ITEM = re.compile(r"^- \[(?P<mark>[ x])\] `(?P<id>[0-9a-f]{8})` \*\*(?P<tag>[a-z-]+)\*\* \((?P<raised>[^()]*)\): (?P<rest>.*)$")
-NOTE_SEP = " \u2014 "
-ADVICE = ", advice only"
-EARLIER = ", earlier head"
 OPEN_LINE = re.compile(r"^Open for the agent: (?P<count>\d+)", re.M)
 HEAD_LINE = "head `%s`"
 STOPPED_LINE = "Loop stopped: the Owner decides."
 TEXT_LIMIT = 400
+ADVICE = ", advice only"
+EARLIER = ", earlier head"
 
 
 def item_id(*parts: str) -> str:
@@ -46,8 +44,7 @@ def item_id(*parts: str) -> str:
 
 
 def short(text: str) -> str:
-    """One line, capped and safe to post, with no em dash inside, so the notes render adds after NOTE_SEP read back."""
-    return review.clean(" ".join((text or "").split()).replace("\u2014", "-"), TEXT_LIMIT)
+    return review.clean(" ".join((text or "").split()), TEXT_LIMIT)
 
 
 def rounds_limit(settings: Settings) -> int:
@@ -58,10 +55,11 @@ def rounds_limit(settings: Settings) -> int:
 
 
 def collect(record: Dict[str, Any], reviews: List[Dict[str, Any]], comments: List[Dict[str, Any]],
-            pr_reviews: List[Dict[str, Any]], owner: str, agent: str, earlier: str = "") -> List[Dict[str, Any]]:
-    """Every item for this PR as it is now, with the Agent's latest answer to each. earlier is the To fix list as the
-    Gatekeeper itself last wrote it (never someone else's edit of it): while this head and target tip have no review (its full check failed, so no review ran),
-    the reviewer items of that list stay, so a failed check never drops open review items."""
+            pr_reviews: List[Dict[str, Any]], owner: str, agent: str,
+            earlier: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
+    """Every item for this PR as it is now, with the Agent's latest answer to each. earlier is the Runner's stored
+    reviews of the last head it reviewed: while this head and target tip have none (the full check failed, so no review
+    ran), their findings stay, with the ids they had, so a failed check never drops open review items."""
     head, base = record.get("pr_head", ""), record.get("base")
     items: List[Dict[str, Any]] = []
 
@@ -74,13 +72,12 @@ def collect(record: Dict[str, Any], reviews: List[Dict[str, Any]], comments: Lis
             lines = result.get("lines") or []
             add("check", "Runner full check", "%s failed%s" % (result["name"], (": " + lines[0]) if lines else ""), head)
     current = review.current(reviews, head, base)
-    for done in current:
+    for done in current or earlier or []:
         trusted = bool(done.get("counts"))
+        raised = "reviewer %s%s%s" % (done.get("tool"), "" if trusted else ADVICE, "" if current else EARLIER)
         for finding in done.get("findings") or []:
             if finding.get("tag") in review.FINDING_TAGS:
-                add(finding["tag"], "reviewer %s%s" % (done.get("tool"), "" if trusted else ADVICE), finding["text"], "%s:%s" % (head, done.get("tool")), trusted)
-    if not current:
-        items += [carried(item) for item in parse_items(earlier) if item["tag"] in review.FINDING_TAGS]
+                add(finding["tag"], raised, finding["text"], "%s:%s" % (done.get("head"), done.get("tool")), trusted)
     approvals = [r.get("submitted_at") or 0.0 for r in pr_reviews if owner and r.get("user") == owner and r.get("state") == "APPROVED"]
     approved_at = max(approvals) if approvals else None
     for comment in comments:
@@ -100,25 +97,6 @@ def collect(record: Dict[str, Any], reviews: List[Dict[str, Any]], comments: Lis
                 answers[match.group("id")] = short(match.group("text"))
     for item in items:
         item["answer"] = answers.get(item["id"], "")
-    return items
-
-
-def carried(item: Dict[str, Any]) -> Dict[str, Any]:
-    raised = item["raised"] if item["raised"].endswith(EARLIER) else item["raised"] + EARLIER
-    return dict(item, raised=raised)
-
-
-def parse_items(comment_body: str) -> List[Dict[str, Any]]:
-    """The items of a rendered To fix list, as render wrote them (the answer and merge notes are left out: collect
-    reads the answers again and blocks_merge decides the rest)."""
-    items = []
-    for line in (comment_body or "").splitlines():
-        match = ITEM.match(line)
-        if match:
-            raised = match.group("raised")
-            items.append({"id": match.group("id"), "tag": match.group("tag"), "raised": raised,
-                          "text": match.group("rest").split(NOTE_SEP, 1)[0], "answer": "",
-                          "trusted": match.group("tag") != "owner" and ADVICE not in raised})
     return items
 
 
@@ -146,8 +124,8 @@ def render(items: List[Dict[str, Any]], ticks: Dict[str, bool], head: str, round
     if not items:
         lines.append("Nothing to fix.")
     for item in items:
-        note = (NOTE_SEP + "_answer: %s_" % item["answer"]) if item["answer"] else ""
-        note += NOTE_SEP + "**blocks the merge**" if blocks_merge(item) and not ticks.get(item["id"]) else ""
+        note = (" — _answer: %s_" % item["answer"]) if item["answer"] else ""
+        note += " — **blocks the merge**" if blocks_merge(item) and not ticks.get(item["id"]) else ""
         lines.append("- [%s] `%s` **%s** (%s): %s%s" % ("x" if ticks.get(item["id"]) else " ", item["id"], item["tag"], item["raised"],
                                                        item["text"], note))
     lines += ["", "Open for the agent: %d" % (0 if stopped else len(owed))]
