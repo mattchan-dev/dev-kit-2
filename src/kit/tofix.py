@@ -43,6 +43,10 @@ ANSWER = re.compile(r"^\s*kit answer\s+(?P<id>[0-9a-f]{8})\s*:\s*(?P<text>.+?)\s
 OVERRIDE = re.compile(r"^\s*owner-override:\s*(?P<reason>\S.*?)\s*$", re.M | re.I)
 SETTLING = re.compile(r"^(defer|won't fix|wont fix)\b", re.I)
 ITEM_LINE = re.compile(r"^\s*[-*]\s*\[(?P<mark>[ xX])\]\s*`(?P<id>[0-9a-f]{8})`")
+TAG_PART = re.compile(r"\s*\*\*(?P<tag>[a-z-]+)\*\*")
+BLOCKS_SUFFIX = " — **blocks the merge**"
+SUFFIXES = tuple((name, re.compile(start + r"(?P<value>(?:(?! — ).)*?)" + end + "$")) for name, start, end in
+                 (("rejected", r" — _rejected: ", r"_"), ("accepted", r" — _reviewer accepted \(", r"\)_"), ("answer", r" — _answer: ", r"_")))
 OPEN_LINE = re.compile(r"^Open for the agent: (?P<count>\d+)", re.M)
 HEAD_LINE = "head `%s`"
 STOPPED_LINE = "Loop stopped: the Owner decides."
@@ -70,9 +74,9 @@ def collect(record: Dict[str, Any], reviews: List[Dict[str, Any]], comments: Lis
     head, base = record.get("pr_head", ""), record.get("base")
     items: List[Dict[str, Any]] = []
 
-    def add(tag: str, raised: str, text: str, key: str, trusted: bool = False) -> None:
+    def add(tag: str, raised: str, text: str, key: str, trusted: bool = False, tool: str = "") -> None:
         stable = item_id(tag, key) if tag == "owner" else item_id(tag, key, text)
-        items.append({"id": stable, "tag": tag, "raised": raised, "text": short(text), "trusted": trusted, "answer": ""})
+        items.append({"id": stable, "tag": tag, "raised": raised, "text": short(text), "trusted": trusted, "answer": "", "tool": tool})
 
     for result in record.get("results", []):
         if not result.get("ok") and not result.get("advisory"):
@@ -82,7 +86,7 @@ def collect(record: Dict[str, Any], reviews: List[Dict[str, Any]], comments: Lis
         trusted = bool(done.get("counts"))
         for finding in done.get("findings") or []:
             if finding.get("tag") in review.FINDING_TAGS:
-                add(finding["tag"], "reviewer %s%s" % (done.get("tool"), "" if trusted else ", advice only"), finding["text"], "%s:%s" % (head, done.get("tool")), trusted)
+                add(finding["tag"], "reviewer %s%s" % (done.get("tool"), "" if trusted else ", advice only"), finding["text"], "%s:%s" % (head, done.get("tool")), trusted, done.get("tool", ""))
     approvals = [r.get("submitted_at") or 0.0 for r in pr_reviews if owner and r.get("user") == owner and r.get("state") == "APPROVED"]
     approved_at = max(approvals) if approvals else None
     for comment in comments:
@@ -145,16 +149,21 @@ def render(items: List[Dict[str, Any]], ticks: Dict[str, bool], head: str, round
     if not items:
         lines.append("Nothing to fix.")
     for item in items:
-        note = (" — _answer: %s_" % item["answer"]) if item["answer"] else ""
-        note += (" — _reviewer accepted (%s)_" % item["accepted"]) if item.get("accepted") else ""
-        note += (" — _rejected: %s_" % item["rejected"]) if item.get("rejected") else ""
+        note = (" — _answer: %s_" % plain(item["answer"])) if item["answer"] else ""
+        note += (" — _reviewer accepted (%s)_" % plain(item["accepted"])) if item.get("accepted") else ""
+        note += (" — _rejected: %s_" % plain(item["rejected"])) if item.get("rejected") else ""
         note += " — **blocks the merge**" if blocks_merge(item) and not ticks.get(item["id"]) else ""
         lines.append("- [%s] `%s` **%s** (%s): %s%s" % ("x" if ticks.get(item["id"]) else " ", item["id"], item["tag"], item["raised"],
-                                                       item["text"], note))
+                                                       plain(item["text"]), note))
     lines += ["", "Open for the agent: %d" % (0 if stopped else len(owed))]
     if stopped:
         lines.append(STOPPED_LINE)
     return secretguard.scrub("\n".join(lines)) + "\n"
+
+
+def plain(text: str) -> str:
+    """Free text as a list line shows it: " — " is kept for the kit's own suffixes, so they always read back."""
+    return (text or "").replace(" — ", " - ")
 
 
 def blocks_merge(item: Dict[str, Any]) -> bool:
@@ -172,18 +181,26 @@ def merge_blockers(items: List[Dict[str, Any]], ticks: Dict[str, bool]) -> List[
     return waiting
 
 
-def blockers_cleared(items: List[Dict[str, Any]], ticks: Dict[str, bool]) -> bool:
-    """Every trusted blocker is ticked by the Owner or accepted by the reviewer (and there is at least one)."""
-    trusted = [i for i in items if i["tag"] == "blocker" and i.get("trusted")]
-    return bool(trusted) and all(ticks.get(i["id"]) or i.get("accepted") for i in trusted)
+def blockers_cleared(items: List[Dict[str, Any]], ticks: Dict[str, bool]) -> List[str]:
+    """The trusted tools whose "changes" verdict now counts as approval: each raised at least one blocker, and every
+    blocker it raised is ticked by the Owner or accepted by a reviewer. A tool that asked for changes without a blocker
+    is never on the list."""
+    tools: Dict[str, bool] = {}
+    for item in items:
+        if item["tag"] == "blocker" and item.get("trusted") and item.get("tool"):
+            done = bool(ticks.get(item["id"]) or item.get("accepted"))
+            tools[item["tool"]] = tools.get(item["tool"], True) and done
+    return sorted(tool for tool, done in tools.items() if done)
 
 
-def owner_override(comments: List[Dict[str, Any]], owner: str) -> str:
-    """The reason in the Owner's latest `owner-override: <reason>` comment, or ""."""
+def owner_override(comments: List[Dict[str, Any]], owner: str, since: float = 0.0) -> str:
+    """The reason in the Owner's latest `owner-override: <reason>` comment posted at or after `since` (when the Runner
+    first saw the head), or "". A reason given for an earlier head does not carry over to a new push."""
     reason = ""
     for comment in comments:
         match = OVERRIDE.match(comment.get("body") or "")
-        if match and owner and comment.get("author") == owner and not comment.get("tampered"):
+        if match and owner and comment.get("author") == owner and not comment.get("tampered") \
+                and (comment.get("created_at") or 0.0) >= since:
             reason = short(match.group("reason"))
     return reason
 
@@ -213,13 +230,44 @@ def open_count(comment_body: str) -> Optional[int]:
     return int(match.group("count")) if match else None
 
 
+def parse_line(line: str) -> Optional[Dict[str, str]]:
+    """The parts of a rendered item line that the kit writes itself: mark, id, tag, and the answer and rejection
+    suffixes, taken from the end of the line so that words inside the item's own text never count."""
+    match = ITEM_LINE.match(line)
+    if not match:
+        return None
+    rest = line[match.end():]
+    tag = TAG_PART.match(rest)
+    parts = {"mark": match.group("mark"), "id": match.group("id"), "tag": tag.group("tag") if tag else "",
+             "answer": "", "accepted": "", "rejected": ""}
+    rest = rest.rstrip()
+    if rest.endswith(BLOCKS_SUFFIX):
+        rest = rest[:-len(BLOCKS_SUFFIX)]
+    for name, suffix in SUFFIXES:
+        found = suffix.search(rest)
+        if found:
+            parts[name] = found.group("value")
+            rest = rest[:found.start()]
+    return parts
+
+
+def answer_pairs(comment_body: str) -> List[tuple]:
+    """Sorted (id, answer) pairs for the defer and won't-fix answers on a rendered list."""
+    found = []
+    for line in (comment_body or "").splitlines():
+        parts = parse_line(line)
+        if parts and SETTLING.match(parts["answer"]):
+            found.append((parts["id"], parts["answer"]))
+    return sorted(found)
+
+
 def open_ids(comment_body: str) -> List[str]:
     """Ids of the items the list shows as still owed by the agent: not ticked, not answered, not a note."""
     found = []
     for line in (comment_body or "").splitlines():
-        match = ITEM_LINE.match(line)
-        if match and match.group("mark") == " " and "_answer:" not in line and "**note**" not in line:
-            found.append(match.group("id") + (":rejected" if "_rejected:" in line else ""))
+        parts = parse_line(line)
+        if parts and parts["mark"] == " " and not parts["answer"] and parts["tag"] != "note":
+            found.append(parts["id"] + (":rejected" if parts["rejected"] else ""))
     return found
 
 

@@ -623,13 +623,13 @@ def agent_answers(ws: Workspace, number: int, agent: str) -> str:
 
 
 def answers_key(history: str, head: str) -> str:
-    """A key for the agent's defer and won't-fix answers on this head's To fix list ("" when there are none, the list
-    is for another head, or the round limit stopped the loop)."""
+    """A key for the agent's defer and won't-fix answers on this head's To fix list, from the item ids and answer texts
+    only, so an Owner tick or the Runner's own notes on a line never start another review ("" when there are none, the
+    list is for another head, or the round limit stopped the loop)."""
     if not history or not tofix.is_for_head(history, head) or tofix.STOPPED_LINE in history:
         return ""
-    found = sorted(line.strip() for line in history.splitlines()
-                   if tofix.ITEM_LINE.match(line) and re.search(r"_answer: (defer|won't fix|wont fix)", line, re.I))
-    return hashlib.sha1("\n".join(found).encode()).hexdigest()[:12] if found else ""
+    found = tofix.answer_pairs(history)
+    return hashlib.sha1(json.dumps(found).encode()).hexdigest()[:12] if found else ""
 
 
 def retest_if_new_version(ws: Workspace, row: Any, run: review.ToolRunner, folder: str, tested: Dict[str, Any]) -> str:
@@ -718,7 +718,7 @@ def to_fix_state(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], revi
     limit = tofix.rounds_limit(settings)
     stopped = round_number >= limit and bool(tofix.open_for_agent(items, ticks))
     return {"items": items, "ticks": ticks, "round": round_number, "limit": limit, "stopped": stopped,
-            "override": tofix.owner_override(comments, owner)}
+            "override": tofix.owner_override(comments, owner, head_seen(ws, pr))}
 
 
 def override_line(head: str) -> str:
@@ -758,15 +758,23 @@ def post_to_fix(ws: Workspace, pr: Dict[str, Any], state: Dict[str, Any]) -> Non
                          tofix.render(state["items"], state["ticks"], pr["head_sha"], state["round"], state["limit"], state["stopped"]))
 
 
-def count_round(ws: Workspace, pr: Dict[str, Any], entry: str = "") -> None:
-    """A new head is a round; so is a new review of the same head after the agent's answers (entry head#answers)."""
+def count_round(ws: Workspace, pr: Dict[str, Any], entry: str = "", seen: Optional[float] = None) -> None:
+    """A new head is a round; so is a new review of the same head after the agent's answers (entry head#answers).
+    For a new head, also keep when the Runner first saw it (`seen`), which an Owner override reason must follow."""
     entry = entry or pr["head_sha"]
 
     def change(state: Dict[str, Any]) -> None:
         heads = state.setdefault("rounds", {}).setdefault(str(pr["number"]), [])
         if entry not in heads:
             heads.append(entry)
+        if seen is not None:
+            state.setdefault("head_seen", {}).setdefault(str(pr["number"]), {}).setdefault(pr["head_sha"], seen)
     ws.update_state(change)
+
+
+def head_seen(ws: Workspace, pr: Dict[str, Any]) -> float:
+    """When the Runner first saw this PR head (0 for a head checked before the time was kept)."""
+    return float(ws.load_state().get("head_seen", {}).get(str(pr["number"]), {}).get(pr["head_sha"], 0.0))
 
 
 def owner_files_in(record: Dict[str, Any]) -> List[str]:
@@ -1038,11 +1046,12 @@ def poll(repo: str, host: hostmod.Host, gh: Optional[github.GitHub] = None, judg
             key = "%d:%s:%s" % (pr["number"], base, pr["head_sha"])
             record = ws.load_state().get("verdicts", {}).get(key)
             if record is None:
+                seen = time.time()
                 same_user = host.row("runner").get("mode") == "same-user"
                 record = supervise(ws, pr, base, settings, None if same_user else host.users().get("runner"))
                 fresh = record  # supervise() takes minutes: patch only this verdict into the state as it is now
                 ws.update_state(lambda state: state.setdefault("verdicts", {}).__setitem__(key, fresh))
-                count_round(ws, pr)
+                count_round(ws, pr, seen=seen)
                 post_comments(gh, repo, pr, record, ws)
                 checked = {"pr": pr["number"], "ok": record["ok"]}
                 if needs_update(record):

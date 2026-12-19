@@ -327,15 +327,16 @@ def owner_only_tools(settings: Settings) -> Optional[int]:
 
 
 def merge_problem(reviews: List[Dict[str, Any]], head: str, settings: Settings, owner_files: List[str],
-                  base: Optional[str] = None, blockers_cleared: bool = False) -> str:
+                  base: Optional[str] = None, blockers_cleared: Optional[List[str]] = None) -> str:
     """Why the reviews do not yet allow a merge, or "" when they do. Without a trusted=yes row reviews are advice only.
-    With blockers_cleared (every trusted blocker ticked by the Owner or accepted by the reviewer), a trusted "changes"
-    verdict counts as that tool's approval."""
+    A trusted "changes" verdict counts as approval only from a tool in blockers_cleared (tofix.blockers_cleared: it
+    raised blockers and each is ticked by the Owner or accepted by a reviewer)."""
     if not [row for row in reviewers(settings) if row.opts.get("trusted") == "yes"]:
         return ""
     good = counting(reviews, head, base)
     changes = [r for r in current(reviews, head, base) if r.get("counts") and r.get("verdict") == "changes"]
-    if changes and not blockers_cleared:
+    cleared = set(blockers_cleared or [])
+    if any(r.get("tool") not in cleared for r in changes):
         return "a trusted reviewer asked for changes"
     good = good + changes
     if not good:

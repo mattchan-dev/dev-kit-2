@@ -21,6 +21,7 @@ under the clone's kit-watch folder (kept 14 days).
 import hashlib
 import json
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -188,8 +189,13 @@ def claim_text(state: str, host: str, head: str, ids: List[str], note: str = "",
     lines = [CLAIM_MARKER, "%s: host %s, head `%s`, %s." % (headline, host, head[:10], when), "", "Open items it took: %s" % items]
     if note:
         lines += ["", note]
-    lines += ["", "<!-- claim state=%s host=%s at=%d -->" % (state, host, int(at))]
+    lines += ["", "<!-- claim state=%s host=%s at=%d -->" % (state, host_token(host), int(at))]
     return "\n".join(lines) + "\n"
+
+
+def host_token(host: str) -> str:
+    """The host name as the claim marker keeps it: one word, so a name with spaces or `=` still reads back."""
+    return re.sub(r"[^A-Za-z0-9._-]", "-", host or "") or "-"
 
 
 def parse_claim(body: str) -> Dict[str, str]:
@@ -204,7 +210,7 @@ def claimed_elsewhere(gh, repo: str, number: int, me: str, limit_s: float, now: 
     """The other host whose agent session claimed this PR within the time limit, or ""."""
     comment = gh.find_comment(repo, number, CLAIM_MARKER, gh.login) if hasattr(gh, "find_comment") else None
     claim = parse_claim(comment["body"]) if comment else {}
-    if claim.get("state") != "working" or claim.get("host") in ("", None, me):
+    if claim.get("state") != "working" or claim.get("host") in ("", None, host_token(me)):
         return ""
     try:
         at = float(claim.get("at", "0"))
