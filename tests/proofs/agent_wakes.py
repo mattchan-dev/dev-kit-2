@@ -64,7 +64,7 @@ def main() -> int:
         log += ["== what the stand-in agent got", text, "== claim comment", claim()]
         checks += [("an Owner comment on a checked head starts a session", "started a session for PR #%d" % number in first and done, first.strip()),
                    ("it runs in a worktree of the PR's branch, not the main clone",
-                    "pwd=%s" % os.path.join(sb.dir, "agent-clone-pr-helper") in text, text.splitlines()[0] if text else "none"),
+                    "pwd=%s" % os.path.realpath(os.path.join(sb.dir, "agent-clone-pr-helper")) in text, text.splitlines()[0] if text else "none"),
                    ("it gets the PR, the branch and the Owner's item", "KIT_PR=%d KIT_PR_BRANCH=helper" % number in text
                     and "Please handle an empty list" in text, "PR and list on stdin")]
         again = kit_watch("again, nothing new")
