@@ -1,0 +1,13 @@
+== host with 2 heavy slots: `kit runner poll` (reported 2 at once)
+PRs checked: [1, 2]; checked again on the next poll: []
+  first  check ran from  0.02s to  3.03s
+  second check ran from  0.00s to  3.02s
+  checks overlapped (as expected)
+
+== host with 1 heavy slot: `kit runner poll` (reported 1 at once)
+PRs checked: [1, 2]; checked again on the next poll: []
+  first  check ran from  0.00s to  3.02s
+  second check ran from  3.80s to  6.82s
+  checks ran one after the other (as expected)
+
+RESULT: works
