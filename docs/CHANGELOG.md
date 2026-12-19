@@ -8,6 +8,7 @@ Newest first. Each PR adds a file in `changelog.d/` with `kit changelog add`; th
 - New docs/HOW_IT_WORKS.md: a plain-language tour of the kit, with software and hardware examples
 - PREFLIGHT.md is one line per habit; the kit's marks and hints say how each mark is set, including the design line when there is no plan and why a new prose rule cannot be a check
 - Show how many review rounds ran in the sign-off box
+- Publish kit.pyz automatically when the release door tags a release
 
 ## 2026-12-17
 

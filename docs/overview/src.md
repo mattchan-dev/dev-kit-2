@@ -1,8 +1,8 @@
 # src
 
 covers: src/
-fingerprint: src/=445cbbe6e140725aef58c89598c1e6b2950a7d3d
-last-confirmed: combine-dashboard-followups
+fingerprint: src/=aa9fc9013e9bfe5681d0ab05fb9ca82d626faaa4
+last-confirmed: feat-publish-on-tag (no overview change: push login fix inside github.py; area layout unchanged)
 
 The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9+, standard library only).
 
