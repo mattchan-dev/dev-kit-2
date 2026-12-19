@@ -76,20 +76,50 @@ class GuideUnitTest(unittest.TestCase):
 
 class GuideOnTargetTest(unittest.TestCase):
 
-    def test_only_a_file_on_the_target_is_a_guide(self):
+    def review_guide_on(self, make_guide):
         repo = tempfile.mkdtemp()
         for args in (["init", "-q"], ["config", "user.email", "t@example.com"], ["config", "user.name", "t"]):
             gitutil.run(args, cwd=repo)
-        os.makedirs(os.path.join(repo, "docs", "REVIEW.md"))
-        for name, text in (("kit-settings", "option  review-guide  docs/REVIEW.md\n"), ("docs/REVIEW.md/points.md", GUIDE)):
-            with open(os.path.join(repo, name), "w") as handle:
-                handle.write(text)
+        with open(os.path.join(repo, "kit-settings"), "w") as handle:
+            handle.write("option  review-guide  docs/REVIEW.md\n")
+        os.makedirs(os.path.join(repo, "docs"))
+        make_guide(os.path.join(repo, "docs"))
         gitutil.run(["add", "-A"], cwd=repo)
-        gitutil.run(["commit", "-q", "-m", "guide path is a folder"], cwd=repo)
+        gitutil.run(["commit", "-q", "-m", "guide"], cwd=repo)
         base = gitutil.run(["rev-parse", "HEAD"], cwd=repo).stdout.strip()
         ws = runner.Workspace.__new__(runner.Workspace)
         ws.git_dir, ws.target = repo, "main"
-        self.assertEqual(runner.review_guide(ws, base), (None, review.missing_guide("docs/REVIEW.md", "main", base)))
+        return runner.review_guide(ws, base), base
+
+    def test_a_file_on_the_target_is_the_guide(self):
+        def file(docs):
+            with open(os.path.join(docs, "REVIEW.md"), "w") as handle:
+                handle.write(GUIDE)
+        self.assertEqual(self.review_guide_on(file)[0], (GUIDE, ""))
+
+    def test_a_folder_or_symlink_on_the_target_counts_as_missing(self):
+        def folder(docs):
+            os.makedirs(os.path.join(docs, "REVIEW.md"))
+            with open(os.path.join(docs, "REVIEW.md", "points.md"), "w") as handle:
+                handle.write(GUIDE)
+
+        def symlink(docs):
+            with open(os.path.join(docs, "shared.md"), "w") as handle:
+                handle.write(GUIDE)
+            os.symlink("shared.md", os.path.join(docs, "REVIEW.md"))
+        for make_guide in (folder, symlink):
+            got, base = self.review_guide_on(make_guide)
+            self.assertEqual(got, (None, review.missing_guide("docs/REVIEW.md", "main", base)), make_guide.__name__)
+
+    def test_a_symlinked_guide_fails_the_settings_check(self):
+        root = tempfile.mkdtemp()
+        os.makedirs(os.path.join(root, "docs"))
+        with open(os.path.join(root, "docs", "shared.md"), "w") as handle:
+            handle.write(GUIDE)
+        os.symlink("shared.md", os.path.join(root, "docs", "REVIEW.md"))
+        problems = review.guide_problems(load_text("option  review-guide  docs/REVIEW.md\n"), root)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("docs/REVIEW.md: is a symlink", problems[0])
 
 
 class GuideSandboxBase(SandboxTest):

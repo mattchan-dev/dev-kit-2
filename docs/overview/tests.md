@@ -126,7 +126,7 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 
 - `test_release_door.py`: the release door's "done when" (two-way rename, which tag requests the Gatekeeper honours).
 
-- `test_review_guide.py`: `option review-guide`: guide.md scrubbed and capped, the prompt names it only when present, bad paths and a missing file fail the settings check, a guide path that names a folder on main counts as missing, the reviewer gets main's guide when a PR rewrites it, and a PR that adds a missing guide is reviewed without it with a note.
+- `test_review_guide.py`: `option review-guide`: guide.md scrubbed and capped, the prompt names it only when present, bad paths and a missing file fail the settings check, a guide path that names a folder or symlink on main counts as missing, a symlinked guide fails the settings check, the reviewer gets main's guide when a PR rewrites it, and a PR that adds a missing guide is reviewed without it with a note.
 
 - `test_review_hardening.py`: release 3's unit cases (yes rules, verdict parser, trust, process-group timeout, both-way host check, Agent token, /tmp drop folders, launchd log path).
 

@@ -165,7 +165,10 @@ def guide_problems(settings: Settings, root: str) -> List[str]:
     path = guide_path(settings)
     if settings.first("option", "review-guide") is None or guide_path_problem(path):
         return []
-    if not os.path.isfile(os.path.join(root, path)):
+    full = os.path.join(root, path)
+    if os.path.islink(full):
+        return ["option review-guide %s: is a symlink, and the reviewer would get only its target's name; name the file itself" % path]
+    if not os.path.isfile(full):
         return ["option review-guide %s: no such file; add it or remove the option" % path]
     return []
 
