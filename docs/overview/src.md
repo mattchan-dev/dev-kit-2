@@ -76,7 +76,7 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 
 - `kit/queues.py`: machine-wide express / standard / heavy queues.
 
-- `kit/review.py`: reviewer rows, fresh-session check, trust bound to command and version, last-line verdict, skip agreement notes, `ACCEPT:`/`REJECT:` answers to the agent's defer and won't-fix answers, per-row timeout, merge rule with `option owner-only-review-tools` trusted tools for owner-only files (default 1), where a tool's `changes` verdict turns into approval once every blocker that tool raised is cleared (release 3).
+- `kit/review.py`: reviewer rows, fresh-session check, trust bound to command and version, last-line verdict, skip agreement notes, `ACCEPT:`/`REJECT:` answers to the agent's defer and won't-fix answers, per-row timeout, merge rule with `option owner-only-review-tools` trusted tools for owner-only files (default 1), where a tool's `changes` verdict turns into approval once every blocker that tool raised is cleared (release 3); `option review-guide <path>` checks (a plain repo path; the file exists, from the settings check) and the packet's `guide.md` with the prompt lines that name it.
 
 - `kit/reviewcmd.py`: `kit door`, `kit peer-review` (release 3).
 
@@ -86,7 +86,7 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 
 - `kit/runas.py`: runs the full check as the runner user; `runas.shared_dir` makes folders under /tmp that the runner and reviewer users can read.
 
-- `kit/runner.py`: the gate: hand-over to the kit `kit.lock` pins on the newest commit the gate let through (one hand-over at most; poll, nightly, release run, maintenance, dashboard; not the sweep or the audit; checksum-checked), poll, release tags after the Owner's yes for the release-tag door, supervise the full check as the runner user via `runas.py`, sign with `signer.py`, store `certs.py`, peer review (with every `kit answer` line the Agent posted; again on the same head after defer or won't-fix answers; a re-test when a trusted tool's version changed), the Owner's per-head peer review override line, merge, auto-revert.
+- `kit/runner.py`: the gate: hand-over to the kit `kit.lock` pins on the newest commit the gate let through (one hand-over at most; poll, nightly, release run, maintenance, dashboard; not the sweep or the audit; checksum-checked), poll, release tags after the Owner's yes for the release-tag door, supervise the full check as the runner user via `runas.py`, sign with `signer.py`, store `certs.py`, peer review (with every `kit answer` line the Agent posted; the project's review guide read from the target tip, never the PR head, or a note on the review comment when it is missing there; again on the same head after defer or won't-fix answers; a re-test when a trusted tool's version changed), the Owner's per-head peer review override line, merge, auto-revert.
 
 - `kit/scheduled.py`: nightly run (also the Gatekeeper PR that files kept reviewer notes in the backlog), release run, maintenance bots; each opens a PR or a report and merges nothing (release 4).
 

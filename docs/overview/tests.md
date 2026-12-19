@@ -32,6 +32,8 @@ Run them with `python3 -m unittest discover -s tests`. Most tests drive the real
 
 - `proofs/review_loop.py`: the `review loop` feature proof: a reviewer blocker and an Owner comment reach the agent (a stranger's comment is ignored), the agent answers with `kit answer`, `kit pr --watch` wakes, and the round limit stops the loop.
 
+- `proofs/review_guide.py`: the `review guide` feature proof: the stand-in reviewer gets main's guide as guide.md even when the PR rewrites it, and `kit check` names a missing guide file.
+
 - `proofs/reviewer_agreement.py`: the `reviewer agreement` feature proof: a declined blocker accepted on a re-review of the same head merges with the Owner's approval; a changes verdict with nothing to answer merges after the Owner's override tick and reason.
 
 - `proofs/scripted_marks.py`: the `scripted marks` feature proof: the kit sets the marks it can prove, the agent types over one, and the Runner writes it back and keeps the sign-off box in step.
@@ -93,6 +95,8 @@ Run them with `python3 -m unittest discover -s tests`. Most tests drive the real
 - `test_proofs.py`: release 2's "done when" (planted bug in a required feature) and the proof rules.
 
 - `test_release_door.py`: the release door's "done when" (two-way rename, which tag requests the Gatekeeper honours).
+
+- `test_review_guide.py`: `option review-guide`: guide.md scrubbed and capped, the prompt names it only when present, bad paths and a missing file fail the settings check, the reviewer gets main's guide when a PR rewrites it, and a PR that adds a missing guide is reviewed without it with a note.
 
 - `test_review_hardening.py`: release 3's unit cases (yes rules, verdict parser, trust, process-group timeout, both-way host check, Agent token, /tmp drop folders, launchd log path).
 

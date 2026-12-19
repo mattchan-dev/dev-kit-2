@@ -5,7 +5,6 @@ import os
 import tempfile
 import unittest
 
-import harness  # puts src/ on the import path
 from harness import SandboxTest
 
 from kit import review
