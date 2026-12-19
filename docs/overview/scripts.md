@@ -1,12 +1,12 @@
 # scripts
 
 covers: scripts/
-fingerprint: scripts/=94e2ce39d62e090ae92b5f337f5b556563738b8c
-last-confirmed: feat-publish-on-tag
+fingerprint: scripts/=6b4fa0282198fadf3022364e5a5a0f0a7c586254
+last-confirmed: concurrent-pyz-builds
 
 Build tooling.
 
-- `build_pyz.py`: builds `kit.pyz` byte-for-byte reproducibly (fixed file order and times) and prints its sha256 checksum, the value `kit.lock` pins.
+- `build_pyz.py`: builds `kit.pyz` byte-for-byte reproducibly (fixed file order and times) and prints its sha256 checksum, the value `kit.lock` pins. It writes a temp file named for its own process, then renames it into place (or removes it when the build fails), so builds of one output at once never clash.
 
 - `dedupe_kit_comments.py`: deletes the extra copies of a kit box (the sign-off box by default) on a PR and keeps the newest; it lists them unless given `--apply`, and needs a token that may delete the Gatekeeper's comments (the Owner's).
 
