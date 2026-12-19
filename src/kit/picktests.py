@@ -5,9 +5,13 @@ row is traced: each test records the functions it ran (in its own process and in
 modules it loaded or that the code it ran imports from, the repo files it opened and the repo folders it listed, into a
 map in the check cache folder, never in git. The next run diffs the working tree against the tree of the last pass and
 picks the tests that ran an edited function, touched a file edited outside any function, opened an edited file, listed a
-folder that gained or lost a file, or belong to a `suite` row (`tests=` id prefixes) whose folders changed. Anything
-unsure runs every test: no map yet, a changed check row or test tool, a `pick-all=` path or kit-settings, a new or
-deleted Python file that is not a test file, a deleted file a test used, or a base tree git no longer has.
+folder that gained or lost a file, or belong to a `suite` row (`tests=` id prefixes) whose folders changed. A new or
+deleted Python file picks the tests that ran it and the tests that touched any file naming its module as a word (an
+import, an `importlib` string, a `try: import` fallback); code only reaches a new file through such a file or an edit.
+Anything unsure runs every test: no map yet, a changed check row or test tool, a `pick-all=` path or kit-settings, a
+new or deleted Python file whose module name is a standard or installed module (it could shadow it) or a special name
+(`__init__`, `__main__`, `sitecustomize`, `usercustomize`, `conftest`, `setup`), a deleted file other than Python that a
+test used, or a base tree git no longer has.
 
 The test command gets KIT_PICK_FILE (JSON: `run`, the picked test ids, and `known`, every id in the map; a test it finds
 that is not known is new and runs too), KIT_TRACE_DIR, and a hook folder first on PYTHONPATH whose `kit_trace` module
@@ -32,6 +36,8 @@ import os
 import pkgutil
 import shutil
 import stat
+import sys
+import sysconfig
 import tempfile
 import time
 from typing import Dict, Iterable, Iterator, List, Optional, Set, Tuple
@@ -41,6 +47,7 @@ from kit.settings import Row, Settings
 
 FORMAT = 1
 ALWAYS_ALL = ("kit-settings",)
+SPECIAL_MODULES = ("__init__", "__main__", "sitecustomize", "usercustomize", "conftest", "setup")
 READ = "#read"
 
 
@@ -395,6 +402,8 @@ class Edits:
         self.functions: Set[str] = set()
         self.files: Set[str] = set()
         self.folders: Set[str] = set()
+        self.namers: Set[str] = set()
+        self.modules: Set[str] = set()
         self.paths: List[str] = []
 
     def describe(self) -> str:
@@ -405,9 +414,37 @@ class Edits:
             parts.append("%d file%s edited outside a function" % (len(self.files), "" if len(self.files) == 1 else "s"))
         if self.folders:
             parts.append("files added or deleted in %s, which tests list" % ", ".join(sorted(self.folders)))
+        if self.modules:
+            parts.append("new or deleted module%s %s" % ("" if len(self.modules) == 1 else "s", ", ".join(sorted(self.modules))))
         if not self.paths:
             return "no edits"
         return " and ".join(parts) or "%d changed file%s" % (len(self.paths), "" if len(self.paths) == 1 else "s")
+
+
+@functools.lru_cache(maxsize=None)
+def installed_module(name: str) -> bool:
+    """True when `name` is a built-in, standard or installed top-level module, which a new repo file of that name could
+    shadow (or a deleted one could have been shadowing). Looks at file names only, never imports."""
+    if name in sys.builtin_module_names or name in getattr(sys, "stdlib_module_names", ()):
+        return True
+    paths = sysconfig.get_paths()
+    folders = {paths.get(key) for key in ("stdlib", "platstdlib", "purelib", "platlib")}
+    folders |= {os.path.join(folder, "lib-dynload") for folder in list(folders) if folder}
+    for folder in folders:
+        if not folder or not os.path.isdir(folder):
+            continue
+        if os.path.exists(os.path.join(folder, name + ".py")) or os.path.isdir(os.path.join(folder, name)):
+            return True
+        if any(entry.split(".", 1)[0] == name for entry in os.listdir(folder) if entry.endswith((".so", ".pyd"))):
+            return True
+    return False
+
+
+def module_namers(root: str, tree: str, name: str, skip: str) -> Set[str]:
+    """Python files in `tree` that name module `name` as a whole word, except `skip`."""
+    found = gitutil.run(["grep", "-l", "-w", "-F", "-e", name, tree, "--", "*.py"], cwd=root, check=False).stdout
+    paths = {line.split(":", 1)[1] for line in found.splitlines() if ":" in line}
+    return paths - {skip}
 
 
 def is_test_file(path: str) -> bool:
@@ -460,7 +497,17 @@ def edits_between(root: str, base: str, head: str, used: Set[str], pick_all: Lis
         if path in ALWAYS_ALL or rules.in_any(path, pick_all):
             edits.all_reason = edits.all_reason or "%s changed" % path
         elif kind.startswith(("A", "D")) and path.endswith(".py") and not is_test_file(path):
-            edits.all_reason = edits.all_reason or "%s is %s" % (path, "new" if kind.startswith("A") else "deleted")
+            name = os.path.basename(path)[:-3]
+            state = "new" if kind.startswith("A") else "deleted"
+            if name in SPECIAL_MODULES or not name.isidentifier():
+                edits.all_reason = edits.all_reason or "%s is %s" % (path, state)
+            elif installed_module(name):
+                edits.all_reason = edits.all_reason or "%s is %s and could shadow the module %s" % (path, state, name)
+            else:
+                edits.modules.add(name)
+                if path in used:
+                    edits.namers.add(path)
+                edits.namers |= module_namers(root, head, name, path) | module_namers(root, base, name, path)
         elif kind.startswith("D") and path in used:
             edits.all_reason = edits.all_reason or "%s, which tests used, is deleted" % path
         elif kind.startswith(("M", "T")) and path in used:
@@ -552,7 +599,8 @@ def prepare(root: str, row: Row, settings: Settings, tree: str, env: Optional[Di
         else:
             read = {path + READ for path in edits.paths}
             picked = {t for t, found in tests.items()
-                      if found & (edits.functions | edits.folders | read) or any(u.split("::", 1)[0] in edits.files for u in found)}
+                      if found & (edits.functions | edits.folders | read)
+                      or any(u.split("::", 1)[0] in edits.files or u.split("::", 1)[0] in edits.namers for u in found)}
             picked |= suite_tests(settings, edits.paths, tests)
             pick.failed = sorted(t for t in data.get("failed") or [] if t in tests)
             pick.untraced = sorted(t for t in data.get("untraced") or [] if t in tests)

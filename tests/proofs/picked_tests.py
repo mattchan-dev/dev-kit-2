@@ -2,7 +2,8 @@
 The first run runs every test and builds the map. After that each run names the tests it picked, and the tests log
 which of them really ran: an edited function runs only the tests that called it, also through a subprocess; an edit
 outside any function runs every test that touched the file; a docs edit runs only its suite's tests; a new test runs on
-its own; a failing test runs on every check until it passes; a runner change or `--all-tests` runs everything.
+its own; a failing test runs on every check until it passes; a runner change or `--all-tests` runs everything; a new
+module nothing names runs no tests, and one named like a standard module runs everything.
 Saves the table and kit's output to KIT_EVIDENCE_DIR."""
 import os
 import sys
@@ -184,6 +185,15 @@ def main() -> int:
             ("a change to the test runner runs every test", runner_change["ran"] == everything, runner_change["ran"]),
             ("--all-tests runs every test", forced["ran"] == everything and forced["code"] == 0, forced["ran"]),
         ]
+        sb.write(sb.agent, "app/extra_helpers.py", "def helper():\n    return 1\n")
+        fresh = check("a new module nothing names yet")
+        checks.append(("a new module nothing names runs no tests", fresh["ran"] == [] and fresh["code"] == 0, fresh["ran"]))
+        steps.append(fresh)
+        sb.write(sb.agent, "app/json.py", "X = 1\n")
+        shadow = check("a new module named like a standard one (app/json.py)")
+        checks.append(("a new module that could shadow a standard one runs every test",
+                       shadow["ran"] == everything and "could shadow" in shadow["pick"], shadow["pick"]))
+        steps.append(shadow)
         sb.write(sb.agent, "docs/guide/intro.md", "Intro, longer still\n")
         still_failing_free = check("after the fix, an unrelated docs edit")
         checks.append(("after the fix, the test that failed is not picked any more",

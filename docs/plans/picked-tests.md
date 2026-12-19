@@ -20,8 +20,13 @@ has to run everything; the agent's own loop does not, as long as nothing it skip
   lost a file, or belong to a `suite` row's
   `tests=` whose folders changed, plus tests that failed before and tests with a process that never wrote its trace.
   New tests always run.
+- **A new or deleted Python file** picks the tests that ran it and the tests that touched any Python file naming its
+  module as a word (imports, `importlib` strings, `try: import` fallbacks). Code only reaches a new file through such a
+  file or an edit, which is picked anyway.
 - **Anything unsure runs every test**: no map, a changed row or test tool, a changed trace hook, a `pick-all=` path,
-  kit-settings, a new or deleted non-test Python file, a deleted file a test used, or a base tree git no longer has.
+  kit-settings, a new or deleted Python file whose name is a standard or installed module or a special name
+  (`__init__`, `__main__`, `sitecustomize`, `usercustomize`, `conftest`, `setup`), a deleted file other than Python
+  that a test used, or a base tree git no longer has.
 - **`kit check --all-tests`** (or `KIT_ALL_TESTS=1`) runs every test. A picked pass is never saved in the check cache.
 - **Who never picks**: the Runner, the Gatekeeper, CI, the scheduler and any full check run every test.
 - **The test runner** (`tests/run_tests.py`) reads `KIT_PICK_FILE` and wraps each test in `kit_trace.begin` and `end`.

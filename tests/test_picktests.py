@@ -140,15 +140,39 @@ class EditsTest(RepoCase):
         self.assertEqual(self.edits().files, {"data/table.csv"})
 
     def test_unsure_changes_run_everything(self):
-        cases = [("kit-settings", "check x run=true\n", ()), ("app/new.py", "X = 1\n", ()),
-                 ("scripts/build.sh", "true\n", ("scripts/",))]
+        cases = [("kit-settings", "check x run=true\n", ()), ("app/__init__.py", "", ()), ("app/json.py", "X = 1\n", ()),
+                 ("app/sitecustomize.py", "X = 1\n", ()), ("scripts/build.sh", "true\n", ("scripts/",))]
         for path, text, pick_all in cases:
             self.setUp()
             self.write(path, text)
             self.assertTrue(self.edits(pick_all=pick_all).all_reason, path)
         self.setUp()
-        os.remove(os.path.join(self.root, "app/other.py"))
+        os.remove(os.path.join(self.root, "data/table.csv"))
         self.assertIn("deleted", self.edits().all_reason)
+
+    def test_a_new_module_that_could_shadow_an_installed_one_says_so(self):
+        self.write("app/json.py", "X = 1\n")
+        self.assertIn("could shadow the module json", self.edits().all_reason)
+
+    def test_a_new_module_nothing_names_picks_nothing(self):
+        self.write("app/helpers_new.py", "def helper():\n    return 1\n")
+        edits = self.edits()
+        self.assertEqual((edits.all_reason, edits.namers, edits.modules), ("", set(), {"helpers_new"}))
+        self.assertIn("new or deleted module helpers_new", edits.describe())
+
+    def test_a_new_module_names_the_files_that_name_it(self):
+        self.edit("app/other.py", "def other():\n", "def other():\n    import helpers_new\n")
+        self.base = self.tree()
+        self.write("app/helpers_new.py", "def helper():\n    return 1\n")
+        edits = self.edits()
+        self.assertEqual((edits.all_reason, edits.namers), ("", {"app/other.py"}))
+
+    def test_a_deleted_module_names_itself_and_the_files_that_named_it(self):
+        self.edit("app/code.py", "LIMIT = 3", "LIMIT = 3\nOTHER = 'other'")
+        self.base = self.tree()
+        os.remove(os.path.join(self.root, "app/other.py"))
+        edits = self.edits()
+        self.assertEqual((edits.all_reason, edits.namers), ("", {"app/other.py", "app/code.py"}))
 
     def test_a_removed_line_that_starts_with_dashes_is_not_a_file_header(self):
         diff = "\n".join(["diff --git a/app/code.py b/app/code.py", "index 1..2 100644", "--- a/app/code.py", "+++ b/app/code.py",
@@ -256,6 +280,16 @@ class PickTest(RepoCase):
             self.assertEqual(json.load(handle)["known"], ["t.a", "t.b", "t.c", "t.e", "test_docs.D.x"])
         self.assertIn("picked 3 of 5 tests for 1 edited function", pick.line())
         self.assertIn("1 test that failed before", pick.line())
+        shutil.rmtree(pick.trace_dir)
+
+    def test_a_new_module_picks_the_tests_that_touched_a_file_naming_it(self):
+        self.edit("app/other.py", "def other():\n", "def other():\n    import helpers_new\n")
+        self.base = self.tree()
+        self.save({"t.a": ["app/code.py", "app/code.py::plain"], "t.c": ["app/other.py", "app/other.py::other"]})
+        self.write("app/helpers_new.py", "def helper():\n    return 1\n")
+        pick = picktests.prepare(self.root, row(), self.settings, self.tree())
+        self.assertEqual(pick.ids, ["t.c"])
+        self.assertIn("picked 1 of 2 tests for new or deleted module helpers_new", pick.line())
         shutil.rmtree(pick.trace_dir)
 
     def test_a_python_file_a_test_read_as_text_picks_it_for_any_edit(self):
