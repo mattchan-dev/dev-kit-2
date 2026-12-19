@@ -57,7 +57,8 @@ class MarksOnlyInTheSectionTest(unittest.TestCase):
         for pasted in ("- Script the chore: skipped: pasted from the old PR",
                        "```\n## Preflight\n\n- Script the chore: skipped: in a log\n```",
                        "> - Script the chore: waived: quoted",
-                       "~~~\n## Preflight\n\n- Script the chore: skipped: in a tilde fence\n~~~"):
+                       "~~~\n## Preflight\n\n- Script the chore: skipped: in a tilde fence\n~~~",
+                       "```\n~~~\n## Preflight\n- Script the chore: skipped: a tilde line inside backticks\n```"):
             body = self.body(pasted)
             self.assertEqual(preflight.parse_marks(body)[preflight.norm("Script the chore")], ("applied", ""), pasted)
             self.assertEqual(preflight.sign_off_items(body, NEW_HABITS, [], []), [], pasted)
@@ -145,8 +146,8 @@ class NightlyHotspotsTest(unittest.TestCase):
     def test_a_report_that_cannot_be_made_is_one_line_and_the_run_goes_on(self):
         from kit import scheduled
         with mock.patch.object(sweep, "find", side_effect=RecursionError("deep")):
-            lines = scheduled.hotspots_report(ROOT, load_text(""))
-        self.assertEqual(lines[2], "hotspots: the report could not be made (RecursionError: deep)")
+            line, lines = scheduled.hotspots_report(ROOT, load_text(""))
+        self.assertEqual((line, lines), ("hotspots: the report could not be made (RecursionError: deep)", []))
 
     def test_a_file_too_deep_for_ast_is_read_by_name(self):
         with mock.patch.object(sweep, "ast_hotspots", side_effect=RecursionError):

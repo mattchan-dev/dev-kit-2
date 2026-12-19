@@ -15,7 +15,7 @@ import os
 import shutil
 import subprocess
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from kit import automation, checks, errors, gitutil, prcmd, preflight, proofs, review, runas, secretguard, sweep
 from kit.runner import Candidate, Workspace, flaky_report, make_bundle, run_level_as_runner
@@ -80,8 +80,7 @@ def nightly(ws: Workspace, settings: Settings, runner_user: Optional[str]) -> Di
         results, proof_results, _ = run_level_as_runner(ws, wt, candidate, settings, runner_user, "nightly %s" % ws.repo, "", "nightly")
         missing = [p for p in checks.REQUIRED_DOCS if not os.path.exists(os.path.join(wt, p))]
         status_text = open(os.path.join(wt, "docs/STATUS.md"), encoding="utf-8").read() if "docs/STATUS.md" not in missing else ""
-        hotspots = hotspots_report(wt, settings)
-    out["details"] = hotspots
+        hotspots_line, out["details"] = hotspots_report(wt, settings)
     ws.record_proofs({"proofs": proof_results, "pr": None, "commit": candidate.commit})
     failed = [r for r in results if not r.ok and not r.advisory]
     out["ok"] = not failed and not missing
@@ -99,16 +98,17 @@ def nightly(ws: Workspace, settings: Settings, runner_user: Optional[str]) -> Di
             out["pr"] = gatekeeper_pr(ws, "kit/nightly-numbers", "Nightly: flaky list in STATUS",
                                       "Machine numbers from the nightly run of %s." % candidate.commit[:12], {"docs/STATUS.md": wanted})
     out["line"] = "nightly %s: %s%s; %s" % (candidate.commit[:10], "ok" if out["ok"] else "FAILED (issue #%s)" % out["report"],
-                                            ", PR #%s" % out["pr"] if out["pr"] else "", hotspots[2])
+                                            ", PR #%s" % out["pr"] if out["pr"] else "", hotspots_line)
     return out
 
 
-def hotspots_report(root: str, settings: Settings) -> List[str]:
-    """The hotspots report's lines (its summary is the third), or one line saying why it could not be made."""
+def hotspots_report(root: str, settings: Settings) -> Tuple[str, List[str]]:
+    """(summary line, report lines), or one line saying why the report could not be made and no lines."""
     try:
-        return sweep.render(sweep.find(root, settings))
+        report = sweep.find(root, settings)
     except Exception as exc:
-        return ["", "", "hotspots: the report could not be made (%s: %s)" % (type(exc).__name__, str(exc)[:200])]
+        return "hotspots: the report could not be made (%s: %s)" % (type(exc).__name__, str(exc)[:200]), []
+    return sweep.summary(report), sweep.render(report)
 
 
 def release_run(ws: Workspace, settings: Settings, runner_user: Optional[str]) -> Dict[str, Any]:
