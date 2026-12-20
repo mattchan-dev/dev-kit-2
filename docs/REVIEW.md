@@ -1,41 +1,14 @@
 # Review guide
 
-The project's checklist for peer reviewers. Each point comes from problems found in past reviews. Check the change against every point that applies, and name the point in any finding it leads to.
+Points that reviews of this project kept missing. Check the change against each one that applies.
 
-## Proof on this exact commit
-
-1. A new or changed feature needs evidence from this commit. The Runner runs only feature rows that are already on main, so a PR that adds a row has only the author's test-drive. Check that the author evidence is for this head and not marked stale.
-2. "No feature proofs ran" is not evidence that something works. If the PR says it works, or a merge depends on a step (such as `kit peer-review --test`), look for proof of that step.
-3. A full check that failed on an earlier head needs a fix, or a reason it was unrelated, before you approve the next head.
-4. The branch must merge cleanly into main. A review of a head that does not merge checks nothing the Runner can certify.
-
-## Tests that prove something
-
-5. A new test must fail without the change. A test that still passes when the flag is ignored or the branch removed repeats the code back.
-6. Tests must not depend on the machine or on timing: real OS users, home folders, `pwd`, root, a shallow clone, Chrome, wall-clock time, two timed runs overlapping, or one process finishing first. Use `harness.fake_os_users`, `trace_env.outer_env` and `trace_env.python_path`.
-7. Code tested only against the fake GitHub needs a check that the real `github.py` call returns the same shape (int, dict or None).
-
-## State, processes and clocks
-
-8. Anything that now runs in parallel (`runner poll --pr N` children, queue slots) must not write the same state file without the lock, or read it while another process writes.
-9. Do not compare clocks from different sources (wall clock with `ps` etime, or two different "now"s). A host that sleeps, such as WSL2, drifts them apart.
-10. A fallback that quietly changes behaviour (cores instead of the host's `slots=`, a missing guide, an unreadable config) must say so where the Owner will see it.
-
-## Text from GitHub and from users
-
-11. Text the kit reads back from GitHub (PR bodies, comments, marks) must be parsed so that quoting, a wrapped line or a blank line cannot drop or forge a mark. Match the kit's own comments by author and marker, never by marker alone.
-12. A search by branch must use `owner:branch`, or GitHub ignores the filter.
-13. Shell command lines must be judged as the shell runs them (`sh -c 'cd x && python3 ...'`), not word by word.
-
-## Owner-facing text says what is true
-
-14. A status line reads differently when nothing was found and when nothing was checked (say which run it covers), and a PR's title and first line state its purpose, not its last commit's message.
-15. Comments in kit-settings, docs/setup and the PR description must agree with what the code does; when two places disagree, find out which is true and fix the other.
-16. docs/HOW_IT_WORKS.md is a short overview for readers who are not technical. Most changes should leave it alone; touch it only when the flow a reader sees changes (a new actor or step), in a sentence, and put details in docs/setup or the code overview instead. The README diagram must still match the flow.
-17. Write down the recovery step for any state that can get stuck (a stale reviewer test, a pinned judge that cannot merge its own upgrade).
-
-## Design
-
-18. Kit code stays general: no hard-coded names of the kit's own functions in a tool meant for any project.
-19. Changes to the Runner's judge reach hosts only after a release is pinned. Check that a settings change does not need a kit that is not pinned yet (trusted=yes before the trust option was released would have frozen merges).
-20. Keep a PR to one user-visible change where you can; a release PR that bundles many features makes every review round expensive. Say so as a NOTE, not a blocker.
+1. **Proof on this commit.** A new or changed feature has evidence from this head. When the PR adds the feature row, only the author's test-drive exists: check that it is not marked stale. "No feature proofs ran" proves nothing.
+2. **Tests that fail without the change.** A test that still passes with the change removed repeats the code back.
+3. **Tests that don't depend on the machine.** No real OS users, home folders, root, shallow clones, Chrome or timing races. Use `harness.fake_os_users`, `trace_env.outer_env` and `trace_env.python_path`.
+4. **Fakes that match the real thing.** Code tested only against the fake GitHub needs a check that the real call returns the same shape.
+5. **Parallel work and clocks.** Processes that now run at once take the lock before writing shared state. Never compare clocks from different sources.
+6. **Text read back from GitHub.** Quoting, a wrapped line or a blank line must not drop or forge a mark. Match the kit's own comments by author and marker.
+7. **No silent fallbacks.** A fallback says so where the Owner will see it, and a status line reads differently for "nothing found" and "nothing checked".
+8. **Docs that match the code.** kit-settings comments, docs/setup and the PR description agree with what the code does, and any state that can get stuck has a written way out.
+9. **The pinned judge.** A settings change must not need a kit release that main does not pin yet.
+10. **General kit code.** No hard-coded names of the kit's own functions in a tool meant for any project.
