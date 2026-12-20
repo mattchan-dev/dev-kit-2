@@ -24,6 +24,7 @@ need() {
   say "kit install: $1 is missing. $2" >&2
   exit 1
 }
+as_root() { if [ "$(id -u)" = 0 ]; then "$@"; else sudo "$@"; fi; }
 case "$(uname -s)" in
   Darwin) hint_py='xcode-select --install (or: brew install python git)'; hint_ssh='it comes with macOS' ;;
   *) hint_py='sudo apt install -y python3 git curl openssh-client (or your distro'"'"'s package manager)'; hint_ssh="$hint_py" ;;
@@ -32,6 +33,7 @@ need python3 "Install it: $hint_py"
 need git "Install it: $hint_py"
 need curl "Install it: $hint_py"
 need ssh-keygen "Install it: $hint_ssh"
+[ "$(id -u)" = 0 ] || need sudo "Run this as root, or install sudo"
 python3 -c 'import sys; sys.exit(sys.version_info < (3, 8))' || { say "kit install: python3 is older than 3.8; install a newer one" >&2; exit 1; }
 d=$(mktemp -d)
 trap 'rm -rf "$d"' EXIT
@@ -44,16 +46,16 @@ else
   say "Downloading kit $KIT_VERSION ..."
   curl -fsSL -o "$d/kit.pyz" "$KIT_URL"
   check "$d/kit.pyz" || { say "kit install: the download does not match its checksum; nothing installed" >&2; exit 1; }
-  sudo install -d -m 755 "$(dirname "$LAUNCHER")"
-  sudo install -m 755 "$d/kit.pyz" "$LAUNCHER.new"
-  check "$LAUNCHER.new" || { sudo rm -f "$LAUNCHER.new"; say "kit install: the installed copy does not match; nothing installed" >&2; exit 1; }
-  sudo mv -f "$LAUNCHER.new" "$LAUNCHER"
+  as_root install -d -m 755 "$(dirname "$LAUNCHER")"
+  as_root install -m 755 "$d/kit.pyz" "$LAUNCHER.new"
+  check "$LAUNCHER.new" || { as_root rm -f "$LAUNCHER.new"; say "kit install: the installed copy does not match; nothing installed" >&2; exit 1; }
+  as_root mv -f "$LAUNCHER.new" "$LAUNCHER"
   say "Installed kit $KIT_VERSION at $LAUNCHER"
 fi
 if [ ! -e "$BIN/kit" ] || grep -qF "$LAUNCHER" "$BIN/kit" 2>/dev/null; then
   printf '#!/bin/sh\nexec python3 "%s" "$@"\n' "$LAUNCHER" > "$d/kit"
-  sudo install -d -m 755 "$BIN"
-  sudo install -m 755 "$d/kit" "$BIN/kit"
+  as_root install -d -m 755 "$BIN"
+  as_root install -m 755 "$d/kit" "$BIN/kit"
 else
   say "$BIN/kit is something else; left alone. Run the kit as: python3 $LAUNCHER"
 fi

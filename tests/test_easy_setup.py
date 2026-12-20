@@ -261,6 +261,32 @@ class InstallerTest(unittest.TestCase):
                              env=dict(os.environ, PATH=self.bin + os.pathsep + os.environ["PATH"]))
         self.assertEqual(ran.stdout, launcher + "\n", ran.stderr)
 
+    def test_without_sudo_a_non_root_user_is_told_and_nothing_is_installed(self):
+        os.remove(os.path.join(self.bin, "sudo"))
+        path = os.path.join(self.bin, "id")
+        with open(path, "w") as handle:
+            handle.write("#!/bin/sh\necho 501\n")
+        os.chmod(path, 0o755)
+        env_path = self.bin + os.pathsep + self.only_tools()
+        text = installer.script("release-9", "sha256:" + hashlib.sha256(b"the released kit").hexdigest(), "org/dev-kit-2")
+        proc = subprocess.run(["sh", "-c", text], capture_output=True, text=True,
+                              env=dict(os.environ, PATH=env_path, KIT_LAUNCHER=os.path.join(self.work, "lib", "kit.pyz"),
+                                       KIT_BIN=os.path.join(self.work, "ubin"), KIT_NO_SETUP="1"))
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("sudo is missing", proc.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.work, "lib", "kit.pyz")))
+
+    def only_tools(self):
+        """A folder with links to the tools install.sh needs, and no sudo."""
+        folder = os.path.join(self.work, "tools")
+        os.makedirs(folder, exist_ok=True)
+        for name in ("python3", "git", "ssh-keygen", "uname", "mktemp", "rm", "cat", "grep", "dirname", "printf", "install",
+                     "mv", "cp", "chmod", "shasum", "sha256sum", "awk", "cut", "tr", "sh", "mkdir", "basename"):
+            found = shutil.which(name)
+            if found and not os.path.exists(os.path.join(folder, name)):
+                os.symlink(found, os.path.join(folder, name))
+        return folder
+
     def test_a_download_that_fails_its_checksum_installs_nothing(self):
         proc = self.run_script("sha256:" + "0" * 64)
         self.assertNotEqual(proc.returncode, 0)
@@ -660,17 +686,16 @@ class GuidedSetupTest(unittest.TestCase):
         self.assertIn("$ first", out)
 
     def test_a_host_set_up_by_a_non_admin_runs_again_under_sudo(self):
-        args = mock.Mock(role=None, repo=["org/app"], dry_run=False, yes=False)
+        args = mock.Mock(role="host", repo=["org/app"], dry_run=False, yes=False)
         with mock.patch.dict(os.environ, harness.fake_os_users(tempfile.mkdtemp(), admin=False)), \
-                mock.patch.object(setupcmd, "guess_role", return_value="host"), \
                 mock.patch.object(setupcmd.os, "execvp", side_effect=SystemExit(0)) as execvp, \
-                mock.patch.object(sys, "argv", ["kit.pyz", "setup", "--repo", "org/app"]), \
+                mock.patch.object(sys, "argv", ["kit.pyz", "setup", "--role", "host", "--repo", "org/app"]), \
                 mock.patch("sys.stdout", new_callable=io.StringIO):
             with self.assertRaises(SystemExit):
                 setupcmd.cmd_setup(args)
         argv = execvp.call_args[0][1]
         self.assertEqual(argv[0], "sudo")
-        self.assertEqual(argv[-5:], ["setup", "--repo", "org/app", "--role", "host"])
+        self.assertEqual(argv[-5:], ["setup", "--role", "host", "--repo", "org/app"])
 
     def test_the_role_guess_follows_admin_and_clone(self):
         with mock.patch.dict(os.environ, harness.fake_os_users(tempfile.mkdtemp(), admin=True)):
@@ -941,6 +966,38 @@ class AgentTokenProblemTest(unittest.TestCase):
             item = setupcmd.agent_items(None, None, offline=True)[0]
         self.assertEqual(item.state, "missing")
         self.assertIn("chmod 600", item.detail)
+
+
+class HostJoinDryRunTest(unittest.TestCase):
+    def test_dry_run_makes_no_key_and_runs_nothing(self):
+        host = mock.Mock(users=lambda: {"gatekeeper": "kit-gatekeeper"}, repos=lambda: [])
+        args = types.SimpleNamespace(agent_user="kit-agent", dry_run=True)
+        with mock.patch.object(setupcmd.hostmod, "load", return_value=host), \
+                mock.patch.object(setupcmd.subprocess, "run") as run, \
+                mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            self.assertEqual(setupcmd.cmd_host_join(args), 0)
+        run.assert_not_called()
+        self.assertIn("host keygen", out.getvalue())
+
+
+class OwnerCloneStatusTest(unittest.TestCase):
+    def test_the_agent_rows_show_only_on_a_machine_with_the_agents_token(self):
+        work, home = tempfile.mkdtemp(), tempfile.mkdtemp()
+        git(["init", "-q", "-b", "main"], work)
+        with open(os.path.join(work, "kit-settings"), "w") as handle:
+            handle.write("role owner github=o\n")
+        env = dict(harness.fake_os_users(home, admin=False), HOME=home)
+        cwd = os.getcwd()
+        os.chdir(work)
+        try:
+            with mock.patch.dict(os.environ, env), \
+                    mock.patch.object(setupcmd.hostmod, "config_path", return_value=os.path.join(home, "no-host-config")):
+                os.environ.pop(github.AGENT_TOKEN_VAR, None)
+                self.assertNotIn("Agent", {item.area for item in setupcmd.collect(offline=True)})
+                setupcmd.write_private(os.path.join(home, ".config", "kit", "agent-token"), "tok\n")
+                self.assertIn("Agent", {item.area for item in setupcmd.collect(offline=True)})
+        finally:
+            os.chdir(cwd)
 
 
 class OfflineStatusTest(unittest.TestCase):

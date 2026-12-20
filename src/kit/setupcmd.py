@@ -285,7 +285,8 @@ def collect(offline: bool) -> List[Item]:
         items += host_items(host, this_os())
     if settings is not None:
         items += project_items(root, settings)
-    if settings is not None or agent_token():
+    token, token_problem = agent_token_and_problem()
+    if token or token_problem:
         items += agent_items(root if settings is not None else None, settings, offline)
     if not offline:
         repos = [row.name for row in host.repos()]
@@ -581,7 +582,7 @@ def cmd_setup(args) -> int:
     role = args.role or guess_role()
     if role == "host" and not args.dry_run and not osusers.is_admin():
         print("Setting up a Runner host needs an admin; running it again with sudo.")
-        argv = ["sudo"] + kit_argv() + sys.argv[1:] + ([] if args.role else ["--role", "host"])
+        argv = ["sudo"] + kit_argv() + sys.argv[1:]
         os.execvp(argv[0], argv)
     if not args.dry_run:
         repo = args.repo[0] if args.repo else (hostmod.load().repos()[0].name if hostmod.load().repos() else "")
@@ -813,7 +814,12 @@ def cmd_host_join(args) -> int:
     host = hostmod.load()
     gatekeeper = host.users()["gatekeeper"]
     kit = [sys.executable, friendly.INSTALLED_PYZ if os.path.isfile(friendly.INSTALLED_PYZ) else (runner.running_pyz() or "kit.pyz")]
-    proc = subprocess.run(sudo_as_argv(gatekeeper, kit + ["host", "keygen"]), capture_output=True, text=True, cwd="/")
+    keygen = sudo_as_argv(gatekeeper, kit + ["host", "keygen"])
+    if args.dry_run:
+        print("$ " + " ".join(shlex.quote(a) for a in keygen) + "   (makes the key if there is none, prints its kit.lock line)")
+        print("then, for each repo: the kit.lock PR from the Agent's clone, or the line to add by hand")
+        return 0
+    proc = subprocess.run(keygen, capture_output=True, text=True, cwd="/")
     line = proc.stdout.strip().splitlines()[-1] if proc.returncode == 0 and proc.stdout.strip() else ""
     if not line.startswith("host-key."):
         raise errors.KitError("could not make or read this host's key as %s: %s" % (gatekeeper, proc.stderr.strip() or proc.stdout.strip()))
@@ -834,9 +840,6 @@ def cmd_host_join(args) -> int:
             continue
         script = host_key_pr_script(clone, name, key, repo.opts.get("target", "main"))
         argv = sudo_as_argv(args.agent_user, ["bash", "-lc", script])
-        if args.dry_run:
-            print("$ " + " ".join(shlex.quote(a) for a in argv))
-            continue
         if subprocess.run(argv, cwd="/").returncode != 0:
             left.append(repo.name)
     for repo in left:

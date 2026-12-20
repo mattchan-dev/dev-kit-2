@@ -82,7 +82,7 @@ def main() -> int:
             sb.poll()
             host = hostmod.load()
             line = launcher.status_line(host, installed)
-            log += ["$ kit host check   (the launcher line, after main pins release-1)", "INFO " + line]
+            log += ["launcher.status_line, the line kit host check prints (after main pins release-1)", "INFO " + line]
             checks.append(("host check says the launcher is behind and how to update it", "host update-launcher" in line))
             clone = launcher.state_clones(host)[0]
             fake_bin = other_owner_bin(work, os.path.join(work, "sudo.log"))
