@@ -4,7 +4,7 @@ covers: src/
 fingerprint: src/=72f0d1f032cfa52f0b62e187d86e223bada4fe34
 last-confirmed: feat-picked-tests-new-files
 
-The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.8+, standard library only; its own tests and builds use 3.9).
+The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.8+, standard library only: the Runner's full check runs the tests on its hosts' 3.8; releases test and build on 3.9).
 
 - `kit/appcmd.py`: `kit app create` by GitHub's App manifest flow, then it waits for the install, finds the installation id as the App itself and fills the host's `github` row; `kit host set-app` (release 2).
 
@@ -40,7 +40,7 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.8
 
 - `kit/github.py`: real GitHub and a fake one for tests that sees everyone's comments like GitHub does; a kit box is the newest comment by the kit's own login whose body starts with its tag, so a comment quoting the tag is never taken for it.
 
-- `kit/gitutil.py`: thin git wrappers; `working_tree_hash` hashes the working tree through a private temporary index (the overview check and the check cache share it); `path_hashes_now` hashes paths as the folder is now, also outside git (a scratch copy).
+- `kit/gitutil.py`: thin git wrappers; `as_user` runs every git command in a block as another user (`sudo -n -u`); `working_tree_hash` hashes the working tree through a private temporary index (the overview check and the check cache share it); `path_hashes_now` hashes paths as the folder is now, also outside git (a scratch copy).
 
 - `kit/guard.py`: agent worktrees only.
 
@@ -54,7 +54,7 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.8
 
 - `kit/installer.py`: install.sh, made per release with its version and sha256 inside: checks the tools and Python 3.8+ (Ubuntu 20.04's, which the Runner hosts run), installs the checked kit.pyz when there is no launcher, adds a `kit` command and starts `kit setup` (an existing launcher too old for `kit setup` gets the update line instead).
 
-- `kit/launcher.py`: the installed launcher: the line `kit host check` always prints (which kit it is, what the repos pin, how old that is), its warning when it is not the kit the repos pin, `kit host update-launcher`'s source (the pinned kit.pyz from the poll's own clone, under the same rules as the install line; under sudo git is told to trust exactly the state clones, which the gatekeeper owns) and its install (fresh file, checksum, then a move), and the by-hand curl line (none when the repos disagree).
+- `kit/launcher.py`: the installed launcher: the line `kit host check` always prints (which kit it is, what the repos pin, how old that is), its warning when it is not the kit the repos pin, `kit host update-launcher`'s source (the pinned kit.pyz from the poll's own clone, under the same rules as the install line; an admin reads the state clones as the gatekeeper that owns them, through `gitutil.as_user`) and its install (fresh file, checksum, then a move), and the by-hand curl line (none when the repos disagree).
 
 - `kit/layout.py`: iOS layout rules, ported from 1.x (release 2).
 

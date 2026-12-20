@@ -60,16 +60,19 @@ def main() -> int:
         settings_path = os.path.join(sb.agent, "kit-settings")
         with open(settings_path) as handle:
             before = handle.read()
-        tour = sb.kit_run(["setup", "features", "--yes"], sb.agent, "agent", check=False)
-        again = sb.kit_run(["setup", "features", "--yes"], sb.agent, "agent", check=False)
+        no_network = {"KIT_GITHUB_API": "http://127.0.0.1:9"}
+        first = sb.kit_run(["setup", "--role", "project", "--yes"], sb.agent, "agent", check=False, **no_network)
+        again = sb.kit_run(["setup", "--role", "project", "--yes"], sb.agent, "agent", check=False, **no_network)
         with open(settings_path) as handle:
             after = handle.read()
         added = [line for line in after.splitlines() if line not in before.splitlines()]
-        log += ["$ kit setup features --yes   (each question answered with the kit's own guess; exit %d)" % tour.returncode,
-                tour.stdout + tour.stderr, "$ kit setup features --yes   (again; exit %d)" % again.returncode, again.stdout + again.stderr,
+        log += ["$ kit setup --role project --yes   (in a project that has the kit; every question answered with the kit's own "
+                "guess; exit %d)" % first.returncode, first.stdout + first.stderr,
+                "$ kit setup --role project --yes   (run again; exit %d)" % again.returncode, again.stdout + again.stderr,
                 "lines added to kit-settings:"] + added
-        checks.append(("the tour adds each yes once", tour.returncode == 0 and again.returncode == 0 and bool(added)
-                       and len(added) == len(set(added)) and "Turned on: nothing" in again.stdout))
+        checks.append(("kit setup skips what is done, runs the feature tour, and adds each yes once", first.returncode == 0
+                       and again.returncode == 0 and "already done" in first.stdout and bool(added) and len(added) == len(set(added))
+                       and "Turned on: nothing" in again.stdout))
 
         installed = os.path.join(sb.dir, "launcher", "kit.pyz")
         os.makedirs(os.path.dirname(installed))
@@ -82,10 +85,24 @@ def main() -> int:
             log += ["$ kit host check   (the launcher line, after main pins release-1)", "INFO " + line]
             checks.append(("host check says the launcher is behind and how to update it", "host update-launcher" in line))
             clone = launcher.state_clones(host)[0]
-            admin = dict(fake_os_users(work, admin=True), GIT_TEST_ASSUME_DIFFERENT_OWNER="1")
+            fake_sudo = os.path.join(work, "sudo-bin")
+            os.makedirs(fake_sudo)
+            with open(os.path.join(fake_sudo, "sudo"), "w") as handle:
+                handle.write('#!/bin/sh\necho "sudo $*" >> %s\nwhile [ "$1" != -- ]; do shift; done; shift\n'
+                             'unset GIT_TEST_ASSUME_DIFFERENT_OWNER\nexec "$@"\n' % os.path.join(work, "sudo.log"))
+            os.chmod(os.path.join(fake_sudo, "sudo"), 0o755)
+            admin = dict(fake_os_users(work, admin=True), GIT_TEST_ASSUME_DIFFERENT_OWNER="1",
+                         PATH=fake_sudo + os.pathsep + os.environ["PATH"])
             refused = subprocess.run(["git", "rev-parse", "HEAD"], cwd=clone, env=dict(os.environ, **admin), capture_output=True, text=True)
             log += ["$ git rev-parse HEAD   (in the state clone, as an admin under sudo sees it: owned by another user; exit %d)"
-                    % refused.returncode, refused.stdout + refused.stderr]
+                    % refused.returncode, refused.stdout + refused.stderr,
+                    "(the fake sudo below stands in for `sudo -u <gatekeeper>`: git then runs as the clone's owner)"]
+            plan = sb.kit_run(["setup", "--role", "host", "--repo", "org/app", "--dry-run"], sb.dir, "kit-gatekeeper[bot]", "wsl-a",
+                              check=False, **admin)
+            log += ["$ sudo kit setup --role host --repo org/app --dry-run   (exit %d)" % plan.returncode, plan.stdout + plan.stderr]
+            checks.append(("a re-run of host setup skips the host key kit.lock already lists, read as the gatekeeper",
+                           plan.returncode == 0 and "host key in kit.lock" in plan.stdout
+                           and plan.stdout.split("host key in kit.lock", 1)[1].split("\n")[1].strip() == "already done"))
             dry = sb.kit_run(["host", "update-launcher", "--path", installed, "--dry-run"], sb.dir, "kit-gatekeeper[bot]", "wsl-a", check=False, **admin)
             log += ["$ sudo kit host update-launcher --dry-run   (exit %d)" % dry.returncode, dry.stdout + dry.stderr]
             update = sb.kit_run(["host", "update-launcher", "--path", installed], sb.dir, "kit-gatekeeper[bot]", "wsl-a", check=False, **admin)
@@ -93,11 +110,14 @@ def main() -> int:
                 now = lockfile.checksum(handle.read())
             with open(pyz("release-1"), "rb") as handle:
                 pinned = lockfile.checksum(handle.read())
+            with open(os.path.join(work, "sudo.log")) as handle:
+                sudo_lines = handle.read().splitlines()
             after_line = launcher.status_line(host, installed)
-            log += ["$ sudo kit host update-launcher   (exit %d)" % update.returncode, update.stdout + update.stderr, "INFO " + after_line]
+            log += ["$ sudo kit host update-launcher   (exit %d)" % update.returncode, update.stdout + update.stderr, "INFO " + after_line,
+                    "git commands the admin ran as the gatekeeper (first 3 of %d):" % len(sudo_lines)] + sudo_lines[:3]
             checks.append(("sudo update-launcher installs the pinned kit from a clone another user owns, with no download",
-                           update.returncode == 0 and now == pinned
-                           and "the kit every repo pins" in after_line))
+                           update.returncode == 0 and now == pinned and "the kit every repo pins" in after_line
+                           and bool(sudo_lines) and all(" -u %s -H -- git " % host.users()["gatekeeper"] in line for line in sudo_lines)))
     finally:
         sb.cleanup()
         shutil.rmtree(work, ignore_errors=True)

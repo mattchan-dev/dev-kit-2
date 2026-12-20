@@ -9,7 +9,7 @@ import re
 import shlex
 import time
 import zipfile
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, NamedTuple, Optional, Tuple
 
 from kit import errors, gitutil, host as hostmod, lockfile, osusers, runner
 
@@ -74,34 +74,18 @@ def state_clones(host: hostmod.Host) -> List[str]:
     return [os.path.join(host.state_dir(), runner.slug(row.name), "repo") for row in host.repos()]
 
 
-@contextlib.contextmanager
-def trusting_state_clones(host: hostmod.Host):
-    """Under sudo git refuses the state clones (the gatekeeper owns them, not SUDO_UID), so an admin run trusts exactly
-    those clones, by path, for the read. The gatekeeper already decides what they hold, so this widens nothing."""
+def reading_as_gatekeeper(host: hostmod.Host):
+    """An admin reads the state clones as the gatekeeper that owns them (git refuses them to root, and must not run as
+    root on a repo another user controls). The bytes and kit.lock come back to the admin, who checks the checksum
+    before installing: the gatekeeper picks the pin, as its poll already does for every job."""
     if not osusers.is_admin():
-        yield
-        return
-    paths = sorted({each for path in state_clones(host) for each in (path, os.path.realpath(path))})
-    keys = ["GIT_CONFIG_COUNT"]
-    first = int(os.environ.get("GIT_CONFIG_COUNT") or 0)
-    keys += ["GIT_CONFIG_%s_%d" % (part, first + i) for i in range(len(paths)) for part in ("KEY", "VALUE")]
-    saved = {key: os.environ.get(key) for key in keys}
-    for i, path in enumerate(paths):
-        os.environ["GIT_CONFIG_KEY_%d" % (first + i)] = "safe.directory"
-        os.environ["GIT_CONFIG_VALUE_%d" % (first + i)] = path
-    os.environ["GIT_CONFIG_COUNT"] = str(first + len(paths))
-    try:
-        yield
-    finally:
-        for key, value in saved.items():
-            if value is None:
-                os.environ.pop(key, None)
-            else:
-                os.environ[key] = value
+        return contextlib.nullcontext()
+    gatekeeper = host.users()["gatekeeper"]
+    return contextlib.nullcontext() if osusers.name_of(os.getuid()) == gatekeeper else gitutil.as_user(gatekeeper)
 
 
 def compare(host: hostmod.Host, mine: str) -> Comparison:
-    with trusting_state_clones(host):
+    with reading_as_gatekeeper(host):
         return read_pins(host, mine)
 
 
@@ -149,26 +133,36 @@ def own_checksum(installed: str) -> Optional[str]:
 UPDATE_COMMAND = "sudo python3 %s host update-launcher"
 
 
-def update_source(host: hostmod.Host, installed: str) -> Tuple[Optional[Tuple[Dict[str, str], bytes]], str]:
-    """The pinned kit to put at the launcher's path, or None and why not. Only when every host repo's pin is known and is
-    the same kit, and that kit follows only pins the gate let through, the same rules as the install line."""
+class LauncherUpdate(NamedTuple):
+    source: Optional[Tuple[Dict[str, str], bytes]]
+    why: str
+    current: bool = False
+
+
+def update_source(host: hostmod.Host, installed: str) -> LauncherUpdate:
+    """The pinned kit to put at the launcher's path, or None and why not (current when the launcher already is the kit
+    every repo pins). Only when every host repo's pin is known and is the same kit, and that kit follows only pins the
+    gate let through, the same rules as the install line."""
     mine = own_checksum(installed) or ""
     found = compare(host, mine)
     if found.out:
-        return None, found.out[0]
+        return LauncherUpdate(None, found.out[0])
     if not found.every_pin and not found.unknown:
-        return None, "this host serves no repo (no `repo` row in %s)" % hostmod.config_path()
+        return LauncherUpdate(None, "this host serves no repo (no `repo` row in %s)" % hostmod.config_path())
     if found.unknown:
-        return None, "what %s pins is not known yet (not polled yet, or not readable); wait for the next poll" % ", ".join(found.unknown)
+        return LauncherUpdate(None, "what %s pins is not known yet (not polled yet, or not readable); wait for the next poll"
+                              % ", ".join(found.unknown))
     if len({lock["checksum"] for _, lock in found.every_pin}) > 1:
-        return None, "the repos pin different kits (%s); pick the release you trust and install it from its release page" % found.pins()
+        return LauncherUpdate(None, "the repos pin different kits (%s); pick the release you trust and install it from its "
+                              "release page" % found.pins())
     if not found.differ:
-        return None, "%s is already %s, the kit every repo pins" % (installed, found.every_pin[0][1].get("version", "?"))
+        return LauncherUpdate(None, "%s is already %s, the kit every repo pins" % (installed, found.every_pin[0][1].get("version", "?")),
+                              current=True)
     _, lock, data = found.differ[0]
     if not runner.follows_only_certified_pins(data):
-        return None, ("%s predates following only a kit the gate let through: as the launcher it would follow kit.lock at "
-                      "main's tip, so it is not installed" % lock.get("version", "?"))
-    return (lock, data), ""
+        return LauncherUpdate(None, "%s predates following only a kit the gate let through: as the launcher it would follow "
+                              "kit.lock at main's tip, so it is not installed" % lock.get("version", "?"))
+    return LauncherUpdate((lock, data), "")
 
 
 def install_bytes(installed: str, data: bytes, checksum: str) -> None:

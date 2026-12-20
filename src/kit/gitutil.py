@@ -1,4 +1,5 @@
 """Thin wrappers over the git command line."""
+import contextlib
 import os
 import shutil
 import subprocess
@@ -7,6 +8,26 @@ from typing import Dict, List, Optional
 
 from kit import errors
 
+RUN_AS: List[str] = []
+
+
+@contextlib.contextmanager
+def as_user(user: str):
+    """Run every git command in the block as user (sudo -n -u user -H), so an admin reads another user's clone as its
+    owner: git never runs as root on a repo whose config that user controls."""
+    RUN_AS.append(user)
+    try:
+        yield
+    finally:
+        RUN_AS.pop()
+
+
+def git_argv(args: List[str], env: Optional[Dict[str, str]] = None) -> List[str]:
+    if not RUN_AS:
+        return ["git"] + args
+    passed = ["env"] + ["%s=%s" % pair for pair in sorted((env or {}).items())] if env else []
+    return ["sudo", "-n", "-u", RUN_AS[-1], "-H", "--"] + passed + ["git"] + args
+
 
 def run(args: List[str], cwd: Optional[str] = None, check: bool = True, env: Optional[Dict[str, str]] = None,
         input_text: Optional[str] = None) -> subprocess.CompletedProcess:
@@ -14,7 +35,7 @@ def run(args: List[str], cwd: Optional[str] = None, check: bool = True, env: Opt
     if env:
         full_env = dict(os.environ)
         full_env.update(env)
-    proc = subprocess.run(["git"] + args, cwd=cwd, capture_output=True, text=True, env=full_env, input=input_text)
+    proc = subprocess.run(git_argv(args, env), cwd=cwd, capture_output=True, text=True, env=full_env, input=input_text)
     if check and proc.returncode != 0:
         raise errors.KitError("git %s failed: %s" % (" ".join(args[:3]), (proc.stderr or proc.stdout).strip()[:500]))
     return proc
@@ -48,7 +69,7 @@ def show(treeish: str, path: str, cwd: Optional[str] = None) -> Optional[str]:
 
 
 def show_bytes(treeish: str, path: str, cwd: Optional[str] = None) -> Optional[bytes]:
-    proc = subprocess.run(["git", "show", "%s:%s" % (treeish, path)], cwd=cwd, capture_output=True)
+    proc = subprocess.run(git_argv(["show", "%s:%s" % (treeish, path)]), cwd=cwd, capture_output=True)
     return proc.stdout if proc.returncode == 0 else None
 
 

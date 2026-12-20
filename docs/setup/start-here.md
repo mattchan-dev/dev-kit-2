@@ -51,4 +51,4 @@ Jobs follow the kit that `kit.lock` on main pins by themselves. Only the launche
 sudo kit host update-launcher
 ```
 
-copies the pinned kit from the poll's own clone, checks its sha256 against `kit.lock` and puts it in place. There is no download and no gh. A launcher older than this command needs the by-hand line `kit host check` prints, once.
+copies the pinned kit from the poll's own clone, checks its sha256 against `kit.lock` and puts it in place. There is no download and no gh. It reads that clone as the gatekeeper user (`sudo -u`), never with git running as root on it, so the trust is the same as for every job: the gatekeeper's poll picks the pin from main, the gate's certified commits only, and root checks the bytes against the checksum before installing. A launcher older than this command needs the by-hand line `kit host check` prints, once.

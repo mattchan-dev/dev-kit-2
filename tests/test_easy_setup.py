@@ -16,7 +16,7 @@ import harness
 from harness import SandboxTest, git, pyz
 from test_pinned_kit import pin
 
-from kit import errors, features, github, host as hostmod, hostsetup, installer, launcher, lockfile, setupcmd, watch
+from kit import appcmd, errors, features, github, gitutil, host as hostmod, hostsetup, installer, launcher, lockfile, setupcmd, watch
 
 
 class UpdateLauncherTest(SandboxTest):
@@ -32,16 +32,17 @@ class UpdateLauncherTest(SandboxTest):
         with mock.patch.dict(os.environ, {"KIT_HOST_CONFIG": sb.hosts["wsl-a"]}):
             host = hostmod.load()
             self.assertIn("no repo's pin is known yet", launcher.status_line(host, installed))
-            found, why = launcher.update_source(host, installed)
-            self.assertIsNone(found)
-            self.assertIn("not known yet", why)
+            update = launcher.update_source(host, installed)
+            self.assertIsNone(update.source)
+            self.assertFalse(update.current)
+            self.assertIn("not known yet", update.why)
             pin(sb, "release-1", source="https://github.com/org/kit/releases/download")
             sb.poll()
             line = launcher.status_line(host, installed)
             self.assertIn("is release-2, but org/app pins release-1", line)
             self.assertIn("host update-launcher", line)
             self.assertIn("min ago", line)
-            (lock, data), why = launcher.update_source(host, installed)
+            (lock, data), why, _ = launcher.update_source(host, installed)
             self.assertEqual(why, "")
             launcher.install_bytes(installed, data, lock["checksum"])
             with open(installed, "rb") as handle:
@@ -49,7 +50,7 @@ class UpdateLauncherTest(SandboxTest):
             self.assertEqual(stat.S_IMODE(os.stat(installed).st_mode), 0o755)
             self.assertFalse(os.path.exists(installed + ".new"))
             self.assertIn("the kit every repo pins", launcher.status_line(host, installed))
-            self.assertIn("already", launcher.update_source(host, installed)[1])
+            self.assertTrue(launcher.update_source(host, installed).current)
 
     def test_a_kit_that_fails_its_checksum_never_replaces_the_launcher(self):
         installed = self.launcher_copy("release-2")
@@ -76,7 +77,7 @@ class UpdateLauncherTest(SandboxTest):
     def test_the_command_says_why_when_there_is_nothing_to_install(self):
         sb = self.sb
         installed = self.launcher_copy("release-1")
-        proc = sb.kit_run(["host", "update-launcher", "--path", installed], sb.dir, "kit-gatekeeper[bot]", check=False)
+        proc = sb.kit_run(["host", "update-launcher", "--path", installed, "--dry-run"], sb.dir, "kit-gatekeeper[bot]", check=False)
         self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
         self.assertIn("not known yet", proc.stdout)
 
@@ -401,29 +402,55 @@ class StatusTest(SandboxTest):
 
 
 class AdminReadsTheGatekeepersCloneTest(SandboxTest):
-    def test_an_admin_reads_the_pin_from_a_clone_another_user_owns_and_the_env_is_restored(self):
-        sb = self.sb
-        installed = os.path.join(sb.dir, "launcher", "kit.pyz")
-        os.makedirs(os.path.dirname(installed))
-        shutil.copy(pyz("release-2"), installed)
-        pin(sb, "release-1", source="https://github.com/org/kit/releases/download")
-        sb.poll()
-        other_owner = {"KIT_HOST_CONFIG": sb.hosts["wsl-a"], "GIT_TEST_ASSUME_DIFFERENT_OWNER": "1"}
-        with mock.patch.dict(os.environ, other_owner):
-            host = hostmod.load()
-            clone = launcher.state_clones(host)[0]
-            if subprocess.run(["git", "rev-parse", "HEAD"], cwd=clone, capture_output=True).returncode == 0:
-                self.skipTest("this git ignores GIT_TEST_ASSUME_DIFFERENT_OWNER")
-            with mock.patch.dict(os.environ, harness.fake_os_users(sb.dir, admin=False)):
-                found, why = launcher.update_source(host, installed)
-            self.assertIsNone(found)
-            self.assertIn("another user owns", why)
-            before = {k: v for k, v in os.environ.items() if k.startswith("GIT_CONFIG_")}
-            with mock.patch.dict(os.environ, harness.fake_os_users(sb.dir, admin=True)):
-                (lock, _), why = launcher.update_source(host, installed)
-                self.assertEqual(why, "")
-                self.assertEqual(lock.get("version"), "release-1")
-                self.assertEqual({k: v for k, v in os.environ.items() if k.startswith("GIT_CONFIG_")}, before)
+    """git refuses a clone another user owns (GIT_TEST_ASSUME_DIFFERENT_OWNER). An admin's reads go through sudo -u the
+    gatekeeper; the fake sudo here drops the knob, standing in for git now running as the clone's owner."""
+
+    def setUp(self):
+        super().setUp()
+        self.calls = os.path.join(self.sb.dir, "sudo-calls")
+        fake_bin = os.path.join(self.sb.dir, "fake-sudo-bin")
+        os.makedirs(fake_bin)
+        with open(os.path.join(fake_bin, "sudo"), "w") as handle:
+            handle.write('#!/bin/sh\necho "$*" >> %s\nwhile [ "$1" != -- ]; do shift; done; shift\n'
+                         'unset GIT_TEST_ASSUME_DIFFERENT_OWNER\nexec "$@"\n' % self.calls)
+        os.chmod(os.path.join(fake_bin, "sudo"), 0o755)
+        self.installed = os.path.join(self.sb.dir, "launcher", "kit.pyz")
+        os.makedirs(os.path.dirname(self.installed))
+        shutil.copy(pyz("release-2"), self.installed)
+        pin(self.sb, "release-1", source="https://github.com/org/kit/releases/download")
+        self.sb.poll()
+        patcher = mock.patch.dict(os.environ, {"KIT_HOST_CONFIG": self.sb.hosts["wsl-a"], "GIT_TEST_ASSUME_DIFFERENT_OWNER": "1",
+                                               "PATH": fake_bin + os.pathsep + os.environ["PATH"]})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.host = hostmod.load()
+        if subprocess.run(["git", "rev-parse", "HEAD"], cwd=launcher.state_clones(self.host)[0], capture_output=True).returncode == 0:
+            self.skipTest("this git ignores GIT_TEST_ASSUME_DIFFERENT_OWNER")
+
+    def test_a_non_admin_is_refused_and_an_admin_reads_as_the_gatekeeper(self):
+        with mock.patch.dict(os.environ, harness.fake_os_users(self.sb.dir, admin=False)):
+            update = launcher.update_source(self.host, self.installed)
+            self.assertIsNone(update.source)
+            self.assertIn("another user owns", update.why)
+            self.assertIsNone(setupcmd.state_lock(self.host, self.host.repos()[0]))
+        self.assertFalse(os.path.exists(self.calls))
+        with mock.patch.dict(os.environ, harness.fake_os_users(self.sb.dir, admin=True)):
+            update = launcher.update_source(self.host, self.installed)
+            self.assertEqual(update.why, "")
+            self.assertEqual(update.source[0].get("version"), "release-1")
+            self.assertEqual(setupcmd.state_lock(self.host, self.host.repos()[0])["version"], "release-1")
+            self.assertTrue(setupcmd.host_key_listed())
+        with open(self.calls) as handle:
+            calls = handle.read().splitlines()
+        self.assertTrue(calls and all(line.startswith("-n -u %s -H -- git " % self.host.users()["gatekeeper"]) for line in calls), calls)
+        self.assertEqual(gitutil.RUN_AS, [])
+
+    def test_update_launcher_says_it_needs_sudo_before_reading_anything(self):
+        proc = self.sb.kit_run(["host", "update-launcher", "--path", self.installed], self.sb.dir, "kit-gatekeeper[bot]", "wsl-a",
+                               check=False, GIT_TEST_ASSUME_DIFFERENT_OWNER="1", **harness.fake_os_users(self.sb.dir, admin=False))
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("needs an admin", proc.stdout + proc.stderr)
+        self.assertNotIn("another user owns", proc.stdout + proc.stderr)
 
 
 class SetupAccountsWhenSettingsAreUnreadableTest(unittest.TestCase):
@@ -461,15 +488,8 @@ class HostStepsAreSkippedWhenDoneTest(unittest.TestCase):
         self.assertFalse(self.needed(["org/app"], done))
         self.assertTrue(self.needed(["org/other"], done))
         self.assertTrue(self.needed(["org/app"], done, with_agent=True))
-        self.assertTrue(self.needed([], [setupcmd.Item("Runner host", "scheduled jobs", "missing", "", "sudo kit host setup --apply")]))
-        self.assertFalse(self.needed([], [setupcmd.Item("Runner host", "Gatekeeper App key", "missing", "", "sudo kit app add-key")]))
-
-
-class SandboxHostKeyTest(SandboxTest):
-    def test_the_host_key_step_is_done_once_kit_lock_lists_this_host(self):
-        self.sb.poll()
-        with mock.patch.dict(os.environ, {"KIT_HOST_CONFIG": self.sb.hosts["wsl-a"]}):
-            self.assertTrue(setupcmd.host_key_listed())
+        self.assertTrue(self.needed([], [setupcmd.Item("Runner host", "scheduled jobs", "missing", "", "any words", setupcmd.HOST_SETUP)]))
+        self.assertFalse(self.needed([], [setupcmd.Item("Runner host", "Gatekeeper App key", "missing", "", "sudo kit host setup")]))
 
 
 class WatchInstallNotesTest(unittest.TestCase):
@@ -507,6 +527,82 @@ class ShellSafeValuesTest(unittest.TestCase):
         self.assertIn("its own PR", proc.stderr + proc.stdout)
         with open(os.path.join(work, "kit.lock")) as handle:
             self.assertEqual(handle.read(), "version=release-8\n")
+
+
+class GuidedSetupTest(unittest.TestCase):
+    def run_setup(self, steps, answers=(), codes=(), **flags):
+        args = mock.Mock(role="project", repo=["org/app"], dry_run=False, yes=False)
+        for key, value in flags.items():
+            setattr(args, key, value)
+        ran, asked, answers, codes = [], [], list(answers), list(codes)
+
+        def run(argv):
+            ran.append(argv)
+            return mock.Mock(returncode=codes.pop(0) if codes else 0)
+        with mock.patch.object(setupcmd, "project_steps", return_value=steps), \
+                mock.patch.object(setupcmd, "wait_for_accounts") as wait, \
+                mock.patch.object(setupcmd, "yes_no", side_effect=lambda q, d, a=None: asked.append(q) or (answers.pop(0) if answers else True)), \
+                mock.patch.object(setupcmd.subprocess, "run", side_effect=run), \
+                mock.patch("sys.stdout", new_callable=__import__("io").StringIO) as out:
+            code = setupcmd.cmd_setup(args)
+        return code, ran, asked, wait, out.getvalue()
+
+    def steps(self):
+        return [setupcmd.Step("done one", lambda: False, ["done"], "already there"),
+                setupcmd.Step("first", lambda: True, ["first"], "a"),
+                setupcmd.Step("second", lambda: True, ["second"], "b"),
+                setupcmd.Step("third", lambda: True, ["third"], "c")]
+
+    def test_done_steps_are_skipped_a_no_skips_one_and_the_rest_run(self):
+        code, ran, asked, wait, out = self.run_setup(self.steps(), answers=[True, False, True])
+        self.assertEqual(code, 0)
+        self.assertEqual(ran, [["first"], ["third"]])
+        self.assertEqual(len(asked), 3)
+        self.assertIn("already done", out)
+        wait.assert_called_once_with("org/app", None)
+
+    def test_a_failed_step_stops_with_its_exit_code(self):
+        code, ran, _, _, out = self.run_setup(self.steps(), codes=[0, 7])
+        self.assertEqual(code, 7)
+        self.assertEqual(ran, [["first"], ["second"]])
+        self.assertIn("that step failed (exit 7)", out)
+
+    def test_dry_run_lists_the_commands_without_waiting_for_accounts_or_running(self):
+        code, ran, asked, wait, out = self.run_setup(self.steps(), dry_run=True)
+        self.assertEqual((code, ran, asked), (0, [], []))
+        wait.assert_not_called()
+        self.assertIn("$ first", out)
+
+    def test_a_host_set_up_by_a_non_admin_runs_again_under_sudo(self):
+        args = mock.Mock(role=None, repo=["org/app"], dry_run=False, yes=False)
+        with mock.patch.dict(os.environ, harness.fake_os_users(tempfile.mkdtemp(), admin=False)), \
+                mock.patch.object(setupcmd, "guess_role", return_value="host"), \
+                mock.patch.object(setupcmd.os, "execvp", side_effect=SystemExit(0)) as execvp, \
+                mock.patch.object(sys, "argv", ["kit.pyz", "setup", "--repo", "org/app"]), \
+                mock.patch("sys.stdout", new_callable=__import__("io").StringIO):
+            with self.assertRaises(SystemExit):
+                setupcmd.cmd_setup(args)
+        argv = execvp.call_args[0][1]
+        self.assertEqual(argv[0], "sudo")
+        self.assertEqual(argv[-5:], ["setup", "--repo", "org/app", "--role", "host"])
+
+    def test_the_role_guess_follows_admin_and_clone(self):
+        with mock.patch.dict(os.environ, harness.fake_os_users(tempfile.mkdtemp(), admin=True)):
+            self.assertEqual(setupcmd.guess_role(), "host")
+        with mock.patch.dict(os.environ, harness.fake_os_users(tempfile.mkdtemp(), admin=False)):
+            with mock.patch.object(setupcmd, "here", return_value=("/repo", object())):
+                self.assertEqual(setupcmd.guess_role(), "project")
+            with mock.patch.object(setupcmd, "here", return_value=(None, None)):
+                self.assertEqual(setupcmd.guess_role(), "agent")
+
+
+class FindInstallationTest(unittest.TestCase):
+    def test_a_key_that_cannot_sign_fails_at_once(self):
+        slept = []
+        with mock.patch.object(github, "app_jwt", side_effect=errors.KitError("could not sign")):
+            with self.assertRaises(errors.KitError):
+                appcmd.find_installation("1", "/no/key.pem", "https://api.invalid", "org", timeout=900, sleep=slept.append)
+        self.assertEqual(slept, [])
 
 
 if __name__ == "__main__":

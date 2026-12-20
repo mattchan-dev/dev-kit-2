@@ -23,7 +23,6 @@ from kit import appcmd, errors, features, friendly, github, gitutil, host as hos
 from kit.cli import command, opt
 from kit.settings import load_text
 
-AGENT_TOKEN_FILE = github.AGENT_TOKEN_FILE
 AGENT_CLONES = "~/kit-repos"
 AGENT_USER = "kit-agent"
 HOST_KEY = re.compile(r"ssh-ed25519 [A-Za-z0-9+/]+={0,2}")
@@ -37,6 +36,10 @@ class Item(NamedTuple):
     state: str
     detail: str = ""
     fix: str = ""
+    made_by: str = ""
+
+
+HOST_SETUP = "host setup"
 
 
 def api_base() -> str:
@@ -67,10 +70,10 @@ def probe_path(path: str) -> Optional[bool]:
         return False
 
 
-def found(area: str, name: str, ok: Optional[bool], detail: str = "", fix: str = "", unknown: str = "") -> Item:
+def found(area: str, name: str, ok: Optional[bool], detail: str = "", fix: str = "", unknown: str = "", made_by: str = "") -> Item:
     if ok is None:
-        return Item(area, name, "unknown", unknown or "cannot tell as %s; run this with sudo" % getpass.getuser(), fix)
-    return Item(area, name, "ok" if ok else "missing", detail, "" if ok else fix)
+        return Item(area, name, "unknown", unknown or "cannot tell as %s; run this with sudo" % getpass.getuser(), fix, made_by)
+    return Item(area, name, "ok" if ok else "missing", detail, "" if ok else fix, made_by)
 
 
 def agent_token() -> str:
@@ -82,13 +85,13 @@ def agent_token() -> str:
 
 
 def state_lock(host: hostmod.Host, row) -> Optional[Dict[str, str]]:
+    """kit.lock on the repo's target as the poll fetched it, read as the gatekeeper when an admin asks."""
     repo_dir = os.path.join(host.state_dir(), runner.slug(row.name), "repo")
     if probe_path(repo_dir) is not True:
         return None
-    tip = gitutil.rev("refs/remotes/origin/%s" % row.opts.get("target", "main"), cwd=repo_dir)
-    if not tip:
-        return None
-    text = gitutil.show(tip, "kit.lock", cwd=repo_dir)
+    with launcher.reading_as_gatekeeper(host):
+        tip = gitutil.rev("refs/remotes/origin/%s" % row.opts.get("target", "main"), cwd=repo_dir)
+        text = gitutil.show(tip, "kit.lock", cwd=repo_dir) if tip else None
     return lockfile.parse(text) if text else None
 
 
@@ -119,26 +122,28 @@ def host_items(host: hostmod.Host, os_name: str) -> List[Item]:
     users = host.users()
     for role in ("runner", "gatekeeper", "reviewer"):
         items.append(found(area, "%s user (%s)" % (role, users[role]), osusers.entry(users[role]) is not None,
-                           fix="sudo kit host setup --apply"))
+                           fix="sudo kit host setup --apply", made_by=HOST_SETUP))
     items.append(found(area, "launcher", os.path.isfile(friendly.INSTALLED_PYZ), friendly.INSTALLED_PYZ,
-                       "sudo kit host setup --apply"))
+                       "sudo kit host setup --apply", made_by=HOST_SETUP))
     if os.path.isfile(friendly.INSTALLED_PYZ):
-        source, why = launcher.update_source(host, friendly.INSTALLED_PYZ)
+        update = launcher.update_source(host, friendly.INSTALLED_PYZ)
+        source, why = update.source, update.why
         if source:
             items.append(Item(area, "launcher up to date", "missing", "every repo pins %s" % source[0].get("version", "?"),
                               "sudo kit host update-launcher"))
-        elif why.endswith("the kit every repo pins"):
+        elif update.current:
             items.append(Item(area, "launcher up to date", "ok", why))
         else:
             items.append(Item(area, "launcher up to date", "unknown", why, "sudo kit host check"))
-    items.append(found(area, "signing key", probe_path(host.signing_key()), host.signing_key(), "sudo kit host setup --apply"))
+    items.append(found(area, "signing key", probe_path(host.signing_key()), host.signing_key(), "sudo kit host setup --apply",
+                       made_by=HOST_SETUP))
     row = host.github()
     items.append(found(area, "Gatekeeper App ids", bool(row.get("app-id") and row.get("installation-id")),
                        fix="sudo kit app create --org <org> (first host) or sudo kit app add-key (another host)"))
     key = row.get("app-key") or os.path.join(osusers.home(users["gatekeeper"]) or "~", ".kit", "gatekeeper-app.pem")
     items.append(found(area, "Gatekeeper App key", probe_path(key), key, "sudo kit app add-key"))
     jobs = [probe_path(path) for path in job_files(os_name)]
-    items.append(found(area, "scheduled jobs", None if None in jobs else all(jobs), fix="sudo kit host setup --apply"))
+    items.append(found(area, "scheduled jobs", None if None in jobs else all(jobs), fix="sudo kit host setup --apply", made_by=HOST_SETUP))
     mine = public_key(host)
     for repo in host.repos():
         lock = state_lock(host, repo)
@@ -352,7 +357,7 @@ def host_setup_needed(repos: List[str], with_agent: bool) -> bool:
     served = {row.name for row in host.repos()}
     if any(repo not in served for repo in repos) or (with_agent and osusers.entry(AGENT_USER) is None):
         return True
-    return any(item.state == "missing" and item.fix.startswith("sudo kit host setup") for item in host_items(host, this_os()))
+    return any(item.state == "missing" and item.made_by == HOST_SETUP for item in host_items(host, this_os()))
 
 
 def host_key_listed() -> bool:
@@ -373,7 +378,7 @@ def host_steps(args) -> List[Step]:
     org = args.repo[0].split("/")[0] if args.repo else (host.repos()[0].name.split("/")[0] if host.repos() else "")
     with_agent = ["--with-agent"] if args.with_agent else []
     steps = [
-        Step("host setup", lambda: host_setup_needed(args.repo, args.with_agent),
+        Step(HOST_SETUP, lambda: host_setup_needed(args.repo, args.with_agent),
              kit + ["host", "setup", "--apply"] + sum((["--repo", r] for r in args.repo), []) + with_agent
              + (["--name", args.name] if args.name else []),
              "OS users, sudo rule, signing key, scheduled jobs"),
@@ -383,7 +388,7 @@ def host_steps(args) -> List[Step]:
              kit + ["app", "add-key"] + (["--org", org] if org else []), "one download on GitHub; the kit moves the key into place"),
         Step("host key in kit.lock", lambda: not host_key_listed(), kit + ["host", "join"],
              "opens the kit.lock PR as the Agent, or prints the line"),
-        Step("launcher", lambda: launcher.update_source(hostmod.load(), friendly.INSTALLED_PYZ)[0] is not None,
+        Step("launcher", lambda: launcher.update_source(hostmod.load(), friendly.INSTALLED_PYZ).source is not None,
              kit + ["host", "update-launcher"], "the kit the repos pin"),
         Step("check", lambda: True, ["sudo", "-u", hostmod.load().users()["gatekeeper"], "-H"] + [sys.executable, friendly.INSTALLED_PYZ, "host", "check"],
              "the runner and reviewer users can read none of the keys"),
@@ -493,6 +498,10 @@ def wait_for_accounts(repo: str, assume: Optional[bool]) -> None:
           opt("--dry-run", action="store_true", help="only list the steps")], runnable_example=False)
 def cmd_setup(args) -> int:
     role = args.role or guess_role()
+    if role == "host" and not args.dry_run and not osusers.is_admin():
+        print("Setting up a Runner host needs an admin; running it again with sudo.")
+        argv = ["sudo"] + kit_argv() + sys.argv[1:] + ([] if args.role else ["--role", "host"])
+        os.execvp(argv[0], argv)
     if not args.dry_run:
         repo = args.repo[0] if args.repo else (hostmod.load().repos()[0].name if hostmod.load().repos() else "")
         wait_for_accounts(repo, True if args.yes else None)
@@ -599,7 +608,7 @@ def cmd_agent_setup(args) -> int:
     for repo in args.repo:
         if not REPO_NAME.fullmatch(repo):
             raise errors.KitError("--repo is <org>/<name>; got %r" % repo)
-    token_file = os.path.expanduser(AGENT_TOKEN_FILE)
+    token_file = os.path.expanduser(github.AGENT_TOKEN_FILE)
     token = agent_token()
     if not token:
         print("The Agent's GitHub token. In a browser signed in as the Agent account (not your own), open:")

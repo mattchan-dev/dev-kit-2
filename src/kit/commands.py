@@ -238,17 +238,16 @@ def cmd_host_check(args) -> int:
          [opt("--dry-run", action="store_true", help="only say what would be installed"),
           opt("--path", default=friendly.INSTALLED_PYZ, help="the launcher's path")], runnable_example=False)
 def cmd_host_update_launcher(args) -> int:
-    host = hostmod.load()
-    found, why = launcher.update_source(host, args.path)
-    if found is None:
-        print(why)
-        return 0 if why.endswith("the kit every repo pins") else 1
-    lock, data = found
+    if not args.dry_run and not osusers.is_admin():
+        raise errors.NeedsUser("the launcher is root-owned, so updating it needs an admin: sudo python3 %s host update-launcher" % args.path)
+    update = launcher.update_source(hostmod.load(), args.path)
+    if update.source is None:
+        print(update.why)
+        return 0 if update.current else 1
+    lock, data = update.source
     if args.dry_run:
         print("would install %s (%s) at %s" % (lock.get("version", "?"), lock["checksum"], args.path))
         return 0
-    if not osusers.is_admin():
-        raise errors.NeedsUser("the launcher is root-owned, so updating it needs an admin: sudo python3 %s host update-launcher" % args.path)
     launcher.install_bytes(args.path, data, lock["checksum"])
     print("installed %s at %s (checksum %s); nothing to restart: every job and the dashboard pick it up on their next run"
           % (lock.get("version", "?"), args.path, lock["checksum"]))
