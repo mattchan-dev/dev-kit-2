@@ -16,6 +16,8 @@ from typing import Dict
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(os.path.dirname(os.path.dirname(HERE)), "src")
+sys.path.insert(0, os.path.dirname(HERE))
+import trace_env
 TAILNET_NAME = "thinkpad.tail1234.ts.net"
 
 
@@ -50,10 +52,11 @@ def make_fakes(work: str, served_url_file: str, serve_port: str = "", kit_on_pat
     with os.fdopen(fd, "w") as handle:
         json.dump({"admin": False, "users": {}}, handle)
     log = os.path.join(work, "fake.log")
-    remote_env = {"PATH": remote_bin + os.pathsep + "/usr/bin:/bin", "PYTHONPATH": SRC, "HOME": work,
+    remote_env = {"PATH": remote_bin + os.pathsep + "/usr/bin:/bin", "PYTHONPATH": trace_env.python_path(SRC), "HOME": work,
                   "KIT_DASHBOARD_DIR": remote_home, "KIT_HOST_CONFIG": host_config, "FAKE_SUDO_FILE": served_url_file,
                   "FAKE_LOG": log, "FAKE_TAILSCALE_SERVE": serve_port, "FAKE_SUDO_PROMPT": "1", "KIT_FAKE_OS_USERS": no_os_users,
                   "FAKE_SUDO_SEEN": prompt_seen_file}
+    remote_env.update(trace_env.trace_variables())
     return {"PATH": local_bin + os.pathsep + os.environ.get("PATH", ""), "FAKE_REMOTE_ENV": json.dumps(remote_env),
             "FAKE_LOG": log, "FAKE_PIDS": os.path.join(work, "pids"), "FAKE_SUDO_FILE": served_url_file,
             "BROWSER": os.path.join(local_bin, "fake-browser") + " %s"}
