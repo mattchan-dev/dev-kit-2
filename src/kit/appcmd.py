@@ -246,6 +246,10 @@ def cmd_app_create(args) -> int:
     if installation and os.path.isfile(hostmod.config_path()):
         write_github_row(row)
         print("Installed (installation id %s). This host's github row is filled in %s." % (installation, hostmod.config_path()))
+    elif installation:
+        print("Installed (installation id %s). No host config here yet; put both ids in it once there is one:" % installation)
+        print("  sudo python3 kit.pyz host set-app --app-id %s --installation-id %s --app-slug %s --app-key %s"
+              % (app.get("id"), installation, app.get("slug"), key_path))
     else:
         print("Next:")
         print("  1. Install it on the org, on selected repos only: %s" % install_url)

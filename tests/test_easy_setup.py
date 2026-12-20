@@ -369,7 +369,7 @@ class AccountsTest(unittest.TestCase):
     def test_a_missing_org_or_agent_account_gives_the_steps_to_make_it(self):
         def get(path):
             if path in ("/orgs/new-org", "/users/ghost-bot"):
-                raise errors.KitError("GitHub GET %s failed: HTTP 404" % path)
+                raise setupcmd.GitHubGetError("GitHub GET %s failed: 404" % path, 404)
             return {}
         problems = setupcmd.account_problems("new-org", "ghost-bot", get)
         self.assertEqual(len(problems), 2)
@@ -382,8 +382,9 @@ class AccountsTest(unittest.TestCase):
 
     def test_no_answer_from_github_is_not_a_missing_account(self):
         def down(path):
-            raise errors.KitError("GitHub GET %s failed: timed out" % path)
+            raise setupcmd.GitHubGetError("GitHub GET %s failed: timed out" % path)
         self.assertEqual(setupcmd.account_problems("org", "bot", down), [])
+        self.assertEqual(setupcmd.account_problems("org404", "bot404", down), [])
 
 
 class StatusTest(SandboxTest):
@@ -683,13 +684,30 @@ class HostStepReasonsTest(unittest.TestCase):
         with mock.patch.object(setupcmd, "host_key_listed", return_value=True):
             self.assertIs(setupcmd.host_key_step_needed(), False)
 
+    def args(self, **flags):
+        values = dict(first_host=False, another_host=False, yes=True, dry_run=False, asked_kind=None)
+        values.update(flags)
+        return __import__("types").SimpleNamespace(**values)
+
     def test_the_app_steps_say_which_applies(self):
-        self.assertIn("--first-host", setupcmd.app_step_needed(False, True))
-        self.assertIs(setupcmd.app_step_needed(False, False), True)
-        self.assertIs(setupcmd.app_step_needed(True, True), True)
-        self.assertIn("step before", setupcmd.app_step_needed(True, False))
+        first, another = self.args(first_host=True), self.args(another_host=True)
+        self.assertIs(setupcmd.app_step_needed(first, "first"), True)
+        self.assertIn("step before", setupcmd.app_step_needed(first, "another"))
+        self.assertIs(setupcmd.app_step_needed(another, "another"), True)
+        self.assertIn("only on the org's first Runner host", setupcmd.app_step_needed(another, "first"))
+        unknown = self.args()
+        self.assertIn("--first-host", setupcmd.app_step_needed(unknown, "first"))
+        self.assertIn("--another-host", setupcmd.app_step_needed(unknown, "another"))
         self.host.github = lambda: {"app-id": "1"}
-        self.assertIs(setupcmd.app_step_needed(False, True), False)
+        self.assertIs(setupcmd.app_step_needed(unknown, "first"), False)
+
+    def test_on_a_terminal_it_asks_once_which_host_this_is(self):
+        args = self.args(yes=False)
+        with mock.patch.object(setupcmd.sys.stdin, "isatty", return_value=True), \
+                mock.patch.object(setupcmd, "yes_no", return_value=False) as asked:
+            self.assertIn("only on the org's first", setupcmd.app_step_needed(args, "first"))
+            self.assertIs(setupcmd.app_step_needed(args, "another"), True)
+        self.assertEqual(asked.call_count, 1)
 
 
 class FindInstallationClockTest(unittest.TestCase):

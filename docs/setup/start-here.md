@@ -15,8 +15,10 @@ GitHub needs a person for these, so the kit opens the right page and waits. `kit
 ## A new Runner host
 
 ```sh
-curl -fsSL https://github.com/<org>/dev-kit-2/releases/latest/download/install.sh | sh -s -- --role host --repo <org>/<repo> --with-agent
+curl -fsSL https://github.com/<org>/dev-kit-2/releases/latest/download/install.sh | sh -s -- --role host --repo <org>/<repo> --with-agent --first-host
 ```
+
+On the org's first Runner host keep `--first-host` (it creates the Gatekeeper App); on another host use `--another-host` instead. Left out, `kit setup` asks.
 
 install.sh checks its download against the sha256 it carries, installs the kit at `/usr/local/lib/kit/kit.pyz` with a `kit` command, then runs `kit setup`, which asks before each step:
 
@@ -51,4 +53,4 @@ Jobs follow the kit that `kit.lock` on main pins by themselves. Only the launche
 sudo kit host update-launcher
 ```
 
-copies the pinned kit from the poll's own clone, checks its sha256 against `kit.lock` and puts it in place. There is no download and no gh. It reads that clone as the gatekeeper user (`sudo -u`), never with git running as root on it, so the trust is the same as for every job: the gatekeeper's poll picks the pin from main, the gate's certified commits only, and root checks the bytes against the checksum before installing. A launcher older than this command needs the by-hand line `kit host check` prints, once.
+copies the pinned kit from the poll's own clone, checks its sha256 against `kit.lock` and puts it in place. There is no download and no gh. It reads that clone as the gatekeeper user (`sudo -u`), never with git running as root on it. The trust rests on the gatekeeper picking the pin (from main, the gate's certified commits only), as it does for every job and as it did when you pasted the line its `kit host check` printed; the sha256 check against `kit.lock`, which comes from the same clone, catches a damaged copy, not a compromised gatekeeper. A launcher older than this command needs the by-hand line `kit host check` prints, once.

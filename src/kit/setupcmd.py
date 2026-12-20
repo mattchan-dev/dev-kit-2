@@ -180,13 +180,21 @@ def github_items(repos: List[str], token: str) -> List[Item]:
     return items
 
 
+class GitHubGetError(errors.KitError):
+    def __init__(self, message: str, status: Optional[int] = None) -> None:
+        super().__init__(message)
+        self.status = status
+
+
 def anonymous_get(path: str):
     request = urllib.request.Request(api_base() + path, headers={"Accept": "application/vnd.github+json", "User-Agent": "dev-kit-2"})
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
             return json.loads(response.read() or b"null")
     except (OSError, ValueError) as exc:
-        raise errors.KitError("GitHub GET %s failed: %s" % (path, getattr(exc, "code", None) or getattr(exc, "reason", exc)))
+        status = getattr(exc, "code", None)
+        raise GitHubGetError("GitHub GET %s failed: %s" % (path, status or getattr(exc, "reason", exc)),
+                             status if isinstance(status, int) else None)
 
 
 def agent_items(root: Optional[str], settings) -> List[Item]:
@@ -208,9 +216,7 @@ def agent_items(root: Optional[str], settings) -> List[Item]:
             items.append(found(area, "origin is the agent's fork", ("/%s/" % want.lower()) in origin.lower().replace(":", "/"),
                                origin or "no origin", "kit agent setup --repo <org>/<repo>"))
         items.append(found(area, "upstream remote", bool(upstream), upstream, "git remote add upstream <org repo url>"))
-    timers = [os.path.expanduser("~/.config/systemd/user/kit-watch.timer"),
-              os.path.expanduser("~/Library/LaunchAgents/dev.kit.watch.plist")]
-    items.append(found(area, "agent wake (kit watch)", any(os.path.exists(p) for p in timers), fix="kit watch install --agent claude"))
+    items.append(found(area, "agent wake (kit watch)", features.watch_installed(), fix="kit watch install --agent claude"))
     return items
 
 
@@ -399,11 +405,29 @@ def host_key_step_needed() -> object:
             "the line it prints from any agent clone")
 
 
-def app_step_needed(first_host: bool, this_step_is_first_host: bool) -> object:
+FIRST_OR_ANOTHER = ("pass --first-host (the org's first Runner host: creates the Gatekeeper App) or --another-host (the org "
+                    "has the App: adds this host's key)")
+
+
+def host_kind(args) -> Optional[str]:
+    """first or another (Runner host in the org), from the flags, else asked once on a terminal; None when unknown."""
+    if args.first_host:
+        return "first"
+    if getattr(args, "another_host", False):
+        return "another"
+    if not getattr(args, "asked_kind", None) and not args.yes and not args.dry_run and sys.stdin.isatty():
+        args.asked_kind = "first" if yes_no("Is this the org's first Runner host (it has no Gatekeeper App yet)?", True) else "another"
+    return getattr(args, "asked_kind", None)
+
+
+def app_step_needed(args, this_step: str) -> object:
     if hostmod.load().github().get("app-id"):
         return False
-    if first_host != this_step_is_first_host:
-        return ("does not apply: the org has no App yet; pass --first-host to create it" if not first_host
+    kind = host_kind(args)
+    if kind is None:
+        return "not known whether the org has an App yet: " + FIRST_OR_ANOTHER
+    if kind != this_step:
+        return ("only on the org's first Runner host (--first-host)" if this_step == "first"
                 else "does not apply: the step before creates the App and its key")
     return True
 
@@ -418,9 +442,9 @@ def host_steps(args) -> List[Step]:
              kit + ["host", "setup", "--apply"] + sum((["--repo", r] for r in args.repo), []) + with_agent
              + (["--name", args.name] if args.name else []),
              "OS users, sudo rule, signing key, scheduled jobs"),
-        Step("Gatekeeper App (first host)", lambda: app_step_needed(args.first_host, True),
+        Step("Gatekeeper App (first host)", lambda: app_step_needed(args, "first"),
              kit + ["app", "create", "--org", org or "<org>"], "one click on GitHub; the kit then finds the install and fills the host row"),
-        Step("Gatekeeper App key (another host)", lambda: app_step_needed(args.first_host, False),
+        Step("Gatekeeper App key (another host)", lambda: app_step_needed(args, "another"),
              kit + ["app", "add-key"] + (["--org", org] if org else []), "one download on GitHub; the kit moves the key into place"),
         Step("host key in kit.lock", host_key_step_needed, kit + ["host", "join"],
              "opens the kit.lock PR as the Agent, or prints the line"),
@@ -484,7 +508,7 @@ def account_problems(org: str, agent_login: Optional[str], get: Callable[[str], 
         try:
             found_org = get("/orgs/%s" % org)
         except errors.KitError as exc:
-            found_org = None if "404" in str(exc) else {}
+            found_org = None if getattr(exc, "status", None) == 404 else {}
         if found_org is None:
             problems.append(ORG_STEPS % (web_base(), org))
     if agent_login is None:
@@ -495,7 +519,7 @@ def account_problems(org: str, agent_login: Optional[str], get: Callable[[str], 
         try:
             get("/users/%s" % agent_login)
         except errors.KitError as exc:
-            if "404" in str(exc):
+            if getattr(exc, "status", None) == 404:
                 problems.append("kit-settings names %s as the agent, but GitHub has no such account. %s"
                                 % (agent_login, AGENT_STEPS % web_base()))
     return problems
@@ -535,6 +559,7 @@ def wait_for_accounts(repo: str, assume: Optional[bool]) -> None:
          [opt("--role", choices=["host", "agent", "project"], help="default: host as an admin, project inside a clone, else agent"),
           opt("--repo", action="append", default=[], help="repo to serve or work on (repeatable)"),
           opt("--first-host", action="store_true", help="the org has no Gatekeeper App yet: create it"),
+          opt("--another-host", action="store_true", help="the org has its Gatekeeper App: add this host's key"),
           opt("--with-agent", action="store_true", help="host: also make the agent OS user (kit-agent) on this machine"),
           opt("--name", default="", help="host: this host's name"),
           opt("--yes", action="store_true", help="run every step without asking"),
@@ -735,7 +760,7 @@ def cmd_lock_add_host(args) -> int:
     return 0
 
 
-def as_user(user: str, argv: List[str]) -> List[str]:
+def sudo_as_argv(user: str, argv: List[str]) -> List[str]:
     return ["sudo", "-u", user, "-H"] + argv
 
 
@@ -747,7 +772,7 @@ def cmd_host_join(args) -> int:
     host = hostmod.load()
     gatekeeper = host.users()["gatekeeper"]
     kit = [sys.executable, friendly.INSTALLED_PYZ if os.path.isfile(friendly.INSTALLED_PYZ) else (runner.running_pyz() or "kit.pyz")]
-    proc = subprocess.run(as_user(gatekeeper, kit + ["host", "keygen"]), capture_output=True, text=True, cwd="/")
+    proc = subprocess.run(sudo_as_argv(gatekeeper, kit + ["host", "keygen"]), capture_output=True, text=True, cwd="/")
     line = proc.stdout.strip().splitlines()[-1] if proc.returncode == 0 and proc.stdout.strip() else ""
     if not line.startswith("host-key."):
         raise errors.KitError("could not make or read this host's key as %s: %s" % (gatekeeper, proc.stderr.strip() or proc.stdout.strip()))
@@ -766,10 +791,13 @@ def cmd_host_join(args) -> int:
         if not clone or not os.path.isdir(os.path.join(clone, ".git")):
             left.append(repo.name)
             continue
-        script = ("cd %s && git fetch -q upstream && git checkout -q -B kit/host-key-%s upstream/%s && kit lock add-host %s %s && "
-                  "kit pr --summary %s" % (shlex.quote(clone), shlex.quote(name), shlex.quote(repo.opts.get("target", "main")), shlex.quote(name),
+        worktree = shlex.quote("%s-pr-host-key-%s" % (clone, name))
+        script = ("cd %s && git fetch -q upstream && { git worktree remove --force %s 2>/dev/null; true; } && git worktree add -q -B "
+                  "kit/host-key-%s %s upstream/%s && cd %s && kit lock add-host %s %s && kit pr --summary %s"
+                  % (shlex.quote(clone), worktree, shlex.quote(name), worktree, shlex.quote(repo.opts.get("target", "main")), worktree,
+                     shlex.quote(name),
                                            shlex.quote(key), shlex.quote("Add the %s Runner host's signing key" % name)))
-        argv = as_user(args.agent_user, ["bash", "-lc", script])
+        argv = sudo_as_argv(args.agent_user, ["bash", "-lc", script])
         if args.dry_run:
             print("$ " + " ".join(shlex.quote(a) for a in argv))
             continue
@@ -792,7 +820,7 @@ def cmd_reviewer_setup(args) -> int:
     home = osusers.home(reviewer)
     if home is None:
         raise errors.KitError("the reviewer user %s does not exist; run `sudo kit host setup --apply` first" % reviewer)
-    found_tool = subprocess.run(as_user(reviewer, ["bash", "-lc", "command -v %s" % args.tool]), capture_output=True, cwd="/")
+    found_tool = subprocess.run(sudo_as_argv(reviewer, ["bash", "-lc", "command -v %s" % args.tool]), capture_output=True, cwd="/")
     if found_tool.returncode != 0:
         raise errors.KitError("%s is not on the reviewer user's PATH. Install it for %s (for example `sudo -u %s -H bash -lc "
                               "'curl -fsSL https://claude.ai/install.sh | bash'` for claude), then run this again"
@@ -801,8 +829,8 @@ def cmd_reviewer_setup(args) -> int:
     if not any(probe_path(os.path.join(home, p)) for p in logins):
         print("Log %s in as %s now. When it is ready, quit it (/exit for claude)." % (args.tool, reviewer))
         login = {"claude": "claude", "codex": "codex login"}[args.tool]
-        subprocess.run(as_user(reviewer, ["bash", "-lc", login]), cwd="/")
-    test = as_user(users["gatekeeper"], [sys.executable, friendly.INSTALLED_PYZ, "peer-review", "--test", args.tool, "--repo", args.repo])
+        subprocess.run(sudo_as_argv(reviewer, ["bash", "-lc", login]), cwd="/")
+    test = sudo_as_argv(users["gatekeeper"], [sys.executable, friendly.INSTALLED_PYZ, "peer-review", "--test", args.tool, "--repo", args.repo])
     code = subprocess.run(test, cwd="/").returncode
     if code == 0:
         print("Its reviews are advice until the Owner sets trusted=yes on the `reviewer %s` row in kit-settings." % args.tool)

@@ -76,8 +76,8 @@ def state_clones(host: hostmod.Host) -> List[str]:
 
 def reading_as_gatekeeper(host: hostmod.Host):
     """An admin reads the state clones as the gatekeeper that owns them (git refuses them to root, and must not run as
-    root on a repo another user controls). The bytes and kit.lock come back to the admin, who checks the checksum
-    before installing: the gatekeeper picks the pin, as its poll already does for every job."""
+    root on a repo another user controls). The bytes and kit.lock come back to the admin; the checksum catches a damaged
+    copy, and the trust rests on the gatekeeper picking the pin, as its poll already does for every job."""
     if not osusers.is_admin():
         return contextlib.nullcontext()
     gatekeeper = host.users()["gatekeeper"]
