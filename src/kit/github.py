@@ -460,7 +460,7 @@ class RealGitHub(GitHub):
                    label: Optional[str] = None) -> Optional[int]:
         query = "&labels=%s" % urllib.parse.quote(label, safe="") if label else ""
         for issue in self._pages("/repos/%s/issues?state=open%s" % (repo, query)):
-            names = [l.get("name") for l in issue.get("labels", []) if isinstance(l, dict)]
+            names = [label_row.get("name") for label_row in issue.get("labels", []) if isinstance(label_row, dict)]
             if (title is None or issue.get("title") == title) and "pull_request" not in issue \
                     and (authors is None or (issue.get("user") or {}).get("login") in authors) \
                     and (label is None or label in names):

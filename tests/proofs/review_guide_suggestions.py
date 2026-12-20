@@ -63,7 +63,7 @@ def main() -> int:
                    ("main's guide is unchanged until that PR merges", git(["show", "main:docs/REVIEW.md"], sb.base) == GUIDE.strip(), "")]
     finally:
         sb.cleanup()
-        for suffix in ("", ".lessons", ".guide", ".rejected"):
+        for suffix in ("", ".lessons", ".guide", ".rejected", ".fail", ".reword"):
             if os.path.exists(tool + suffix):
                 os.unlink(tool + suffix)
     report = ["%s  %s (saw %s)" % ("ok  " if ok else "FAIL", label, seen) for label, ok, seen in checks]
