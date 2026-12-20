@@ -101,10 +101,6 @@ FEATURES: List[Feature] = [
             "The agent fixes To fix items on its own; after this many rounds the kit stops waking it and hands the PR to "
             "you.", "option   review-rounds  3", option_on("review-rounds"),
             always("without it the loop has no stop")),
-    Feature("agent-wake", "Wake the agent on To fix",
-            "A small timer on the agent's machine starts an agent session when the Runner posts new To fix items on a PR.",
-            "", lambda s: watch_installed(), always("nobody has to tell the agent a PR needs work"),
-            "As the agent user, in its clone: kit watch install --agent claude"),
     Feature("no-comments", "No code comments",
             "Fails the check when a change adds code comments; names and docstrings carry the meaning instead.",
             "option   no-comments  on", option_on("no-comments"),

@@ -76,7 +76,7 @@ On a Runner host the kit runs like this:
 ```mermaid
 flowchart LR
     pyz[kit.pyz + kit.lock in each project] -->|certified pin, checksum-checked| pinned[pinned kit: poll, nightly, release run, maintenance, dashboard]
-    pyz -.->|an admin installs the release named in kit.lock| launcher[launcher: sweep, audit]
+    pyz -.->|an admin copies the pinned kit from the poll's clone: sudo kit host update-launcher| launcher[launcher: sweep, audit]
     launcher -->|hands over| pinned
 ```
 

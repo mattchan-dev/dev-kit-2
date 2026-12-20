@@ -259,10 +259,11 @@ def cmd_app_create(args) -> int:
     return 0
 
 
-def find_installation(app_id: str, key_path: str, api: str, org: str, timeout: float = 900, sleep=time.sleep) -> Optional[int]:
+def find_installation(app_id: str, key_path: str, api: str, org: str, timeout: float = 900, sleep=time.sleep,
+                      clock=time.monotonic) -> Optional[int]:
     """The App's installation on org, asked as the App itself (GET /app/installations with its JWT); polls until it shows
     up or timeout seconds pass; None when it never does. A key that cannot sign raises at once: waiting will not fix it."""
-    waited = 0.0
+    deadline = clock() + timeout
     while True:
         jwt = github.app_jwt(app_id, key_path)
         try:
@@ -274,10 +275,9 @@ def find_installation(app_id: str, key_path: str, api: str, org: str, timeout: f
                         return int(item["id"])
         except (OSError, ValueError, KeyError, TypeError):
             pass
-        if waited >= timeout:
+        if clock() >= deadline:
             return None
         sleep(3)
-        waited += 3
 
 
 def write_github_row(opts: Dict[str, str]) -> str:

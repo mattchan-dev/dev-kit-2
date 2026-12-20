@@ -438,7 +438,7 @@ class AdminReadsTheGatekeepersCloneTest(SandboxTest):
         with open(self.calls) as handle:
             calls = handle.read().splitlines()
         self.assertTrue(calls and all(line.startswith("sudo -n -u %s -H -- git " % self.host.users()["gatekeeper"]) for line in calls), calls)
-        self.assertEqual(gitutil.RUN_AS, [])
+        self.assertEqual(gitutil.run_as(), [])
 
     def test_update_launcher_says_it_needs_sudo_before_reading_anything(self):
         proc = self.sb.kit_run(["host", "update-launcher", "--path", self.installed], self.sb.dir, "kit-gatekeeper[bot]", "wsl-a",
@@ -618,7 +618,7 @@ class AgentAndProjectStepsTest(unittest.TestCase):
             steps = setupcmd.project_steps(mock.Mock(yes=True))
         self.assertIn("--yes", steps[0].argv)
         self.assertNotIn("--no-tour", steps[0].argv)
-        self.assertFalse(steps[1].needed())
+        self.assertIn("does not apply", steps[1].needed())
 
     def test_install_yes_puts_the_tours_rows_in_the_install_commit(self):
         work = tempfile.mkdtemp()
@@ -660,6 +660,62 @@ class AgentAndProjectStepsTest(unittest.TestCase):
         code, ran, _, _, out = GuidedSetupTest.run_setup(GuidedSetupTest(), steps)
         self.assertEqual((code, ran), (0, [["check"]]))
         self.assertIn("skipped for now: pins not known yet", out)
+
+
+class HostStepReasonsTest(unittest.TestCase):
+    def setUp(self):
+        self.home = tempfile.mkdtemp()
+        patcher = mock.patch.dict(os.environ, harness.fake_os_users(self.home, {setupcmd.AGENT_USER: os.path.join(self.home, "agent")}))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        row = __import__("types").SimpleNamespace(name="org/app")
+        self.host = mock.Mock(repos=lambda: [row], github=lambda: {})
+        loader = mock.patch.object(setupcmd.hostmod, "load", return_value=self.host)
+        loader.start()
+        self.addCleanup(loader.stop)
+
+    def test_without_the_agents_clone_the_host_key_step_skips_with_how_to_go_on(self):
+        with mock.patch.object(setupcmd, "host_key_listed", return_value=False):
+            reason = setupcmd.host_key_step_needed()
+            self.assertIn("kit setup --role agent", reason)
+            os.makedirs(os.path.join(self.home, "agent", "kit-repos", "app", ".git"))
+            self.assertIs(setupcmd.host_key_step_needed(), True)
+        with mock.patch.object(setupcmd, "host_key_listed", return_value=True):
+            self.assertIs(setupcmd.host_key_step_needed(), False)
+
+    def test_the_app_steps_say_which_applies(self):
+        self.assertIn("--first-host", setupcmd.app_step_needed(False, True))
+        self.assertIs(setupcmd.app_step_needed(False, False), True)
+        self.assertIs(setupcmd.app_step_needed(True, True), True)
+        self.assertIn("step before", setupcmd.app_step_needed(True, False))
+        self.host.github = lambda: {"app-id": "1"}
+        self.assertIs(setupcmd.app_step_needed(False, True), False)
+
+
+class FindInstallationClockTest(unittest.TestCase):
+    def test_the_timeout_counts_real_time_not_sleeps(self):
+        now = [0.0]
+
+        def sleep(seconds):
+            now[0] += 30
+        with mock.patch.object(github, "app_jwt", return_value="jwt"), \
+                mock.patch.object(appcmd.urllib.request, "urlopen", side_effect=OSError("down")):
+            self.assertIsNone(appcmd.find_installation("1", "k", "https://api.invalid", "org", timeout=60, sleep=sleep,
+                                                       clock=lambda: now[0]))
+        self.assertEqual(now[0], 60)
+
+
+class GitUserPerThreadTest(unittest.TestCase):
+    def test_another_thread_does_not_see_this_threads_user(self):
+        import threading
+        seen = []
+        with gitutil.as_user("kit-gatekeeper"):
+            self.assertEqual(gitutil.git_argv(["status"])[:4], ["sudo", "-n", "-u", "kit-gatekeeper"])
+            worker = threading.Thread(target=lambda: seen.append(gitutil.git_argv(["status"])))
+            worker.start()
+            worker.join()
+        self.assertEqual(seen, [["git", "status"]])
+        self.assertEqual(gitutil.git_argv(["status"]), ["git", "status"])
 
 
 if __name__ == "__main__":

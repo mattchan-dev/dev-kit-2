@@ -385,6 +385,29 @@ def launcher_step_needed() -> object:
     return True
 
 
+def host_key_step_needed() -> object:
+    """kit host join opens the kit.lock PR only from the Agent's clone on this machine; without one it can only print
+    the line, so the step says so instead of failing."""
+    if host_key_listed():
+        return False
+    agent_home = osusers.home(AGENT_USER)
+    clones = [os.path.join(agent_home, "kit-repos", row.name.split("/")[1]) for row in hostmod.load().repos()] if agent_home else []
+    if clones and all(os.path.isdir(os.path.join(clone, ".git")) for clone in clones):
+        return True
+    return ("the Agent's clone is not on this machine yet, so `kit host join` could only print the kit.lock line. Run "
+            "`kit setup --role agent` as the agent user, then `sudo kit setup` again; or run `sudo kit host join` and add "
+            "the line it prints from any agent clone")
+
+
+def app_step_needed(first_host: bool, this_step_is_first_host: bool) -> object:
+    if hostmod.load().github().get("app-id"):
+        return False
+    if first_host != this_step_is_first_host:
+        return ("does not apply: the org has no App yet; pass --first-host to create it" if not first_host
+                else "does not apply: the step before creates the App and its key")
+    return True
+
+
 def host_steps(args) -> List[Step]:
     host = hostmod.load()
     kit = kit_argv() if osusers.is_admin() else ["sudo"] + kit_argv()
@@ -395,11 +418,11 @@ def host_steps(args) -> List[Step]:
              kit + ["host", "setup", "--apply"] + sum((["--repo", r] for r in args.repo), []) + with_agent
              + (["--name", args.name] if args.name else []),
              "OS users, sudo rule, signing key, scheduled jobs"),
-        Step("Gatekeeper App (first host)", lambda: args.first_host and not hostmod.load().github().get("app-id"),
+        Step("Gatekeeper App (first host)", lambda: app_step_needed(args.first_host, True),
              kit + ["app", "create", "--org", org or "<org>"], "one click on GitHub; the kit then finds the install and fills the host row"),
-        Step("Gatekeeper App key (another host)", lambda: not args.first_host and not hostmod.load().github().get("app-id"),
+        Step("Gatekeeper App key (another host)", lambda: app_step_needed(args.first_host, False),
              kit + ["app", "add-key"] + (["--org", org] if org else []), "one download on GitHub; the kit moves the key into place"),
-        Step("host key in kit.lock", lambda: not host_key_listed(), kit + ["host", "join"],
+        Step("host key in kit.lock", host_key_step_needed, kit + ["host", "join"],
              "opens the kit.lock PR as the Agent, or prints the line"),
         Step("launcher", launcher_step_needed,
              kit + ["host", "update-launcher"], "the kit the repos pin"),
@@ -429,7 +452,8 @@ def project_steps(args) -> List[Step]:
     return [Step("install the kit", lambda: fresh, kit + ["install"] + assume,
                  "kit.pyz, kit.lock, kit-settings, docs and the quick check, then a short tour of the optional features "
                  "(its yes rows go in the install commit)"),
-            Step("optional features", lambda: not fresh, kit + ["setup", "features"] + assume,
+            Step("optional features", lambda: "does not apply: the tour runs inside kit install" if fresh else True,
+                 kit + ["setup", "features"] + assume,
                  "a short tour; each yes becomes a kit-settings line"),
             Step("open the install PR", lambda: fresh, kit + ["pr", "--summary", "Install dev-kit"], "the Owner merges this first PR by hand")]
 

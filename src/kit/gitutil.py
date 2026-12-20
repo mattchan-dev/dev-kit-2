@@ -4,29 +4,38 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
 from typing import Dict, List, Optional
 
 from kit import errors
 
-RUN_AS: List[str] = []
+RUN_AS = threading.local()
+
+
+def run_as() -> List[str]:
+    """This thread's stack of users that `as_user` runs git as."""
+    if not hasattr(RUN_AS, "users"):
+        RUN_AS.users = []
+    return RUN_AS.users
 
 
 @contextlib.contextmanager
 def as_user(user: str):
-    """Run every git command in the block as user (sudo -n -u user -H), so an admin reads another user's clone as its
-    owner: git never runs as root on a repo whose config that user controls."""
-    RUN_AS.append(user)
+    """Run every git command this thread makes in the block as user (sudo -n -u user -H), so an admin reads another
+    user's clone as its owner: git never runs as root on a repo whose config that user controls."""
+    run_as().append(user)
     try:
         yield
     finally:
-        RUN_AS.pop()
+        run_as().pop()
 
 
 def git_argv(args: List[str], env: Optional[Dict[str, str]] = None) -> List[str]:
-    if not RUN_AS:
+    users = run_as()
+    if not users:
         return ["git"] + args
     passed = ["env"] + ["%s=%s" % pair for pair in sorted((env or {}).items())] if env else []
-    return ["sudo", "-n", "-u", RUN_AS[-1], "-H", "--"] + passed + ["git"] + args
+    return ["sudo", "-n", "-u", users[-1], "-H", "--"] + passed + ["git"] + args
 
 
 def run(args: List[str], cwd: Optional[str] = None, check: bool = True, env: Optional[Dict[str, str]] = None,

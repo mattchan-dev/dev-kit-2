@@ -41,7 +41,7 @@ It runs `kit agent setup` (the token, saved mode 600 in `~/.config/kit/agent-tok
 
 ## A new project
 
-In a clone of the project: `kit setup --role project`. It runs `kit install`, which ends with a short tour of the optional features (peer review, the review loop limit, agent wake, feature proofs, doors, iOS helpers, maintenance bots, auto-merge). Each feature gets one sentence and the kit's guess at whether it fits. Each yes becomes a `kit-settings` line in the install PR, which you approve. `kit setup features` repeats the tour any time.
+In a clone of the project: `kit setup --role project`. It runs `kit install`, which ends with a short tour of the optional features (peer review, the review loop limit, feature proofs, doors, iOS helpers, maintenance bots, auto-merge). Each feature gets one sentence and the kit's guess at whether it fits (agent wake is set up on the agent's machine by `kit setup --role agent`, not in the tour). Each yes becomes a `kit-settings` line in the install PR, which you approve. `kit setup features` repeats the tour any time.
 
 ## A new kit release on a Runner host
 
