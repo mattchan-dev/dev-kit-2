@@ -15,6 +15,7 @@ import shutil
 import sys
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import webbrowser
@@ -277,6 +278,10 @@ def find_installation(app_id: str, key_path: str, api: str, org: str, timeout: f
                 for item in json.loads(resp.read().decode()) or []:
                     if str((item.get("account") or {}).get("login", "")).lower() == org.lower():
                         return int(item["id"])
+        except urllib.error.HTTPError as exc:
+            if exc.code in (401, 403):
+                raise errors.KitError("GitHub refused the App's key (HTTP %d): the app id or key is wrong, or this "
+                                      "machine's clock is off (compare `date -u` with the real time); waiting will not fix it" % exc.code)
         except (OSError, ValueError, KeyError, TypeError):
             pass
         if clock() >= deadline:

@@ -436,6 +436,9 @@ def host_steps(args) -> List[Step]:
     host = hostmod.load()
     kit = kit_argv() if osusers.is_admin() else ["sudo"] + kit_argv()
     org = args.repo[0].split("/")[0] if args.repo else (host.repos()[0].name.split("/")[0] if host.repos() else "")
+    if not org:
+        raise errors.KitError("kit setup --role host needs the repo it serves: sudo kit setup --role host --repo <org>/<repo> "
+                              "(the Gatekeeper App and the jobs are made for that org)")
     with_agent = ["--with-agent"] if args.with_agent else []
     steps = [
         Step(HOST_SETUP, lambda: host_setup_needed(args.repo, args.with_agent),
@@ -443,9 +446,9 @@ def host_steps(args) -> List[Step]:
              + (["--name", args.name] if args.name else []),
              "OS users, sudo rule, signing key, scheduled jobs"),
         Step("Gatekeeper App (first host)", lambda: app_step_needed(args, "first"),
-             kit + ["app", "create", "--org", org or "<org>"], "one click on GitHub; the kit then finds the install and fills the host row"),
+             kit + ["app", "create", "--org", org], "one click on GitHub; the kit then finds the install and fills the host row"),
         Step("Gatekeeper App key (another host)", lambda: app_step_needed(args, "another"),
-             kit + ["app", "add-key"] + (["--org", org] if org else []), "one download on GitHub; the kit moves the key into place"),
+             kit + ["app", "add-key", "--org", org], "one download on GitHub; the kit moves the key into place"),
         Step("host key in kit.lock", host_key_step_needed, kit + ["host", "join"],
              "opens the kit.lock PR as the Agent, or prints the line"),
         Step("launcher", launcher_step_needed,
@@ -605,8 +608,22 @@ def cmd_setup(args) -> int:
             print("   that step failed (exit %d). Fix what it says, then run `kit setup` again; done steps are skipped." % code)
             return code
     print("")
+    left_to_commit = uncommitted_settings() if role == "project" else ""
+    if left_to_commit:
+        print("kit-settings has changes that are not committed yet (%s): put them on a branch and open the PR with "
+              "`kit pr`; the Owner approves kit-settings." % left_to_commit)
     print("Done. `kit setup status` shows what is left, if anything.")
     return 0
+
+
+def uncommitted_settings() -> str:
+    """The checked-out branch, when this project's kit-settings has uncommitted changes; else ""."""
+    root, _ = here()
+    if not root:
+        return ""
+    if not gitutil.run(["status", "--porcelain", "--", "kit-settings"], cwd=root, check=False).stdout.strip():
+        return ""
+    return "on branch %s" % (gitutil.current_branch(root) or "?")
 
 
 def write_private(path: str, text: str) -> None:
@@ -910,6 +927,10 @@ def cmd_app_add_key(args) -> int:
     app_id = args.app_id or row.get("app-id", "")
     if app_id:
         installation = appcmd.find_installation(app_id, key_path, api_base(), org, timeout=30)
+        if installation and not os.path.isfile(hostmod.config_path()):
+            print("No host config here yet; once there is one: sudo kit host set-app --app-id %s --installation-id %s "
+                  "--app-slug %s --app-key %s" % (app_id, installation, slug, key_path))
+            return 0
         if installation:
             appcmd.write_github_row({"app-id": app_id, "installation-id": str(installation), "app-key": key_path, "app-slug": slug})
             print("this host's github row now has app-id=%s installation-id=%s" % (app_id, installation))

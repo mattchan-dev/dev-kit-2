@@ -569,7 +569,7 @@ class ShellSafeValuesTest(unittest.TestCase):
             self.assertEqual(handle.read(), "version=release-8\n")
 
 
-def run_guided_setup(steps, answers=(), codes=(), **flags):
+def run_guided_setup(steps, answers=(), codes=(), left_to_commit="", **flags):
     args = mock.Mock(role="project", repo=["org/app"], dry_run=False, yes=False)
     for key, value in flags.items():
         setattr(args, key, value)
@@ -580,6 +580,7 @@ def run_guided_setup(steps, answers=(), codes=(), **flags):
         return mock.Mock(returncode=codes.pop(0) if codes else 0)
     with mock.patch.object(setupcmd, "project_steps", return_value=steps), \
             mock.patch.object(setupcmd, "wait_for_accounts") as wait, \
+            mock.patch.object(setupcmd, "uncommitted_settings", return_value=left_to_commit), \
             mock.patch.object(setupcmd, "yes_no", side_effect=lambda q, d, a=None: asked.append(q) or (answers.pop(0) if answers else True)), \
             mock.patch.object(setupcmd.subprocess, "run", side_effect=run), \
             mock.patch("sys.stdout", new_callable=io.StringIO) as out:
@@ -615,6 +616,29 @@ class GuidedSetupTest(unittest.TestCase):
             setupcmd.agent_steps(args)
         self.assertIn("sudo kit setup --role host", str(caught.exception))
         self.assertIn("inside its clone", str(caught.exception))
+
+    def test_a_project_left_with_uncommitted_kit_settings_is_told_to_commit_it(self):
+        _, _, _, _, out = run_guided_setup([setupcmd.Step("tour", lambda: True, ["tour"], "x")], left_to_commit="on branch main")
+        self.assertIn("kit-settings has changes that are not committed yet (on branch main)", out)
+        _, _, _, _, out = run_guided_setup([setupcmd.Step("tour", lambda: True, ["tour"], "x")])
+        self.assertNotIn("not committed", out)
+
+    def test_uncommitted_settings_names_the_branch(self):
+        work = tempfile.mkdtemp()
+        git(["init", "-q", "-b", "main"], work)
+        with open(os.path.join(work, "kit-settings"), "w") as handle:
+            handle.write("role owner github=o\n")
+        git(["add", "kit-settings"], work)
+        git(["commit", "-qm", "x"], work)
+        cwd = os.getcwd()
+        os.chdir(work)
+        try:
+            self.assertEqual(setupcmd.uncommitted_settings(), "")
+            with open("kit-settings", "a") as handle:
+                handle.write("option x=1\n")
+            self.assertEqual(setupcmd.uncommitted_settings(), "on branch main")
+        finally:
+            os.chdir(cwd)
 
     def test_a_failed_step_stops_with_its_exit_code(self):
         code, ran, _, _, out = run_guided_setup(self.steps(), codes=[0, 7])
@@ -658,6 +682,63 @@ class FindInstallationTest(unittest.TestCase):
             with self.assertRaises(errors.KitError):
                 appcmd.find_installation("1", "/no/key.pem", "https://api.invalid", "org", timeout=900, sleep=slept.append)
         self.assertEqual(slept, [])
+
+
+    def test_a_refused_key_stops_at_once_and_says_why(self):
+        import urllib.error
+        for code in (401, 403):
+            slept = []
+            refused = urllib.error.HTTPError("https://api.invalid/app/installations", code, "refused", {}, None)
+            with mock.patch.object(github, "app_jwt", return_value="jwt"), \
+                    mock.patch.object(appcmd.urllib.request, "urlopen", side_effect=refused):
+                with self.assertRaises(errors.KitError) as caught:
+                    appcmd.find_installation("1", "k", "https://api.invalid", "org", timeout=900, sleep=slept.append)
+            self.assertIn("HTTP %d" % code, str(caught.exception))
+            self.assertIn("clock", str(caught.exception))
+            self.assertEqual(slept, [])
+
+
+class HostStepsNeedARepoTest(unittest.TestCase):
+    def steps(self, repo, served):
+        rows = [types.SimpleNamespace(name=name) for name in served]
+        host = mock.Mock(repos=lambda: rows, github=lambda: {}, users=lambda: {"gatekeeper": "kit-gatekeeper"})
+        args = types.SimpleNamespace(repo=repo, with_agent=False, name=None)
+        with mock.patch.dict(os.environ, harness.fake_os_users(tempfile.mkdtemp(), admin=True)), \
+                mock.patch.object(setupcmd.hostmod, "load", return_value=host):
+            return setupcmd.host_steps(args)
+
+    def test_no_repo_and_no_served_repo_refuses_instead_of_a_placeholder_org(self):
+        with self.assertRaises(errors.KitError) as caught:
+            self.steps([], [])
+        self.assertIn("--role host --repo <org>/<repo>", str(caught.exception))
+
+    def test_the_app_steps_use_the_org_of_the_repo_or_the_served_repo(self):
+        for repo, served in ((["my-org/app"], []), ([], ["my-org/app"])):
+            app_steps = [s for s in self.steps(repo, served) if s.name.startswith("Gatekeeper App")]
+            self.assertEqual([s.argv[-2:] for s in app_steps], [["--org", "my-org"], ["--org", "my-org"]])
+
+
+class AppAddKeyWithoutHostConfigTest(unittest.TestCase):
+    def test_it_prints_the_set_app_line_instead_of_a_traceback(self):
+        work = tempfile.mkdtemp()
+        pem = os.path.join(work, "kit-gatekeeper.private-key.pem")
+        with open(pem, "w") as handle:
+            handle.write("not a real key, only the PRIVATE KEY----- marker the command looks for\n")
+        args = types.SimpleNamespace(org="org", app_slug=None, key_path=os.path.join(work, "app.pem"), force=False,
+                                     downloads=work, timeout=1, app_id="7")
+        host = mock.Mock(repos=lambda: [], github=lambda: {})
+        with mock.patch.object(setupcmd.hostmod, "load", return_value=host), \
+                mock.patch.object(setupcmd.hostmod, "config_path", return_value=os.path.join(work, "no-host-config")), \
+                mock.patch.object(setupcmd.appcmd, "gatekeeper_entry", return_value=None), \
+                mock.patch.object(setupcmd, "wait_for_pem", return_value=pem), \
+                mock.patch.object(setupcmd.appcmd, "find_installation", return_value=99), \
+                mock.patch.object(setupcmd.appcmd, "write_github_row") as write_row, \
+                mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            self.assertEqual(setupcmd.cmd_app_add_key(args), 0)
+        write_row.assert_not_called()
+        self.assertIn("No host config here yet", out.getvalue())
+        self.assertIn("--app-id 7 --installation-id 99", out.getvalue())
+        self.assertTrue(os.path.isfile(os.path.join(work, "app.pem")))
 
 
 class AgentAndProjectStepsTest(unittest.TestCase):
