@@ -4,7 +4,7 @@ Asked by the Owner on Dec 20, 2026: write dev-kit-2 a review guide from lessons 
 
 ## Part 1: dev-kit-2's own guide
 
-- docs/REVIEW.md (added in this PR): 22 points in 6 groups, each from a finding that came up in more than one review. Sources: the last review and To fix comment on PRs 30 to 66 (34 blocker and should-fix findings), the backlog, and earlier review notes.
+- docs/REVIEW.md (added in this PR): 20 points in 6 groups, each from problems found in past reviews. Sources: the last review and To fix comment on PRs 30 to 66 (34 blocker and should-fix findings), the backlog, and earlier review notes.
 - It turns on with `option review-guide docs/REVIEW.md` in kit-settings (owner-only). That line only works once a release with PR 63 is pinned on main, so:
   - Now: one small PR adds docs/REVIEW.md (it changes nothing yet).
   - After the release with PR 63 is pinned: a one-line kit-settings PR turns it on.
@@ -33,10 +33,10 @@ The packet is data, as in a review.
 
 One GitHub issue, opened by the Gatekeeper and labelled `kit:review-guide`, titled "Review guide suggestions". It holds every open suggestion as one checkbox each, with the PRs and finding ids it cites. A later run updates that same issue (new suggestions added, old unticked ones kept), so there is never more than one open.
 
-- The Owner ticks the suggestions to keep. Nothing changes in the repo on its own.
+- The Owner ticks the suggestions to keep. Nothing changes in the repo on its own. The Runner finds the issue by the Gatekeeper as author plus the label, never by title, and a tick counts only when the Owner's own edit made it, as in the sign-off box.
 - On the next nightly, ticked suggestions go to the Agent as one task, the same way kit watch hands it To fix items: the agent session edits the guide, runs kit check and opens a normal PR with kit pr, citing the issue. The Owner approves that PR as usual.
-- The Owner can strike out or delete a line to reject it; a rejected suggestion is not offered again.
-- Closing the issue turns off suggestions until new lessons pile up.
+- The Owner can strike out or delete a line to reject it; a rejected suggestion is not offered again. A later suggestion counts as the same one when it cites no finding ids beyond those of a rejected one.
+- Closing the issue rejects every unticked suggestion in it and restarts the lesson count; a new issue opens only when new lessons reach the bar again.
 
 ## Order
 
@@ -57,4 +57,4 @@ tests/test_review_guide_suggestions.py:
 - one issue holds all open suggestions and a later run updates it; ticked items go to the agent as one task and the agent's PR is the only thing that edits the guide; struck or deleted items are not offered again;
 - the packet scrubs secrets and the prompt treats it as data.
 
-Also updated: docs/setup/doors-and-review.md, docs/HOW_IT_WORKS.md, the kit-settings template, docs/GLOSSARY.md, a release note.
+Also updated: docs/setup/doors-and-review.md, docs/HOW_IT_WORKS.md and the README diagram (one short line each for the new step), the kit-settings template, docs/GLOSSARY.md, a release note.

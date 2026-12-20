@@ -1,6 +1,6 @@
 # Review guide
 
-The project's checklist for peer reviewers. Each point comes from a problem that came up in more than one review. Check the change against every point that applies, and name the point in any finding it leads to.
+The project's checklist for peer reviewers. Each point comes from problems found in past reviews. Check the change against every point that applies, and name the point in any finding it leads to.
 
 ## Proof on this exact commit
 
@@ -12,32 +12,30 @@ The project's checklist for peer reviewers. Each point comes from a problem that
 ## Tests that prove something
 
 5. A new test must fail without the change. A test that still passes when the flag is ignored or the branch removed repeats the code back.
-6. Tests must not depend on the machine: real OS users, home folders, `pwd`, root, a shallow clone, Chrome, or wall-clock timing. Use `harness.fake_os_users`, `harness.outer_env` and `harness.python_path`.
-7. Tests must not count on two timed runs overlapping, or on one process finishing first.
-8. Code tested only against the fake GitHub needs a check that the real `github.py` call returns the same shape (int, dict or None).
+6. Tests must not depend on the machine or on timing: real OS users, home folders, `pwd`, root, a shallow clone, Chrome, wall-clock time, two timed runs overlapping, or one process finishing first. Use `harness.fake_os_users`, `trace_env.outer_env` and `trace_env.python_path`.
+7. Code tested only against the fake GitHub needs a check that the real `github.py` call returns the same shape (int, dict or None).
 
 ## State, processes and clocks
 
-9. Anything that now runs in parallel (`runner poll --pr N` children, queue slots) must not write the same state file without the lock, or read it while another process writes.
-10. Do not compare clocks from different sources (wall clock with `ps` etime, or two different "now"s). A host that sleeps, such as WSL2, drifts them apart.
-11. A fallback that quietly changes behaviour (cores instead of the host's `slots=`, a missing guide, an unreadable config) must say so where the Owner will see it.
+8. Anything that now runs in parallel (`runner poll --pr N` children, queue slots) must not write the same state file without the lock, or read it while another process writes.
+9. Do not compare clocks from different sources (wall clock with `ps` etime, or two different "now"s). A host that sleeps, such as WSL2, drifts them apart.
+10. A fallback that quietly changes behaviour (cores instead of the host's `slots=`, a missing guide, an unreadable config) must say so where the Owner will see it.
 
 ## Text from GitHub and from users
 
-12. Text the kit reads back from GitHub (PR bodies, comments, marks) must be parsed so that quoting, a wrapped line or a blank line cannot drop or forge a mark. Match the kit's own comments by author and marker, never by marker alone.
-13. A search by branch must use `owner:branch`, or GitHub ignores the filter.
-14. Shell command lines must be judged as the shell runs them (`sh -c 'cd x && python3 ...'`), not word by word.
+11. Text the kit reads back from GitHub (PR bodies, comments, marks) must be parsed so that quoting, a wrapped line or a blank line cannot drop or forge a mark. Match the kit's own comments by author and marker, never by marker alone.
+12. A search by branch must use `owner:branch`, or GitHub ignores the filter.
+13. Shell command lines must be judged as the shell runs them (`sh -c 'cd x && python3 ...'`), not word by word.
 
 ## Owner-facing text says what is true
 
-15. A status line must read differently when nothing was found and when nothing was checked (say which run it covers).
-16. Comments in kit-settings, docs/setup and the PR description must agree with what the code does; when two places disagree, find out which is true and fix the other.
-17. docs/HOW_IT_WORKS.md is a short overview for readers who are not technical. Most changes should leave it alone; touch it only when the flow a reader sees changes (a new actor or step), in a sentence, and put details in docs/setup or the code overview instead. The README diagram must still match the flow.
-18. Write down the recovery step for any state that can get stuck (a stale reviewer test, a pinned judge that cannot merge its own upgrade).
-19. The PR's title and first line state its purpose, not its last commit's message.
+14. A status line reads differently when nothing was found and when nothing was checked (say which run it covers), and a PR's title and first line state its purpose, not its last commit's message.
+15. Comments in kit-settings, docs/setup and the PR description must agree with what the code does; when two places disagree, find out which is true and fix the other.
+16. docs/HOW_IT_WORKS.md is a short overview for readers who are not technical. Most changes should leave it alone; touch it only when the flow a reader sees changes (a new actor or step), in a sentence, and put details in docs/setup or the code overview instead. The README diagram must still match the flow.
+17. Write down the recovery step for any state that can get stuck (a stale reviewer test, a pinned judge that cannot merge its own upgrade).
 
 ## Design
 
-20. Kit code stays general: no hard-coded names of the kit's own functions in a tool meant for any project.
-21. Changes to the Runner's judge reach hosts only after a release is pinned. Check that a settings change does not need a kit that is not pinned yet (trusted=yes before the trust option was released would have frozen merges).
-22. Keep a PR to one user-visible change where you can; a release PR that bundles many features makes every review round expensive. Say so as a NOTE, not a blocker.
+18. Kit code stays general: no hard-coded names of the kit's own functions in a tool meant for any project.
+19. Changes to the Runner's judge reach hosts only after a release is pinned. Check that a settings change does not need a kit that is not pinned yet (trusted=yes before the trust option was released would have frozen merges).
+20. Keep a PR to one user-visible change where you can; a release PR that bundles many features makes every review round expensive. Say so as a NOTE, not a blocker.
