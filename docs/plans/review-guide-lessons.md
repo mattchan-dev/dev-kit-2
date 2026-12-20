@@ -4,7 +4,7 @@ Asked by the Owner on Dec 20, 2026: write dev-kit-2 a review guide from lessons 
 
 ## Part 1: dev-kit-2's own guide
 
-- docs/REVIEW.md (draft attached): 22 points in 6 groups, each from a finding that came up in more than one review. Sources: the last review and To fix comment on PRs 30 to 66 (34 blocker and should-fix findings), the backlog, and earlier review notes.
+- docs/REVIEW.md (added in this PR): 22 points in 6 groups, each from a finding that came up in more than one review. Sources: the last review and To fix comment on PRs 30 to 66 (34 blocker and should-fix findings), the backlog, and earlier review notes.
 - It turns on with `option review-guide docs/REVIEW.md` in kit-settings (owner-only). That line only works once a release with PR 63 is pinned on main, so:
   - Now: one small PR adds docs/REVIEW.md (it changes nothing yet).
   - After the release with PR 63 is pinned: a one-line kit-settings PR turns it on.
