@@ -1,8 +1,8 @@
 # src
 
 covers: src/
-fingerprint: src/=72f0d1f032cfa52f0b62e187d86e223bada4fe34
-last-confirmed: feat-picked-tests-new-files
+fingerprint: src/=ba88c55f2906e558694e9115707bff8b692da099
+last-confirmed: feat-review-guide
 
 The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9+, standard library only).
 
@@ -78,7 +78,7 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 
 - `kit/queues.py`: machine-wide express / standard / heavy queues; standard and heavy slots are sized per host (cores, else the host config's `queue <name> slots=N` row, else `KIT_QUEUE_<NAME>_SLOTS`). A run's status record is left out once its pid is gone, or when `ps` says the process holding that pid started after the record was written (the run died and the pid came back).
 
-- `kit/review.py`: reviewer rows, fresh-session check, trust bound to command and version, last-line verdict, skip agreement notes, `ACCEPT:`/`REJECT:` answers to the agent's defer and won't-fix answers, per-row timeout, merge rule with `option owner-only-review-tools` trusted tools for owner-only files (default 1), where a tool's `changes` verdict turns into approval once every blocker that tool raised is cleared (release 3).
+- `kit/review.py`: reviewer rows, fresh-session check, trust bound to command and version, last-line verdict, skip agreement notes, `ACCEPT:`/`REJECT:` answers to the agent's defer and won't-fix answers, per-row timeout, merge rule with `option owner-only-review-tools` trusted tools for owner-only files (default 1), where a tool's `changes` verdict turns into approval once every blocker that tool raised is cleared (release 3); `option review-guide <path>` checks (a plain repo path; the file exists and no part of its path is a symlink, from the settings check) and the packet's `guide.md` with the prompt lines that name it.
 
 - `kit/reviewcmd.py`: `kit door`, `kit peer-review` (release 3).
 
@@ -88,7 +88,7 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 
 - `kit/runas.py`: runs the full check as the runner user, with `KIT_CPUS` set to its share of the cores; `runas.shared_dir` makes folders under /tmp that the runner and reviewer users can read.
 
-- `kit/runner.py`: the gate: hand-over to the kit `kit.lock` pins on the newest commit the gate let through (one hand-over at most, run as a child so `--all` reaches every repo; poll, nightly, release run, maintenance, dashboard; not the sweep or the audit; checksum-checked), poll (each PR checked in its own `runner poll --pr N` process, as many at once as heavy slots; the shared clone's git writes go one at a time under `Workspace.git_lock`; a standby host only fetches the active host's refs/kit/status), release tags after the Owner's yes for the release-tag door, supervise the full check as the runner user via `runas.py`, sign with `signer.py`, store `certs.py`, peer review (with every `kit answer` line the Agent posted; again on the same head after defer or won't-fix answers; a re-test when a trusted tool's version changed), the Owner's per-head peer review override line, the sign-off box and the link to it atop the PR body, merge, auto-revert.
+- `kit/runner.py`: the gate: hand-over to the kit `kit.lock` pins on the newest commit the gate let through (one hand-over at most, run as a child so `--all` reaches every repo; poll, nightly, release run, maintenance, dashboard; not the sweep or the audit; checksum-checked), poll (each PR checked in its own `runner poll --pr N` process, as many at once as heavy slots; the shared clone's git writes go one at a time under `Workspace.git_lock`; a standby host only fetches the active host's refs/kit/status), release tags after the Owner's yes for the release-tag door, supervise the full check as the runner user via `runas.py`, sign with `signer.py`, store `certs.py`, peer review (with every `kit answer` line the Agent posted; the project's review guide read from the target tip, never the PR head, or a note on the review comment when it is missing there; again on the same head after defer or won't-fix answers; a re-test when a trusted tool's version changed), the Owner's per-head peer review override line, the sign-off box and the link to it atop the PR body, merge, auto-revert.
 
 - `kit/scheduled.py`: nightly run (it prints the hotspots report; also the Gatekeeper PR that files kept reviewer notes in the backlog), release run, maintenance bots; each opens a PR or a report and merges nothing (release 4).
 

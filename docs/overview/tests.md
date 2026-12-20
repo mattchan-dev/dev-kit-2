@@ -1,8 +1,8 @@
 # tests
 
 covers: tests/
-fingerprint: tests/=01369cdbf066504c1f381e1979319f621a8ff22c
-last-confirmed: feat-picked-tests-new-files
+fingerprint: tests/=fccbadd477f804ae0f242e926dc594d8e0c36520
+last-confirmed: feat-review-guide
 
 Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_CPUS` workers, else one per core), longest first by the last run's times in the git-ignored `tests/.test-times.json`. Most tests drive the real kit.pyz in a sandbox; small unit cases (such as `LayoutTest`, `FoldTest` and `NotesPropertyTest` in `test_overview_notes.py`) import `kit` directly.
 
@@ -39,6 +39,8 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 - `proofs/release_door.py`: the `release-door` feature proof: in a scratch repo with a fake GitHub, release-N is tagged only after the Owner's yes, and only once per yes.
 
 - `proofs/remote_fakes.py`: fake ssh, sudo, tailscale and browser for `test_dashboard_remote.py` and the `dashboard open anywhere` proof.
+
+- `proofs/review_guide.py`: the `review guide` feature proof: the stand-in reviewer gets main's guide as guide.md even when the PR rewrites it, and `kit check` names a missing guide file.
 
 - `proofs/review_items_survive.py`: the `review items survive a failed check` feature proof, on the verify driver: a reviewer raises two items, the next push breaks the tests, and the To fix list keeps both beside the failed check.
 
@@ -129,6 +131,8 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 - `test_queue_ghosts.py`: a queue record whose pid came back as a newer process is left out; `ps` etime shapes are read, and an unknown age keeps the record.
 
 - `test_release_door.py`: the release door's "done when" (two-way rename, which tag requests the Gatekeeper honours).
+
+- `test_review_guide.py`: `option review-guide`: guide.md scrubbed and capped, the prompt names it only when present, bad paths and a missing file fail the settings check, a guide path that names a folder or symlink on main counts as missing, a symlinked guide fails the settings check, the reviewer gets main's guide when a PR rewrites it, and a PR that adds a missing guide is reviewed without it with a note.
 
 - `test_review_hardening.py`: release 3's unit cases (yes rules, verdict parser, trust, process-group timeout, both-way host check, Agent token, /tmp drop folders, launchd log path).
 

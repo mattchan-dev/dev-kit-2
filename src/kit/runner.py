@@ -627,12 +627,13 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
     if answers and len(results) < len(done):
         count_round(ws, pr, "%s#%s" % (pr["head_sha"], answers))
     finished = {r.get("tool") for r in results}
+    guide, guide_problem = review_guide(ws, base)
     packet = runas.shared_dir("kit-review-")
     try:
         diff = gitutil.run(["diff", "%s...%s" % (base, pr["head_sha"])], cwd=ws.git_dir).stdout
         evidence = render_evidence(ws, record) if record.get("proofs") else "No feature proofs ran.\n"
         review.write_packet(packet, diff, rules_text(ws, base), evidence, pr.get("body") or "",
-                            history + agent_answers(ws, pr["number"], settings.role_login("agent")))
+                            history + agent_answers(ws, pr["number"], settings.role_login("agent")), guide)
         tested = review.load_tested(ws.host.state_dir())
         for row in rows:
             if row.name in finished:
@@ -642,12 +643,33 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
                 tested = review.load_tested(ws.host.state_dir())
             result = review.safe_review(row, pr, packet, tool_runner, tested, isolated, base)
             result.update(answers=answers, answered=dict(pairs), **({"retest": note} if note else {}))
+            if guide_problem:
+                result["guide_problem"] = guide_problem
             results.append(result)
             ws.update_state(lambda state: state.setdefault("reviews", {}).__setitem__(key, list(results)))
     finally:
         shutil.rmtree(packet, ignore_errors=True)
     ws.gh.upsert_comment(ws.repo, pr["number"], review.MARKER, review.render(results, pr["head_sha"]))
     return results
+
+
+def review_guide(ws: Workspace, base: str) -> Tuple[Optional[str], str]:
+    """(guide text, problem) for `option review-guide <path>`, read from the target tip the review is against and never
+    from the PR head, so a PR cannot rewrite the checklist it is reviewed by. (None, "") when no guide is set. When the
+    file is missing there the review runs without it and says why: the full check already fails every PR whose tree
+    lacks the file, so the PR under review is the one that adds it back."""
+    target_settings = ws.settings_at(base)
+    if not review.guide_set(target_settings):
+        return None, ""
+    path = review.guide_path(target_settings)
+    bad = review.guide_path_problem(path)
+    if bad:
+        return None, bad
+    entry = gitutil.run(["ls-tree", base, "--", path], cwd=ws.git_dir, check=False).stdout.split()
+    text = ws.show(base, path) if entry[:2] in (["100644", "blob"], ["100755", "blob"]) else None
+    if text is None:
+        return None, review.missing_guide(path, ws.target, base)
+    return text, ""
 
 
 def agent_answers(ws: Workspace, number: int, agent: str) -> str:

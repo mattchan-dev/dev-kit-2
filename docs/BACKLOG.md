@@ -31,6 +31,7 @@ Generated from `docs/backlog/` (one file per ticket; add one with `kit backlog a
 | [B-028](backlog/B-028-use-one-clock-for-override-and-quiet-period-time.md) | Use one clock for override and quiet-period times | open | 2026-12-18 |
 | [B-029](backlog/B-029-work-out-the-to-fix-state-once-per-poll.md) | Work out the To fix state once per poll | open | 2026-12-18 |
 | [B-030](backlog/B-030-write-a-state-table-for-the-to-fix-item-lifecycl.md) | Write a state table for the To fix item lifecycle | open | 2026-12-18 |
+| [B-031](backlog/B-031-make-the-review-guide-path-owner-only.md) | Make the review guide path owner-only | open | 2026-12-19 |
 
 ## Reported problems
 

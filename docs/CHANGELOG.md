@@ -10,6 +10,7 @@ Newest first. Each PR adds a file in `changelog.d/` with `kit changelog add`; th
 - Upgrade the kit from release-7 to release-8: agent wakes on To fix, trusted reviewer agreement, parallel full checks, hotspots and verify driver, property and model rows, publish on tag, standby dashboard
 - Answer review items in one comment per push and link the sign-off box
 - kit check on the agent's machine runs only the tests tied to its edits (pick=trace); the Runner still runs every test
+- Peer reviewers get the project's review guide (option review-guide <path>), read from main, never from the PR
 
 ## 2026-12-18
 
