@@ -1,6 +1,6 @@
 # Review guide
 
-The project's checklist for peer reviewers. Each point comes from a finding that came up in more than one review. Check the change against every point that applies, and name the point in any finding it leads to.
+The project's checklist for peer reviewers. Each point comes from a problem that came up in more than one review. Check the change against every point that applies, and name the point in any finding it leads to.
 
 ## Proof on this exact commit
 
