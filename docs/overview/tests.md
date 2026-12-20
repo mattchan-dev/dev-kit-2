@@ -1,12 +1,12 @@
 # tests
 
 covers: tests/
-fingerprint: tests/=34fef20cd1dd1a97c2910950e552b8ecdfb4f972
-last-confirmed: feat-agent-wake
+fingerprint: tests/=01369cdbf066504c1f381e1979319f621a8ff22c
+last-confirmed: feat-picked-tests-new-files
 
 Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_CPUS` workers, else one per core), longest first by the last run's times in the git-ignored `tests/.test-times.json`. Most tests drive the real kit.pyz in a sandbox; small unit cases (such as `LayoutTest`, `FoldTest` and `NotesPropertyTest` in `test_overview_notes.py`) import `kit` directly.
 
-- `harness.py`: builds a sandbox per test: a fake GitHub (bare repos with a pre-receive hook that plays the ruleset and write access), the Owner's and the Agent's clones, and one or two Runner host configs with their own signing keys. The sandbox host config names users no real account has and the sandbox's kit gets none of the outer run's `KIT_*` variables and one heavy slot (a test that needs more passes `KIT_QUEUE_HEAVY_SLOTS`), so the suite gives the same result when the Runner's own user runs it; a test that needs OS users or admin rights takes them from `harness.fake_os_users` (only those users exist, admin only when asked), so it passes the same on the Mac, the ThinkPad, CI and cloud sessions; tests that need `sudo -n -u nobody` fail on GitHub Actions and are reported as skipped where that user has no sudo (`require_sudo_nobody`).
+- `harness.py`: builds a sandbox per test: a fake GitHub (bare repos with a pre-receive hook that plays the ruleset and write access), the Owner's and the Agent's clones, and one or two Runner host configs with their own signing keys. The sandbox host config names users no real account has and the sandbox's kit gets none of the outer run's `KIT_*` variables and one heavy slot (a test that needs more passes `KIT_QUEUE_HEAVY_SLOTS`), so the suite gives the same result when the Runner's own user runs it (only `KIT_TRACE_DIR` and `KIT_TRACE_TEST` pass through, so picked tests learn what the sandbox's kit runs; `harness.outer_env` does the same for tests that start a kit outside a sandbox, and `harness.python_path` keeps the hook on a PYTHONPATH such a test sets; both come from `trace_env.py`); a test that needs OS users or admin rights takes them from `harness.fake_os_users` (only those users exist, admin only when asked), so it passes the same on the Mac, the ThinkPad, CI and cloud sessions; tests that need `sudo -n -u nobody` fail on GitHub Actions and are reported as skipped where that user has no sudo (`require_sudo_nobody`).
 
 - `layout_cases.py`: the ported iOS layout cases used by `test_layout.py`.
 
@@ -32,6 +32,8 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 
 - `proofs/parallel_checks.py`: the `parallel full checks` feature proof: two PRs with 3-second checks overlap on a 2-slot host and run one after the other on a 1-slot host (helpers in `test_parallel_runner.py`).
 
+- `proofs/picked_tests.py`: the `picked tests` feature proof: a toy repo with a `pick=trace` tests row and a copy of `run_tests.py`; after the first run each `kit check` logs which tests really ran: an edit inside a function runs only its callers (also through a subprocess), an edit outside functions runs the file's tests, a docs edit runs its suite's `tests=`, a new test runs alone, a failing test reruns until it passes, a runner change and `--all-tests` run all.
+
 - `proofs/pr_evidence.py`: the `kit pr posts evidence` feature proof: runs `kit test-drive` and `kit pr` against the fake GitHub and keeps the output, the comment, the PR body and the evidence ref as text.
 
 - `proofs/release_door.py`: the `release-door` feature proof: in a scratch repo with a fake GitHub, release-N is tagged only after the Owner's yes, and only once per yes.
@@ -40,7 +42,7 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 
 - `proofs/review_items_survive.py`: the `review items survive a failed check` feature proof, on the verify driver: a reviewer raises two items, the next push breaks the tests, and the To fix list keeps both beside the failed check.
 
-- `proofs/review_loop.py`: the `review loop` feature proof: a reviewer blocker and an Owner comment reach the agent (a stranger's comment is ignored), the agent answers with `kit answer`, `kit pr --watch` wakes, and the round limit stops the loop.
+- `proofs/review_loop.py`: the `review loop` feature proof: a reviewer blocker and an Owner comment reach the agent (a stranger's comment is ignored), the agent answers with `kit answer`, `kit pr --watch` wakes, and the round limit stops the loop; the answer comment and the PR body link to the sign-off box.
 
 - `proofs/reviewer_agreement.py`: the `reviewer agreement` feature proof: a declined blocker accepted on a re-review of the same head merges with the Owner's approval; a changes verdict with nothing to answer merges after the Owner's override tick and reason.
 
@@ -56,9 +58,11 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 
 - `props/to_fix_list.py`: the `to fix list` property row: items, ids and Owner ticks survive render and the readers, and a failed check keeps the reviewer items.
 
-- `run_tests.py`: the parallel test runner the `tests` check uses; one combined report and a nonzero exit on any failure.
+- `run_tests.py`: the parallel test runner the `tests` check uses; one combined report and a nonzero exit on any failure. With `KIT_PICK_FILE` from `kit check` it runs only the picked tests and any test the kit does not know yet, and wraps each test in `kit_trace.begin` and `end` when the kit's trace hook is loaded.
 
 - `test_agent_wake.py`: the scheduled watcher: open item ids (never decided by words in an item's own text; generated texts parse back), the re-review key (ids and answers only), per-tool blocker clearing, an override reason only from after the head, claim host names that read back, a new Owner comment on the same head starts a new session and the same items never two, a stopped loop starts nothing, claims from other hosts (fresh, stale, done) and this host, the session cap; a session's input, environment, claims, time limit and broken claim; the branch worktree; the Claude allowlist command and the systemd and launchd schedules; `kit pr --title` lives in `test_kit_made_prs.py`; the evidence comment after a check with no proofs; the Runner's re-test after a tool's version changes; on a sandbox, the reviewer accepting a won't-fix (and its changes verdict no longer blocking, with no further review or round after later polls or an Owner tick), a rejected defer open again with its backlog item filed (no further review until a new answer, which is reviewed and accepted; none at all once the loop stops), another tool's ACCEPT not counting, a re-review waiting for the agent to go quiet, and the Owner's per-head override with a reason; a notes-only review waking nobody, unanswered notes kept at merge and filed by the nightly run's Gatekeeper PR.
+
+- `test_answers_comment.py`: one `kit answer` call with two answers posts one comment that ends with the sign-off box link, both answers reach the To fix list, bad pairs are refused before anything is posted, and the PR body starts with the sign-off link, kept once by `kit pr`, moved back to the top when other text is put above it, and added to the body as it is when the Runner writes it, not as the poll read it.
 
 - `test_app.py`: the App manifest flow against a fake GitHub, and finding the install afterwards with a real RSA key made at run time.
 
@@ -112,6 +116,8 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 
 - `test_parallel_runner.py`: heavy and standard slots from the cores, the host config row and the env, and from the cores when the host config is missing or unreadable; `KIT_CPUS` in the runner user's environment; the dashboard's "N at a time"; `Workspace.git_lock` keeps another process out and nests in one; two PRs checked at once on a 2-slot host and each once; when both pass at once one merges and the other waits and is checked again; a PR another run holds is left alone; a crashed PR check is reported and the poll exits nonzero; `runner poll --all` reaches every repo after handing over to the pinned kit; `run_tests.py` reports failures, errors and a module's import error and exits nonzero.
 
+- `test_picktests.py`: picked tests: which function owns a line (decorators and signatures belong to the scope around them), edits from a real git diff, the run-everything triggers, traced names mapped to repo paths (zipapp paths too), picking by function, file, suite and earlier failure, the map's base moving only on a known outcome, the real hook in child processes (exit, SIGTERM, exec and a fork-based multiprocessing child write the trace; SIGKILL and os._exit leave a marker that keeps the test picked), the check cache keeping a full traced pass and never a picked one, the hook folder made private under a umask of 002 and refused under another owner or a folder anyone can write, a removed `-- ` line never read as a diff header, module-level code added in a hunk that starts in a function, a test file tied to the modules it imports, a Python child started without the trace variables, with a PYTHONPATH that drops the hook or through `sh`, a listed folder in the trace (but not the folders the import system or traceback code lists) and a file added to it picking its tests, a Python file read as text in the trace and picking its test for any edit, a map kit cannot save being a note, a pick file kit cannot write leaving no trace folder, a check given its own runner never picking, a function run while a module is imported marked as import-time and an edit to it picking every test tied to its file, a deleted test file not running everything, a failure another check saved meanwhile kept, a refused or unwritable hook folder turning picking off, a runner that raises leaving no trace folder, who never picks, a full check never picking, and `run_tests.py` running picked and unknown tests.
+
 - `test_pinned_kit.py`: the scheduled jobs (but the sweep and the audit) and the dashboard service run with the kit main pins, up or down, with no install; a checksum mismatch refuses (the dashboard keeps serving its own kit); the dashboard exits 75 on a new pin and its service restarts on any exit; several repos where some hand over and some fail; the install line run for real (fresh folder, checksum before and after; generated kit.lock values never run as shell); a kit without the certified-pin rule (built from this checkout with the capability taken out, so no git history is needed) is never handed over to; the pin watcher survives an error; every command's line (and every kind of option) rebuilt from its parsed args parses back the same; the sweep and the audit never follow a pin; a changed cached judge is written again, and many writers at once never leave a partial one.
 
 - `test_pr_body_login.py`: the PR body shows plain marks the preflight check still reads, and the Agent's login comes from its own token.
@@ -133,6 +139,8 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 - `test_rules.py`: small rule cases.
 
 - `test_skipped_marks.py`: marks read only from the preflight section, a failed check keeping the review items (the Dec 18 case), the hotspots sweep, the verify driver's scenarios, and each property row on a fixed seed.
+
+- `trace_env.py`: how a test builds a child environment picked tests still trace (`outer_env`, `python_path`, `trace_variables`), with no side effects, so the remote fakes, which also run as programs, use it too.
 
 - `verify.py`: the reusable verify driver: `Drive` runs a scenario on the harness Sandbox and writes the user's log; `verify.py list` names the proofs built on it.
 

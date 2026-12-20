@@ -869,14 +869,20 @@ def no_evidence(head: str) -> str:
 def post_sign_off(gh: github.GitHub, repo: str, pr: Dict[str, Any], record: Dict[str, Any], owner: str,
                   reviews: Optional[List[Dict[str, Any]]] = None, extra: Optional[List[tuple]] = None, *,
                   review_round: Optional[int] = None) -> None:
-    """Post or refresh the sign-off box. Only the Owner's own ticks are kept; any other tick is cleared again."""
+    """Post or refresh the sign-off box, and start the PR body with a link to it (on the body as it is now, so an edit
+    made during the check is kept). Only the Owner's own ticks are kept; any other tick is cleared again."""
     items = sign_off_items(record, reviews or [], pr.get("body") or "", extra)
     comment = gh.find_comment(repo, pr["number"], preflight.SIGN_OFF_MARKER, gh.login)
     keep: Dict[str, bool] = {}
     if comment:
         keep = preflight.owner_ticks(gh.comment_revisions(repo, comment["id"]), owner)
     not_ready = "" if "sign_off" in record else check_failed_early(record)
-    gh.upsert_comment(repo, pr["number"], preflight.SIGN_OFF_MARKER, preflight.render_sign_off(items, keep, not_ready, review_round))
+    box = gh.upsert_comment(repo, pr["number"], preflight.SIGN_OFF_MARKER, preflight.render_sign_off(items, keep, not_ready, review_round))
+    current = gh.get_pr(repo, pr["number"]).get("body") or ""
+    body = preflight.with_sign_off_link(current, preflight.sign_off_url(repo, pr["number"], box))
+    if body != current:
+        gh.update_pr(repo, pr["number"], body=body)
+    pr["body"] = body
 
 
 def needs_update(record: Dict[str, Any]) -> bool:

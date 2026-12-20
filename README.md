@@ -14,6 +14,8 @@ What holds the merge: the Owner's items, until the Owner ticks them. A trusted r
 
 `kit check` on an agent's machine reuses a check's pass on exactly the same code; `kit check --no-cache` or `cache=no` on a check row runs it fresh, and the Runner always runs every check.
 
+A check row with `pick=trace` (this repo's tests row) runs only the tests tied to the edits since its last local pass (`--no-cache` does not turn picking off); `kit check --all-tests` runs them all, and the Runner runs every test. To turn it on in another project: [docs/setup/picked-tests.md](docs/setup/picked-tests.md).
+
 New here, or not an engineer? Start with [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md), a plain-language tour with worked examples.
 
 Set up a new machine or project: [docs/setup/start-here.md](docs/setup/start-here.md) (one line: `curl -fsSL https://github.com/<org>/dev-kit-2/releases/latest/download/install.sh | sh`; `kit setup status` shows what is left). Install in a project by hand: `python3 kit.pyz install --dry-run`, then without `--dry-run`. `python3 kit.pyz --help` lists every command. Where things stand: [docs/STATUS.md](docs/STATUS.md). GitHub org and Gatekeeper App setup: [docs/setup/github-app.md](docs/setup/github-app.md). Doors and peer review: [docs/setup/doors-and-review.md](docs/setup/doors-and-review.md). Scheduled runs, stats and auto-merge: [docs/setup/automation.md](docs/setup/automation.md).

@@ -1,6 +1,6 @@
 """Proof: the review loop as the Owner and the agent see it. A trusted reviewer raises a blocker, the Owner comments
 (a stranger's comment is ignored), the agent answers with `kit answer`, `kit pr --watch` wakes on the results, and the
-round limit stops the loop. Writes $KIT_EVIDENCE_DIR/review-loop.log."""
+round limit stops the loop. The answer comment and the PR body both link the Owner to the sign-off box. Writes $KIT_EVIDENCE_DIR/review-loop.log."""
 import os
 import sys
 import tempfile
@@ -44,6 +44,9 @@ def main() -> int:
         blocker = [line.split("`")[1] for line in body.splitlines() if "**blocker**" in line][0]
         log += ["$ kit answer %s \"won't fix: callers never pass an empty list\"" % blocker,
                 sb.kit_run(["answer", blocker, "won't fix: callers never pass an empty list"], sb.agent, "agent").stdout]
+        answer_comment = gh.list_comments("org/app", number)[-1]["body"]
+        pr_top = gh.get_pr("org/app", number)["body"].split("\n")[0]
+        log += ["== the agent's answer comment", answer_comment, "== the PR body's first line", pr_top, ""]
         sb.commit({"tests/test_util.py": "from app.util import first\nassert first([1]) == 1\n"}, "Test the helper")
         watch = sb.kit_run(["pr", "--session", "test:session-1", "--watch", "--watch-timeout", "2", "--watch-interval", "1"],
                            sb.agent, "agent", check=False)
@@ -54,7 +57,10 @@ def main() -> int:
         log += ["$ kit pr --watch  (after the poll: exit %d)" % watch.returncode, watch.stdout]
         box = gh.find_comment("org/app", number, preflight.SIGN_OFF_MARKER)["body"]
         log += ["== sign-off box", box]
-        ok = ("Delete app/main.py" not in watch.stdout and "Round limit reached" in watch.stdout
+        sign_off = gh.find_comment("org/app", number, preflight.SIGN_OFF_MARKER)["id"]
+        url = preflight.sign_off_url("org/app", number, sign_off)
+        ok = ("[Sign-off box](%s)" % url in answer_comment and pr_top.endswith("[sign-off box](%s)" % url)
+              and "Delete app/main.py" not in watch.stdout and "Round limit reached" in watch.stdout
               and "review loop stopped after 2 rounds" in box and "Peer review: 2 rounds" in box)
         log.append("RESULT: %s" % ("works" if ok else "FAILS"))
     finally:

@@ -34,6 +34,12 @@ def disabled_reason(role: str, no_cache: bool = False, env: Optional[Dict[str, s
         return "--no-cache"
     if env.get("KIT_NO_CACHE", "") not in ("", "0"):
         return "KIT_NO_CACHE"
+    return local_only_reason(role, env)
+
+
+def local_only_reason(role: str, env: Optional[Dict[str, str]] = None) -> str:
+    """Why this run is not an agent's own local run (the Runner's roles, CI, the host's service users), or ""."""
+    env = os.environ if env is None else env
     if role != "agent":
         return "the %s never uses the cache" % role
     if any(env.get(name, "") not in ("", "false", "0") for name in CI_ENV):

@@ -7,12 +7,13 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "src"))
 
 from kit import preflight
+from trace_env import outer_env, python_path
 
 _BUILT: Dict[str, str] = {}
 # Under /tmp, not $TMPDIR: on macOS that is private to this user, and the sandbox runner user (nobody) must read it.
@@ -167,7 +168,7 @@ class Sandbox:
     def env(self, actor: str, host: Optional[str] = None, **extra: str) -> Dict[str, str]:
         # Nothing from the outer run leaks in: a kit that runs these tests (the Runner sets KIT_ROLE and more) must not
         # change what the sandboxed kit does.
-        env = {k: v for k, v in os.environ.items() if not k.startswith("KIT_")}
+        env = outer_env()
         for key in ("CI", "GITHUB_ACTIONS", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "PYTHONDONTWRITEBYTECODE"):
             env.pop(key, None)
         env.update(KIT_GITHUB_FAKE=self.state, KIT_GITHUB_ACTOR=actor, KIT_QUEUE_DIR=os.path.join(self.dir, "queues"),
