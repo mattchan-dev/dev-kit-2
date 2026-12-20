@@ -16,7 +16,7 @@ import shutil
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
-from kit import doors, preflight, review, runas, secretguard, tofix
+from kit import doors, generate, gitutil, preflight, review, runas, secretguard, tofix
 from kit.settings import Settings
 
 MARKER = "<!-- kit:guide-suggestions -->"
@@ -62,6 +62,13 @@ def period(settings: Settings) -> Tuple[Optional[float], str]:
     return PERIODS[value], ""
 
 
+def settings_notes(settings: Settings) -> List[str]:
+    """A suggestions option with no guide to suggest for does nothing; say so (never a failure)."""
+    if settings.first("option", OPTION) is not None and settings.first("option", "review-guide") is None:
+        return ["option %s does nothing without option review-guide <path>" % OPTION]
+    return []
+
+
 def settings_problems(settings: Settings) -> List[str]:
     if settings.first("option", OPTION) is None:
         return []
@@ -83,7 +90,6 @@ def due(state: Dict[str, Any], seconds: Optional[float], now: float) -> bool:
 
 
 def backlog_titles(ws, tip: str) -> List[str]:
-    from kit import generate, gitutil
     names = gitutil.run(["ls-tree", "--name-only", tip, generate.BACKLOG_DIR + "/"], cwd=ws.git_dir, check=False).stdout.split()
     return sorted(os.path.splitext(os.path.basename(n))[0] for n in names if n.endswith(".md"))
 
@@ -163,17 +169,22 @@ def in_guide(text: str, guide: str) -> bool:
     return any(line.strip().lstrip("-*").strip() == text for line in guide.splitlines())
 
 
-def new_suggestions(found: List[Dict[str, Any]], items: Dict[str, Dict[str, Any]], guide: str) -> List[Dict[str, Any]]:
+def new_suggestions(found: List[Dict[str, Any]], items: Dict[str, Dict[str, Any]], guide: str,
+                    known: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """The first MAX_SUGGESTIONS found suggestions worth listing: new (also within this run), not already in the guide,
-    citing lesson ids, and citing some id beyond those of every rejected suggestion (a rewording of a rejected point
-    counts as rejected)."""
+    citing ids of kept lessons (known) from at least MIN_PRS different PRs, and citing some id beyond those of every
+    rejected suggestion (a rewording of a rejected point counts as rejected). Made-up ids are left out of what the
+    issue shows."""
+    pr_of = {l["id"]: l["pr"] for l in known}
     dropped = [set(s.get("ids", [])) for s in items.values() if s["status"] == "rejected"]
     out: List[Dict[str, Any]] = []
     for s in found:
-        if s["id"] in items or s["id"] in {o["id"] for o in out} or in_guide(s["text"], guide) or not s["ids"] \
-                or any(set(s["ids"]) <= ids for ids in dropped):
+        real = sorted(i for i in s["ids"] if i in pr_of)
+        if s["id"] in items or s["id"] in {o["id"] for o in out} or in_guide(s["text"], guide) \
+                or len({pr_of[i] for i in real}) < MIN_PRS or any(set(real) <= ids for ids in dropped):
             continue
-        out.append(s)
+        prs = sorted({pr_of[i] for i in real})
+        out.append(dict(s, ids=real, **{"from": "PRs %s; %s" % (", ".join(map(str, prs)), ", ".join(real))}))
     return out[:MAX_SUGGESTIONS]
 
 
@@ -250,7 +261,7 @@ def suggest(ws, settings: Settings, tool_runner: review.ToolRunner, open_pr, now
             s["status"] = "applied"
     waiting = [s for s in items.values() if s["status"] in ("accepted", "in-pr")]
     pr_number = None
-    if waiting:
+    if any(s["status"] == "accepted" for s in waiting):
         pr_number = open_pr(ws, BRANCH, "Review guide: add accepted suggestions",
                             "%d review guide point%s the Owner accepted in %s." % (len(waiting), "" if len(waiting) == 1 else "s",
                                                                                  "issue #%s" % issue if issue else "the suggestions issue"),
@@ -272,7 +283,7 @@ def suggest(ws, settings: Settings, tool_runner: review.ToolRunner, open_pr, now
             state["failed"] = "reviewer %s exited %s%s" % (row.args[0] if row.args else "row", code, "" if output.strip() else " with no output")
         else:
             found, revisit = parse(output)
-            for s in new_suggestions(found, items, guide):
+            for s in new_suggestions(found, items, guide, ws.load_state().get("review_lessons", [])):
                 items[s["id"]] = {"text": s["text"], "from": s["from"], "ids": s["ids"], "status": "open", "at": now}
                 asked += 1
             state.update(revisit=revisit, last_run=now, through=max(l.get("at", 0.0) for l in lessons_now), failed="")

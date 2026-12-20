@@ -15,7 +15,7 @@ from kit.settings import load_text
 
 GUIDE = "# Review guide\n\n## Hardware\n\n- Every motor change names its current limit.\n"
 POINT = "Check that every new sensor read has a timeout."
-CITES = "PRs 1, 2; aa11bb22"
+CITES = "PRs 1, 2; %s"
 LESSON_REVIEWER = """#!/bin/sh
 prompt=$(cat)
 case "$prompt" in
@@ -23,9 +23,10 @@ case "$prompt" in
 *"review guide useful"*)
   [ -f "$0.fail" ] && exit 1
   cp lessons.md "$0.lessons"
+  ids=$(grep -oE '`[0-9a-f]{8}`' lessons.md | tr -d '`' | tr '\\n' ' ')
   [ -f rejected.md ] && cp rejected.md "$0.rejected"
   [ -f guide.md ] && cp guide.md "$0.guide"
-  printf '{"session_id": "g-1", "result": "SUGGEST: %s | CITES\\\\nREVISIT: Every motor change: missed in two PRs"}\\n' "$POINT" ;;
+  printf '{"session_id": "g-1", "result": "SUGGEST: %s | CITES\\\\nREVISIT: Every motor change: missed in two PRs"}\\n' "$POINT" "$ids" ;;
 *) printf '{"session_id": "fresh-%s", "result": "## Implementation review\\\\nSHOULD-FIX: the sensor read on %s has no timeout\\\\nSHOULD-FIX: the retry loop on %s never gives up\\\\nSHOULD-FIX: log the read error on %s\\\\n## Design review\\\\nno design impact\\\\nVERDICT: approve"}\\n' "$$" "$PWD" "$PWD" "$PWD" ;;
 esac
 """
@@ -69,6 +70,9 @@ class LessonsUnitTest(unittest.TestCase):
         self.assertEqual(lessons.settings_problems(load_text("option  review-guide-suggest  monthly\n")), [])
         self.assertEqual(lessons.settings_problems(load_text("option  review-guide-suggest  daily\n")),
                          ["option review-guide-suggest daily: use weekly, monthly or off"])
+        self.assertEqual(lessons.settings_notes(load_text("option  review-guide-suggest  weekly\n")),
+                         ["option review-guide-suggest does nothing without option review-guide <path>"])
+        self.assertEqual(lessons.settings_notes(load_text("option  review-guide-suggest  weekly\noption  review-guide  docs/R.md\n")), [])
 
     def test_packet_is_scrubbed_and_the_prompt_treats_it_as_data(self):
         folder = tempfile.mkdtemp()
@@ -100,17 +104,24 @@ class LessonsUnitTest(unittest.TestCase):
         self.assertEqual(lessons.rejected(comments, "owner"), [sid])
 
     def test_new_suggestions_drop_rewordings_of_rejected_points_uncited_ones_and_cap_at_three(self):
+        known = [dict(lesson(pr, n), id=i) for pr, n, i in ((1, 1, "aa11bb22"), (2, 2, "cc33dd44"), (3, 3, "ee55ff66"), (4, 4, "99999999"))]
+        three = ["aa11bb22", "cc33dd44", "ee55ff66"]
+
         def found(text, ids):
             return {"id": lessons.suggestion_id(text), "text": text, "from": ", ".join(ids), "ids": ids}
-        items = {"r1": {"text": "Old point.", "ids": ["aa11bb22", "cc33dd44"], "status": "rejected"}}
-        got = lessons.new_suggestions([found("Old point, reworded.", ["aa11bb22"]), found("No source.", []),
-                                       found("In the guide.", ["99999999"]), found("Builds on it.", ["aa11bb22", "ee55ff66"]),
-                                       found("Two.", ["11111111"]), found("Two.", ["11111111"]), found("Three.", ["22222222"]),
-                                       found("Four.", ["33333333"])],
-                                      items, "- In the guide.\n")
+        items = {"r1": {"text": "Old point.", "ids": ["aa11bb22", "cc33dd44", "99999999"], "status": "rejected"}}
+        got = lessons.new_suggestions([found("Old point, reworded.", ["aa11bb22", "cc33dd44", "99999999"]), found("No source.", []),
+                                       found("In the guide.", three), found("Builds on it.", three),
+                                       found("Two.", three), found("Two.", three), found("Three.", three), found("Four.", three)],
+                                      items, "- In the guide.\n", known)
         self.assertEqual([s["text"] for s in got], ["Builds on it.", "Two.", "Three."], "a repeat within one run counts once")
-        self.assertEqual(len(lessons.new_suggestions([found("Two.", ["11111111"])], {}, "- Two. And more.\n")), 1,
+        self.assertEqual(got[0]["from"], "PRs 1, 2, 3; aa11bb22, cc33dd44, ee55ff66", "the issue shows the kept sources")
+        self.assertEqual(len(lessons.new_suggestions([found("Two.", three)], {}, "- Two. And more.\n", known)), 1,
                          "a point inside a longer line is not in the guide")
+        self.assertEqual(lessons.new_suggestions([found("Made up.", ["deadbeef", "aa11bb22", "cc33dd44"])], {}, "", known), [],
+                         "made-up ids don't count, so two real PRs are too few")
+        self.assertEqual(lessons.new_suggestions([found("Two PRs.", ["aa11bb22", "cc33dd44"])], {}, "", known), [],
+                         "a problem seen in fewer than three PRs is no guide point")
 
     def test_apply_adds_points_under_the_lessons_section_once(self):
         once = lessons.apply(GUIDE, ["New point."])
@@ -192,7 +203,7 @@ class SuggestionsSandboxTest(SandboxTest):
         gh = sb.fake("owner")
         issue, comment = self.suggestions(gh)
         sid = lessons.suggestion_id(POINT)
-        self.assertIn("- [ ] `%s` %s _(from %s)_" % (sid, POINT, CITES), comment["body"])
+        self.assertIn("- [ ] `%s` %s _(from PRs %d, %d, %d; " % (sid, POINT, first, second, third), comment["body"])
         self.assertIn("Every motor change: missed in two PRs", comment["body"])
         self.assertEqual(sb.main_tip(), main_before, "suggesting changes nothing on main")
 
@@ -214,7 +225,7 @@ class SuggestionsSandboxTest(SandboxTest):
         sb.fake("x").close_pr("org/app", pr["number"], merged=True)
         self.nightly()
         body = self.suggestions(gh)[1]["body"]
-        self.assertIn("Applied so far: 1.", body, "a merged guide PR applies its points, even reworded")
+        self.assertIn("Applied so far: 1.", body, "a merged guide PR applies its points")
         self.assertIsNone(sb.fake("x").find_pr("org/app", lessons.BRANCH), "no new guide PR after the merge")
 
     def test_a_rejected_suggestion_is_dropped_and_not_offered_again(self):

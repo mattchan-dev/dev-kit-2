@@ -110,6 +110,8 @@ def nightly(ws: Workspace, settings: Settings, runner_user: Optional[str]) -> Di
 
 def guide_suggestions(ws: Workspace, settings: Settings) -> str:
     """The review guide suggestions pass (kit.lessons); a failure says why in one line and never stops the run."""
+    if settings.first("option", "review-guide") is None:
+        return ""
     try:
         tool_runner, _ = reviewer_setup(ws.host, ws.gh)
         return lessons.suggest(ws, settings, tool_runner, gatekeeper_pr)
