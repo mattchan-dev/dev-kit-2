@@ -42,7 +42,7 @@ def main() -> int:
         main_before = sb.main_tip()
         first = nightly()
         gh = sb.fake("owner")
-        issue = gh.find_issue("org/app", lessons.ISSUE_TITLE)
+        issue = gh.find_issue("org/app", None, ["kit-gatekeeper[bot]"], label=lessons.LABEL)
         comment = gh.find_comment("org/app", issue, lessons.MARKER) if issue else None
         body = comment["body"] if comment else "(none)"
         sid = lessons.suggestion_id(POINT)
@@ -63,7 +63,7 @@ def main() -> int:
                    ("main's guide is unchanged until that PR merges", git(["show", "main:docs/REVIEW.md"], sb.base) == GUIDE.strip(), "")]
     finally:
         sb.cleanup()
-        for suffix in ("", ".lessons", ".guide"):
+        for suffix in ("", ".lessons", ".guide", ".rejected"):
             if os.path.exists(tool + suffix):
                 os.unlink(tool + suffix)
     report = ["%s  %s (saw %s)" % ("ok  " if ok else "FAIL", label, seen) for label, ok, seen in checks]

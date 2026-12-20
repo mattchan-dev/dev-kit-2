@@ -103,7 +103,8 @@ def nightly(ws: Workspace, settings: Settings, runner_user: Optional[str]) -> Di
     out["line"] = "nightly %s: %s%s%s; %s" % (candidate.commit[:10], "ok" if out["ok"] else "FAILED (issue #%s)" % out["report"],
                                               ", PR #%s" % out["pr"] if out["pr"] else "",
                                               ", notes PR #%s" % out["notes_pr"] if out["notes_pr"] else "", hotspots_line)
-    out["line"] += "; " + out["guide_line"]
+    if out["guide_line"]:
+        out["line"] += "; " + out["guide_line"]
     return out
 
 

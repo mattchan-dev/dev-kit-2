@@ -999,7 +999,7 @@ def merge(ws: Workspace, number: int, settings: Settings, record: Optional[Dict[
     notes = tofix.unlogged_notes(fix["items"], number) if not github.same_login(pr.get("author", ""), gh.login) else []
     if notes:
         ws.update_state(lambda state: state.setdefault("review_notes", []).extend(notes))
-    learned = lessons.from_merge(fix["items"], number, time.time())
+    learned = lessons.from_merge(fix["items"], number, time.time()) if not github.same_login(pr.get("author", ""), gh.login) else []
     if learned:
         ws.update_state(lambda state: lessons.keep(state, learned))
     if overridden:
