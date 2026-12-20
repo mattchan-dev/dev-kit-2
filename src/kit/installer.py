@@ -64,6 +64,7 @@ if [ -n "$old_launcher" ]; then
 fi
 if [ -z "${KIT_NO_SETUP:-}" ] && [ -r /dev/tty ] && [ -t 1 ]; then
   say ""
+  rm -rf "$d"
   exec python3 "$LAUNCHER" setup "$@" < /dev/tty
 fi
 say "Next: kit setup"

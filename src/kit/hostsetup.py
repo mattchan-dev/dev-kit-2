@@ -228,8 +228,10 @@ def plan(os_name: str, pyz_path: str, users: Dict[str, str], repos: List[str], f
     steps.append(Step("sudo rule: gatekeeper may start commands as runner and reviewer, nobody else",
                       [["visudo", "-cf", "/etc/kit/sudoers.new"], ["chmod", "440", "/etc/kit/sudoers.new"],
                        ["mv", "/etc/kit/sudoers.new", "/etc/sudoers.d/kit"]], {"/etc/kit/sudoers.new": sudoers}))
+    launcher = INSTALL_DIR + "/kit.pyz"
+    copy = [] if os.path.realpath(pyz_path) == os.path.realpath(launcher) else [["cp", pyz_path, launcher]]  # install.sh put it there
     steps.append(Step("install the host's starting kit (the judge is still whatever kit.lock on each target pins)",
-                      [["mkdir", "-p", INSTALL_DIR], ["cp", pyz_path, INSTALL_DIR + "/kit.pyz"], ["chmod", "755", INSTALL_DIR + "/kit.pyz"]]))
+                      [["mkdir", "-p", INSTALL_DIR]] + copy + [["chmod", "755", launcher]]))
     key = host.home(gatekeeper) + "/.kit/signing/kit_signing_ed25519"
     config = ("host     name=%s\nusers    runner=%s gatekeeper=%s reviewer=%s\nsigning  key=%s\nstate    dir=%s/.kit/state\n%s"
               "# github  app-id=<id> installation-id=<id> app-key=%s/.kit/gatekeeper-app.pem app-slug=kit-gatekeeper\n"

@@ -347,6 +347,33 @@ class HostPlanTest(unittest.TestCase):
         self.assertTrue(any("make the kit-agent OS user" in s.what for s in steps))
         self.assertFalse(any("kit-agent" in s.what for s in hostsetup.plan("linux", "kit.pyz", self.users, [], host_name="t")))
 
+    def starting_kit_step(self, install_dir, pyz_path):
+        with mock.patch.object(hostsetup, "INSTALL_DIR", install_dir):
+            steps = hostsetup.plan("linux", pyz_path, self.users, [], host_name="t")
+        return [s for s in steps if s.what.startswith("install the host's starting kit")][0]
+
+    def test_the_starting_kit_step_works_when_install_sh_already_put_the_kit_there(self):
+        install_dir = os.path.join(tempfile.mkdtemp(), "lib", "kit")
+        os.makedirs(install_dir)
+        launcher = os.path.join(install_dir, "kit.pyz")
+        with open(launcher, "w") as handle:
+            handle.write("the kit")
+        for command in self.starting_kit_step(install_dir, launcher).commands:
+            subprocess.run(command, check=True, capture_output=True)
+        with open(launcher) as handle:
+            self.assertEqual(handle.read(), "the kit")
+
+    def test_the_starting_kit_step_copies_a_kit_from_elsewhere(self):
+        work = tempfile.mkdtemp()
+        source = os.path.join(work, "kit.pyz")
+        with open(source, "w") as handle:
+            handle.write("the kit")
+        install_dir = os.path.join(work, "lib", "kit")
+        for command in self.starting_kit_step(install_dir, source).commands:
+            subprocess.run(command, check=True, capture_output=True)
+        with open(os.path.join(install_dir, "kit.pyz")) as handle:
+            self.assertEqual(handle.read(), "the kit")
+
     def test_wsl_writes_the_windows_script_and_says_how_to_run_it(self):
         with mock.patch.dict(os.environ, {"KIT_FAKE_WSL": "1", "WSL_DISTRO_NAME": "Ubuntu-20.04; calc"}):
             steps = hostsetup.plan("linux", "kit.pyz", self.users, [], host_name="t")

@@ -20,7 +20,7 @@ curl -fsSL https://github.com/<org>/dev-kit-2/releases/latest/download/install.s
 
 On the org's first Runner host keep `--first-host` (it creates the Gatekeeper App); on another host use `--another-host` instead. Left out, `kit setup` asks.
 
-install.sh checks its download against the sha256 it carries, installs the kit at `/usr/local/lib/kit/kit.pyz` with a `kit` command, then runs `kit setup`, which asks before each step:
+install.sh downloads from the kit's GitHub releases without signing in, so the kit's release repo must be public (from a private one, download kit.pyz with `gh release download` and run `sudo python3 kit.pyz setup --role host ...` instead). It checks its download against the sha256 it carries, installs the kit at `/usr/local/lib/kit/kit.pyz` with a `kit` command, then runs `kit setup`, which asks before each step:
 
 1. `kit host setup --apply`: OS users, sudo rule, signing key, scheduled jobs (and `kit-agent` with `--with-agent`). On WSL2 it also writes a PowerShell script for the Windows side and prints the one line that runs it.
 2. The Gatekeeper App. First host in the org (`--first-host`): `kit app create --org <org>`; after you click Create and Install, the kit finds the installation itself and fills this host's `github` row. Another host: `kit app add-key`; click **Generate a private key** on the page it names, and the kit moves the download to the gatekeeper user (mode 600) and deletes it.
