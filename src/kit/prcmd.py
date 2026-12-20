@@ -155,13 +155,15 @@ def build_body(title: str, summary: str, session: str, plans: List[str], habits:
                extra_marks: Optional[List[str]] = None, evidence: Optional[List[str]] = None,
                kit_marks: Optional[Dict[str, Tuple[str, str]]] = None, hint_lines: Optional[List[str]] = None,
                kit_made: str = "") -> str:
-    """The PR body. Its first line is the summary; an update without --summary keeps the open PR's own first line."""
+    """The PR body. Its first line is the summary (after the Runner's sign-off link, which an update keeps); an update
+    without --summary keeps the open PR's own summary line."""
     agent_marks = preflight.kit_made(habits, kit_made) if kit_made else {}
     agent_marks.update(preflight.parse_marks(previous))
     agent_marks.update(preflight.parse_marks("\n".join("- " + m for m in extra_marks or [])))
     decided = marksmod.decide(agent_marks, kit_marks or {})
-    first = (previous or "").strip().split("\n")[0].strip()
-    parts = [summary or (first if first and not first.startswith(("session:", "- ", "#", "<!--")) else "") or title, "", session]
+    link, previous = preflight.split_sign_off_link(previous or "")
+    first = previous.strip().split("\n")[0].strip()
+    parts = ([link, ""] if link else []) + [summary or (first if first and not first.startswith(("session:", "- ", "#", "<!--")) else "") or title, "", session]
     if plans:
         parts += ["", "Plan: " + ", ".join("[%s](%s)" % (p, p) for p in plans)]
     if evidence:

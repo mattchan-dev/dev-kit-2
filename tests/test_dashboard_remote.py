@@ -144,8 +144,8 @@ class LocalTest(Base):
         os.makedirs(own)
         with open(os.path.join(own, "url.txt"), "w") as handle:
             handle.write(self.url + "\n")
-        env = {k: v for k, v in os.environ.items() if not k.startswith("KIT_")}
-        env.update(PYTHONPATH=SRC, HOME=self.work, KIT_DASHBOARD_DIR=own, KIT_HOST_CONFIG=os.path.join(self.work, "none"),
+        env = harness.outer_env()
+        env.update(PYTHONPATH=harness.python_path(SRC), HOME=self.work, KIT_DASHBOARD_DIR=own, KIT_HOST_CONFIG=os.path.join(self.work, "none"),
                    **harness.fake_os_users(self.work, {}))
         run = lambda *extra: subprocess.run([sys.executable, "-m", "kit", "dashboard", "--print-url"] + list(extra), cwd=SRC, env=env,
                                             capture_output=True, text=True, timeout=60)
@@ -195,7 +195,7 @@ class RemoteTest(Base):
     def test_no_open_with_remote_prints_the_address_and_opens_no_browser(self):
         self.fakes()
         local = free_port()
-        env = dict(os.environ, PYTHONPATH=SRC, HOME=self.work, KIT_HOST_CONFIG=os.path.join(self.work, "none"),
+        env = dict(os.environ, PYTHONPATH=harness.python_path(SRC), HOME=self.work, KIT_HOST_CONFIG=os.path.join(self.work, "none"),
                    **harness.fake_os_users(self.work, {}))
         proc = subprocess.run([sys.executable, "-m", "kit", "dashboard", "--remote", "tester@thinkpad", "--port", str(self.dash.port),
                                "--local-port", str(local), "--no-open"], cwd=SRC, env=env, stdin=subprocess.DEVNULL,
@@ -207,7 +207,7 @@ class RemoteTest(Base):
     def test_notes_reach_a_shared_log_before_the_address_when_python_buffers_stderr(self):
         self.fakes(serve_port="")
         local = free_port()
-        env = dict(os.environ, PYTHONPATH=SRC, HOME=self.work, KIT_HOST_CONFIG=os.path.join(self.work, "none"),
+        env = dict(os.environ, PYTHONPATH=harness.python_path(SRC), HOME=self.work, KIT_HOST_CONFIG=os.path.join(self.work, "none"),
                    **harness.fake_os_users(self.work, {}))
         buffered = ("import io, sys; sys.stderr = io.TextIOWrapper(open(2, 'wb', closefd=False), line_buffering=False); "
                     "from kit.cli import main; sys.exit(main(sys.argv[1:]))")

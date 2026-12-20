@@ -3,7 +3,7 @@
 <!-- kit:compliance -->
 **Compliant**: the migration to-do list is empty.
 
-Kit release: release-7
+Kit release: release-8
 <!-- /kit:compliance -->
 
 ## Steps done
@@ -57,4 +57,4 @@ Kit release: release-7
 
 ## Flaky checks
 
-None recorded yet (the nightly run fills this from release 4).
+None flagged.
