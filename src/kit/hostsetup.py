@@ -229,7 +229,8 @@ def plan(os_name: str, pyz_path: str, users: Dict[str, str], repos: List[str], f
                       [["visudo", "-cf", "/etc/kit/sudoers.new"], ["chmod", "440", "/etc/kit/sudoers.new"],
                        ["mv", "/etc/kit/sudoers.new", "/etc/sudoers.d/kit"]], {"/etc/kit/sudoers.new": sudoers}))
     launcher = INSTALL_DIR + "/kit.pyz"
-    copy = [] if os.path.realpath(pyz_path) == os.path.realpath(launcher) else [["cp", pyz_path, launcher]]  # install.sh put it there
+    already_installed_by_install_sh = os.path.realpath(pyz_path) == os.path.realpath(launcher)
+    copy = [] if already_installed_by_install_sh else [["cp", pyz_path, launcher]]
     steps.append(Step("install the host's starting kit (the judge is still whatever kit.lock on each target pins)",
                       [["mkdir", "-p", INSTALL_DIR]] + copy + [["chmod", "755", launcher]]))
     key = host.home(gatekeeper) + "/.kit/signing/kit_signing_ed25519"
