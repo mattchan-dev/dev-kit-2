@@ -20,6 +20,8 @@ from kit.settings import Settings
 
 MARKER = "<!-- kit:guide-suggestions -->"
 ISSUE_TITLE = "Review guide suggestions"
+LABEL = "kit:review-guide"
+FINDING_ID = re.compile(r"\b[0-9a-f]{8}\b")
 OPTION = "review-guide-suggest"
 PERIODS = {"weekly": 7 * 86400.0, "monthly": 30 * 86400.0, "off": None}
 DEFAULT_PERIOD = "monthly"
@@ -115,7 +117,7 @@ def prompt() -> str:
             "that no existing point covers, even loosely; when an existing point nearly covers it, say so with REVISIT "
             "instead. Write each as one line, `SUGGEST: <the new guide point, one or two short "
             "sentences, with no PR numbers or ids in it> | <the PRs and lesson ids it comes from>`; only the part before "
-            "the bar would go in the guide. For a guide point that should be sharpened, merged with another, "
+            "the bar would go in the guide, and a suggestion that names no lesson ids is dropped. For a guide point that should be sharpened, merged with another, "
             "or dropped because no lesson needs it, write `REVISIT: <the point's first words>: why`. Three suggestions at "
             "most; none is a good answer.\n")
 
@@ -130,7 +132,7 @@ def parse(output: str) -> Tuple[List[Dict[str, str]], List[str]]:
     for match in SUGGEST_LINE.finditer(text):
         line = review.clean(" ".join(match.group("text").split()), TEXT_LIMIT)
         cites = review.clean(" ".join((match.group("from") or "").split()), TEXT_LIMIT)
-        found.append({"id": suggestion_id(line), "text": line, "from": cites})
+        found.append({"id": suggestion_id(line), "text": line, "from": cites, "ids": sorted(set(FINDING_ID.findall(cites)))})
     revisit = [review.clean(" ".join(m.group("text").split()), TEXT_LIMIT) for m in REVISIT_LINE.finditer(text)]
     return found, revisit
 
@@ -151,6 +153,18 @@ def rejected(comments: List[Dict[str, Any]], owner: str) -> List[str]:
         if owner and comment.get("author") == owner and not comment.get("tampered"):
             found += [m.group("id") for m in REJECT_LINE.finditer(comment.get("body") or "")]
     return found
+
+
+def new_suggestions(found: List[Dict[str, Any]], items: Dict[str, Dict[str, Any]], guide: str) -> List[Dict[str, Any]]:
+    """The first MAX_SUGGESTIONS found suggestions worth listing: new, not already in the guide, citing lesson ids, and
+    citing some id beyond those of every rejected suggestion (a rewording of a rejected point counts as rejected)."""
+    dropped = [set(s.get("ids", [])) for s in items.values() if s["status"] == "rejected"]
+    out: List[Dict[str, Any]] = []
+    for s in found:
+        if s["id"] in items or s["text"] in guide or not s["ids"] or any(set(s["ids"]) <= ids for ids in dropped):
+            continue
+        out.append(s)
+    return out[:MAX_SUGGESTIONS]
 
 
 def apply(guide: str, texts: List[str]) -> str:
@@ -204,9 +218,8 @@ def suggest(ws, settings: Settings, tool_runner: review.ToolRunner, open_pr, now
     guide = None if review.guide_path_problem(path) else ws.show(tip, path)
     if not rows or guide is None:
         return "guide suggestions: off (%s)" % ("no reviewer row" if not rows else "the guide is not on %s" % ws.target)
-    from kit.runner import allowed_authors
     owner = settings.role_login("owner")
-    issue = ws.gh.find_issue(ws.repo, ISSUE_TITLE, allowed_authors(settings, ws.gh))
+    issue = ws.gh.find_issue(ws.repo, None, [ws.gh.login], label=LABEL)
     state = ws.load_state().get("guide_suggest", {})
     items: Dict[str, Dict[str, Any]] = dict(state.get("items", {}))
     if issue:
@@ -242,10 +255,9 @@ def suggest(ws, settings: Settings, tool_runner: review.ToolRunner, open_pr, now
         finally:
             shutil.rmtree(folder, ignore_errors=True)
         found, revisit = parse(output)
-        for s in found[:MAX_SUGGESTIONS]:
-            if s["id"] not in items and s["text"] not in guide:
-                items[s["id"]] = {"text": s["text"], "from": s["from"], "status": "open", "at": now}
-                asked += 1
+        for s in new_suggestions(found, items, guide):
+            items[s["id"]] = {"text": s["text"], "from": s["from"], "ids": s["ids"], "status": "open", "at": now}
+            asked += 1
         state["revisit"] = revisit
         state["last_run"] = now
         state["through"] = max(l.get("at", 0.0) for l in lessons_now)
@@ -256,7 +268,7 @@ def suggest(ws, settings: Settings, tool_runner: review.ToolRunner, open_pr, now
         body = render(items, state.get("revisit", []), path, state.get("last_run", 0.0))
         if not issue:
             issue = ws.gh.open_issue(ws.repo, ISSUE_TITLE, "Suggestions for the project's review guide (`%s`) from repeated review "
-                                     "findings. The Gatekeeper keeps them in the comment below." % path)
+                                     "findings. The Gatekeeper keeps them in the comment below." % path, [LABEL])
         ws.gh.upsert_comment(ws.repo, issue, MARKER, body)
     return "guide suggestions: %d new, %d open%s%s" % (asked, sum(1 for s in items.values() if s["status"] == "open"),
                                                       ", issue #%s" % issue if issue else "", ", PR #%s" % pr_number if pr_number else "")

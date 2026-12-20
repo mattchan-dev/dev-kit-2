@@ -80,8 +80,8 @@ class LessonsUnitTest(unittest.TestCase):
         self.assertIn("Prefer suggesting nothing", lessons.prompt())
 
     def test_parse_and_owner_ticks_and_rejections(self):
-        found, revisit = lessons.parse('{"result": "SUGGEST: Add a timeout check. | PRs 1, 2\\nREVISIT: Every motor: missed"}')
-        self.assertEqual([(f["text"], f["from"]) for f in found], [("Add a timeout check.", "PRs 1, 2")])
+        found, revisit = lessons.parse('{"result": "SUGGEST: Add a timeout check. | PRs 1, 2; aa11bb22, cc33dd44\\nREVISIT: Every motor: missed"}')
+        self.assertEqual([(f["text"], f["from"], f["ids"]) for f in found], [("Add a timeout check.", "PRs 1, 2; aa11bb22, cc33dd44", ["aa11bb22", "cc33dd44"])])
         self.assertEqual(revisit, ["Every motor: missed"])
         sid = found[0]["id"]
         body = "- [ ] `%s` Add a timeout check" % sid
@@ -92,6 +92,16 @@ class LessonsUnitTest(unittest.TestCase):
         comments = [{"author": "owner", "body": "reject: `%s` not ours" % sid}, {"author": "mallory", "body": "reject: 12345678"},
                     {"author": "owner", "body": "reject: abcdef12", "tampered": True}]
         self.assertEqual(lessons.rejected(comments, "owner"), [sid])
+
+    def test_new_suggestions_drop_rewordings_of_rejected_points_uncited_ones_and_cap_at_three(self):
+        def found(text, ids):
+            return {"id": lessons.suggestion_id(text), "text": text, "from": ", ".join(ids), "ids": ids}
+        items = {"r1": {"text": "Old point.", "ids": ["aa11bb22", "cc33dd44"], "status": "rejected"}}
+        got = lessons.new_suggestions([found("Old point, reworded.", ["aa11bb22"]), found("No source.", []),
+                                       found("In the guide.", ["99999999"]), found("Builds on it.", ["aa11bb22", "ee55ff66"]),
+                                       found("Two.", ["11111111"]), found("Three.", ["22222222"]), found("Four.", ["33333333"])],
+                                      items, "- In the guide.\n")
+        self.assertEqual([s["text"] for s in got], ["Builds on it.", "Two.", "Three."])
 
     def test_apply_adds_points_under_the_lessons_section_once(self):
         once = lessons.apply(GUIDE, ["New point."])
@@ -133,7 +143,7 @@ class SuggestionsSandboxTest(SandboxTest):
         return json.loads([l for l in out.splitlines() if l.startswith("{")][-1])
 
     def suggestions(self, gh):
-        issue = gh.find_issue("org/app", lessons.ISSUE_TITLE)
+        issue = gh.find_issue("org/app", None, ["kit-gatekeeper[bot]"], label=lessons.LABEL)
         return issue, (gh.find_comment("org/app", issue, lessons.MARKER) if issue else None)
 
     def test_suggest_then_owner_tick_opens_a_gatekeeper_pr_and_main_never_changes_on_its_own(self):
@@ -173,9 +183,12 @@ class SuggestionsSandboxTest(SandboxTest):
         sb = self.sb
         for name in ("one", "two", "three"):
             self.merge(name)
+        decoy = sb.fake("mallory").open_issue("org/app", lessons.ISSUE_TITLE, "look here", [lessons.LABEL])
         self.nightly()
         gh = sb.fake("owner")
         issue, _ = self.suggestions(gh)
+        self.assertNotEqual(issue, decoy, "only the Gatekeeper's labelled issue holds suggestions")
+        self.assertEqual(gh.list_comments("org/app", decoy), [])
         sid = lessons.suggestion_id(POINT)
         gh.add_comment("org/app", issue, "reject: %s we cover this elsewhere" % sid)
         self.nightly()
