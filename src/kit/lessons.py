@@ -6,7 +6,8 @@ ended (state `review_lessons`). The nightly run, at most once per `option review
 current guide (from the target tip), those lessons and the backlog titles to a reviewer row as a read-only packet. Its
 `SUGGEST:` lines become checkboxes in one Gatekeeper comment on one issue, "Review guide suggestions", which later runs
 update in place. The Owner ticks a suggestion to accept it, or comments `reject: <id>` to drop it; later runs show the
-reviewer the rejected points and drop the same text again. Accepted suggestions reach the guide only through a
+reviewer the rejected points and drop the same text again. A suggestion is listed only when it cites ids of kept
+lessons from at least MIN_PRS different PRs (made-up ids don't count) and cites something beyond a rejected point's ids. Accepted suggestions reach the guide only through a
 Gatekeeper PR (branch kit/review-guide-update) that the Owner approves like any other; nothing in the repo changes
 until then. A point counts as applied when that PR merges; closing the PR unmerged drops the point like a reject.
 """
@@ -242,7 +243,8 @@ def suggest(ws, settings: Settings, tool_runner: review.ToolRunner, open_pr, now
         return "guide suggestions: off (%s)" % ("no reviewer row" if not rows else "the guide is not on %s" % ws.target)
     owner = settings.role_login("owner")
     issue = ws.gh.find_issue(ws.repo, None, [ws.gh.login], label=LABEL)
-    state = ws.load_state().get("guide_suggest", {})
+    full = ws.load_state()
+    state = full.get("guide_suggest", {})
     items: Dict[str, Dict[str, Any]] = dict(state.get("items", {}))
     if issue:
         comment = ws.gh.find_comment(ws.repo, issue, MARKER, ws.gh.login)
@@ -269,8 +271,8 @@ def suggest(ws, settings: Settings, tool_runner: review.ToolRunner, open_pr, now
         for s in waiting:
             s.update(status="in-pr", pr=pr_number)
     asked = 0
-    lessons_now = fresh(ws.load_state())
-    if due(ws.load_state(), seconds, now) and ready(lessons_now):
+    lessons_now = fresh(full)
+    if due(full, seconds, now) and ready(lessons_now):
         row = next((r for r in rows if r.opts.get("trusted") == "yes"), rows[0])
         folder = runas.shared_dir("kit-guide-")
         try:
@@ -283,7 +285,7 @@ def suggest(ws, settings: Settings, tool_runner: review.ToolRunner, open_pr, now
             state["failed"] = "reviewer %s exited %s%s" % (row.args[0] if row.args else "row", code, "" if output.strip() else " with no output")
         else:
             found, revisit = parse(output)
-            for s in new_suggestions(found, items, guide, ws.load_state().get("review_lessons", [])):
+            for s in new_suggestions(found, items, guide, full.get("review_lessons", [])):
                 items[s["id"]] = {"text": s["text"], "from": s["from"], "ids": s["ids"], "status": "open", "at": now}
                 asked += 1
             state.update(revisit=revisit, last_run=now, through=max(l.get("at", 0.0) for l in lessons_now), failed="")

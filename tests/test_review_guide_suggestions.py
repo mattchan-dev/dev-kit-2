@@ -222,6 +222,9 @@ class SuggestionsSandboxTest(SandboxTest):
         self.assertNotIn("PRs 1, 2", text, "the guide gets the point, never the PRs it came from")
         self.assertEqual(git(["show", "main:docs/REVIEW.md"], sb.base), GUIDE.strip(), "the guide changes only through that PR")
         self.assertIn("_accepted, in PR #%d_" % pr["number"], self.suggestions(gh)[1]["body"])
+        self.nightly()
+        self.assertEqual(sb.fake("x").get_pr("org/app", pr["number"])["head_sha"], pr["head_sha"],
+                         "with nothing newly accepted, the open guide PR is left as the Owner left it")
         sb.fake("x").close_pr("org/app", pr["number"], merged=True)
         self.nightly()
         body = self.suggestions(gh)[1]["body"]
