@@ -57,4 +57,4 @@ Kit release: release-8
 
 ## Flaky checks
 
-None recorded yet (the nightly run fills this from release 4).
+None flagged.
