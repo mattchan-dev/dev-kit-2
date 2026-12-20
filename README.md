@@ -18,7 +18,15 @@ A check row with `pick=trace` (this repo's tests row) runs only the tests tied t
 
 New here, or not an engineer? Start with [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md), a plain-language tour with worked examples.
 
-Set up a new machine or project: [docs/setup/start-here.md](docs/setup/start-here.md) (one line: `curl -fsSL https://github.com/<org>/dev-kit-2/releases/latest/download/install.sh | sh`; `kit setup status` shows what is left). Install in a project by hand: `python3 kit.pyz install --dry-run`, then without `--dry-run`. `python3 kit.pyz --help` lists every command. Where things stand: [docs/STATUS.md](docs/STATUS.md). GitHub org and Gatekeeper App setup: [docs/setup/github-app.md](docs/setup/github-app.md). Doors and peer review: [docs/setup/doors-and-review.md](docs/setup/doors-and-review.md). Scheduled runs, stats and auto-merge: [docs/setup/automation.md](docs/setup/automation.md).
+Set up:
+
+- A new machine or project: [docs/setup/start-here.md](docs/setup/start-here.md). One line: `curl -fsSL https://github.com/<org>/dev-kit-2/releases/latest/download/install.sh | sh`; then `kit setup status` shows what is left.
+- A project by hand: `python3 kit.pyz install --dry-run`, then without `--dry-run`. `python3 kit.pyz --help` lists every command.
+- GitHub org and Gatekeeper App: [docs/setup/github-app.md](docs/setup/github-app.md).
+- Doors and peer review: [docs/setup/doors-and-review.md](docs/setup/doors-and-review.md).
+- Scheduled runs, stats and auto-merge: [docs/setup/automation.md](docs/setup/automation.md).
+
+Where things stand: [docs/STATUS.md](docs/STATUS.md).
 
 ## Dashboard
 

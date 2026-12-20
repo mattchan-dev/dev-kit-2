@@ -262,9 +262,8 @@ def collect(offline: bool) -> List[Item]:
     root, settings = here()
     items: List[Item] = []
     host = hostmod.load()
-    os_name = "macos" if sys.platform == "darwin" else "linux"
     if os.path.isfile(hostmod.config_path()) or osusers.is_admin():
-        items += host_items(host, os_name)
+        items += host_items(host, this_os())
     if settings is not None:
         items += project_items(root, settings)
     if settings is not None or agent_token():
@@ -340,13 +339,41 @@ def kit_argv() -> List[str]:
     return [sys.executable, pyz] if pyz else [sys.executable, "-m", "kit"]
 
 
+def this_os() -> str:
+    return "macos" if sys.platform == "darwin" else "linux"
+
+
+def host_setup_needed(repos: List[str], with_agent: bool) -> bool:
+    """Whether `kit host setup --apply` has work left: no host config, a repo it does not serve yet, the agent user
+    asked for but missing, or a piece `kit setup status` finds missing that host setup makes."""
+    if not os.path.isfile(hostmod.config_path()):
+        return True
+    host = hostmod.load()
+    served = {row.name for row in host.repos()}
+    if any(repo not in served for repo in repos) or (with_agent and osusers.entry(AGENT_USER) is None):
+        return True
+    return any(item.state == "missing" and item.fix.startswith("sudo kit host setup") for item in host_items(host, this_os()))
+
+
+def host_key_listed() -> bool:
+    """Whether every served repo's kit.lock (as the poll fetched it) lists this host's key."""
+    host = hostmod.load()
+    mine = public_key(host)
+    for row in host.repos():
+        lock = state_lock(host, row)
+        listed = lock.get("host-key." + host.name(), "") if lock else ""
+        if not listed or (mine is not None and listed != mine):
+            return False
+    return bool(host.repos())
+
+
 def host_steps(args) -> List[Step]:
     host = hostmod.load()
     kit = kit_argv() if osusers.is_admin() else ["sudo"] + kit_argv()
     org = args.repo[0].split("/")[0] if args.repo else (host.repos()[0].name.split("/")[0] if host.repos() else "")
     with_agent = ["--with-agent"] if args.with_agent else []
     steps = [
-        Step("host setup", lambda: not os.path.isfile(hostmod.config_path()) or bool(args.repo),
+        Step("host setup", lambda: host_setup_needed(args.repo, args.with_agent),
              kit + ["host", "setup", "--apply"] + sum((["--repo", r] for r in args.repo), []) + with_agent
              + (["--name", args.name] if args.name else []),
              "OS users, sudo rule, signing key, scheduled jobs"),
@@ -354,7 +381,8 @@ def host_steps(args) -> List[Step]:
              kit + ["app", "create", "--org", org or "<org>"], "one click on GitHub; the kit then finds the install and fills the host row"),
         Step("Gatekeeper App key (another host)", lambda: not args.first_host and not hostmod.load().github().get("app-id"),
              kit + ["app", "add-key"] + (["--org", org] if org else []), "one download on GitHub; the kit moves the key into place"),
-        Step("host key in kit.lock", lambda: True, kit + ["host", "join"], "opens the kit.lock PR as the Agent, or prints the line"),
+        Step("host key in kit.lock", lambda: not host_key_listed(), kit + ["host", "join"],
+             "opens the kit.lock PR as the Agent, or prints the line"),
         Step("launcher", lambda: launcher.update_source(hostmod.load(), friendly.INSTALLED_PYZ)[0] is not None,
              kit + ["host", "update-launcher"], "the kit the repos pin"),
         Step("check", lambda: True, ["sudo", "-u", hostmod.load().users()["gatekeeper"], "-H"] + [sys.executable, friendly.INSTALLED_PYZ, "host", "check"],
@@ -399,9 +427,10 @@ AGENT_STEPS = ("Make the Agent's own GitHub account (only a person can): in a pr
                "github=<login>` (the Owner approves that line).")
 
 
-def account_problems(org: str, agent_login: str, get: Callable[[str], object]) -> List[str]:
+def account_problems(org: str, agent_login: Optional[str], get: Callable[[str], object]) -> List[str]:
     """What a person must make on GitHub before setup can go on: the org, and the Agent's account. Each problem is the
-    instruction to fix it. A check that cannot reach GitHub says nothing rather than guess."""
+    instruction to fix it. A check that cannot reach GitHub says nothing rather than guess; agent_login None means
+    kit-settings could not be read (a private repo read without a token), so the Agent's account is not judged."""
     problems = []
     if org:
         try:
@@ -410,6 +439,8 @@ def account_problems(org: str, agent_login: str, get: Callable[[str], object]) -
             found_org = None if "404" in str(exc) else {}
         if found_org is None:
             problems.append(ORG_STEPS % (web_base(), org))
+    if agent_login is None:
+        return problems
     if not agent_login or "<" in agent_login:
         problems.append(AGENT_STEPS % web_base())
     else:
@@ -422,17 +453,18 @@ def account_problems(org: str, agent_login: str, get: Callable[[str], object]) -
     return problems
 
 
-def agent_login_for(repo: str) -> str:
+def agent_login_for(repo: str) -> Optional[str]:
+    """The agent login kit-settings names: from this clone, else read from GitHub; None when it cannot be read."""
     root, settings = here()
     if settings is not None:
         return settings.role_login("agent")
     if not repo:
-        return ""
+        return None
     try:
         data = anonymous_get("/repos/%s/contents/kit-settings" % repo)
         return load_text(base64.b64decode(data.get("content", "")).decode("utf-8")).role_login("agent")
     except (errors.KitError, ValueError, UnicodeDecodeError, AttributeError):
-        return ""
+        return None
 
 
 def wait_for_accounts(repo: str, assume: Optional[bool]) -> None:
@@ -542,7 +574,7 @@ def ensure_fork(gh: github.RealGitHub, repo: str, login: str, name: str, wait_s:
 
 
 def credential_helper(login: str, token_file: str) -> str:
-    return "!f() { test \"$1\" = get && echo username=%s && echo \"password=$(cat %s)\"; }; f" % (login, token_file)
+    return "!f() { test \"$1\" = get && echo username=%s && echo \"password=$(cat %s)\"; }; f" % (shlex.quote(login), shlex.quote(token_file))
 
 
 def ensure_clone(folder: str, fork_url: str, upstream_url: str, login: str, token_file: str) -> str:
@@ -632,16 +664,19 @@ def cmd_lock_add_host(args) -> int:
     if new == text:
         print("kit.lock already lists that key for %s" % args.name)
         return 0
+    own_branch = "kit/host-key-%s" % args.name
     branch = gitutil.current_branch(root)
     if branch in ("main", "master", "") or branch is None:
-        branch = "kit/host-key-%s" % args.name
-        gitutil.run(["checkout", "-q", "-B", branch], cwd=root)
+        gitutil.run(["checkout", "-q", "-B", own_branch], cwd=root)
+    elif branch != own_branch:
+        raise errors.KitError("this clone is on %s; kit.lock is Owner-only, so its host line goes in its own PR. Switch to main "
+                              "first (git checkout main), then run this again" % branch)
     with open(path, "w", encoding="utf-8") as handle:
         handle.write(new)
     gitutil.run(["add", "kit.lock"], cwd=root)
     gitutil.run(["commit", "-q", "-m", "Add the %s Runner host's signing key to kit.lock" % args.name], cwd=root)
     print("committed on %s. Next: kit pr --summary \"Add the %s Runner host\" (kit.lock is Owner-only: the Owner approves it)"
-          % (branch, args.name))
+          % (own_branch, args.name))
     return 0
 
 
@@ -662,6 +697,8 @@ def cmd_host_join(args) -> int:
     if not line.startswith("host-key."):
         raise errors.KitError("could not make or read this host's key as %s: %s" % (gatekeeper, proc.stderr.strip() or proc.stdout.strip()))
     name, key = line[len("host-key."):].split("=", 1)
+    if not HOST_NAME.fullmatch(name) or not HOST_KEY.fullmatch(key.strip()):
+        raise errors.KitError("`kit host keygen` printed an unexpected line as %s: %r" % (gatekeeper, line))
     print(line)
     agent_home = osusers.home(args.agent_user)
     left = []
@@ -675,7 +712,7 @@ def cmd_host_join(args) -> int:
             left.append(repo.name)
             continue
         script = ("cd %s && git fetch -q upstream && git checkout -q -B kit/host-key-%s upstream/%s && kit lock add-host %s %s && "
-                  "kit pr --summary %s" % (shlex.quote(clone), name, shlex.quote(repo.opts.get("target", "main")), name,
+                  "kit pr --summary %s" % (shlex.quote(clone), shlex.quote(name), shlex.quote(repo.opts.get("target", "main")), shlex.quote(name),
                                            shlex.quote(key), shlex.quote("Add the %s Runner host's signing key" % name)))
         argv = as_user(args.agent_user, ["bash", "-lc", script])
         if args.dry_run:

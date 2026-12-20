@@ -32,12 +32,14 @@ need python3 "Install it: $hint_py"
 need git "Install it: $hint_py"
 need curl "Install it: $hint_py"
 need ssh-keygen "Install it: $hint_ssh"
-python3 -c 'import sys; sys.exit(sys.version_info < (3, 8))' || { say "kit install: python3 is older than 3.8; install a newer one" >&2; exit 1; }
+python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))' || { say "kit install: python3 is older than 3.9; install a newer one" >&2; exit 1; }
 d=$(mktemp -d)
 trap 'rm -rf "$d"' EXIT
 check() { python3 -c 'import hashlib,sys; sys.exit(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest() != sys.argv[2])' "$1" "$KIT_SHA256"; }
+old_launcher=''
 if [ -f "$LAUNCHER" ]; then
   say "A kit launcher is already installed at $LAUNCHER; it is updated with: sudo kit host update-launcher"
+  python3 "$LAUNCHER" setup --help >/dev/null 2>&1 || old_launcher=1
 else
   say "Downloading kit $KIT_VERSION ..."
   curl -fsSL -o "$d/kit.pyz" "$KIT_URL"
@@ -54,6 +56,11 @@ if [ ! -e "$BIN/kit" ] || grep -q "$LAUNCHER" "$BIN/kit" 2>/dev/null; then
   sudo install -m 755 "$d/kit" "$BIN/kit"
 else
   say "$BIN/kit is something else; left alone. Run the kit as: python3 $LAUNCHER"
+fi
+if [ -n "$old_launcher" ]; then
+  say "That launcher is older than kit setup. Update it first: sudo python3 $LAUNCHER host check prints the update line"
+  say "(sudo kit host update-launcher on a launcher that has it), then run: kit setup"
+  exit 0
 fi
 if [ -z "${KIT_NO_SETUP:-}" ] && [ -r /dev/tty ] && [ -t 1 ]; then
   say ""

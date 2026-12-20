@@ -2,6 +2,7 @@
 pinned kit, so an old launcher is only a warning in `kit host check`, with the line an admin runs to update it:
 `sudo kit host update-launcher` copies the pinned kit.pyz from the poll's own state clone (checksum-checked, no download),
 and the long line (curl, then the same checks) stays as the by-hand fallback."""
+import contextlib
 import io
 import os
 import re
@@ -10,7 +11,7 @@ import time
 import zipfile
 from typing import Dict, List, Optional, Tuple
 
-from kit import errors, gitutil, host as hostmod, lockfile, runner
+from kit import errors, gitutil, host as hostmod, lockfile, osusers, runner
 
 SHA256_CHECK = "python3 -c 'import hashlib,sys; sys.exit(hashlib.sha256(open(sys.argv[1],\"rb\").read()).hexdigest() != sys.argv[2])'"
 
@@ -69,7 +70,42 @@ def fetched_at(repo_dir: str) -> Optional[float]:
     return None
 
 
+def state_clones(host: hostmod.Host) -> List[str]:
+    return [os.path.join(host.state_dir(), runner.slug(row.name), "repo") for row in host.repos()]
+
+
+@contextlib.contextmanager
+def trusting_state_clones(host: hostmod.Host):
+    """Under sudo git refuses the state clones (the gatekeeper owns them, not SUDO_UID), so an admin run trusts exactly
+    those clones, by path, for the read. The gatekeeper already decides what they hold, so this widens nothing."""
+    if not osusers.is_admin():
+        yield
+        return
+    paths = sorted({each for path in state_clones(host) for each in (path, os.path.realpath(path))})
+    keys = ["GIT_CONFIG_COUNT"]
+    first = int(os.environ.get("GIT_CONFIG_COUNT") or 0)
+    keys += ["GIT_CONFIG_%s_%d" % (part, first + i) for i in range(len(paths)) for part in ("KEY", "VALUE")]
+    saved = {key: os.environ.get(key) for key in keys}
+    for i, path in enumerate(paths):
+        os.environ["GIT_CONFIG_KEY_%d" % (first + i)] = "safe.directory"
+        os.environ["GIT_CONFIG_VALUE_%d" % (first + i)] = path
+    os.environ["GIT_CONFIG_COUNT"] = str(first + len(paths))
+    try:
+        yield
+    finally:
+        for key, value in saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+
 def compare(host: hostmod.Host, mine: str) -> Comparison:
+    with trusting_state_clones(host):
+        return read_pins(host, mine)
+
+
+def read_pins(host: hostmod.Host, mine: str) -> Comparison:
     found = Comparison()
     for row in host.repos():
         found.unknown.append(row.name)

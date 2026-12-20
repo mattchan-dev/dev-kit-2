@@ -1,8 +1,8 @@
 """Proof for "one-command setup": what a new person or a new machine sees, run as they would run it, in a sandbox with a
 fake GitHub. install.sh (from a release) checks the download and puts the kit and a `kit` command in place; `kit setup
 status` names every gap with its next command; the feature tour turns on what fits and writes each line into
-kit-settings once; after a new kit is pinned on main, `kit host check` says the launcher is behind and `kit host
-update-launcher` puts the pinned kit there with no download. Writes $KIT_EVIDENCE_DIR/easy-setup.log."""
+kit-settings once; after a new kit is pinned on main, `kit host check` says the launcher is behind and `sudo kit host
+update-launcher` puts the pinned kit there with no download, reading the gatekeeper's clone as an admin does. Writes $KIT_EVIDENCE_DIR/easy-setup.log."""
 import hashlib
 import os
 import shutil
@@ -13,10 +13,10 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from harness import Sandbox, pyz
+from harness import Sandbox, fake_os_users, pyz
 from test_pinned_kit import pin
 
-from kit import features, host as hostmod, installer, launcher, lockfile
+from kit import host as hostmod, installer, launcher, lockfile
 
 
 def main() -> int:
@@ -57,20 +57,19 @@ def main() -> int:
         log += ["$ kit setup status --offline   (in the agent's clone; exit %d)" % status.returncode, status.stdout + status.stderr]
         checks.append(("setup status names each gap with its next command", "next: " in status.stdout and "Project:" in status.stdout))
 
-        answers = []
         settings_path = os.path.join(sb.agent, "kit-settings")
         with open(settings_path) as handle:
             before = handle.read()
-        said = []
-        turned_on, left = features.tour(sb.agent, lambda q, fit: answers.append((q, fit)) or fit, say=said.append)
-        features.tour(sb.agent, lambda q, fit: fit, say=lambda line: None)
+        tour = sb.kit_run(["setup", "features", "--yes"], sb.agent, "agent", check=False)
+        again = sb.kit_run(["setup", "features", "--yes"], sb.agent, "agent", check=False)
         with open(settings_path) as handle:
             after = handle.read()
-        log += ["$ kit setup features   (each question answered with the kit's own guess)"] + said + [
-            "", "turned on: %s; left off: %s" % (", ".join(turned_on), ", ".join(left)),
-            "lines added to kit-settings:"] + [line for line in after.splitlines() if line not in before.splitlines()]
         added = [line for line in after.splitlines() if line not in before.splitlines()]
-        checks.append(("the tour adds each yes once", bool(added) and len(added) == len(set(added))))
+        log += ["$ kit setup features --yes   (each question answered with the kit's own guess; exit %d)" % tour.returncode,
+                tour.stdout + tour.stderr, "$ kit setup features --yes   (again; exit %d)" % again.returncode, again.stdout + again.stderr,
+                "lines added to kit-settings:"] + added
+        checks.append(("the tour adds each yes once", tour.returncode == 0 and again.returncode == 0 and bool(added)
+                       and len(added) == len(set(added)) and "Turned on: nothing" in again.stdout))
 
         installed = os.path.join(sb.dir, "launcher", "kit.pyz")
         os.makedirs(os.path.dirname(installed))
@@ -82,15 +81,22 @@ def main() -> int:
             line = launcher.status_line(host, installed)
             log += ["$ kit host check   (the launcher line, after main pins release-1)", "INFO " + line]
             checks.append(("host check says the launcher is behind and how to update it", "host update-launcher" in line))
-            update = sb.kit_run(["host", "update-launcher", "--path", installed, "--dry-run"], sb.dir, "kit-gatekeeper[bot]", check=False)
-            log += ["$ sudo kit host update-launcher --dry-run", update.stdout + update.stderr]
-            (lock, data), _ = launcher.update_source(host, installed)
-            launcher.install_bytes(installed, data, lock["checksum"])
+            clone = launcher.state_clones(host)[0]
+            admin = dict(fake_os_users(work, admin=True), GIT_TEST_ASSUME_DIFFERENT_OWNER="1")
+            refused = subprocess.run(["git", "rev-parse", "HEAD"], cwd=clone, env=dict(os.environ, **admin), capture_output=True, text=True)
+            log += ["$ git rev-parse HEAD   (in the state clone, as an admin under sudo sees it: owned by another user; exit %d)"
+                    % refused.returncode, refused.stdout + refused.stderr]
+            dry = sb.kit_run(["host", "update-launcher", "--path", installed, "--dry-run"], sb.dir, "kit-gatekeeper[bot]", "wsl-a", check=False, **admin)
+            log += ["$ sudo kit host update-launcher --dry-run   (exit %d)" % dry.returncode, dry.stdout + dry.stderr]
+            update = sb.kit_run(["host", "update-launcher", "--path", installed], sb.dir, "kit-gatekeeper[bot]", "wsl-a", check=False, **admin)
             with open(installed, "rb") as handle:
                 now = lockfile.checksum(handle.read())
+            with open(pyz("release-1"), "rb") as handle:
+                pinned = lockfile.checksum(handle.read())
             after_line = launcher.status_line(host, installed)
-            log += ["$ sudo kit host update-launcher", "installed %s at the launcher path" % lock.get("version"), "INFO " + after_line]
-            checks.append(("update-launcher installs the pinned kit with no download", now == lock["checksum"]
+            log += ["$ sudo kit host update-launcher   (exit %d)" % update.returncode, update.stdout + update.stderr, "INFO " + after_line]
+            checks.append(("sudo update-launcher installs the pinned kit from a clone another user owns, with no download",
+                           update.returncode == 0 and now == pinned
                            and "the kit every repo pins" in after_line))
     finally:
         sb.cleanup()

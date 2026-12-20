@@ -253,8 +253,20 @@ class InstallerTest(unittest.TestCase):
         proc = self.run_script("sha256:" + hashlib.sha256(b"the released kit").hexdigest())
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("host update-launcher", proc.stdout)
+        self.assertIn("older than kit setup", proc.stdout)
+        self.assertNotIn("Next: kit setup", proc.stdout)
         with open(os.path.join(self.work, "lib", "kit.pyz"), "rb") as handle:
             self.assertEqual(handle.read(), b"old")
+
+    def test_a_python_older_than_3_9_is_refused(self):
+        path = os.path.join(self.bin, "python3")
+        with open(path, "w") as handle:
+            handle.write('#!/bin/sh\ncase "$*" in *version_info*) exit 1 ;; esac\nexec %s "$@"\n' % sys.executable)
+        os.chmod(path, 0o755)
+        proc = self.run_script("sha256:" + hashlib.sha256(b"the released kit").hexdigest())
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("older than 3.9", proc.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.work, "lib", "kit.pyz")))
 
     def test_values_that_are_not_plain_are_refused(self):
         for version, checksum, repo in (("release-9; rm -rf ~", "sha256:" + "a" * 64, "o/r"), ("release-9", "sha256:xyz", "o/r"),
@@ -386,6 +398,115 @@ class StatusTest(SandboxTest):
         self.assertIn("TODO launcher up to date (every repo pins release-9)", text)
         self.assertIn("next: sudo kit host update-launcher", text)
         self.assertIn("Everything is set up.", setupcmd.render([setupcmd.Item("A", "x", "ok")]))
+
+
+class AdminReadsTheGatekeepersCloneTest(SandboxTest):
+    def test_an_admin_reads_the_pin_from_a_clone_another_user_owns_and_the_env_is_restored(self):
+        sb = self.sb
+        installed = os.path.join(sb.dir, "launcher", "kit.pyz")
+        os.makedirs(os.path.dirname(installed))
+        shutil.copy(pyz("release-2"), installed)
+        pin(sb, "release-1", source="https://github.com/org/kit/releases/download")
+        sb.poll()
+        other_owner = {"KIT_HOST_CONFIG": sb.hosts["wsl-a"], "GIT_TEST_ASSUME_DIFFERENT_OWNER": "1"}
+        with mock.patch.dict(os.environ, other_owner):
+            host = hostmod.load()
+            clone = launcher.state_clones(host)[0]
+            if subprocess.run(["git", "rev-parse", "HEAD"], cwd=clone, capture_output=True).returncode == 0:
+                self.skipTest("this git ignores GIT_TEST_ASSUME_DIFFERENT_OWNER")
+            with mock.patch.dict(os.environ, harness.fake_os_users(sb.dir, admin=False)):
+                found, why = launcher.update_source(host, installed)
+            self.assertIsNone(found)
+            self.assertIn("another user owns", why)
+            before = {k: v for k, v in os.environ.items() if k.startswith("GIT_CONFIG_")}
+            with mock.patch.dict(os.environ, harness.fake_os_users(sb.dir, admin=True)):
+                (lock, _), why = launcher.update_source(host, installed)
+                self.assertEqual(why, "")
+                self.assertEqual(lock.get("version"), "release-1")
+                self.assertEqual({k: v for k, v in os.environ.items() if k.startswith("GIT_CONFIG_")}, before)
+
+
+class SetupAccountsWhenSettingsAreUnreadableTest(unittest.TestCase):
+    def test_a_private_repos_settings_read_without_a_token_does_not_ask_for_the_agent_account(self):
+        def github(path):
+            if path.startswith("/repos/"):
+                raise errors.KitError("GitHub GET %s failed: 404" % path)
+            return {}
+        with mock.patch.object(setupcmd, "here", return_value=(None, None)), \
+                mock.patch.object(setupcmd, "anonymous_get", side_effect=github):
+            self.assertIsNone(setupcmd.agent_login_for("org/private-app"))
+            setupcmd.wait_for_accounts("org/private-app", True)
+
+    def test_readable_settings_with_no_agent_login_still_ask_for_the_account(self):
+        self.assertIn("/signup", setupcmd.account_problems("org", "", lambda path: {})[0])
+        self.assertEqual(setupcmd.account_problems("org", None, lambda path: {}), [])
+
+
+class HostStepsAreSkippedWhenDoneTest(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.mkdtemp()
+        config = os.path.join(self.folder, "host")
+        with open(config, "w") as handle:
+            handle.write("repo  org/app\n")
+        patcher = mock.patch.dict(os.environ, dict(harness.fake_os_users(self.folder), KIT_HOST_CONFIG=config))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def needed(self, repos, items, with_agent=False):
+        with mock.patch.object(setupcmd, "host_items", return_value=items):
+            return setupcmd.host_setup_needed(repos, with_agent)
+
+    def test_host_setup_runs_only_for_work_it_has_left(self):
+        done = [setupcmd.Item("Runner host", "launcher", "ok")]
+        self.assertFalse(self.needed(["org/app"], done))
+        self.assertTrue(self.needed(["org/other"], done))
+        self.assertTrue(self.needed(["org/app"], done, with_agent=True))
+        self.assertTrue(self.needed([], [setupcmd.Item("Runner host", "scheduled jobs", "missing", "", "sudo kit host setup --apply")]))
+        self.assertFalse(self.needed([], [setupcmd.Item("Runner host", "Gatekeeper App key", "missing", "", "sudo kit app add-key")]))
+
+
+class SandboxHostKeyTest(SandboxTest):
+    def test_the_host_key_step_is_done_once_kit_lock_lists_this_host(self):
+        self.sb.poll()
+        with mock.patch.dict(os.environ, {"KIT_HOST_CONFIG": self.sb.hosts["wsl-a"]}):
+            self.assertTrue(setupcmd.host_key_listed())
+
+
+class WatchInstallNotesTest(unittest.TestCase):
+    def test_the_real_install_prints_the_notes_too(self):
+        from kit import commands
+        plan = {"files": {}, "install": [], "hints": ["The Mac runs it only while it is awake"]}
+        args = mock.Mock(dry_run=False)
+        with mock.patch.object(commands, "watch_plan", return_value=plan), \
+                mock.patch.object(watch, "system_name", return_value="macos"), \
+                mock.patch.object(watch, "apply", return_value=["loaded"]), \
+                mock.patch("sys.stdout", new_callable=__import__("io").StringIO) as out:
+            self.assertEqual(commands.cmd_watch_install(args), 0)
+        self.assertIn("note: The Mac runs it only while it is awake", out.getvalue())
+
+
+class ShellSafeValuesTest(unittest.TestCase):
+    def test_the_credential_helper_reads_a_token_file_under_a_home_with_spaces(self):
+        token_file = os.path.join(tempfile.mkdtemp(), "Jo Smith", "agent-token")
+        setupcmd.write_private(token_file, "tok-123\n")
+        helper = setupcmd.credential_helper("bot", token_file)
+        proc = subprocess.run(["sh", "-c", helper[1:] + " get"], capture_output=True, text=True)
+        self.assertEqual(proc.stdout.split(), ["username=bot", "password=tok-123"], proc.stderr)
+
+    def test_add_host_stays_off_an_unrelated_feature_branch(self):
+        work = tempfile.mkdtemp()
+        git(["init", "-q", "-b", "feat/x"], work)
+        with open(os.path.join(work, "kit.lock"), "w") as handle:
+            handle.write("version=release-8\n")
+        git(["add", "kit.lock"], work)
+        git(["-c", "user.name=t", "-c", "user.email=t@x", "commit", "-qm", "x"], work)
+        env = dict(os.environ, PYTHONPATH=os.path.join(harness.ROOT, "src"))
+        proc = subprocess.run([sys.executable, "-m", "kit", "lock", "add-host", "tp", "ssh-ed25519 AAAAC3Nz"], cwd=work, env=env,
+                              capture_output=True, text=True)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("its own PR", proc.stderr + proc.stdout)
+        with open(os.path.join(work, "kit.lock")) as handle:
+            self.assertEqual(handle.read(), "version=release-8\n")
 
 
 if __name__ == "__main__":

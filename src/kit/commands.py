@@ -433,7 +433,6 @@ def cmd_watch_install(args) -> int:
         for line in watch.apply(plan, "install", env=env):
             print(line)
         print("kit watch now runs every 2 minutes as %s; see it with `kit watch status`" % getpass.getuser())
-        return 0
     for line in plan["hints"]:
         print("note: " + line)
     return 0
