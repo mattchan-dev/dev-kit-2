@@ -5,6 +5,7 @@ Newest first. Each PR adds a file in `changelog.d/` with `kit changelog add`; th
 ## 2026-12-20
 
 - One command sets up a new machine or project: kit setup, setup status, a feature tour, and sudo kit host update-launcher after a release
+- Add dev-kit-2's own review guide (docs/REVIEW.md) from lessons learned, and plan suggested guide updates
 
 ## 2026-12-19
 
