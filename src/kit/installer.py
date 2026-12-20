@@ -1,6 +1,6 @@
 """install.sh, published beside kit.pyz on each release: one line puts the kit on a new machine and starts `kit setup`.
 
-    curl -fsSL https://github.com/<org>/dev-kit-2/releases/latest/download/install.sh | sh
+    curl -fsSL https://github.com/<org>/dev-kit-2/releases/latest/download/install.sh | sh -s -- --role host --repo <org>/<repo>
 
 The script carries its release's version and kit.pyz sha256, so it installs exactly that kit and refuses anything else.
 It checks for python3, git, curl and ssh-keygen and says how to get each one; installs kit.pyz at the launcher path only

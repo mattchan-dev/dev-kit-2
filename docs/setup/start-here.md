@@ -39,7 +39,7 @@ As the agent OS user (`sudo -iu kit-agent`):
 kit setup --role agent --repo <org>/<repo>
 ```
 
-It runs `kit agent setup` (the token, saved mode 600 in `~/.config/kit/agent-token`, checked against the `role agent` row; the fork; one main clone per repo in `~/kit-repos/<repo>`, origin = fork, upstream = org repo; PR worktrees go beside it as `<repo>-pr-<branch>`), then `kit watch install --agent claude`. On Linux that turns on linger for the user when it may, or stops and prints the one `sudo loginctl enable-linger` command.
+It runs `kit agent setup` (the token, saved mode 600 in `~/.config/kit/agent-token`: a token file another user owns or can read stops every kit command that needs it, it no longer falls back to the `gh` login; checked against the `role agent` row; the fork; one main clone per repo in `~/kit-repos/<repo>`, origin = fork, upstream = org repo; PR worktrees go beside it as `<repo>-pr-<branch>`), then `kit watch install --agent claude`. On Linux that turns on linger for the user when it may, or stops and prints the one `sudo loginctl enable-linger` command.
 
 ## A new project
 

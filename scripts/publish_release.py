@@ -183,7 +183,8 @@ def publish(tag_checkout: str, tag: str, manual: bool, started_by: str, settings
     if names is None:
         notes = ("kit.pyz for %s (%s).\n\nUpgrade a project with:\n\n    kit upgrade --to %s --source "
                  "https://github.com/%s/releases/download\n\nSet up a new machine with:\n\n    curl -fsSL "
-                 "https://github.com/%s/releases/download/%s/install.sh | sh\n" % (tag, built, tag, repo, repo, tag))
+                 "https://github.com/%s/releases/download/%s/install.sh | sh -s -- --role host --repo <org>/<repo>\n\nFor an agent machine use "
+                 "--role agent --repo <org>/<repo>; for a project, run kit setup inside its clone.\n" % (tag, built, tag, repo, repo, tag))
         releases.create(tag, files, notes)
         say("published %s" % tag)
         return built

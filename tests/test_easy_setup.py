@@ -755,6 +755,45 @@ class FindInstallationClockTest(unittest.TestCase):
         self.assertEqual(now[0], 60)
 
 
+class HostKeyPrScriptTest(unittest.TestCase):
+    def run_script(self, kit_exit):
+        work = tempfile.mkdtemp()
+        upstream = os.path.join(work, "org-app")
+        os.makedirs(upstream)
+        git(["init", "-q", "-b", "main"], upstream)
+        git(["commit", "-q", "--allow-empty", "-m", "start"], upstream)
+        clone = os.path.join(work, "app")
+        git(["clone", "-q", "-o", "upstream", upstream, clone], work)
+        leftover = clone + "-pr-host-key-tp"
+        os.makedirs(leftover)
+        with open(os.path.join(leftover, "stale"), "w") as handle:
+            handle.write("from an earlier run")
+        bin_dir, log = os.path.join(work, "bin"), os.path.join(work, "kit.log")
+        os.makedirs(bin_dir)
+        with open(os.path.join(bin_dir, "kit"), "w") as handle:
+            handle.write('#!/bin/sh\necho "$(basename "$PWD") $*" >> %s\nexit %d\n' % (log, kit_exit))
+        os.chmod(os.path.join(bin_dir, "kit"), 0o755)
+        script = setupcmd.host_key_pr_script(clone, "tp", "ssh-ed25519 AAAA tp", "main")
+        proc = subprocess.run(["bash", "-c", script], env=dict(os.environ, PATH=bin_dir + os.pathsep + os.environ["PATH"]),
+                              capture_output=True, text=True)
+        with open(log) as handle:
+            return proc, handle.read().splitlines(), leftover, clone
+
+    def test_a_leftover_folder_is_replaced_and_the_worktree_removed_after_the_pr(self):
+        proc, calls, worktree, clone = self.run_script(0)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(calls, ["app-pr-host-key-tp lock add-host tp ssh-ed25519 AAAA tp",
+                                 "app-pr-host-key-tp pr --summary Add the tp Runner host's signing key"])
+        self.assertFalse(os.path.exists(worktree))
+        self.assertIn("kit/host-key-tp", git(["branch", "--list", "kit/host-key-tp"], clone))
+
+    def test_a_failed_step_keeps_its_exit_code_and_still_removes_the_worktree(self):
+        proc, calls, worktree, _ = self.run_script(5)
+        self.assertEqual(proc.returncode, 5)
+        self.assertEqual(len(calls), 1)
+        self.assertFalse(os.path.exists(worktree))
+
+
 class GitUserPerThreadTest(unittest.TestCase):
     def test_another_thread_does_not_see_this_threads_user(self):
         import threading

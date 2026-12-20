@@ -170,7 +170,6 @@ def cmd_install(args) -> int:
     installmod.apply(root, plan, pyz)
     if (args.yes or sys.stdin.isatty()) and not args.no_tour:
         print("\nOptional features: each one in a sentence, and whether it fits this repo.")
-        from kit import features, setupcmd
         features.tour(root, lambda q, d: setupcmd.yes_no(q, d, d if args.yes else None))
     else:
         print("\nOptional features this repo may want: `kit setup features` walks them.")
@@ -659,4 +658,4 @@ def cmd_generate(args) -> int:
     return 0
 
 
-from kit import appcmd, autocmd, proofcmd, reviewcmd, setupcmd
+from kit import appcmd, autocmd, features, proofcmd, reviewcmd, setupcmd

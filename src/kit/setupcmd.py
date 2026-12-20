@@ -769,6 +769,17 @@ def sudo_as_argv(user: str, argv: List[str]) -> List[str]:
     return ["sudo", "-u", user, "-H"] + argv
 
 
+def host_key_pr_script(clone: str, name: str, key: str, target: str) -> str:
+    """bash, run as the Agent: a fresh worktree beside its clone (anything left at that path from an earlier run is removed
+    first), the kit.lock line and the PR from there, then the worktree is removed again; exits with the PR step's code."""
+    return ("cd {clone} && git fetch -q upstream && {{ git worktree remove --force {wt} 2>/dev/null; rm -rf {wt}; "
+            "git worktree prune; }} && git worktree add -q -B kit/host-key-{name} {wt} upstream/{target} && "
+            "(cd {wt} && kit lock add-host {name} {key} && kit pr --summary {summary}); made=$?; "
+            "git worktree remove --force {wt}; exit $made").format(
+        clone=shlex.quote(clone), wt=shlex.quote("%s-pr-host-key-%s" % (clone, name)), name=shlex.quote(name),
+        target=shlex.quote(target), key=shlex.quote(key), summary=shlex.quote("Add the %s Runner host's signing key" % name))
+
+
 @command("host join", "Admin: make this host's signing key (kept if it exists) and add it to each repo's kit.lock: as the "
          "Agent through `kit pr` when this machine has the agent user and its clone, else print the line",
          "kit host join --dry-run", [opt("--agent-user", default=AGENT_USER), opt("--dry-run", action="store_true")],
@@ -796,12 +807,7 @@ def cmd_host_join(args) -> int:
         if not clone or not os.path.isdir(os.path.join(clone, ".git")):
             left.append(repo.name)
             continue
-        worktree = shlex.quote("%s-pr-host-key-%s" % (clone, name))
-        script = ("cd %s && git fetch -q upstream && { git worktree remove --force %s 2>/dev/null; true; } && git worktree add -q -B "
-                  "kit/host-key-%s %s upstream/%s && cd %s && kit lock add-host %s %s && kit pr --summary %s"
-                  % (shlex.quote(clone), worktree, shlex.quote(name), worktree, shlex.quote(repo.opts.get("target", "main")), worktree,
-                     shlex.quote(name),
-                                           shlex.quote(key), shlex.quote("Add the %s Runner host's signing key" % name)))
+        script = host_key_pr_script(clone, name, key, repo.opts.get("target", "main"))
         argv = sudo_as_argv(args.agent_user, ["bash", "-lc", script])
         if args.dry_run:
             print("$ " + " ".join(shlex.quote(a) for a in argv))
