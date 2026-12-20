@@ -30,9 +30,9 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 
 - `kit/doors.py`: door rows, one-way or two-way (old word ask-first), with their locked command; the Owner's yes read from the "kit: door requests" issue; which release-tag requests the Gatekeeper may honour (release 3).
 
-- `kit/fixproof.py`: habit 2's fix proof: the PR's changed test files run on main's code and on the PR.
-
 - `kit/features.py`: the optional features in one table (what each does, whether it fits this repo, the kit-settings line that turns it on) and the tour `kit install` ends with and `kit setup features` repeats.
+
+- `kit/fixproof.py`: habit 2's fix proof: the PR's changed test files run on main's code and on the PR.
 
 - `kit/friendly.py`: plain-English messages with the exact `sudo ...` command to run.
 
@@ -96,9 +96,9 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 
 - `kit/secretguard.py`: block and scrub secrets.
 
-- `kit/setupcmd.py`: `kit setup status` (each piece on this machine, its repos and GitHub: ok, missing or unknown, with the next command), `kit setup` (first it checks that the org and the Agent's account exist and says how to make them, then the steps for a host, agent or project, each run after a yes), `kit setup features`, `kit agent setup` (token saved 600, fork, one main clone with upstream and a credential helper that reads the token file), `kit lock add-host`, `kit host join`, `kit reviewer setup`, `kit app add-key` and `kit github protect` (rulesets only ever gain: the App on bypass, quick-check required).
-
 - `kit/settings.py`: parses `kit-settings`/`kit-todo`.
+
+- `kit/setupcmd.py`: `kit setup status` (each piece on this machine, its repos and GitHub: ok, missing or unknown, with the next command), `kit setup` (first it checks that the org and the Agent's account exist and says how to make them, then the steps for a host, agent or project, each run after a yes), `kit setup features`, `kit agent setup` (token saved 600, fork, one main clone with upstream and a credential helper that reads the token file), `kit lock add-host`, `kit host join`, `kit reviewer setup`, `kit app add-key` and `kit github protect` (rulesets only ever gain: the App on bypass, quick-check required).
 
 - `kit/signer.py`: signs certificates.
 
