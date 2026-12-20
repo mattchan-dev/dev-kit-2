@@ -348,6 +348,27 @@ class AddKeyTest(unittest.TestCase):
             setupcmd.wait_for_pem(tempfile.mkdtemp(), since=0, slug="kit-gatekeeper", timeout=2, sleep=lambda s: None)
 
 
+class AccountsTest(unittest.TestCase):
+    def test_a_missing_org_or_agent_account_gives_the_steps_to_make_it(self):
+        def get(path):
+            if path in ("/orgs/new-org", "/users/ghost-bot"):
+                raise errors.KitError("GitHub GET %s failed: HTTP 404" % path)
+            return {}
+        problems = setupcmd.account_problems("new-org", "ghost-bot", get)
+        self.assertEqual(len(problems), 2)
+        self.assertIn("account/organizations/new?plan=free", problems[0])
+        self.assertIn("name it new-org", problems[0])
+        self.assertIn("ghost-bot", problems[1])
+        self.assertIn("/signup", problems[1])
+        self.assertIn("/signup", setupcmd.account_problems("org", "<agent>", get)[0])
+        self.assertEqual(setupcmd.account_problems("org", "bot", get), [])
+
+    def test_no_answer_from_github_is_not_a_missing_account(self):
+        def down(path):
+            raise errors.KitError("GitHub GET %s failed: timed out" % path)
+        self.assertEqual(setupcmd.account_problems("org", "bot", down), [])
+
+
 class StatusTest(SandboxTest):
     def test_status_lists_the_gaps_with_the_next_command_and_the_project_rows(self):
         sb = self.sb

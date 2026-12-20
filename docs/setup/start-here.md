@@ -4,7 +4,7 @@ Three roles, often on two machines: the **Owner** (approves on GitHub), the **Ru
 
 ## What only a person can do
 
-GitHub needs a person for these, so the kit opens the right page and waits:
+GitHub needs a person for these, so the kit opens the right page and waits. `kit setup` starts by checking that the org and the Agent's account exist, and if not, gives the link and what to pick, then waits for you:
 
 1. Make the GitHub organization (Free plan) and move the repos in ([github-app.md](github-app.md), section 1).
 2. Make the Agent's GitHub account (its own email, with 2FA).

@@ -391,6 +391,65 @@ def guess_role() -> str:
     return "agent"
 
 
+ORG_STEPS = ("Make the GitHub organization (only a person can): open %s/account/organizations/new?plan=free , pick the "
+             "Free plan and name it %s, then move or create the repos there. In its Settings > Member privileges allow "
+             "forking of private repos (docs/setup/github-app.md, section 1).")
+AGENT_STEPS = ("Make the Agent's own GitHub account (only a person can): in a private browser window open %s/signup , use an "
+               "email that is not yours, turn on two-factor sign-in, then put its login in kit-settings as `role agent "
+               "github=<login>` (the Owner approves that line).")
+
+
+def account_problems(org: str, agent_login: str, get: Callable[[str], object]) -> List[str]:
+    """What a person must make on GitHub before setup can go on: the org, and the Agent's account. Each problem is the
+    instruction to fix it. A check that cannot reach GitHub says nothing rather than guess."""
+    problems = []
+    if org:
+        try:
+            found_org = get("/orgs/%s" % org)
+        except errors.KitError as exc:
+            found_org = None if "404" in str(exc) else {}
+        if found_org is None:
+            problems.append(ORG_STEPS % (web_base(), org))
+    if not agent_login or "<" in agent_login:
+        problems.append(AGENT_STEPS % web_base())
+    else:
+        try:
+            get("/users/%s" % agent_login)
+        except errors.KitError as exc:
+            if "404" in str(exc):
+                problems.append("kit-settings names %s as the agent, but GitHub has no such account. %s"
+                                % (agent_login, AGENT_STEPS % web_base()))
+    return problems
+
+
+def agent_login_for(repo: str) -> str:
+    root, settings = here()
+    if settings is not None:
+        return settings.role_login("agent")
+    if not repo:
+        return ""
+    try:
+        data = anonymous_get("/repos/%s/contents/kit-settings" % repo)
+        return load_text(base64.b64decode(data.get("content", "")).decode("utf-8")).role_login("agent")
+    except (errors.KitError, ValueError, UnicodeDecodeError, AttributeError):
+        return ""
+
+
+def wait_for_accounts(repo: str, assume: Optional[bool]) -> None:
+    org = repo.split("/")[0] if repo else ""
+    while True:
+        problems = account_problems(org, agent_login_for(repo), anonymous_get)
+        if not problems:
+            return
+        print("")
+        print("Before setup can go on:")
+        for problem in problems:
+            print("  - " + problem)
+        if assume is not None or not sys.stdin.isatty():
+            raise errors.KitError("make the account(s) above on GitHub, then run `kit setup` again")
+        input("Press Enter when that is done (Ctrl-C to stop) ")
+
+
 @command("setup", "Walk the setup steps for this machine's role (Runner host, agent or project) and run each after a yes",
          "kit setup --role host --repo my-org/my-app --first-host",
          [opt("--role", choices=["host", "agent", "project"], help="default: host as an admin, project inside a clone, else agent"),
@@ -402,6 +461,9 @@ def guess_role() -> str:
           opt("--dry-run", action="store_true", help="only list the steps")], runnable_example=False)
 def cmd_setup(args) -> int:
     role = args.role or guess_role()
+    if not args.dry_run:
+        repo = args.repo[0] if args.repo else (hostmod.load().repos()[0].name if hostmod.load().repos() else "")
+        wait_for_accounts(repo, True if args.yes else None)
     steps = {"host": host_steps, "agent": agent_steps, "project": project_steps}[role](args)
     print("kit setup for a %s. Each step says what it does; say no to skip it." % {"host": "Runner host", "agent": "agent machine",
                                                                                    "project": "project"}[role])

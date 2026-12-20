@@ -80,7 +80,7 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 
 - `test_doors_review.py`: release 3's "done when" (doors, authoring-session review rejected, hung reviewer, skip agreement).
 
-- `test_easy_setup.py`: `kit host update-launcher` from the poll's clone (checksum, no link followed) and `kit host check`'s launcher line; `kit watch install`'s user bus and loud failure; `kit setup status`; the feature tour writes each row once; `kit lock add-host`; rulesets that only gain; install.sh refuses a bad download and leaves a launcher alone; the agent's token file, fork and clone; `--with-agent` and the WSL2 Windows script; the App key download.
+- `test_easy_setup.py`: `kit host update-launcher` from the poll's clone (checksum, no link followed) and `kit host check`'s launcher line; `kit watch install`'s user bus and loud failure; `kit setup status`; a missing org or agent account gets the steps to make it; the feature tour writes each row once; `kit lock add-host`; rulesets that only gain; install.sh refuses a bad download and leaves a launcher alone; the agent's token file, fork and clone; `--with-agent` and the WSL2 Windows script; the App key download.
 
 - `test_errors.py`: runs every command where it cannot work (no repo, unreadable host config, another user's files, a taken dashboard port) and fails on any Python traceback; it also covers the error layer (scrubbed messages, last-error.log, a kit bug's trace on a non-terminal stderr, the gatekeeper-only retry hint).
 
