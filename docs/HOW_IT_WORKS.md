@@ -102,6 +102,7 @@ A kit release is one such door. After the Owner's yes, the Gatekeeper tags the r
 | the second-opinion review, and starting the agent on new To fix items | ticking their own To fix items and a trusted reviewer's blockers, or overriding a stuck review for one version with a reason |
 | keeping the To fix list and nudging the agent | saying yes to add the change |
 | stamping, adding, nightly tests, proposing to undo bad changes | saying yes to each risky action |
+| setting up a machine or a project, step by step (`kit setup`), and taking a new kit release on the Runner (`sudo kit host update-launcher`) | the few GitHub clicks only a person can make: the organization, the agent's account and token, creating and installing the Gatekeeper App, and the reviewer's login |
 
 ## Where to look
 
