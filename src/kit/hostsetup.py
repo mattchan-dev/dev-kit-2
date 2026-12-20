@@ -5,6 +5,7 @@ Users: runner (runs PR code only), gatekeeper (holds the signing key and the App
 reviewer (holds peer-review logins; never runs PR code). Only the gatekeeper user may start commands as the runner.
 """
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -128,14 +129,16 @@ class Linux(HostOS):
         if not is_wsl():
             return []
         return [Step("WSL2: systemd must be PID 1 (set `[boot] systemd=true` in /etc/wsl.conf, then `wsl --shutdown` from Windows)",
-                     [["sh", "-c", "[ \"$(ps -p 1 -o comm=)\" = systemd ] || { echo 'systemd is not running: enable it in /etc/wsl.conf'; exit 1; }"]])]
+                     [["sh", "-c", "[ \"$(ps -p 1 -o comm=)\" = systemd ] || { echo 'systemd is not running: enable it in /etc/wsl.conf'; exit 1; }"]]),
+                Step("WSL2: the Windows side, as one script to run once in Windows (keeps the VM up, starts it at logon, no sleep "
+                     "on power)", [["chmod", "644", WINDOWS_SCRIPT]], {WINDOWS_SCRIPT: windows_script(wsl_distro())})]
 
     def owner_hints(self) -> List[str]:
         if not is_wsl():
             return ["Keep this machine awake on power (no suspend), and on after a reboot."]
-        return ["Windows (WSL2): WSL stops an idle VM. In %UserProfile%\\.wslconfig set `[wsl2]` `vmIdleTimeout=-1`.",
-                "Windows: start the distro at logon so the timers run: Task Scheduler, At log on, run `wsl.exe -d <distro> --exec /bin/true`.",
-                "Windows: never sleep on power: `powercfg /change standby-timeout-ac 0` and `powercfg /change hibernate-timeout-ac 0`."]
+        return ["Windows (WSL2), once, from this WSL shell: powershell.exe -ExecutionPolicy Bypass -File \"$(wslpath -w %s)\" "
+                "(sets vmIdleTimeout=-1 in .wslconfig, a logon task that starts %s, and no sleep or hibernate on power)"
+                % (WINDOWS_SCRIPT, wsl_distro())]
 
     def job_files(self, python: str) -> Tuple[Dict[str, str], List[List[str]]]:
         files, commands = {}, []
@@ -155,6 +158,32 @@ class Linux(HostOS):
             commands.append(["systemctl", "enable", "--now", unit + ".timer"])
         commands.insert(0, ["systemctl", "daemon-reload"])
         return files, commands
+
+
+WINDOWS_SCRIPT = "/etc/kit/windows-setup.ps1"
+
+
+def wsl_distro() -> str:
+    return os.environ.get("WSL_DISTRO_NAME") or "Ubuntu"
+
+
+def windows_script(distro: str) -> str:
+    """What the WSL2 host needs on the Windows side, as a PowerShell script the Owner runs once (the task is registered for this user, so it should need no admin; not yet run on Windows)."""
+    distro = re.sub(r"[^A-Za-z0-9._-]", "", distro) or "Ubuntu"
+    return ("$ErrorActionPreference = 'Stop'\r\n"
+            "$cfg = Join-Path $env:USERPROFILE '.wslconfig'\r\n"
+            "$text = if (Test-Path $cfg) { Get-Content $cfg -Raw } else { '' }\r\n"
+            "if ($text -notmatch 'vmIdleTimeout') {\r\n"
+            "  if ($text -match '\\[wsl2\\]') { $text = $text -replace '\\[wsl2\\]', \"[wsl2]`r`nvmIdleTimeout=-1\" }\r\n"
+            "  else { $text = $text + \"`r`n[wsl2]`r`nvmIdleTimeout=-1`r`n\" }\r\n"
+            "  Set-Content -Path $cfg -Value $text\r\n"
+            "}\r\n"
+            "$action = New-ScheduledTaskAction -Execute 'wsl.exe' -Argument '-d %s --exec /bin/true'\r\n"
+            "$trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME\r\n"
+            "Register-ScheduledTask -TaskName 'WSL keepalive (dev-kit)' -Action $action -Trigger $trigger -Force | Out-Null\r\n"
+            "powercfg /change standby-timeout-ac 0\r\n"
+            "powercfg /change hibernate-timeout-ac 0\r\n"
+            "Write-Output 'Windows side done. Run: wsl --shutdown, then open %s again.'\r\n" % (distro, distro))
 
 
 def is_wsl() -> bool:
@@ -178,7 +207,7 @@ def host_os(name: str, users: Dict[str, str]) -> HostOS:
 
 
 def plan(os_name: str, pyz_path: str, users: Dict[str, str], repos: List[str], first_uid: int = 650,
-         host_name: str = "", python: str = "") -> List[Step]:
+         host_name: str = "", python: str = "", agent_user: str = "") -> List[Step]:
     host = host_os(os_name, users)
     host.python = python or host.python
     pyz_path = os.path.abspath(pyz_path)
@@ -188,6 +217,10 @@ def plan(os_name: str, pyz_path: str, users: Dict[str, str], repos: List[str], f
     for offset, user in enumerate((runner, gatekeeper, reviewer)):
         steps.append(Step("make the %s OS user (non-admin)" % user,
                           host.make_user(user, first_uid + offset) + [["chmod", "700", host.home(user)]]))
+    if agent_user:
+        steps.append(Step("make the %s OS user (non-admin, no sudo): the Agent's own account on this machine; then, as it, "
+                          "`kit agent setup --repo <org>/<repo>`" % agent_user,
+                          host.make_user(agent_user, first_uid + 3) + [["chmod", "700", host.home(agent_user)]]))
     steps.append(Step("shared queue folder, sticky like /tmp, so every OS user waits in one line",
                       [["mkdir", "-p", host.queue_dir], ["chmod", "1777", host.queue_dir]]))
     sudoers = ("# dev-kit: only the gatekeeper user may run commands as the runner user (PR code) and the reviewer user\n"
@@ -195,8 +228,11 @@ def plan(os_name: str, pyz_path: str, users: Dict[str, str], repos: List[str], f
     steps.append(Step("sudo rule: gatekeeper may start commands as runner and reviewer, nobody else",
                       [["visudo", "-cf", "/etc/kit/sudoers.new"], ["chmod", "440", "/etc/kit/sudoers.new"],
                        ["mv", "/etc/kit/sudoers.new", "/etc/sudoers.d/kit"]], {"/etc/kit/sudoers.new": sudoers}))
+    launcher = INSTALL_DIR + "/kit.pyz"
+    already_installed_by_install_sh = os.path.realpath(pyz_path) == os.path.realpath(launcher)
+    copy = [] if already_installed_by_install_sh else [["cp", pyz_path, launcher]]
     steps.append(Step("install the host's starting kit (the judge is still whatever kit.lock on each target pins)",
-                      [["mkdir", "-p", INSTALL_DIR], ["cp", pyz_path, INSTALL_DIR + "/kit.pyz"], ["chmod", "755", INSTALL_DIR + "/kit.pyz"]]))
+                      [["mkdir", "-p", INSTALL_DIR]] + copy + [["chmod", "755", launcher]]))
     key = host.home(gatekeeper) + "/.kit/signing/kit_signing_ed25519"
     config = ("host     name=%s\nusers    runner=%s gatekeeper=%s reviewer=%s\nsigning  key=%s\nstate    dir=%s/.kit/state\n%s"
               "# github  app-id=<id> installation-id=<id> app-key=%s/.kit/gatekeeper-app.pem app-slug=kit-gatekeeper\n"

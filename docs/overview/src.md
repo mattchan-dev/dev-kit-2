@@ -1,12 +1,12 @@
 # src
 
 covers: src/
-fingerprint: src/=ba88c55f2906e558694e9115707bff8b692da099
-last-confirmed: feat-review-guide
+fingerprint: src/=304107cdbc1398fecfb65ceff98078ae9c5243cc
+last-confirmed: feat-easy-setup
 
-The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9+, standard library only).
+The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.8+, standard library only: the Runner's full check runs the tests on its hosts' 3.8; releases test and build on 3.9).
 
-- `kit/appcmd.py`: `kit app create` by GitHub's App manifest flow, and `kit host set-app` (release 2).
+- `kit/appcmd.py`: `kit app create` by GitHub's App manifest flow, then it waits for the install, finds the installation id as the App itself and fills the host's `github` row; `kit host set-app` (release 2).
 
 - `kit/audit.py`: the permission audit.
 
@@ -30,15 +30,17 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 
 - `kit/doors.py`: door rows, one-way or two-way (old word ask-first), with their locked command; the Owner's yes read from the "kit: door requests" issue; which release-tag requests the Gatekeeper may honour (release 3).
 
+- `kit/features.py`: the optional features in one table (what each does, whether it fits this repo, the kit-settings line that turns it on) and the tour `kit install` ends with and `kit setup features` repeats.
+
 - `kit/fixproof.py`: habit 2's fix proof: the PR's changed test files run on main's code and on the PR.
 
 - `kit/friendly.py`: plain-English messages with the exact `sudo ...` command to run.
 
 - `kit/generate.py`: generated files: changelog, backlog index, overview pointers, status line, AGENTS.md block; `fold_overview_notes` turns the docs/overview.d/ notes into each area's `fingerprint:` and `last-confirmed:` lines and deletes them, only when the Runner builds the merge (`fold_notes=True`); local runs keep a branch's notes.
 
-- `kit/github.py`: real GitHub and a fake one for tests that sees everyone's comments like GitHub does; a kit box is the newest comment by the kit's own login whose body starts with its tag, so a comment quoting the tag is never taken for it.
+- `kit/github.py`: real GitHub and a fake one for tests that sees everyone's comments like GitHub does; a kit box is the newest comment by the kit's own login whose body starts with its tag, so a comment quoting the tag is never taken for it. It also signs the Gatekeeper App's short-lived JWT (`app_jwt`, with openssl) and finds the Agent's token: `KIT_AGENT_GITHUB_TOKEN`, else the saved token file (`~/.config/kit/agent-token`), which counts only when this user owns it and nobody else can read it; a file that fails that stops the command instead of falling back to the `gh` login.
 
-- `kit/gitutil.py`: thin git wrappers; `working_tree_hash` hashes the working tree through a private temporary index (the overview check and the check cache share it); `path_hashes_now` hashes paths as the folder is now, also outside git (a scratch copy).
+- `kit/gitutil.py`: thin git wrappers; `as_user` runs every git command in a block as another user (`sudo -n -u`); `working_tree_hash` hashes the working tree through a private temporary index (the overview check and the check cache share it); `path_hashes_now` hashes paths as the folder is now, also outside git (a scratch copy).
 
 - `kit/guard.py`: agent worktrees only.
 
@@ -46,11 +48,13 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 
 - `kit/hosts.py`: Runner host registry, one active host.
 
-- `kit/hostsetup.py`: `kit host setup` for macOS, Linux and WSL2.
+- `kit/hostsetup.py`: `kit host setup` for macOS, Linux and WSL2; `--with-agent` adds the agent OS user; on WSL2 it writes the Windows side as one PowerShell script.
 
 - `kit/install.py`: `kit install` (with `templates.py`).
 
-- `kit/launcher.py`: the installed launcher: `kit host check`'s warning when it is not the kit the repos pin, and the checked install line an admin runs (none when the repos disagree).
+- `kit/installer.py`: install.sh, made per release with its version and sha256 inside: checks the tools and Python 3.8+ (Ubuntu 20.04's, which the Runner hosts run), installs the checked kit.pyz when there is no launcher, adds a `kit` command and starts `kit setup` (an existing launcher too old for `kit setup` gets the update line instead).
+
+- `kit/launcher.py`: the installed launcher: the line `kit host check` always prints (which kit it is, what the repos pin, how old that is), its warning when it is not the kit the repos pin, `kit host update-launcher`'s source (the pinned kit.pyz from the poll's own clone, under the same rules as the install line; an admin reads the state clones as the gatekeeper that owns them, through `gitutil.as_user`) and its install (fresh file, checksum, then a move), and the by-hand curl line (none when the repos disagree).
 
 - `kit/layout.py`: iOS layout rules, ported from 1.x (release 2).
 
@@ -96,6 +100,8 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 
 - `kit/settings.py`: parses `kit-settings`/`kit-todo`.
 
+- `kit/setupcmd.py`: `kit setup status` (each piece on this machine, its repos and GitHub: ok, missing or unknown, with the next command), `kit setup` (first it checks that the org and the Agent's account exist and says how to make them, then the steps for a host, agent or project, each run after a yes), `kit setup features`, `kit agent setup` (token saved 600, fork, one main clone with upstream and a credential helper that reads the token file), `kit lock add-host`, `kit host join` (the host key PR from a worktree beside the Agent's main clone), `kit reviewer setup`, `kit app add-key` and `kit github protect` (rulesets only ever gain: the App on bypass, quick-check required).
+
 - `kit/signer.py`: signs certificates.
 
 - `kit/sweep.py`: the hotspots report over all of the code: parsers, text round trips and state machines (Python by `ast`, other languages by name), and which `property` row (or, for a state machine, `model` row) covers each.
@@ -110,4 +116,4 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 
 - `kit/upgrade.py`: `kit upgrade`.
 
-- `kit/watch.py`: `kit pr --watch` and the scheduled `kit watch`: it reads only the Gatekeeper's To fix comment, starts one agent session per new set of open items (a new head or a new Owner comment), skips a PR with a live session, a live watch or another host's fresh claim, caps sessions at once; `kit watch session` runs one in a worktree of the PR's branch with the PR in its environment, a claim comment (open ids in words, a rejected answer marked), a time limit and a log; `kit watch install` writes the systemd user timer or launchd agent; `kit watch status`.
+- `kit/watch.py`: `kit pr --watch` and the scheduled `kit watch`: it reads only the Gatekeeper's To fix comment, starts one agent session per new set of open items (a new head or a new Owner comment), skips a PR with a live session, a live watch or another host's fresh claim, caps sessions at once; `kit watch session` runs one in a worktree of the PR's branch with the PR in its environment, a claim comment (open ids in words, a rejected answer marked), a time limit and a log; `kit watch install` writes the systemd user timer or launchd agent (on Linux it finds the user bus, turns linger on when it may, and otherwise stops with the admin's command; a failed systemctl stops the install); `kit watch status`.

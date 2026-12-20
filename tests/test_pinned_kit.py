@@ -254,7 +254,7 @@ class InstallCommandTest(unittest.TestCase):
         self.assertFalse([a for a in arguments if marker in a and a.startswith("-")], "a kit.lock value became an option of gh or curl")
 
     def test_a_github_release_or_url_source(self):
-        self.assertIn("gh release download -R org/kit -p kit.pyz -D \"$d\" -- release-5",
+        self.assertIn("curl -fsSL -o \"$d/kit.pyz\" https://github.com/org/kit/releases/download/release-5/kit.pyz",
                       launcher.install_command(dict(self.lock, source="https://github.com/org/kit/releases/download"), "/k.pyz"))
         self.assertIn("curl -fsSL -o \"$d/kit.pyz\" https://x.example/rel/release-5/kit.pyz",
                       launcher.install_command(dict(self.lock, source="https://x.example/rel/"), "/k.pyz"))
@@ -530,7 +530,7 @@ class LauncherPinsDisagreeTest(unittest.TestCase):
     def test_a_pin_without_a_source_gets_no_install_line(self):
         same = self.pin("release-6", "sha256:" + "6" * 64, source="")
         out = self.warnings_for({"org/a": same, "org/b": same})
-        self.assertIn("kit.lock names no source, or a version or checksum that is not plain, so no install line is printed", out[0])
+        self.assertIn("kit.lock names no source, or a version or checksum that is not plain, so there is no by-hand download line", out[0])
         self.assertNotIn("<release folder>", out[0])
 
     def test_a_repo_whose_pin_is_unknown_withholds_the_install_line(self):
@@ -666,7 +666,8 @@ class LauncherCheckTest(SandboxTest):
             host = hostmod.load()
             self.assertEqual(launcher.warnings(host, pyz("release-2")), [], "no state clone yet: nothing to compare")
             sb.poll()
-            self.assertIn("kit.lock names no source, or a version or checksum that is not plain, so no install line is printed", launcher.warnings(host, pyz("release-2"))[0])
+            self.assertIn("kit.lock names no source, or a version or checksum that is not plain, so there is no by-hand download line", launcher.warnings(host, pyz("release-2"))[0])
+            self.assertIn("host update-launcher", launcher.warnings(host, pyz("release-2"))[0])
             pin(sb, "release-1", source="https://github.com/org/kit/releases/download")
             sb.poll()
             warning = launcher.warnings(host, pyz("release-2"))

@@ -32,6 +32,10 @@ Generated from `docs/backlog/` (one file per ticket; add one with `kit backlog a
 | [B-029](backlog/B-029-work-out-the-to-fix-state-once-per-poll.md) | Work out the To fix state once per poll | open | 2026-12-18 |
 | [B-030](backlog/B-030-write-a-state-table-for-the-to-fix-item-lifecycl.md) | Write a state table for the To fix item lifecycle | open | 2026-12-18 |
 | [B-031](backlog/B-031-make-the-review-guide-path-owner-only.md) | Make the review guide path owner-only | open | 2026-12-19 |
+| [B-032](backlog/B-032-command-level-tests-for-kit-host-join-reviewer-s.md) | Command-level tests for kit host join, reviewer setup, app add-key and github protect | open | 2026-12-20 |
+| [B-033](backlog/B-033-forbid-subprocess-git-calls-outside-gitutil.md) | Forbid subprocess git calls outside gitutil | open | 2026-12-20 |
+| [B-034](backlog/B-034-setupcmd-public-github-client-methods-instead-of.md) | setupcmd: public GitHub client methods instead of gh._call | open | 2026-12-20 |
+| [B-035](backlog/B-035-split-setupcmd-py-rulesets-and-app-key-handling.md) | Split setupcmd.py: rulesets and App key handling in their own modules | open | 2026-12-20 |
 
 ## Reported problems
 

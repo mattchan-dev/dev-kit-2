@@ -2,6 +2,10 @@
 
 Newest first. Each PR adds a file in `changelog.d/` with `kit changelog add`; the runner folds them in here.
 
+## 2026-12-20
+
+- One command sets up a new machine or project: kit setup, setup status, a feature tour, and sudo kit host update-launcher after a release
+
 ## 2026-12-19
 
 - Test kit builds no longer fail when parallel test workers build the same kit.pyz at once

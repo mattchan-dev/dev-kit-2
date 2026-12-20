@@ -149,7 +149,8 @@ def cmd_runner_poll(args) -> int:
           opt("--public-key", default="", help="the Gatekeeper's public key for kit.lock"),
           opt("--deadline", help="deadline for the migration to-do list (YYYY-MM-DD)"),
           opt("--pyz", help="kit.pyz to install (default: this one)"),
-          opt("--no-commit", action="store_true"), opt("--hooks-only", action="store_true", help="only install the git hooks in this clone")])
+          opt("--no-commit", action="store_true"), opt("--no-tour", action="store_true", help="skip the optional-feature questions"),
+          opt("--yes", action="store_true", help="answer the optional-feature questions with the kit's guess"), opt("--hooks-only", action="store_true", help="only install the git hooks in this clone")])
 def cmd_install(args) -> int:
     root = repo_root()
     if args.hooks_only:
@@ -167,6 +168,11 @@ def cmd_install(args) -> int:
     if has_head and not args.no_commit:
         gitutil.run(["checkout", "-q", "-b", "kit/install"], cwd=root)
     installmod.apply(root, plan, pyz)
+    if (args.yes or sys.stdin.isatty()) and not args.no_tour:
+        print("\nOptional features: each one in a sentence, and whether it fits this repo.")
+        features.tour(root, lambda q, d: setupcmd.yes_no(q, d, d if args.yes else None))
+    else:
+        print("\nOptional features this repo may want: `kit setup features` walks them.")
     if not args.no_commit:
         gitutil.run(["add", "-A"], cwd=root)
         gitutil.run(["commit", "-q", "-m", "Install dev-kit %s" % VERSION], cwd=root)
@@ -182,11 +188,13 @@ def cmd_install(args) -> int:
           opt("--name", default="", help="this host's name (default: its hostname)"),
           opt("--pyz", help="kit.pyz to install on the host (default: this one)"),
           opt("--python", default="", help="python3 the services run (default: /usr/bin/python3; on a Mac with Homebrew "
-                                           "/opt/homebrew/bin/python3 also works)")])
+                                           "/opt/homebrew/bin/python3 also works)"),
+          opt("--with-agent", action="store_true", help="also make the agent OS user (kit-agent), for an agent on this machine")])
 def cmd_host_setup(args) -> int:
     users = hostmod.load().users()
     pyz = args.pyz or runner.running_pyz() or "kit.pyz"
-    steps = hostsetup.plan(args.os, pyz, users, args.repo, host_name=args.name, python=args.python)
+    steps = hostsetup.plan(args.os, pyz, users, args.repo, host_name=args.name, python=args.python,
+                           agent_user="kit-agent" if args.with_agent else "")
     host_os = hostsetup.host_os(args.os, users)
     host = hostmod.load()
     done = hostsetup.app_configured(host_os, host.github())
@@ -215,13 +223,37 @@ def cmd_host_check(args) -> int:
     problems = hostsetup.separation_problems(host.users(), secrets)
     if any("sudo rule missing" in line for line in problems) and getpass.getuser() != host.users()["gatekeeper"] and not osusers.is_admin():
         raise errors.NeedsUser("host check tests the other users through the gatekeeper's sudo rule", host.users()["gatekeeper"])
-    for line in launcher.warnings(host, friendly.INSTALLED_PYZ):
+    mine = launcher.own_checksum(friendly.INSTALLED_PYZ)
+    pins = launcher.compare(host, mine) if mine else None
+    print("INFO " + launcher.status_line(host, friendly.INSTALLED_PYZ, found=pins))
+    for line in launcher.warnings(host, friendly.INSTALLED_PYZ, found=pins):
         print("WARN " + line)
     for line in problems:
         print("FAIL " + line)
     print("PASS: the runner user can read none of the keys or the reviewer's logins, and the reviewer user none of the "
           "gatekeeper's keys or state" if not problems else "FAIL: fix the above")
     return 1 if problems else 0
+
+
+@command("host update-launcher", "Admin: put the kit every repo pins at the launcher's path, copied from the poll's own "
+         "clone and checksum-checked (no download, no gh)", "kit host update-launcher --dry-run",
+         [opt("--dry-run", action="store_true", help="only say what would be installed"),
+          opt("--path", default=friendly.INSTALLED_PYZ, help="the launcher's path")], runnable_example=False)
+def cmd_host_update_launcher(args) -> int:
+    if not args.dry_run and not osusers.is_admin():
+        raise errors.NeedsUser("the launcher is root-owned, so updating it needs an admin: sudo python3 %s host update-launcher" % args.path)
+    update = launcher.update_source(hostmod.load(), args.path)
+    if update.source is None:
+        print(update.why)
+        return 0 if update.current else 1
+    lock, data = update.source
+    if args.dry_run:
+        print("would install %s (%s) at %s" % (lock.get("version", "?"), lock["checksum"], args.path))
+        return 0
+    launcher.install_bytes(args.path, data, lock["checksum"])
+    print("installed %s at %s (checksum %s); nothing to restart: every job and the dashboard pick it up on their next run"
+          % (lock.get("version", "?"), args.path, lock["checksum"]))
+    return 0
 
 
 @command("host switch", "Make another Runner host the active one: this host drains its job in flight, then hands over",
@@ -396,8 +428,12 @@ def cmd_watch_install(args) -> int:
         for argv in plan["install"]:
             print("$ " + " ".join(argv))
     else:
-        for line in watch.apply(plan, "install"):
+        env = None
+        if watch.system_name() == "linux":
+            env = watch.user_bus_env(getpass.getuser(), os.getuid())
+        for line in watch.apply(plan, "install", env=env):
             print(line)
+        print("kit watch now runs every 2 minutes as %s; see it with `kit watch status`" % getpass.getuser())
     for line in plan["hints"]:
         print("note: " + line)
     return 0
@@ -406,7 +442,13 @@ def cmd_watch_install(args) -> int:
 @command("watch uninstall", "Stop and remove the `kit watch` schedule for this user", "kit watch uninstall", [], runnable_example=False)
 def cmd_watch_uninstall(args) -> int:
     plan = watch.schedule(watch.system_name(), os.path.expanduser("~"), repo_root(), ["kit", "watch"])
-    for line in watch.apply(plan, "uninstall"):
+    env = None
+    if watch.system_name() == "linux":
+        try:
+            env = watch.user_bus_env(getpass.getuser(), os.getuid())
+        except errors.KitError:
+            env = None
+    for line in watch.apply(plan, "uninstall", env=env):
         print(line)
     return 0
 
@@ -616,4 +658,4 @@ def cmd_generate(args) -> int:
     return 0
 
 
-from kit import appcmd, autocmd, proofcmd, reviewcmd  # register the release 2 to 4 commands (after this module's own)
+from kit import appcmd, autocmd, features, proofcmd, reviewcmd, setupcmd

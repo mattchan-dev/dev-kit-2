@@ -32,9 +32,24 @@ def free_port() -> int:
 
 class FakeGitHub(http.server.BaseHTTPRequestHandler):
     seen = {}
+    pem = PEM
+    installations = []
 
     def log_message(self, *_a):
         return
+
+    def do_GET(self):
+        if self.path == "/app/installations" and self.headers.get("Authorization", "").startswith("Bearer "):
+            FakeGitHub.seen["installations_asked"] = FakeGitHub.seen.get("installations_asked", 0) + 1
+            out = json.dumps(FakeGitHub.installations).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(out)))
+            self.end_headers()
+            self.wfile.write(out)
+        else:
+            self.send_response(404)
+            self.end_headers()
 
     def do_POST(self):
         url = urllib.parse.urlparse(self.path)
@@ -47,7 +62,7 @@ class FakeGitHub(http.server.BaseHTTPRequestHandler):
             self.send_header("Location", "%s?code=one-time&state=%s" % (data["redirect_url"], state))
             self.end_headers()
         elif url.path == "/app-manifests/one-time/conversions":
-            out = json.dumps({"id": 424242, "slug": "kit-gatekeeper", "pem": PEM, "client_id": "Iv1.x"}).encode()
+            out = json.dumps({"id": 424242, "slug": "kit-gatekeeper", "pem": FakeGitHub.pem, "client_id": "Iv1.x"}).encode()
             self.send_response(201)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(out)))
@@ -83,6 +98,8 @@ class AppCreateTest(unittest.TestCase):
                          "# github  app-id=<id> installation-id=<id> app-key=/Users/kit-gatekeeper/.kit/gatekeeper-app.pem app-slug=kit-gatekeeper\n")
         self.env = dict(os.environ, KIT_HOST_CONFIG=self.host, **harness.fake_os_users(self.dir))
         FakeGitHub.seen = {}
+        FakeGitHub.pem = PEM
+        FakeGitHub.installations = []
 
     def tearDown(self):
         self.fake.shutdown()
@@ -111,7 +128,7 @@ class AppCreateTest(unittest.TestCase):
         key = os.path.join(self.dir, "gk", ".kit", "gatekeeper-app.pem")
         port = free_port()
         proc = self.kit("app", "create", "--org", "my-org", "--key-path", key, "--port", str(port), "--no-browser",
-                        "--web", self.web, "--api", self.web, "--timeout", "30")
+                        "--web", self.web, "--api", self.web, "--timeout", "30", "--no-install-wait")
         landing = self.browser(port)
         out, err = proc.communicate(timeout=30)
         self.assertEqual(proc.returncode, 0, out + err)
@@ -129,6 +146,29 @@ class AppCreateTest(unittest.TestCase):
         self.assertFalse(manifest["hook_attributes"]["active"])
         self.assertFalse(manifest["public"])
         self.assertEqual(manifest["redirect_url"], "http://127.0.0.1:%d/callback" % port)
+
+    def test_after_create_it_finds_the_install_itself_and_fills_the_github_row(self):
+        real_key = os.path.join(self.dir, "real.pem")
+        subprocess.run(["openssl", "genrsa", "-out", real_key, "2048"], check=True, capture_output=True)
+        with open(real_key) as handle:
+            FakeGitHub.pem = handle.read()
+        FakeGitHub.installations = [{"id": 11, "account": {"login": "other-org"}}, {"id": 777, "account": {"login": "My-Org"}}]
+        key = os.path.join(self.dir, "gk", ".kit", "gatekeeper-app.pem")
+        port = free_port()
+        proc = self.kit("app", "create", "--org", "my-org", "--key-path", key, "--port", str(port), "--no-browser",
+                        "--web", self.web, "--api", self.web, "--timeout", "30")
+        self.browser(port)
+        out, err = proc.communicate(timeout=60)
+        self.assertEqual(proc.returncode, 0, out + err)
+        self.assertIn("/apps/kit-gatekeeper/installations/new", out)
+        self.assertIn("installation id 777", out)
+        self.assertNotIn("host set-app", out)
+        self.assertGreaterEqual(FakeGitHub.seen.get("installations_asked", 0), 1)
+        with open(self.host) as handle:
+            text = handle.read()
+        self.assertIn("github   app-id=424242  installation-id=777  app-key=%s  app-slug=kit-gatekeeper" % key, text)
+        self.assertNotIn("# github", text)
+        self.assertNotIn("PRIVATE", out + err)
 
     def test_a_callback_with_the_wrong_state_is_refused(self):
         port = free_port()

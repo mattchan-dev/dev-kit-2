@@ -1,11 +1,43 @@
 """Thin wrappers over the git command line."""
+import contextlib
 import os
 import shutil
 import subprocess
 import tempfile
+import threading
 from typing import Dict, List, Optional
 
 from kit import errors
+
+RUN_AS = threading.local()
+
+
+def run_as() -> List[str]:
+    """This thread's stack of users that `as_user` runs git as."""
+    if not hasattr(RUN_AS, "users"):
+        RUN_AS.users = []
+    return RUN_AS.users
+
+
+@contextlib.contextmanager
+def as_user(user: str):
+    """Run every git command this thread makes in the block as user (sudo -n -u user -H), so an admin reads another
+    user's clone as its owner: git never runs as root on a repo whose config that user controls."""
+    run_as().append(user)
+    try:
+        yield
+    finally:
+        run_as().pop()
+
+
+def git_argv(args: List[str], env: Optional[Dict[str, str]] = None) -> List[str]:
+    users = run_as()
+    if not users:
+        return ["git"] + args
+    if env:
+        raise errors.KitError("git %s as %s: an environment would go on the sudo command line, where ps shows it; "
+                              "run it as this user instead" % (args[0] if args else "", users[-1]))
+    return ["sudo", "-n", "-u", users[-1], "-H", "--", "git"] + args
 
 
 def run(args: List[str], cwd: Optional[str] = None, check: bool = True, env: Optional[Dict[str, str]] = None,
@@ -14,7 +46,7 @@ def run(args: List[str], cwd: Optional[str] = None, check: bool = True, env: Opt
     if env:
         full_env = dict(os.environ)
         full_env.update(env)
-    proc = subprocess.run(["git"] + args, cwd=cwd, capture_output=True, text=True, env=full_env, input=input_text)
+    proc = subprocess.run(git_argv(args, env), cwd=cwd, capture_output=True, text=True, env=full_env, input=input_text)
     if check and proc.returncode != 0:
         raise errors.KitError("git %s failed: %s" % (" ".join(args[:3]), (proc.stderr or proc.stdout).strip()[:500]))
     return proc
@@ -48,7 +80,7 @@ def show(treeish: str, path: str, cwd: Optional[str] = None) -> Optional[str]:
 
 
 def show_bytes(treeish: str, path: str, cwd: Optional[str] = None) -> Optional[bytes]:
-    proc = subprocess.run(["git", "show", "%s:%s" % (treeish, path)], cwd=cwd, capture_output=True)
+    proc = subprocess.run(git_argv(["show", "%s:%s" % (treeish, path)]), cwd=cwd, capture_output=True)
     return proc.stdout if proc.returncode == 0 else None
 
 

@@ -14,12 +14,14 @@ import secrets
 import shutil
 import sys
 import threading
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import webbrowser
 from typing import Any, Dict, Optional, Tuple
 
-from kit import errors, host as hostmod, osusers
+from kit import errors, github, host as hostmod, osusers
 from kit.cli import command, opt
 
 # APPENDIX, Before release 1, step 8. Issues is a Repository permission (not "Issue types" or "Issue fields").
@@ -209,7 +211,8 @@ Trouble: 404 on GitHub = you are not an owner of the org or the org name is wron
           opt("--force", action="store_true", help="replace a key that is already at --key-path"),
           opt("--port", type=int, default=8771, help="local port for the page and GitHub's redirect (127.0.0.1 only)"),
           opt("--no-browser", action="store_true", help="print the local page's address instead of opening a browser"),
-          opt("--timeout", type=float, default=900, help="seconds to wait for the click on GitHub"),
+          opt("--timeout", type=float, default=900, help="seconds to wait for each click on GitHub (create, then install)"),
+          opt("--no-install-wait", action="store_true", help="do not wait for the install; print the set-app line instead"),
           opt("--web", default="https://github.com", help="GitHub web address (GitHub Enterprise or tests)"),
           opt("--api", default="https://api.github.com", help="GitHub API address (GitHub Enterprise or tests)")],
          runnable_example=False, details=APP_CREATE_DETAILS)
@@ -231,15 +234,72 @@ def cmd_app_create(args) -> int:
     app = run_flow(args.org, args.name, key_path, args.port, args.web, args.api, browser, args.timeout, owner, args.force, harden)
     print("")
     print("Created GitHub App %s (app id %s). Its private key is in %s (mode 600)." % (app.get("slug"), app.get("id"), key_path))
-    print("Next:")
-    print("  1. Install it on the org, on selected repos only: https://github.com/apps/%s/installations/new" % app.get("slug"))
-    print("     The installation id is the number at the end of the page address after you save.")
-    print("  2. Put both ids in this host's config:")
-    print("     sudo python3 kit.pyz host set-app --app-id %s --installation-id <id> --app-slug %s --app-key %s"
-          % (app.get("id"), app.get("slug"), key_path))
-    print("  3. On each repo with a ruleset on main, add the App to the ruleset's bypass list (Always allow).")
-    print("  4. Check: sudo -u kit-gatekeeper -H python3 /usr/local/lib/kit/kit.pyz host check")
+    install_url = "%s/apps/%s/installations/new" % (args.web.rstrip("/"), app.get("slug"))
+    installation = None
+    if not args.no_install_wait:
+        print("Now install it on the org, on selected repos only. Open:")
+        print("  " + install_url)
+        print("pick %s, choose the repos the kit serves, and click Install. Waiting up to %d s ..." % (args.org, args.timeout))
+        if browser:
+            webbrowser.open(install_url)
+        installation = find_installation(str(app.get("id")), key_path, args.api, args.org, args.timeout)
+    row = {"app-id": str(app.get("id")), "installation-id": str(installation or ""), "app-key": key_path, "app-slug": str(app.get("slug"))}
+    if installation and os.path.isfile(hostmod.config_path()):
+        write_github_row(row)
+        print("Installed (installation id %s). This host's github row is filled in %s." % (installation, hostmod.config_path()))
+    elif installation:
+        print("Installed (installation id %s). No host config here yet; put both ids in it once there is one:" % installation)
+        print("  sudo python3 kit.pyz host set-app --app-id %s --installation-id %s --app-slug %s --app-key %s"
+              % (app.get("id"), installation, app.get("slug"), key_path))
+    else:
+        print("Next:")
+        print("  1. Install it on the org, on selected repos only: %s" % install_url)
+        print("     The installation id is the number at the end of the page address after you save.")
+        print("  2. Put both ids in this host's config:")
+        print("     sudo python3 kit.pyz host set-app --app-id %s --installation-id <id> --app-slug %s --app-key %s"
+              % (app.get("id"), app.get("slug"), key_path))
+    print("Then: protect main and add the App to the bypass list with your own gh login: kit github protect --repo <org>/<repo> --app-id %s"
+          % app.get("id"))
+    print("Check: sudo -u kit-gatekeeper -H python3 /usr/local/lib/kit/kit.pyz host check")
     return 0
+
+
+def find_installation(app_id: str, key_path: str, api: str, org: str, timeout: float = 900, sleep=time.sleep,
+                      clock=time.monotonic) -> Optional[int]:
+    """The App's installation on org, asked as the App itself (GET /app/installations with its JWT); polls until it shows
+    up or timeout seconds pass; None when it never does. A key that cannot sign raises at once: waiting will not fix it."""
+    deadline = clock() + timeout
+    while True:
+        jwt = github.app_jwt(app_id, key_path)
+        try:
+            req = urllib.request.Request("%s/app/installations" % api.rstrip("/"), headers={
+                "Authorization": "Bearer " + jwt, "Accept": "application/vnd.github+json", "User-Agent": "dev-kit-2"})
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                for item in json.loads(resp.read().decode()) or []:
+                    if str((item.get("account") or {}).get("login", "")).lower() == org.lower():
+                        return int(item["id"])
+        except urllib.error.HTTPError as exc:
+            if exc.code in (401, 403):
+                raise errors.KitError("GitHub refused the App's key (HTTP %d): the app id or key is wrong, or this "
+                                      "machine's clock is off (compare `date -u` with the real time); waiting will not fix it" % exc.code)
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        if clock() >= deadline:
+            return None
+        sleep(3)
+
+
+def write_github_row(opts: Dict[str, str]) -> str:
+    path = hostmod.config_path()
+    with open(path, encoding="utf-8") as handle:
+        text = handle.read()
+    new = set_app_row(text, opts)
+    if new != text:
+        with open(path + ".new", "w", encoding="utf-8") as handle:
+            handle.write(new)
+        shutil.copymode(path, path + ".new")
+        os.replace(path + ".new", path)
+    return path
 
 
 def set_app_row(text: str, opts: Dict[str, str]) -> str:

@@ -29,9 +29,9 @@ import socket
 import subprocess
 import sys
 import time
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from kit import gitutil, tofix
+from kit import errors, gitutil, tofix
 from kit.settings import Settings
 
 HEARTBEAT_STALE_S = 300
@@ -423,7 +423,7 @@ def schedule(system: str, home: str, clone: str, watch_argv: List[str], every_s:
                 "<key>StandardOutPath</key><string>%s</string>\n<key>StandardErrorPath</key><string>%s</string>\n"
                 "</dict></plist>\n" % (xml_escape(script), every_s, xml_escape(logs), xml_escape(logs)))
         domain = "gui/%d" % os.getuid()
-        return {"files": {plist: text},
+        return {"files": {plist: text}, "optional": [["launchctl", "bootout", domain, plist]],
                 "install": [["launchctl", "bootout", domain, plist], ["launchctl", "bootstrap", domain, plist]],
                 "uninstall": [["launchctl", "bootout", domain, plist]], "hints": ["The Mac runs it only while it is awake."]}
     units = os.path.join(home, ".config", "systemd", "user")
@@ -461,9 +461,49 @@ def status(folder: str, limit_s: float = DEFAULT_LIMIT_S, now: Optional[float] =
     return lines
 
 
-def apply(plan: Dict[str, Any], action: str, run: Callable[[List[str]], int] = None) -> List[str]:
-    """Write the schedule's files (install) or remove them (uninstall) and run its commands. Returns what it did."""
-    run = run or (lambda argv: subprocess.run(argv, capture_output=True).returncode)
+def run_quiet(argv: List[str], env: Optional[Dict[str, str]] = None) -> Tuple[int, str]:
+    try:
+        proc = subprocess.run(argv, capture_output=True, text=True, env=dict(os.environ, **(env or {})))
+    except OSError as exc:
+        return 127, str(exc)
+    return proc.returncode, (proc.stderr or proc.stdout).strip()
+
+
+def user_bus_env(user: str, uid: int, probe: Callable[[List[str]], Tuple[int, str]] = run_quiet,
+                 exists: Callable[[str], bool] = os.path.exists, sleep: Callable[[float], None] = time.sleep,
+                 runtime: str = "") -> Dict[str, str]:
+    """What `systemctl --user` needs to reach this user's systemd: its runtime folder and bus. Under `sudo -iu` neither is
+    set and, without linger, there is no user systemd at all. Turns linger on when this user may (loginctl allows it for
+    oneself on most systems), waits for the bus, and otherwise stops with the one command an admin runs."""
+    runtime = runtime or os.environ.get("XDG_RUNTIME_DIR") or "/run/user/%d" % uid
+    bus = os.path.join(runtime, "bus")
+    if not exists(bus):
+        code, out = probe(["loginctl", "show-user", user, "--property=Linger", "--value"])
+        if code != 0 or out.strip() != "yes":
+            probe(["loginctl", "enable-linger", user])
+        for _ in range(20):
+            if exists(bus):
+                break
+            sleep(0.5)
+    if not exists(bus):
+        raise errors.KitError("systemd has no user session for %s, so its timer cannot be installed (no %s). An admin runs "
+                              "once: sudo loginctl enable-linger %s ; then run `kit watch install` again as %s. On WSL2, "
+                              "systemd must be on too ([boot] systemd=true in /etc/wsl.conf)." % (user, bus, user, user))
+    return {"XDG_RUNTIME_DIR": runtime, "DBUS_SESSION_BUS_ADDRESS": "unix:path=" + bus}
+
+
+def apply(plan: Dict[str, Any], action: str, run: Callable[[List[str]], int] = None, env: Optional[Dict[str, str]] = None) -> List[str]:
+    """Write the schedule's files (install) or remove them (uninstall) and run its commands. Returns what it did. A
+    command that fails stops the install with its error (only the ones the plan lists as optional may fail: unloading a
+    job that is not loaded)."""
+    def default_run(argv: List[str]) -> int:
+        code, out = run_quiet(argv, env)
+        if code and out:
+            errors_seen.append(out)
+        return code
+    errors_seen: List[str] = []
+    run = run or default_run
+    optional = plan.get("optional") or []
     done = []
     if action == "install":
         for path, text in plan["files"].items():
@@ -473,6 +513,9 @@ def apply(plan: Dict[str, Any], action: str, run: Callable[[List[str]], int] = N
             done.append("wrote %s" % path)
     for argv in plan[action]:
         code = run(argv)
+        if code != 0 and action == "install" and argv not in optional:
+            raise errors.KitError("%s failed (exit %d)%s; the schedule is not running" % (
+                " ".join(argv), code, ": " + errors_seen[-1] if errors_seen else ""))
         done.append("ran %s%s" % (" ".join(argv), "" if code == 0 else " (exit %d)" % code))
     if action == "uninstall":
         for path in plan["files"]:

@@ -1,12 +1,12 @@
 # tests
 
 covers: tests/
-fingerprint: tests/=fccbadd477f804ae0f242e926dc594d8e0c36520
-last-confirmed: feat-review-guide
+fingerprint: tests/=abcd1c1f4065bd26725909916c23ad53b694921b
+last-confirmed: feat-easy-setup
 
 Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_CPUS` workers, else one per core), longest first by the last run's times in the git-ignored `tests/.test-times.json`. Most tests drive the real kit.pyz in a sandbox; small unit cases (such as `LayoutTest`, `FoldTest` and `NotesPropertyTest` in `test_overview_notes.py`) import `kit` directly.
 
-- `harness.py`: builds a sandbox per test: a fake GitHub (bare repos with a pre-receive hook that plays the ruleset and write access), the Owner's and the Agent's clones, and one or two Runner host configs with their own signing keys. The sandbox host config names users no real account has and the sandbox's kit gets none of the outer run's `KIT_*` variables and one heavy slot (a test that needs more passes `KIT_QUEUE_HEAVY_SLOTS`), so the suite gives the same result when the Runner's own user runs it (only `KIT_TRACE_DIR` and `KIT_TRACE_TEST` pass through, so picked tests learn what the sandbox's kit runs; `harness.outer_env` does the same for tests that start a kit outside a sandbox, and `harness.python_path` keeps the hook on a PYTHONPATH such a test sets; both come from `trace_env.py`); a test that needs OS users or admin rights takes them from `harness.fake_os_users` (only those users exist, admin only when asked), so it passes the same on the Mac, the ThinkPad, CI and cloud sessions; tests that need `sudo -n -u nobody` fail on GitHub Actions and are reported as skipped where that user has no sudo (`require_sudo_nobody`).
+- `harness.py`: builds a sandbox per test: a fake GitHub (bare repos with a pre-receive hook that plays the ruleset and write access), the Owner's and the Agent's clones, and one or two Runner host configs with their own signing keys. The sandbox host config names users no real account has and the sandbox's kit gets none of the outer run's `KIT_*` variables and one heavy slot (a test that needs more passes `KIT_QUEUE_HEAVY_SLOTS`), so the suite gives the same result when the Runner's own user runs it (only `KIT_TRACE_DIR` and `KIT_TRACE_TEST` pass through, so picked tests learn what the sandbox's kit runs; `harness.outer_env` does the same for tests that start a kit outside a sandbox, and `harness.python_path` keeps the hook on a PYTHONPATH such a test sets; both come from `trace_env.py`); a test that needs OS users or admin rights takes them from `harness.fake_os_users` (only those users exist, admin only when asked), so it passes the same on the Mac, the ThinkPad, CI and cloud sessions; `harness.other_owner_bin` gives a git that refuses every repo as one another user owns and a sudo that runs git as the owner; tests that need `sudo -n -u nobody` fail on GitHub Actions and are reported as skipped where that user has no sudo (`require_sudo_nobody`).
 
 - `layout_cases.py`: the ported iOS layout cases used by `test_layout.py`.
 
@@ -19,6 +19,8 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 - `proofs/dashboard_open_anywhere.py`: the `dashboard open anywhere` feature proof, using the fakes in `proofs/remote_fakes.py`.
 
 - `proofs/dashboard_split.py`: the `dashboard split layout` feature proof: it serves the dashboard with `--no-open` and drives it in headless Chrome (over `--remote-debugging-pipe`, standard library only) at 1440 and 800 px, saving screenshots to `KIT_EVIDENCE_DIR`; it needs Chrome on the machine that runs it and adds `--no-sandbox` as root.
+
+- `proofs/easy_setup.py`: the `one-command setup` feature proof: install.sh with a fake curl (and a bad sha256), `kit setup status`, `kit setup --role project --yes` twice, then after a new pin `kit host check`'s launcher line, a dry re-run of host setup, and `kit host update-launcher` as an admin reading a clone another user owns as the gatekeeper.
 
 - `proofs/fix_proof.py`: the `fix proof` feature proof: a PR fixes a bug and changes the test that catches it; the Runner runs that test on main and on the PR and writes the habit 2 mark. Runs on the verify driver.
 
@@ -66,7 +68,7 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 
 - `test_answers_comment.py`: one `kit answer` call with two answers posts one comment that ends with the sign-off box link, both answers reach the To fix list, bad pairs are refused before anything is posted, and the PR body starts with the sign-off link, kept once by `kit pr`, moved back to the top when other text is put above it, and added to the body as it is when the Runner writes it, not as the poll read it.
 
-- `test_app.py`: the App manifest flow against a fake GitHub.
+- `test_app.py`: the App manifest flow against a fake GitHub, and finding the install afterwards with a real RSA key made at run time.
 
 - `test_author_evidence.py`: `kit pr` publishes the author's test-drive evidence (ref on the fork, one comment, text excerpts, stale and failed-push cases, unsafe files kept out).
 
@@ -85,6 +87,8 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 - `test_dashboard_remote.py`: covers the sudo fallback, `--print-url`, `--remote` and `--via-tailscale` with the fakes in `proofs/remote_fakes.py`.
 
 - `test_doors_review.py`: release 3's "done when" (doors, authoring-session review rejected, hung reviewer, skip agreement).
+
+- `test_easy_setup.py`: `kit host update-launcher` from the poll's clone (checksum, no link followed; an admin reads a clone another user owns as that user, with `harness.other_owner_bin`'s stand-in git and sudo; a non-admin is told it needs sudo first) and `kit host check`'s launcher line; `kit watch install`'s user bus and loud failure; `kit setup status`; a missing org or agent account gets the steps to make it, kit-settings that cannot be read (a private repo) asks for nothing; the guided `kit setup` loop (role guess, dry run, done steps skipped, a no, a failed step's exit code, a host re-run under sudo, agent steps need a repo and skip when done, the launcher step skipped with its reason while pins are unknown or the pinned kit has no `kit setup`, `kit install --yes` putting the tour's rows in the install commit; the host key and App steps say why they do not apply or must wait, and whether this is the org's first host is asked once); a missing account only on an HTTP 404; `setup status --offline` asks GitHub nothing; a feature with no on state is not listed as off; `gitutil.as_user` stays in its thread; `find_installation` times out by the clock; host steps already done are skipped; an App key that cannot sign fails at once; the feature tour writes each row once; `kit lock add-host`; rulesets that only gain; install.sh refuses a bad download and a Python older than 3.8, and leaves a launcher alone; `kit lock add-host` stays off a feature branch; the credential helper under a home with spaces; `kit watch install`'s notes; the agent's token file, fork and clone; `--with-agent` and the WSL2 Windows script; the App key download.
 
 - `test_errors.py`: runs every command where it cannot work (no repo, unreadable host config, another user's files, a taken dashboard port) and fails on any Python traceback; it also covers the error layer (scrubbed messages, last-error.log, a kit bug's trace on a non-terminal stderr, the gatekeeper-only retry hint).
 
