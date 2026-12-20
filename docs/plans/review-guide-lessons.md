@@ -23,7 +23,7 @@ A new nightly step, only when the project names a guide (`option review-guide`) 
 
 The Runner builds a lessons packet: the current guide from main, the new lessons, and the backlog titles. It runs the first trusted reviewer row on it (else the first row), as the reviewer user, read-only, with a prompt that asks for:
 - at most 3 new points, and only for a problem seen in 3 or more PRs that no existing point covers, even loosely; none is a good answer,
-- points to sharpen, merge or drop (listed without a box; the Owner edits the guide by hand if he agrees),
+- points to sharpen, merge or drop (listed without a box; the Owner edits the guide by hand if they agree),
 - the PRs and finding ids each suggestion comes from, shown in the issue but never written into the guide.
 The packet is data, as in a review.
 
