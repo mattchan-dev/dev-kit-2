@@ -4,7 +4,7 @@ covers: src/
 fingerprint: src/=72f0d1f032cfa52f0b62e187d86e223bada4fe34
 last-confirmed: feat-picked-tests-new-files
 
-The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9+, standard library only).
+The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.8+, standard library only; its own tests and builds use 3.9).
 
 - `kit/appcmd.py`: `kit app create` by GitHub's App manifest flow, then it waits for the install, finds the installation id as the App itself and fills the host's `github` row; `kit host set-app` (release 2).
 
@@ -52,7 +52,7 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.9
 
 - `kit/install.py`: `kit install` (with `templates.py`).
 
-- `kit/installer.py`: install.sh, made per release with its version and sha256 inside: checks the tools and Python 3.9+, installs the checked kit.pyz when there is no launcher, adds a `kit` command and starts `kit setup` (an existing launcher too old for `kit setup` gets the update line instead).
+- `kit/installer.py`: install.sh, made per release with its version and sha256 inside: checks the tools and Python 3.8+ (Ubuntu 20.04's, which the Runner hosts run), installs the checked kit.pyz when there is no launcher, adds a `kit` command and starts `kit setup` (an existing launcher too old for `kit setup` gets the update line instead).
 
 - `kit/launcher.py`: the installed launcher: the line `kit host check` always prints (which kit it is, what the repos pin, how old that is), its warning when it is not the kit the repos pin, `kit host update-launcher`'s source (the pinned kit.pyz from the poll's own clone, under the same rules as the install line; under sudo git is told to trust exactly the state clones, which the gatekeeper owns) and its install (fresh file, checksum, then a move), and the by-hand curl line (none when the repos disagree).
 

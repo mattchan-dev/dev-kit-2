@@ -258,14 +258,14 @@ class InstallerTest(unittest.TestCase):
         with open(os.path.join(self.work, "lib", "kit.pyz"), "rb") as handle:
             self.assertEqual(handle.read(), b"old")
 
-    def test_a_python_older_than_3_9_is_refused(self):
+    def test_a_python_older_than_3_8_is_refused(self):
         path = os.path.join(self.bin, "python3")
         with open(path, "w") as handle:
             handle.write('#!/bin/sh\ncase "$*" in *version_info*) exit 1 ;; esac\nexec %s "$@"\n' % sys.executable)
         os.chmod(path, 0o755)
         proc = self.run_script("sha256:" + hashlib.sha256(b"the released kit").hexdigest())
         self.assertNotEqual(proc.returncode, 0)
-        self.assertIn("older than 3.9", proc.stderr)
+        self.assertIn("older than 3.8", proc.stderr)
         self.assertFalse(os.path.exists(os.path.join(self.work, "lib", "kit.pyz")))
 
     def test_values_that_are_not_plain_are_refused(self):

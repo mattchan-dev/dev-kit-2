@@ -32,7 +32,7 @@ need python3 "Install it: $hint_py"
 need git "Install it: $hint_py"
 need curl "Install it: $hint_py"
 need ssh-keygen "Install it: $hint_ssh"
-python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))' || { say "kit install: python3 is older than 3.9; install a newer one" >&2; exit 1; }
+python3 -c 'import sys; sys.exit(sys.version_info < (3, 8))' || { say "kit install: python3 is older than 3.8; install a newer one" >&2; exit 1; }
 d=$(mktemp -d)
 trap 'rm -rf "$d"' EXIT
 check() { python3 -c 'import hashlib,sys; sys.exit(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest() != sys.argv[2])' "$1" "$KIT_SHA256"; }
