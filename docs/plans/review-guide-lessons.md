@@ -28,11 +28,14 @@ The Runner builds a lessons packet: the current guide from main, the new lessons
 - each suggestion citing the PRs and finding ids it comes from.
 The packet is data, as in a review.
 
-### Where the suggestion goes
+### Where the suggestion goes (Owner's choice: an issue)
 
-Recommended: a Gatekeeper PR on branch `kit/review-guide-suggestions` that edits the guide file, one suggestion per commit, with the cited findings in the PR body. Same pattern as the `kit/review-notes` backlog PR. It never auto-merges: the Owner approves it, or comments to drop a commit, or closes it. A later run updates that same PR instead of opening another.
+One GitHub issue, opened by the Gatekeeper and labelled `kit:review-guide`, titled "Review guide suggestions". It holds every open suggestion as one checkbox each, with the PRs and finding ids it cites. A later run updates that same issue (new suggestions added, old unticked ones kept), so there is never more than one open.
 
-Alternative: an issue with a checkbox per suggestion; the Owner ticks the ones to keep and an agent turns them into a PR. One more step for the Owner.
+- The Owner ticks the suggestions to keep. Nothing changes in the repo on its own.
+- On the next nightly, ticked suggestions go to the Agent as one task, the same way kit watch hands it To fix items: the agent session edits the guide, runs kit check and opens a normal PR with kit pr, citing the issue. The Owner approves that PR as usual.
+- The Owner can strike out or delete a line to reject it; a rejected suggestion is not offered again.
+- Closing the issue turns off suggestions until new lessons pile up.
 
 ## Order
 
@@ -42,14 +45,14 @@ Alternative: an issue with a checkbox per suggestion; the Owner ticks the ones t
 
 ## Feature proof (owner-only row, needs the Owner's yes)
 
-`feature "review guide suggestions" proof="python3 tests/proofs/review_guide_suggestions.py" suite=src`: a sandbox where 3 PRs merge with repeated findings; the next nightly opens one `kit/review-guide-suggestions` PR citing them, nothing changes on main, and a second nightly with no new lessons opens nothing.
+`feature "review guide suggestions" proof="python3 tests/proofs/review_guide_suggestions.py" suite=src`: a sandbox where 3 PRs merge with repeated findings; the next nightly opens one suggestions issue citing them, nothing changes on main, a second nightly with no new lessons adds nothing, and ticking a box hands that suggestion to a stand-in agent.
 
 ## Done when
 
 tests/test_review_guide_suggestions.py:
 - findings are kept at merge with their outcome, and notes stay out (they go to the backlog);
 - no suggestion run without a guide, without a reviewer row, before the weekly mark, or below 5 lessons from 2 PRs;
-- the suggestion PR edits only the guide file, is never merged by the kit, and a later run updates the same PR;
+- one issue holds all open suggestions and a later run updates it; ticked items go to the agent as one task and the agent's PR is the only thing that edits the guide; struck or deleted items are not offered again;
 - the packet scrubs secrets and the prompt treats it as data.
 
 Also updated: docs/setup/doors-and-review.md, docs/HOW_IT_WORKS.md, the kit-settings template, docs/GLOSSARY.md, a release note.
