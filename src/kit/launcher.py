@@ -165,6 +165,15 @@ def update_source(host: hostmod.Host, installed: str) -> LauncherUpdate:
     return LauncherUpdate((lock, data), "")
 
 
+def has_setup(data: bytes) -> bool:
+    """Whether a kit.pyz has `kit setup` (release 9 on), so putting it at the launcher keeps the guided setup."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            return "kit/setupcmd.py" in archive.namelist()
+    except zipfile.BadZipFile:
+        return False
+
+
 def install_bytes(installed: str, data: bytes, checksum: str) -> None:
     """Write data beside the launcher (a fresh file, never through a link), check it, then move it over the launcher,
     so a failed write or check never leaves a bad launcher."""
@@ -213,6 +222,8 @@ def status_line(host: hostmod.Host, installed: str, now: Optional[float] = None)
     age = ""
     if found.checked_at:
         age = " (main as the poll last fetched it, %d min ago)" % max(0, ((now or time.time()) - found.checked_at) // 60)
+    if found.out:
+        return "launcher %s is %s; the repos' pins cannot be read here (%s)" % (installed, mine, found.out[0])
     if not found.every_pin:
         return "launcher %s is %s; no repo's pin is known yet, so there is nothing to compare%s" % (installed, mine, age)
     if not found.differ:

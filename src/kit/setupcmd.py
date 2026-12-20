@@ -333,8 +333,9 @@ def cmd_setup_features(args) -> int:
 
 
 class Step(NamedTuple):
+    """needed says whether to run the step: True, False (already done), or a reason to skip it for now."""
     name: str
-    needed: Callable[[], bool]
+    needed: Callable[[], object]
     argv: List[str]
     why: str
 
@@ -372,6 +373,18 @@ def host_key_listed() -> bool:
     return bool(host.repos())
 
 
+def launcher_step_needed() -> object:
+    update = launcher.update_source(hostmod.load(), friendly.INSTALLED_PYZ)
+    if update.current:
+        return False
+    if update.source is None:
+        return "%s; `sudo kit host update-launcher` once it is" % update.why
+    if not launcher.has_setup(update.source[1]):
+        return ("the repos pin %s, which has no `kit setup`: as the launcher it would take `kit setup` away until the pin "
+                "moves. Run `sudo kit host update-launcher` yourself if you want it anyway" % update.source[0].get("version", "?"))
+    return True
+
+
 def host_steps(args) -> List[Step]:
     host = hostmod.load()
     kit = kit_argv() if osusers.is_admin() else ["sudo"] + kit_argv()
@@ -388,7 +401,7 @@ def host_steps(args) -> List[Step]:
              kit + ["app", "add-key"] + (["--org", org] if org else []), "one download on GitHub; the kit moves the key into place"),
         Step("host key in kit.lock", lambda: not host_key_listed(), kit + ["host", "join"],
              "opens the kit.lock PR as the Agent, or prints the line"),
-        Step("launcher", lambda: not launcher.update_source(hostmod.load(), friendly.INSTALLED_PYZ).current,
+        Step("launcher", launcher_step_needed,
              kit + ["host", "update-launcher"], "the kit the repos pin"),
         Step("check", lambda: True, ["sudo", "-u", hostmod.load().users()["gatekeeper"], "-H"] + [sys.executable, friendly.INSTALLED_PYZ, "host", "check"],
              "the runner and reviewer users can read none of the keys"),
@@ -413,9 +426,10 @@ def project_steps(args) -> List[Step]:
     root, settings = here()
     fresh = settings is None
     assume = ["--yes"] if args.yes else []
-    return [Step("install the kit", lambda: fresh, kit + ["install"] + (["--no-tour"] if args.yes else []),
-                 "kit.pyz, kit.lock, kit-settings, docs and the quick check, then a short tour of the optional features"),
-            Step("optional features", lambda: not fresh or args.yes, kit + ["setup", "features"] + assume,
+    return [Step("install the kit", lambda: fresh, kit + ["install"] + assume,
+                 "kit.pyz, kit.lock, kit-settings, docs and the quick check, then a short tour of the optional features "
+                 "(its yes rows go in the install commit)"),
+            Step("optional features", lambda: not fresh, kit + ["setup", "features"] + assume,
                  "a short tour; each yes becomes a kit-settings line"),
             Step("open the install PR", lambda: fresh, kit + ["pr", "--summary", "Install dev-kit"], "the Owner merges this first PR by hand")]
 
@@ -520,6 +534,9 @@ def cmd_setup(args) -> int:
             needed = True
         print("")
         print("%d. %s: %s" % (number, step.name, step.why))
+        if isinstance(needed, str):
+            print("   skipped for now: " + needed)
+            continue
         if not needed:
             print("   already done")
             continue

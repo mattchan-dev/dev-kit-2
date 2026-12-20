@@ -149,7 +149,8 @@ def cmd_runner_poll(args) -> int:
           opt("--public-key", default="", help="the Gatekeeper's public key for kit.lock"),
           opt("--deadline", help="deadline for the migration to-do list (YYYY-MM-DD)"),
           opt("--pyz", help="kit.pyz to install (default: this one)"),
-          opt("--no-commit", action="store_true"), opt("--no-tour", action="store_true", help="skip the optional-feature questions"), opt("--hooks-only", action="store_true", help="only install the git hooks in this clone")])
+          opt("--no-commit", action="store_true"), opt("--no-tour", action="store_true", help="skip the optional-feature questions"),
+          opt("--yes", action="store_true", help="answer the optional-feature questions with the kit's guess"), opt("--hooks-only", action="store_true", help="only install the git hooks in this clone")])
 def cmd_install(args) -> int:
     root = repo_root()
     if args.hooks_only:
@@ -167,10 +168,10 @@ def cmd_install(args) -> int:
     if has_head and not args.no_commit:
         gitutil.run(["checkout", "-q", "-b", "kit/install"], cwd=root)
     installmod.apply(root, plan, pyz)
-    if sys.stdin.isatty() and not args.no_tour:
+    if (args.yes or sys.stdin.isatty()) and not args.no_tour:
         print("\nOptional features: each one in a sentence, and whether it fits this repo.")
         from kit import features, setupcmd
-        features.tour(root, lambda q, d: setupcmd.yes_no(q, d))
+        features.tour(root, lambda q, d: setupcmd.yes_no(q, d, d if args.yes else None))
     else:
         print("\nOptional features this repo may want: `kit setup features` walks them.")
     if not args.no_commit:

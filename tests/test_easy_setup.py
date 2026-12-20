@@ -426,6 +426,7 @@ class AdminReadsTheGatekeepersCloneTest(SandboxTest):
             update = launcher.update_source(self.host, self.installed)
             self.assertIsNone(update.source)
             self.assertIn("another user owns", update.why)
+            self.assertIn("cannot be read here", launcher.status_line(self.host, self.installed))
             self.assertIsNone(setupcmd.state_lock(self.host, self.host.repos()[0]))
         self.assertFalse(os.path.exists(self.calls))
         with mock.patch.dict(os.environ, harness.fake_os_users(self.sb.dir, admin=True)):
@@ -612,28 +613,53 @@ class AgentAndProjectStepsTest(unittest.TestCase):
             open(os.path.join(home, "Library", "LaunchAgents", "dev.kit.watch.plist"), "w").close()
             self.assertEqual([s.needed() for s in steps], [False, False])
 
-    def test_yes_reaches_install_and_the_tour(self):
+    def test_yes_on_a_fresh_project_tours_inside_kit_install(self):
         with mock.patch.object(setupcmd, "here", return_value=(None, None)):
             steps = setupcmd.project_steps(mock.Mock(yes=True))
-            self.assertIn("--no-tour", steps[0].argv)
-            self.assertTrue(steps[1].needed())
-            self.assertIn("--yes", steps[1].argv)
-            plain = setupcmd.project_steps(mock.Mock(yes=False))
-            self.assertNotIn("--no-tour", plain[0].argv)
-            self.assertFalse(plain[1].needed())
+        self.assertIn("--yes", steps[0].argv)
+        self.assertNotIn("--no-tour", steps[0].argv)
+        self.assertFalse(steps[1].needed())
 
-    def test_the_launcher_step_is_not_done_while_the_pins_are_unknown(self):
-        args = mock.Mock(repo=[], with_agent=False, first_host=False, name="")
-        unknown = launcher.LauncherUpdate(None, "what org/app pins is not known yet")
-        with mock.patch.object(setupcmd.hostmod, "load", return_value=mock.Mock(repos=lambda: [], users=lambda: {"gatekeeper": "gk"},
-                                                                                     github=lambda: {})), \
-                mock.patch.object(launcher, "update_source", return_value=unknown):
-            step = [s for s in setupcmd.host_steps(args) if s.name == "launcher"][0]
-            self.assertTrue(step.needed())
-        with mock.patch.object(setupcmd.hostmod, "load", return_value=mock.Mock(repos=lambda: [], users=lambda: {"gatekeeper": "gk"},
-                                                                                     github=lambda: {})), \
-                mock.patch.object(launcher, "update_source", return_value=launcher.LauncherUpdate(None, "already", True)):
-            self.assertFalse([s for s in setupcmd.host_steps(args) if s.name == "launcher"][0].needed())
+    def test_install_yes_puts_the_tours_rows_in_the_install_commit(self):
+        work = tempfile.mkdtemp()
+        git(["init", "-q", "-b", "main"], work)
+        with open(os.path.join(work, "app.py"), "w") as handle:
+            handle.write("print('hi')\n")
+        git(["add", "app.py"], work)
+        git(["-c", "user.name=t", "-c", "user.email=t@x", "commit", "-qm", "app"], work)
+        env = dict(harness.outer_env(), GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@x", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@x")
+        proc = subprocess.run([sys.executable, pyz("release-1"), "install", "--yes", "--owner", "boss", "--agent", "bot"], cwd=work,
+                              env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("option   review-rounds  3", git(["show", "HEAD:kit-settings"], work))
+        self.assertEqual(git(["status", "--porcelain", "--", "kit-settings"], work).strip(), "")
+
+    def test_the_launcher_step_skips_with_a_reason_while_pins_are_unknown_or_too_old(self):
+        def kit(with_setup):
+            buffer = __import__("io").BytesIO()
+            with __import__("zipfile").ZipFile(buffer, "w") as archive:
+                archive.writestr("kit/__main__.py", "")
+                if with_setup:
+                    archive.writestr("kit/setupcmd.py", "")
+            return buffer.getvalue()
+        cases = [(launcher.LauncherUpdate(None, "what org/app pins is not known yet"), "not known yet"),
+                 (launcher.LauncherUpdate(None, "already", True), False),
+                 (launcher.LauncherUpdate(({"version": "release-8"}, kit(False)), ""), "has no `kit setup`"),
+                 (launcher.LauncherUpdate(({"version": "release-9"}, kit(True)), ""), True)]
+        for update, expected in cases:
+            with mock.patch.object(setupcmd.hostmod, "load"), mock.patch.object(launcher, "update_source", return_value=update):
+                got = setupcmd.launcher_step_needed()
+            if isinstance(expected, str):
+                self.assertIn(expected, got)
+            else:
+                self.assertIs(got, expected)
+
+    def test_a_skip_reason_is_printed_and_the_next_steps_still_run(self):
+        steps = [setupcmd.Step("launcher", lambda: "pins not known yet", ["launcher"], "x"),
+                 setupcmd.Step("check", lambda: True, ["check"], "y")]
+        code, ran, _, _, out = GuidedSetupTest.run_setup(GuidedSetupTest(), steps)
+        self.assertEqual((code, ran), (0, [["check"]]))
+        self.assertIn("skipped for now: pins not known yet", out)
 
 
 if __name__ == "__main__":
