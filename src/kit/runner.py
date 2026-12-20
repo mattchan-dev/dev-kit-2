@@ -23,7 +23,7 @@ import time
 import zipfile
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from kit import VERSION, automation, certs, hosts, checks, errors, fixproof, generate, github, gitutil, host as hostmod, lockfile, marks, pinchain, prcmd, preflight, proofs, queues, review, runas, secretguard, doors, tofix
+from kit import VERSION, automation, certs, hosts, checks, errors, fixproof, generate, github, gitutil, host as hostmod, lessons, lockfile, marks, pinchain, prcmd, preflight, proofs, queues, review, runas, secretguard, doors, tofix
 from kit.settings import Settings, load_text
 
 STATUS_MARKER = "<!-- kit:status -->"
@@ -999,6 +999,9 @@ def merge(ws: Workspace, number: int, settings: Settings, record: Optional[Dict[
     notes = tofix.unlogged_notes(fix["items"], number) if not github.same_login(pr.get("author", ""), gh.login) else []
     if notes:
         ws.update_state(lambda state: state.setdefault("review_notes", []).extend(notes))
+    learned = lessons.from_merge(fix["items"], number, time.time())
+    if learned:
+        ws.update_state(lambda state: lessons.keep(state, learned))
     if overridden:
         ws.update_state(lambda state: automation.record_event(state, "owner-override", commit))
         gh.add_comment(ws.repo, number, "Merged as %s with the Owner's peer review override (%s). Reason: %s. It counts against "

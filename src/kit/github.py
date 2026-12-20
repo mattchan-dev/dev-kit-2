@@ -71,11 +71,13 @@ class GitHub:
     def push_actor(self, repo: str, sha: str) -> Optional[str]:
         raise NotImplementedError
 
-    def open_issue(self, repo: str, title: str, body: str) -> int:
+    def open_issue(self, repo: str, title: str, body: str, labels: Optional[List[str]] = None) -> int:
         raise NotImplementedError
 
-    def find_issue(self, repo: str, title: str, authors: Optional[List[str]] = None) -> Optional[int]:
-        """The open issue with exactly this title (opened by one of authors, when given), or None."""
+    def find_issue(self, repo: str, title: Optional[str], authors: Optional[List[str]] = None,
+                   label: Optional[str] = None) -> Optional[int]:
+        """The open issue with exactly this title (any title when None), opened by one of authors and carrying label,
+        when given, or None."""
         raise NotImplementedError
 
     def list_comments(self, repo: str, number: int) -> List[Dict[str, Any]]:
@@ -273,19 +275,20 @@ class FakeGitHub(GitHub):
                     actor = parts[1]
         return actor
 
-    def open_issue(self, repo: str, title: str, body: str) -> int:
+    def open_issue(self, repo: str, title: str, body: str, labels: Optional[List[str]] = None) -> int:
         with _locked_state(self.path) as state:
             number = state["next"]
             state["next"] += 1
             state["issues"].append({"repo": repo, "number": number, "title": title, "body": body, "author": self.login,
-                                    "state": "open"})
+                                    "state": "open", "labels": list(labels or [])})
             return number
 
-    def find_issue(self, repo: str, title: str, authors: Optional[List[str]] = None) -> Optional[int]:
+    def find_issue(self, repo: str, title: Optional[str], authors: Optional[List[str]] = None,
+                   label: Optional[str] = None) -> Optional[int]:
         with _locked_state(self.path) as state:
             for issue in state["issues"]:
-                if issue["repo"] == repo and issue["title"] == title and issue.get("state", "open") == "open" \
-                        and (authors is None or issue.get("author") in authors):
+                if issue["repo"] == repo and (title is None or issue["title"] == title) and issue.get("state", "open") == "open" \
+                        and (authors is None or issue.get("author") in authors) and (label is None or label in issue.get("labels", [])):
                     return issue["number"]
         return None
 
@@ -447,13 +450,20 @@ class RealGitHub(GitHub):
                 return (activity.get("actor") or {}).get("login")
         return None
 
-    def open_issue(self, repo: str, title: str, body: str) -> int:
-        return self._call("POST", "/repos/%s/issues" % repo, {"title": title, "body": body})["number"]
+    def open_issue(self, repo: str, title: str, body: str, labels: Optional[List[str]] = None) -> int:
+        data: Dict[str, Any] = {"title": title, "body": body}
+        if labels:
+            data["labels"] = list(labels)
+        return self._call("POST", "/repos/%s/issues" % repo, data)["number"]
 
-    def find_issue(self, repo: str, title: str, authors: Optional[List[str]] = None) -> Optional[int]:
-        for issue in self._pages("/repos/%s/issues?state=open" % repo):
-            if issue.get("title") == title and "pull_request" not in issue \
-                    and (authors is None or (issue.get("user") or {}).get("login") in authors):
+    def find_issue(self, repo: str, title: Optional[str], authors: Optional[List[str]] = None,
+                   label: Optional[str] = None) -> Optional[int]:
+        query = "&labels=%s" % urllib.parse.quote(label, safe="") if label else ""
+        for issue in self._pages("/repos/%s/issues?state=open%s" % (repo, query)):
+            names = [l.get("name") for l in issue.get("labels", []) if isinstance(l, dict)]
+            if (title is None or issue.get("title") == title) and "pull_request" not in issue \
+                    and (authors is None or (issue.get("user") or {}).get("login") in authors) \
+                    and (label is None or label in names):
                 return issue["number"]
         return None
 

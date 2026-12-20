@@ -17,6 +17,7 @@ check    tests  run="cd tests && python3 run_tests.py"   queue=standard  pick=tr
 feature  "agent wakes on To fix"  proof="python3 tests/proofs/agent_wakes.py"  suite=src
 feature  "reviewer agreement"  proof="python3 tests/proofs/reviewer_agreement.py"  suite=src
 feature  "review guide"  proof="python3 tests/proofs/review_guide.py"  suite=src
+feature  "review guide suggestions"  proof="python3 tests/proofs/review_guide_suggestions.py"  suite=src
 feature  "dashboard open anywhere"  proof="python3 tests/proofs/dashboard_open_anywhere.py"  suite=src
 feature  "dashboard split layout"  proof="python3 tests/proofs/dashboard_split.py"  suite=src
 feature  "check cache"  proof="python3 tests/proofs/check_cache.py"  suite=src
