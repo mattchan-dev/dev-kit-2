@@ -9,8 +9,8 @@ checkout's kit-settings. A run started by hand is honoured only for the Owner.
 builds differ, and writes kit.pyz and kit.pyz.sha256 to --out.
 `publish` (the only job that can write) runs no code from the tag: it checks the built files against each other and
 against the sha256 in the tag request the Gatekeeper honoured in "kit: door requests" (the kit.pyz the Owner said yes
-to). A tag with no such record is published only from a run the Owner started by hand. It attaches kit.pyz and
-kit.pyz.sha256 to the release; a published kit.pyz is never replaced.
+to). A tag with no such record is published only from a run the Owner started by hand. It attaches kit.pyz,
+kit.pyz.sha256 and install.sh (made here from the checked sha256, see kit.installer) to the release; a published kit.pyz is never replaced.
 
     python3 scripts/publish_release.py build --tag release-8 --tag-checkout ../release --out dist
     python3 scripts/publish_release.py publish --tag release-8 --tag-checkout ../release --built dist
@@ -30,7 +30,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(ROOT, "src"))
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
 
-from kit import doors, errors, github, gitutil
+from kit import doors, errors, github, gitutil, installer
 from kit.settings import load_text
 
 CHECKSUM = re.compile(r"sha256:[0-9a-f]{64}")
@@ -176,11 +176,14 @@ def publish(tag_checkout: str, tag: str, manual: bool, started_by: str, settings
         refuse("built %s, but the Owner said yes to %s at the release door" % (built, approved))
     else:
         say("matches the kit.pyz the Owner said yes to at the release door")
-    files = [os.path.join(built_dir, "kit.pyz"), os.path.join(built_dir, "kit.pyz.sha256")]
+    with open(os.path.join(built_dir, "install.sh"), "w", encoding="utf-8") as handle:
+        handle.write(installer.script(tag, built, repo))
+    files = [os.path.join(built_dir, "kit.pyz"), os.path.join(built_dir, "kit.pyz.sha256"), os.path.join(built_dir, "install.sh")]
     names = releases.assets(tag)
     if names is None:
         notes = ("kit.pyz for %s (%s).\n\nUpgrade a project with:\n\n    kit upgrade --to %s --source "
-                 "https://github.com/%s/releases/download\n" % (tag, built, tag, repo))
+                 "https://github.com/%s/releases/download\n\nSet up a new machine with:\n\n    curl -fsSL "
+                 "https://github.com/%s/releases/download/%s/install.sh | sh\n" % (tag, built, tag, repo, repo, tag))
         releases.create(tag, files, notes)
         say("published %s" % tag)
         return built

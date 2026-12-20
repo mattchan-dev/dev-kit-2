@@ -1,6 +1,6 @@
 # GitHub setup: the org, the Gatekeeper App, rulesets
 
-How-to for the Owner. Do it once per organization, after `kit host setup --apply` on the Runner host. Names such as `my-org`, `my-app` and the ids below are examples.
+How-to for the Owner. Do it once per organization, after `kit host setup --apply` on the Runner host. `kit setup` (see [start-here.md](start-here.md)) runs these steps for you; this page is what they do and how to do them by hand. Names such as `my-org`, `my-app` and the ids below are examples.
 
 ## 1. The organization
 
@@ -43,7 +43,8 @@ Flags (`kit app create --help` shows the same):
 2. That page sends the App's manifest to `https://github.com/organizations/my-org/settings/apps/new`. GitHub shows the new App with its name and permissions filled in (the list is in section 3).
 3. Check the name and click **Create GitHub App for my-org**.
 4. GitHub sends the browser back to `127.0.0.1` with a one-time code. The kit trades the code for the App's id and private key, and writes the key to `--key-path` with mode 600, owned by the gatekeeper user. Its folder is set to mode 700 only when the command made it or it is the gatekeeper's own `~/.kit`; any other existing folder is left as it was. The kit checks the gatekeeper user, the folder and any old key before it contacts GitHub, because the one-time code can be used once. The key is never printed, logged or put in a repo.
-5. The terminal prints the App id and the next steps (sections 4 to 6).
+5. The kit then prints the App's install page and waits. Pick the org and the repos and click **Install**: the kit finds the installation as the App itself and fills this host's `github` row, so section 5 is done. With `--no-install-wait` it prints the `set-app` line instead.
+6. Then add the App to the ruleset bypass (section 4, step 3) with `kit github protect --repo my-org/my-app --app-id <id> --apply`, using your own gh login.
 
 ### Troubleshooting
 

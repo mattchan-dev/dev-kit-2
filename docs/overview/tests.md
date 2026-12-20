@@ -60,7 +60,7 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 
 - `test_agent_wake.py`: the scheduled watcher: open item ids (never decided by words in an item's own text; generated texts parse back), the re-review key (ids and answers only), per-tool blocker clearing, an override reason only from after the head, claim host names that read back, a new Owner comment on the same head starts a new session and the same items never two, a stopped loop starts nothing, claims from other hosts (fresh, stale, done) and this host, the session cap; a session's input, environment, claims, time limit and broken claim; the branch worktree; the Claude allowlist command and the systemd and launchd schedules; `kit pr --title` lives in `test_kit_made_prs.py`; the evidence comment after a check with no proofs; the Runner's re-test after a tool's version changes; on a sandbox, the reviewer accepting a won't-fix (and its changes verdict no longer blocking, with no further review or round after later polls or an Owner tick), a rejected defer open again with its backlog item filed (no further review until a new answer, which is reviewed and accepted; none at all once the loop stops), another tool's ACCEPT not counting, a re-review waiting for the agent to go quiet, and the Owner's per-head override with a reason; a notes-only review waking nobody, unanswered notes kept at merge and filed by the nightly run's Gatekeeper PR.
 
-- `test_app.py`: the App manifest flow against a fake GitHub.
+- `test_app.py`: the App manifest flow against a fake GitHub, and finding the install afterwards with a real RSA key made at run time.
 
 - `test_author_evidence.py`: `kit pr` publishes the author's test-drive evidence (ref on the fork, one comment, text excerpts, stale and failed-push cases, unsafe files kept out).
 
@@ -79,6 +79,8 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 - `test_dashboard_remote.py`: covers the sudo fallback, `--print-url`, `--remote` and `--via-tailscale` with the fakes in `proofs/remote_fakes.py`.
 
 - `test_doors_review.py`: release 3's "done when" (doors, authoring-session review rejected, hung reviewer, skip agreement).
+
+- `test_easy_setup.py`: `kit host update-launcher` from the poll's clone (checksum, no link followed) and `kit host check`'s launcher line; `kit watch install`'s user bus and loud failure; `kit setup status`; the feature tour writes each row once; `kit lock add-host`; rulesets that only gain; install.sh refuses a bad download and leaves a launcher alone; the agent's token file, fork and clone; `--with-agent` and the WSL2 Windows script; the App key download.
 
 - `test_errors.py`: runs every command where it cannot work (no repo, unreadable host config, another user's files, a taken dashboard port) and fails on any Python traceback; it also covers the error layer (scrubbed messages, last-error.log, a kit bug's trace on a non-terminal stderr, the gatekeeper-only retry hint).
 

@@ -124,7 +124,7 @@ class PublishReleaseTest(unittest.TestCase):
         self.assertEqual(self.publish(), self.built)
         self.assertEqual(self.tested, [self.root])
         (kind, tag, names, notes), = self.releases.calls
-        self.assertEqual((kind, tag, names), ("create", TAG, ["kit.pyz", "kit.pyz.sha256"]))
+        self.assertEqual((kind, tag, names), ("create", TAG, ["kit.pyz", "kit.pyz.sha256", "install.sh"]))
         self.assertIn("kit upgrade --to %s --source https://github.com/%s/releases/download" % (TAG, REPO), notes)
         files = self.releases.published[TAG]
         self.assertEqual("sha256:" + hashlib.sha256(files["kit.pyz"]).hexdigest(), self.built)
@@ -138,7 +138,7 @@ class PublishReleaseTest(unittest.TestCase):
     def test_a_tag_with_no_door_record_is_published_only_from_a_manual_run(self):
         self.refused("starts the kit release workflow by hand")
         self.assertEqual(self.publish(manual=True), self.built)
-        self.assertEqual(self.releases.calls[0][:3], ("create", TAG, ["kit.pyz", "kit.pyz.sha256"]))
+        self.assertEqual(self.releases.calls[0][:3], ("create", TAG, ["kit.pyz", "kit.pyz.sha256", "install.sh"]))
         self.assertTrue(any("the Owner (owner) started this run by hand" in line for line in self.said), self.said)
 
     def test_a_run_started_by_hand_by_anyone_but_the_owner_is_refused_before_anything_runs(self):
@@ -219,7 +219,7 @@ class PublishReleaseTest(unittest.TestCase):
         self.issue.door_tagged(self.commit, self.built)
         self.releases = FakeReleases({TAG: {"kit.pyz": read(os.path.join(self.root, "expected.pyz"))}})
         self.assertEqual(self.publish(), self.built)
-        self.assertEqual(self.releases.calls, [("upload", TAG, ["kit.pyz.sha256"])])
+        self.assertEqual(self.releases.calls, [("upload", TAG, ["kit.pyz.sha256", "install.sh"])])
         self.publish()
         self.assertEqual(len(self.releases.calls), 1)
 
@@ -227,7 +227,7 @@ class PublishReleaseTest(unittest.TestCase):
         self.issue.door_tagged(self.commit, self.built)
         self.releases = FakeReleases({TAG: {}})
         self.publish()
-        self.assertEqual(self.releases.calls, [("upload", TAG, ["kit.pyz", "kit.pyz.sha256"])])
+        self.assertEqual(self.releases.calls, [("upload", TAG, ["kit.pyz", "kit.pyz.sha256", "install.sh"])])
 
     def test_only_release_n_tags_at_head_are_published(self):
         self.refused("is not a release-N tag", tag="v1.0", manual=True)

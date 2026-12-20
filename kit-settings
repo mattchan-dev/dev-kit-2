@@ -31,6 +31,7 @@ feature  "review loop"  proof="python3 tests/proofs/review_loop.py"
 feature  "merge gate"  proof="python3 tests/proofs/merge_gate.py"
 feature  "kit pr posts evidence"  proof="python3 tests/proofs/pr_evidence.py"
 feature  release-door  proof="python3 tests/proofs/release_door.py"
+feature  "one-command setup"  proof="python3 tests/proofs/easy_setup.py"
 feature  "parallel full checks"  proof="python3 tests/proofs/parallel_checks.py"
 feature  "publish on tag"  proof="python3 tests/proofs/publish_on_tag.py"
 feature  "hotspots report"  proof="python3 tests/proofs/hotspots.py"  suite=src

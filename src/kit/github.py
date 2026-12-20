@@ -491,17 +491,22 @@ def _b64url(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
 
 
+def app_jwt(app_id: str, key_path: str) -> str:
+    """A 9-minute JWT that proves the App's identity (RS256, signed with openssl)."""
+    now = int(time.time())
+    header = _b64url(json.dumps({"alg": "RS256", "typ": "JWT"}).encode())
+    payload = _b64url(json.dumps({"iat": now - 60, "exp": now + 540, "iss": app_id}).encode())
+    signing_input = ("%s.%s" % (header, payload)).encode()
+    proc = subprocess.run(["openssl", "dgst", "-sha256", "-sign", key_path], input=signing_input, capture_output=True)
+    if proc.returncode != 0:
+        raise errors.KitError("could not sign the GitHub App token request with %s" % key_path)
+    return signing_input.decode() + "." + _b64url(proc.stdout)
+
+
 def app_token_source(app_id: str, installation_id: str, key_path: str, api: str = "https://api.github.com"):
     """Swap the App's private key for a 1-hour installation token (RS256 JWT signed with openssl)."""
     def mint():
-        now = int(time.time())
-        header = _b64url(json.dumps({"alg": "RS256", "typ": "JWT"}).encode())
-        payload = _b64url(json.dumps({"iat": now - 60, "exp": now + 540, "iss": app_id}).encode())
-        signing_input = ("%s.%s" % (header, payload)).encode()
-        proc = subprocess.run(["openssl", "dgst", "-sha256", "-sign", key_path], input=signing_input, capture_output=True)
-        if proc.returncode != 0:
-            raise errors.KitError("could not sign the GitHub App token request with %s" % key_path)
-        jwt = signing_input.decode() + "." + _b64url(proc.stdout)
+        jwt = app_jwt(app_id, key_path)
         request = urllib.request.Request("%s/app/installations/%s/access_tokens" % (api, installation_id), data=b"{}", method="POST",
                                          headers={"Authorization": "Bearer " + jwt, "Accept": "application/vnd.github+json",
                                                   "User-Agent": "dev-kit-2"})
@@ -519,12 +524,36 @@ AMBIENT_TOKEN_VARS = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB
 AGENT_TOKEN_VARS = (AGENT_TOKEN_VAR,) + AMBIENT_TOKEN_VARS
 
 
-def gh_token_source():
-    """The Agent's token: KIT_AGENT_GITHUB_TOKEN, else the `gh` login. Ambient GH_TOKEN / GITHUB_TOKEN never count (they
-    may be the Owner's or CI's), not even through `gh`, which would otherwise prefer them over its stored login."""
+AGENT_TOKEN_FILE = "~/.config/kit/agent-token"
+
+
+def agent_token_file() -> str:
+    """The token `kit agent setup` saved for this OS user, if any: only a file this user owns that nobody else can read."""
+    path = os.path.expanduser(AGENT_TOKEN_FILE)
+    try:
+        with open(path, encoding="utf-8") as handle:
+            info = os.fstat(handle.fileno())
+            if info.st_uid != os.getuid() or info.st_mode & 0o077:
+                raise errors.KitError("%s must belong to you with mode 600 (chmod 600 %s)" % (path, path))
+            return handle.read().strip()
+    except FileNotFoundError:
+        return ""
+    except OSError:
+        return ""
+
+
+def gh_token_source(allow_gh: bool = True):
+    """The Agent's token: KIT_AGENT_GITHUB_TOKEN, else the token file `kit agent setup` wrote, else the `gh` login.
+    Ambient GH_TOKEN / GITHUB_TOKEN never count (they may be the Owner's or CI's), not even through `gh`, which would
+    otherwise prefer them over its stored login."""
     def read():
         if os.environ.get(AGENT_TOKEN_VAR, "").strip():
             return os.environ[AGENT_TOKEN_VAR].strip(), time.time() + 3600
+        saved = agent_token_file()
+        if saved:
+            return saved, time.time() + 3600
+        if not allow_gh:
+            raise errors.KitError("no saved agent token")
         env = {k: v for k, v in os.environ.items() if k not in AMBIENT_TOKEN_VARS}
         try:
             proc = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True, env=env)

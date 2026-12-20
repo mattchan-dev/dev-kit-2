@@ -1,0 +1,371 @@
+"""Easy setup: the launcher updates itself from the poll's clone, `kit host check` always says where the launcher stands,
+`kit watch install` gets the user bus or fails loudly, `kit setup status` names the next command for each gap, the
+feature tour writes kit-settings rows once, kit.lock host lines, rulesets that only ever gain, install.sh refuses a bad
+download, the agent's token file, fork and clone, the WSL2 Windows script and the App key download."""
+import hashlib
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+import harness
+from harness import SandboxTest, git, pyz
+from test_pinned_kit import pin
+
+from kit import errors, features, github, host as hostmod, hostsetup, installer, launcher, lockfile, setupcmd, watch
+
+
+class UpdateLauncherTest(SandboxTest):
+    def launcher_copy(self, version: str) -> str:
+        path = os.path.join(self.sb.dir, "launcher", "kit.pyz")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        shutil.copy(pyz(version), path)
+        return path
+
+    def test_it_copies_the_pinned_kit_from_the_poll_clone_and_host_check_always_says_where_it_stands(self):
+        sb = self.sb
+        installed = self.launcher_copy("release-2")
+        with mock.patch.dict(os.environ, {"KIT_HOST_CONFIG": sb.hosts["wsl-a"]}):
+            host = hostmod.load()
+            self.assertIn("no repo's pin is known yet", launcher.status_line(host, installed))
+            found, why = launcher.update_source(host, installed)
+            self.assertIsNone(found)
+            self.assertIn("not known yet", why)
+            pin(sb, "release-1", source="https://github.com/org/kit/releases/download")
+            sb.poll()
+            line = launcher.status_line(host, installed)
+            self.assertIn("is release-2, but org/app pins release-1", line)
+            self.assertIn("host update-launcher", line)
+            self.assertIn("min ago", line)
+            (lock, data), why = launcher.update_source(host, installed)
+            self.assertEqual(why, "")
+            launcher.install_bytes(installed, data, lock["checksum"])
+            with open(installed, "rb") as handle:
+                self.assertEqual(lockfile.checksum(handle.read()), lock["checksum"])
+            self.assertEqual(stat.S_IMODE(os.stat(installed).st_mode), 0o755)
+            self.assertFalse(os.path.exists(installed + ".new"))
+            self.assertIn("the kit every repo pins", launcher.status_line(host, installed))
+            self.assertIn("already", launcher.update_source(host, installed)[1])
+
+    def test_a_kit_that_fails_its_checksum_never_replaces_the_launcher(self):
+        installed = self.launcher_copy("release-2")
+        with open(installed, "rb") as handle:
+            before = handle.read()
+        with self.assertRaises(errors.KitError):
+            launcher.install_bytes(installed, b"not the pinned kit", lockfile.checksum(b"the pinned kit"))
+        with open(installed, "rb") as handle:
+            self.assertEqual(handle.read(), before)
+
+    def test_a_planted_link_at_the_temp_name_is_replaced_not_followed(self):
+        installed = self.launcher_copy("release-2")
+        victim = os.path.join(self.sb.dir, "victim")
+        with open(victim, "w") as handle:
+            handle.write("keep")
+        os.symlink(victim, installed + ".new")
+        data = b"new kit"
+        launcher.install_bytes(installed, data, lockfile.checksum(data))
+        with open(victim) as handle:
+            self.assertEqual(handle.read(), "keep")
+        with open(installed, "rb") as handle:
+            self.assertEqual(handle.read(), data)
+
+    def test_the_command_says_why_when_there_is_nothing_to_install(self):
+        sb = self.sb
+        installed = self.launcher_copy("release-1")
+        proc = sb.kit_run(["host", "update-launcher", "--path", installed], sb.dir, "kit-gatekeeper[bot]", check=False)
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("not known yet", proc.stdout)
+
+
+class WatchInstallTest(unittest.TestCase):
+    def test_it_turns_linger_on_and_waits_for_the_bus(self):
+        calls, present = [], set()
+
+        def probe(argv):
+            calls.append(argv)
+            if argv[:2] == ["loginctl", "enable-linger"]:
+                present.add("/run/user/1004/bus")
+            return (0, "no") if "show-user" in argv else (0, "")
+        env = watch.user_bus_env("kit-agent", 1004, probe=probe, exists=lambda p: p in present, sleep=lambda s: None,
+                                 runtime="/run/user/1004")
+        self.assertEqual(env["XDG_RUNTIME_DIR"], "/run/user/1004")
+        self.assertEqual(env["DBUS_SESSION_BUS_ADDRESS"], "unix:path=/run/user/1004/bus")
+        self.assertIn(["loginctl", "enable-linger", "kit-agent"], calls)
+
+    def test_with_no_bus_it_stops_with_the_admin_command(self):
+        with self.assertRaises(errors.KitError) as caught:
+            watch.user_bus_env("kit-agent", 1004, probe=lambda argv: (1, ""), exists=lambda p: False, sleep=lambda s: None,
+                               runtime="/run/user/1004")
+        self.assertIn("sudo loginctl enable-linger kit-agent", str(caught.exception))
+
+    def test_a_failed_systemctl_stops_the_install_instead_of_reporting_done(self):
+        home = tempfile.mkdtemp()
+        plan = watch.schedule("linux", home, "/srv/app", ["kit", "watch"])
+        with self.assertRaises(errors.KitError) as caught:
+            watch.apply(plan, "install", lambda argv: 1)
+        self.assertIn("the schedule is not running", str(caught.exception))
+
+    def test_unloading_a_job_that_is_not_loaded_may_fail_on_a_mac(self):
+        home = tempfile.mkdtemp()
+        plan = watch.schedule("macos", home, "/Users/me/app", ["kit", "watch"])
+        done = watch.apply(plan, "install", lambda argv: 1 if "bootout" in argv else 0)
+        self.assertTrue(any("bootstrap" in line for line in done))
+
+
+class FeatureTourTest(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        with open(os.path.join(self.root, "kit-settings"), "w") as handle:
+            handle.write("role     owner  github=boss\nrole     agent  github=bot\n")
+        os.makedirs(os.path.join(self.root, "App.xcodeproj"))
+
+    def test_each_yes_adds_its_row_once_and_a_second_tour_skips_it(self):
+        asked = []
+        on, left = features.tour(self.root, lambda q, d: asked.append(q) or d, say=lambda line: None)
+        self.assertIn("peer-review", on)
+        self.assertIn("review-rounds", on)
+        self.assertNotIn("auto-merge", on)
+        self.assertIn("ios", left)
+        with open(os.path.join(self.root, "kit-settings")) as handle:
+            text = handle.read()
+        self.assertEqual(text.count("reviewer claude"), 1)
+        self.assertIn("option   review-rounds  3", text)
+        again = []
+        features.tour(self.root, lambda q, d: again.append(q) or False, say=lambda line: None)
+        self.assertFalse([q for q in again if "review-rounds" in q or "reviewer claude" in q])
+
+    def test_the_xcode_project_makes_ios_fit(self):
+        settings = features.load_text("")
+        ios = [f for f in features.FEATURES if f.key == "ios"][0]
+        self.assertTrue(ios.fits(self.root, settings)[0])
+
+
+class LockAddHostTest(unittest.TestCase):
+    def test_a_host_line_is_replaced_or_added_and_the_rest_kept(self):
+        text = "version=release-8\nhost-key.mac=ssh-ed25519 AAAAold\n"
+        self.assertEqual(setupcmd.add_host_line(text, "mac", "ssh-ed25519 AAAAnew"),
+                         "version=release-8\nhost-key.mac=ssh-ed25519 AAAAnew\n")
+        self.assertEqual(setupcmd.add_host_line(text, "thinkpad", "ssh-ed25519 AAAAtp"),
+                         text + "host-key.thinkpad=ssh-ed25519 AAAAtp\n")
+
+    def test_the_command_commits_on_its_own_branch_and_refuses_a_bad_key(self):
+        work = tempfile.mkdtemp()
+        git(["init", "-q", "-b", "main"], work)
+        with open(os.path.join(work, "kit.lock"), "w") as handle:
+            handle.write("version=release-8\n")
+        git(["add", "kit.lock"], work)
+        git(["-c", "user.name=t", "-c", "user.email=t@x", "commit", "-qm", "x"], work)
+        env = dict(os.environ, PYTHONPATH=os.path.join(harness.ROOT, "src"), GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@x",
+                   GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@x")
+        bad = subprocess.run([sys.executable, "-m", "kit", "lock", "add-host", "tp", "ssh-rsa AAAA; rm -rf /"], cwd=work, env=env,
+                             capture_output=True, text=True)
+        self.assertNotEqual(bad.returncode, 0)
+        ok = subprocess.run([sys.executable, "-m", "kit", "lock", "add-host", "tp", "host-key.tp=ssh-ed25519 AAAAC3Nz"], cwd=work,
+                            env=env, capture_output=True, text=True)
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+        self.assertEqual(git(["rev-parse", "--abbrev-ref", "HEAD"], work).strip(), "kit/host-key-tp")
+        with open(os.path.join(work, "kit.lock")) as handle:
+            self.assertIn("host-key.tp=ssh-ed25519 AAAAC3Nz\n", handle.read())
+
+
+class FakeRules:
+    def __init__(self, rulesets):
+        self.rulesets = rulesets
+
+    def _call(self, method, path, data=None):
+        if path.endswith("/rulesets"):
+            return [{"id": r["id"], "name": r["name"]} for r in self.rulesets]
+        rid = int(path.rsplit("/", 1)[1])
+        return [r for r in self.rulesets if r["id"] == rid][0]
+
+
+class ProtectTest(unittest.TestCase):
+    def test_a_repo_with_no_ruleset_gets_protect_main_with_the_app_on_bypass(self):
+        plan = setupcmd.protect_plan(FakeRules([]), "org/app", 42, release_tags=True)
+        self.assertEqual([p[1] for p in plan], ["POST", "POST"])
+        body = plan[0][3]
+        self.assertEqual(body["name"], "protect-main")
+        self.assertIn({"actor_id": 42, "actor_type": "Integration", "bypass_mode": "always"}, body["bypass_actors"])
+        self.assertIn("quick-check", str(body["rules"]))
+        self.assertEqual(plan[1][3]["conditions"]["ref_name"]["include"], ["refs/tags/release-*"])
+
+    def test_an_existing_ruleset_only_gains_the_app_and_quick_check(self):
+        old = {"id": 7, "name": "protect-main", "bypass_actors": [{"actor_id": 9, "actor_type": "Team", "bypass_mode": "always"}],
+               "rules": [{"type": "deletion"}, {"type": "pull_request", "parameters": {"required_approving_review_count": 1}}]}
+        plan = setupcmd.protect_plan(FakeRules([old]), "org/app", 42, release_tags=False)
+        self.assertEqual(len(plan), 1)
+        what, method, path, body = plan[0]
+        self.assertEqual((method, path), ("PUT", "/repos/org/app/rulesets/7"))
+        self.assertIn({"actor_id": 9, "actor_type": "Team", "bypass_mode": "always"}, body["bypass_actors"])
+        self.assertIn({"type": "pull_request", "parameters": {"required_approving_review_count": 1}}, body["rules"])
+        self.assertIn("quick-check", str(body["rules"]))
+
+    def test_a_protected_repo_needs_nothing(self):
+        done = {"id": 7, "name": "protect-main", "bypass_actors": [{"actor_id": 42, "actor_type": "Integration"}],
+                "rules": setupcmd.MAIN_RULES}
+        self.assertEqual(setupcmd.protect_plan(FakeRules([done]), "org/app", 42, release_tags=False), [])
+
+
+class InstallerTest(unittest.TestCase):
+    def setUp(self):
+        self.work = tempfile.mkdtemp()
+        self.payload = os.path.join(self.work, "served.pyz")
+        with open(self.payload, "wb") as handle:
+            handle.write(b"the released kit")
+        self.bin = os.path.join(self.work, "bin")
+        os.makedirs(self.bin)
+        for name, body in (("curl", 'out=""; while [ $# -gt 0 ]; do [ "$1" = -o ] && { out=$2; shift; }; shift; done; cp %s "$out"' % self.payload),
+                           ("sudo", 'exec "$@"')):
+            path = os.path.join(self.bin, name)
+            with open(path, "w") as handle:
+                handle.write("#!/bin/sh\n" + body + "\n")
+            os.chmod(path, 0o755)
+
+    def run_script(self, checksum):
+        text = installer.script("release-9", checksum, "org/dev-kit-2")
+        env = dict(os.environ, PATH=self.bin + os.pathsep + os.environ["PATH"], KIT_LAUNCHER=os.path.join(self.work, "lib", "kit.pyz"),
+                   KIT_BIN=os.path.join(self.work, "ubin"), KIT_NO_SETUP="1")
+        return subprocess.run(["sh", "-c", text], env=env, capture_output=True, text=True)
+
+    def test_it_installs_the_checked_kit_and_a_kit_command(self):
+        proc = self.run_script("sha256:" + hashlib.sha256(b"the released kit").hexdigest())
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        with open(os.path.join(self.work, "lib", "kit.pyz"), "rb") as handle:
+            self.assertEqual(handle.read(), b"the released kit")
+        with open(os.path.join(self.work, "ubin", "kit")) as handle:
+            self.assertIn("lib/kit.pyz", handle.read())
+        self.assertIn("Next: kit setup", proc.stdout)
+
+    def test_a_download_that_fails_its_checksum_installs_nothing(self):
+        proc = self.run_script("sha256:" + "0" * 64)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("does not match its checksum", proc.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.work, "lib", "kit.pyz")))
+
+    def test_an_existing_launcher_is_left_for_update_launcher(self):
+        os.makedirs(os.path.join(self.work, "lib"))
+        with open(os.path.join(self.work, "lib", "kit.pyz"), "wb") as handle:
+            handle.write(b"old")
+        proc = self.run_script("sha256:" + hashlib.sha256(b"the released kit").hexdigest())
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("host update-launcher", proc.stdout)
+        with open(os.path.join(self.work, "lib", "kit.pyz"), "rb") as handle:
+            self.assertEqual(handle.read(), b"old")
+
+    def test_values_that_are_not_plain_are_refused(self):
+        for version, checksum, repo in (("release-9; rm -rf ~", "sha256:" + "a" * 64, "o/r"), ("release-9", "sha256:xyz", "o/r"),
+                                        ("release-9", "sha256:" + "a" * 64, "o/r'; x")):
+            with self.assertRaises(errors.KitError):
+                installer.script(version, checksum, repo)
+
+
+class AgentTokenTest(unittest.TestCase):
+    def test_the_saved_token_counts_only_when_it_is_private(self):
+        home = tempfile.mkdtemp()
+        path = os.path.join(home, ".config", "kit", "agent-token")
+        with mock.patch.dict(os.environ, {"HOME": home}):
+            os.environ.pop(github.AGENT_TOKEN_VAR, None)
+            setupcmd.write_private(path, "tok-123\n")
+            self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
+            self.assertEqual(github.gh_token_source(allow_gh=False)()[0], "tok-123")
+            os.chmod(path, 0o644)
+            with self.assertRaises(errors.KitError):
+                github.gh_token_source(allow_gh=False)()
+
+    def test_the_fork_is_made_once_and_waited_for(self):
+        calls, made = [], []
+
+        class Fake:
+            def _call(self, method, path, data=None):
+                calls.append((method, path))
+                if method == "POST":
+                    made.append(path)
+                    return {}
+                if path == "/repos/bot/app" and made and len([c for c in calls if c == ("GET", "/repos/bot/app")]) > 2:
+                    return {"full_name": "bot/app"}
+                raise errors.KitError("404")
+        self.assertEqual(setupcmd.ensure_fork(Fake(), "org/app", "bot", "app", sleep=lambda s: None), "bot/app")
+        self.assertEqual(made, ["/repos/org/app/forks"])
+
+    def test_the_clone_has_origin_upstream_and_a_helper_that_reads_the_token_file(self):
+        work = tempfile.mkdtemp()
+        upstream = os.path.join(work, "org.git")
+        fork = os.path.join(work, "fork.git")
+        git(["init", "-q", "--bare", upstream], work)
+        git(["init", "-q", "--bare", fork], work)
+        folder = setupcmd.ensure_clone(os.path.join(work, "kit-repos", "app"), fork, upstream, "bot", "/home/bot/.config/kit/agent-token")
+        self.assertEqual(git(["remote", "get-url", "origin"], folder).strip(), fork)
+        self.assertEqual(git(["remote", "get-url", "upstream"], folder).strip(), upstream)
+        helper = git(["config", "credential.https://github.com.helper"], folder)
+        self.assertIn("username=bot", helper)
+        self.assertIn("cat /home/bot/.config/kit/agent-token", helper)
+        self.assertNotIn("tok", helper.replace("token", ""))
+
+
+class HostPlanTest(unittest.TestCase):
+    users = {"runner": "kit-runner", "gatekeeper": "kit-gatekeeper", "reviewer": "kit-reviewer"}
+
+    def test_with_agent_adds_the_agent_user(self):
+        steps = hostsetup.plan("linux", "kit.pyz", self.users, ["org/app"], host_name="t", agent_user="kit-agent")
+        self.assertTrue(any("make the kit-agent OS user" in s.what for s in steps))
+        self.assertFalse(any("kit-agent" in s.what for s in hostsetup.plan("linux", "kit.pyz", self.users, [], host_name="t")))
+
+    def test_wsl_writes_the_windows_script_and_says_how_to_run_it(self):
+        with mock.patch.dict(os.environ, {"KIT_FAKE_WSL": "1", "WSL_DISTRO_NAME": "Ubuntu-20.04; calc"}):
+            steps = hostsetup.plan("linux", "kit.pyz", self.users, [], host_name="t")
+            hints = hostsetup.Linux(self.users).owner_hints()
+        script = [s.files[hostsetup.WINDOWS_SCRIPT] for s in steps if hostsetup.WINDOWS_SCRIPT in s.files][0]
+        self.assertIn("vmIdleTimeout=-1", script)
+        self.assertIn("-d Ubuntu-20.04calc --exec /bin/true", script)
+        self.assertIn("powercfg /change standby-timeout-ac 0", script)
+        self.assertIn("powershell.exe -ExecutionPolicy Bypass -File", hints[0])
+
+
+class AddKeyTest(unittest.TestCase):
+    def test_it_waits_for_a_new_download_of_this_apps_key(self):
+        folder = tempfile.mkdtemp()
+        old = os.path.join(folder, "kit-gatekeeper.2020-01-01.private-key.pem")
+        with open(old, "w") as handle:
+            handle.write("old")
+        os.utime(old, (1, 1))
+        other = os.path.join(folder, "other-app.2026.private-key.pem")
+        with open(other, "w") as handle:
+            handle.write("x")
+        ticks = []
+
+        def sleep(_):
+            ticks.append(1)
+            if len(ticks) == 2:
+                with open(os.path.join(folder, "kit-gatekeeper.2026-12-20.private-key.pem"), "w") as handle:
+                    handle.write("new")
+        found = setupcmd.wait_for_pem(folder, since=os.path.getmtime(other), slug="kit-gatekeeper", timeout=10, sleep=sleep)
+        self.assertTrue(found.endswith("kit-gatekeeper.2026-12-20.private-key.pem"))
+        with self.assertRaises(errors.KitError):
+            setupcmd.wait_for_pem(tempfile.mkdtemp(), since=0, slug="kit-gatekeeper", timeout=2, sleep=lambda s: None)
+
+
+class StatusTest(SandboxTest):
+    def test_status_lists_the_gaps_with_the_next_command_and_the_project_rows(self):
+        sb = self.sb
+        proc = sb.kit_run(["setup", "status", "--offline"], sb.agent, "agent", check=False)
+        out = proc.stdout
+        self.assertIn("Project:", out, proc.stderr)
+        self.assertIn("ok   owner role", out)
+        self.assertIn("Runner host:", out)
+        self.assertIn("steps to go", out)
+        self.assertNotIn("Traceback", proc.stderr)
+
+    def test_render_marks_each_state_and_says_when_all_is_done(self):
+        text = setupcmd.render([setupcmd.Item("Runner host", "launcher up to date", "missing", "every repo pins release-9",
+                                              "sudo kit host update-launcher")])
+        self.assertIn("TODO launcher up to date (every repo pins release-9)", text)
+        self.assertIn("next: sudo kit host update-launcher", text)
+        self.assertIn("Everything is set up.", setupcmd.render([setupcmd.Item("A", "x", "ok")]))
+
+
+if __name__ == "__main__":
+    unittest.main()

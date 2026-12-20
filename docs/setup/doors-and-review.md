@@ -86,6 +86,8 @@ When the review gate still blocks a passing head (a `changes` verdict with nothi
 
 Set up on the Runner host, as the Owner:
 
+Steps 1 and 2 in one command: `sudo kit reviewer setup claude --repo <org>/<repo>`.
+
 1. Sign in to each tool as the reviewer user: `sudo -u kit-reviewer -H claude` (or `codex login`, `agy`), then quit. Its logins stay in `/Users/kit-reviewer` (mode 700).
 2. As the gatekeeper user: `kit peer-review --test claude --repo <org>/<repo>`. It prints PASS or what is wrong.
 3. Set `trusted=yes` on the row in `kit-settings` (a PR, or an `owner-override` push).

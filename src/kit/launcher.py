@@ -1,9 +1,14 @@
 """The installed launcher (/usr/local/lib/kit/kit.pyz): root-owned, so no job replaces it. Jobs hand over to each repo's
-pinned kit, so an old launcher is only a warning in `kit host check`, with the line an admin runs to update it."""
+pinned kit, so an old launcher is only a warning in `kit host check`, with the line an admin runs to update it:
+`sudo kit host update-launcher` copies the pinned kit.pyz from the poll's own state clone (checksum-checked, no download),
+and the long line (curl, then the same checks) stays as the by-hand fallback."""
+import io
 import os
 import re
 import shlex
-from typing import Dict, List
+import time
+import zipfile
+from typing import Dict, List, Optional, Tuple
 
 from kit import errors, gitutil, host as hostmod, lockfile, runner
 
@@ -26,10 +31,7 @@ def install_command(lock: Dict[str, str], installed: str) -> str:
     version = shlex.quote(raw_version)
     source = lock.get("source", "").rstrip("/")
     sha = shlex.quote(raw_sha)
-    github_release = re.match(r"https://github\.com/([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)/releases/download$", source)
-    if github_release:
-        fetch = "gh release download -R %s -p kit.pyz -D \"$d\" -- %s" % (shlex.quote(github_release.group(1)), version)
-    elif re.match(r"https?://", source):
+    if re.match(r"https?://", source):
         fetch = "curl -fsSL -o \"$d/kit.pyz\" %s" % shlex.quote("%s/%s/kit.pyz" % (source, raw_version))
     elif source:
         fetch = "cp -- %s \"$d/kit.pyz\"" % shlex.quote(os.path.join(source, raw_version, "kit.pyz"))
@@ -43,46 +45,165 @@ def install_command(lock: Dict[str, str], installed: str) -> str:
     return "(%s)" % " && ".join(steps)
 
 
+class Comparison:
+    """The launcher against every host repo's pin, from the poll's state clones: the problem lines, the repos whose pin
+    differs, every pin read, and the repos whose pin is not known."""
+
+    def __init__(self) -> None:
+        self.out: List[str] = []
+        self.differ: List[Tuple[str, Dict[str, str], bytes]] = []
+        self.every_pin: List[Tuple[str, Dict[str, str]]] = []
+        self.unknown: List[str] = []
+        self.checked_at: Optional[float] = None
+
+    def pins(self) -> str:
+        return ", ".join("%s pins %s" % (name, lock.get("version", "?")) for name, lock in self.every_pin)
+
+
+def fetched_at(repo_dir: str) -> Optional[float]:
+    for name in ("FETCH_HEAD", os.path.join(".git", "FETCH_HEAD")):
+        try:
+            return os.path.getmtime(os.path.join(repo_dir, name))
+        except OSError:
+            continue
+    return None
+
+
+def compare(host: hostmod.Host, mine: str) -> Comparison:
+    found = Comparison()
+    for row in host.repos():
+        found.unknown.append(row.name)
+        repo_dir = os.path.join(host.state_dir(), runner.slug(row.name), "repo")
+        if os.path.isdir(repo_dir) and not os.access(repo_dir, os.R_OK | os.X_OK):
+            found.out.append("cannot read %s's state clone (%s) as this user; run `kit host check` as the gatekeeper user to compare "
+                             "the launcher with its pinned kit" % (row.name, repo_dir))
+            continue
+        try:
+            pinned = runner.pinned_for_repo(host, row)
+        except errors.KitError as exc:
+            found.out.append("the kit %s pins cannot be run: %s" % (row.name, exc))
+            continue
+        except OSError as exc:
+            found.out.append("cannot read the kit %s pins: %s" % (row.name, exc))
+            continue
+        if not pinned and os.path.isdir(repo_dir) and gitutil.run(["rev-parse", "--git-dir"], cwd=repo_dir, check=False).returncode:
+            found.out.append("git could not read %s's state clone (%s) as this user (git refuses a clone another user owns); run "
+                             "`kit host check` as the gatekeeper user to compare the launcher with its pinned kit" % (row.name, repo_dir))
+            continue
+        if pinned or os.path.isdir(repo_dir):
+            found.unknown.pop()
+        when = fetched_at(repo_dir)
+        if when and (found.checked_at is None or when < found.checked_at):
+            found.checked_at = when
+        if pinned:
+            found.every_pin.append((row.name, pinned[0]))
+            if pinned[0]["checksum"] != mine:
+                found.differ.append((row.name, pinned[0], pinned[1]))
+    return found
+
+
+def own_checksum(installed: str) -> Optional[str]:
+    try:
+        with open(installed, "rb") as handle:
+            return lockfile.checksum(handle.read())
+    except OSError:
+        return None
+
+
+UPDATE_COMMAND = "sudo python3 %s host update-launcher"
+
+
+def update_source(host: hostmod.Host, installed: str) -> Tuple[Optional[Tuple[Dict[str, str], bytes]], str]:
+    """The pinned kit to put at the launcher's path, or None and why not. Only when every host repo's pin is known and is
+    the same kit, and that kit follows only pins the gate let through, the same rules as the install line."""
+    mine = own_checksum(installed) or ""
+    found = compare(host, mine)
+    if found.out:
+        return None, found.out[0]
+    if not found.every_pin and not found.unknown:
+        return None, "this host serves no repo (no `repo` row in %s)" % hostmod.config_path()
+    if found.unknown:
+        return None, "what %s pins is not known yet (not polled yet, or not readable); wait for the next poll" % ", ".join(found.unknown)
+    if len({lock["checksum"] for _, lock in found.every_pin}) > 1:
+        return None, "the repos pin different kits (%s); pick the release you trust and install it from its release page" % found.pins()
+    if not found.differ:
+        return None, "%s is already %s, the kit every repo pins" % (installed, found.every_pin[0][1].get("version", "?"))
+    _, lock, data = found.differ[0]
+    if not runner.follows_only_certified_pins(data):
+        return None, ("%s predates following only a kit the gate let through: as the launcher it would follow kit.lock at "
+                      "main's tip, so it is not installed" % lock.get("version", "?"))
+    return (lock, data), ""
+
+
+def install_bytes(installed: str, data: bytes, checksum: str) -> None:
+    """Write data beside the launcher (a fresh file, never through a link), check it, then move it over the launcher,
+    so a failed write or check never leaves a bad launcher."""
+    if lockfile.checksum(data) != checksum:
+        raise errors.KitError("the pinned kit does not match its checksum in kit.lock; nothing installed")
+    folder = os.path.dirname(os.path.abspath(installed))
+    os.makedirs(folder, exist_ok=True)
+    staged = installed + ".new"
+    if os.path.lexists(staged):
+        os.unlink(staged)
+    fd = os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o755)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(staged, 0o755)
+        if own_checksum(staged) != checksum:
+            raise errors.KitError("the copy at %s does not match the checksum; the launcher is unchanged" % staged)
+        os.replace(staged, installed)
+    finally:
+        if os.path.lexists(staged):
+            os.unlink(staged)
+
+
+def version_of(data: bytes) -> str:
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            text = archive.read("kit/_version.py").decode()
+    except (zipfile.BadZipFile, KeyError, UnicodeDecodeError, ValueError):
+        return "?"
+    found = re.search(r"VERSION = ['\"]([^'\"]+)['\"]", text)
+    return found.group(1) if found else "?"
+
+
+def status_line(host: hostmod.Host, installed: str, now: Optional[float] = None) -> str:
+    """One line `kit host check` always prints, so a launcher that is behind is never silent: which kit the launcher
+    is, which kit the repos pin, and how old that knowledge is (the poll fetches main every few minutes)."""
+    try:
+        with open(installed, "rb") as handle:
+            data = handle.read()
+    except OSError:
+        return "no launcher at %s; install one with `sudo python3 kit.pyz host setup --apply`" % installed
+    found = compare(host, lockfile.checksum(data))
+    mine = version_of(data)
+    age = ""
+    if found.checked_at:
+        age = " (main as the poll last fetched it, %d min ago)" % max(0, ((now or time.time()) - found.checked_at) // 60)
+    if not found.every_pin:
+        return "launcher %s is %s; no repo's pin is known yet, so there is nothing to compare%s" % (installed, mine, age)
+    if not found.differ:
+        return "launcher %s is %s, the kit every repo pins%s" % (installed, mine, age)
+    return "launcher %s is %s, but %s%s; update it with: %s" % (installed, mine, found.pins(), age, UPDATE_COMMAND % installed)
+
+
 def warnings(host: hostmod.Host, installed: str) -> List[str]:
     """One warning per repo whose pinned kit is not the launcher, or cannot be read or run. The install line is printed
     only when every repo's pin is known and the same kit: the launcher runs the sweep and the audit for all of them,
     including the repos that pin the launcher's own kit."""
     if not os.path.isfile(installed):
         return []
-    try:
-        with open(installed, "rb") as handle:
-            mine = lockfile.checksum(handle.read())
-    except OSError:
+    mine = own_checksum(installed)
+    if mine is None:
         return []
-    out, differ, every_pin, unknown = [], [], [], []
-    for row in host.repos():
-        unknown.append(row.name)
-        repo_dir = os.path.join(host.state_dir(), runner.slug(row.name), "repo")
-        if os.path.isdir(repo_dir) and not os.access(repo_dir, os.R_OK | os.X_OK):
-            out.append("cannot read %s's state clone (%s) as this user; run `kit host check` as the gatekeeper user to compare "
-                       "the launcher with its pinned kit" % (row.name, repo_dir))
-            continue
-        try:
-            pinned = runner.pinned_for_repo(host, row)
-        except errors.KitError as exc:
-            out.append("the kit %s pins cannot be run: %s" % (row.name, exc))
-            continue
-        except OSError as exc:
-            out.append("cannot read the kit %s pins: %s" % (row.name, exc))
-            continue
-        if not pinned and os.path.isdir(repo_dir) and gitutil.run(["rev-parse", "--git-dir"], cwd=repo_dir, check=False).returncode:
-            out.append("git could not read %s's state clone (%s) as this user (git refuses a clone another user owns); run "
-                       "`kit host check` as the gatekeeper user to compare the launcher with its pinned kit" % (row.name, repo_dir))
-            continue
-        if pinned or os.path.isdir(repo_dir):
-            unknown.pop()
-        if pinned:
-            every_pin.append((row.name, pinned[0]))
-            if pinned[0]["checksum"] != mine:
-                differ.append((row.name, pinned[0], pinned[1]))
+    found = compare(host, mine)
+    out, differ, every_pin, unknown = found.out, found.differ, found.every_pin, found.unknown
     if not differ:
         return out
-    pins = ", ".join("%s pins %s" % (name, lock.get("version", "?")) for name, lock in every_pin)
+    pins = found.pins()
     if len({lock["checksum"] for _, lock in every_pin}) > 1:
         return out + ["%s is not the kit the repos pin, and they disagree (%s). The nightly, release run, maintenance and "
                       "dashboard hand over to each repo's pinned kit, but the sweep and the audit still run this old launcher "
@@ -98,13 +219,16 @@ def warnings(host: hostmod.Host, installed: str) -> List[str]:
         return out + ["%s is not %s (%s), but that kit predates following only a kit the gate let through: as the launcher it "
                       "would follow kit.lock at main's tip, so no install line is printed. Jobs run this launcher meanwhile."
                       % (installed, lock.get("version", "?"), pins)]
+    update = UPDATE_COMMAND % installed
     line = install_command(lock, installed)
     if not line:
         return out + ["%s is not %s (%s). The nightly, release run, maintenance and dashboard hand over to the pinned kit, but "
-                      "the sweep and the audit still run this old launcher, so update it. kit.lock names no source, or a "
-                      "version or checksum that is not plain, so no install line is printed." % (installed, lock.get("version", "?"), pins)]
+                      "the sweep and the audit still run this old launcher, so update it. That kit was chosen by whoever merged "
+                      "to main, and this check does not review it; read the release first. To update the launcher, an admin "
+                      "runs:\n  %s\nkit.lock names no source, or a version or checksum that is not plain, so there is no "
+                      "by-hand download line." % (installed, lock.get("version", "?"), pins, update)]
     return out + ["%s is not %s (%s). The nightly, release run, maintenance and dashboard hand over to the pinned kit, but "
                   "the sweep and the audit still run this old launcher, so update it. That kit was chosen by whoever merged "
                   "to main, and this check does not review it; read the release first. To update the launcher, an admin "
-                  "runs:\n  %s"
-                  % (installed, lock.get("version", "?"), pins, line)]
+                  "runs:\n  %s\nor, by hand (downloads the same kit and checks it):\n  %s"
+                  % (installed, lock.get("version", "?"), pins, update, line)]
