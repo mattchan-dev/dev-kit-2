@@ -17,15 +17,16 @@ At merge, the Runner already keeps unanswered reviewer notes for the backlog (st
 
 ### When it suggests
 
-A new nightly step, only when the project names a guide (`option review-guide`) and has a reviewer row. It runs at most once a week (`option review-guide-suggest weekly`, also `monthly` or `off`; default weekly), and only when at least 5 new lessons from at least 2 PRs have piled up since the last suggestion.
+A new nightly step, only when the project names a guide (`option review-guide`) and has a reviewer row. It runs at most once a month (`option review-guide-suggest monthly`, or `off`; default monthly), and only when the new lessons show the same problem in at least 3 PRs. The guide stays lean: most runs should suggest nothing.
 
 ### How it suggests
 
-The Runner builds a lessons packet: the current guide from main, the new lessons, and the backlog titles. It runs the first trusted reviewer row on it (else the first row), as the reviewer user, read-only, with a prompt that asks for:
-- new points for patterns seen in 2 or more PRs,
-- sharper wording for points that findings show were missed or misread,
-- points no finding has touched in a long time, as candidates to drop (never dropped without the Owner),
-- each suggestion citing the PRs and finding ids it comes from.
+The Runner builds a lessons packet: the current guide from main, the new lessons, and the backlog titles. It runs the first trusted reviewer row on it (else the first row), as the reviewer user, read-only, with a prompt that keeps the guide lean:
+- first, sharper wording for points that findings show were missed or misread, or two points merged into one;
+- points no lesson has touched in a long time, as candidates to drop (never dropped without the Owner);
+- a new point only for a problem seen in 3 or more PRs that no point covers; once the guide has 20 points, a new point must name the point it merges with or replaces;
+- at most 3 suggestions a run, and "nothing to suggest" is a good answer;
+- each suggestion cites the PRs and finding ids it comes from, in the issue only; the guide itself names no PRs.
 The packet is data, as in a review.
 
 ### Where the suggestion goes (Owner's choice: an issue)
@@ -51,7 +52,8 @@ One GitHub issue, opened by the Gatekeeper and labelled `kit:review-guide`, titl
 
 tests/test_review_guide_suggestions.py:
 - findings are kept at merge with their outcome, and notes stay out (they go to the backlog);
-- no suggestion run without a guide, without a reviewer row, before the weekly mark, or below 5 lessons from 2 PRs;
+- no suggestion run without a guide, without a reviewer row, before the monthly mark, or without a problem seen in 3 PRs;
+- at most 3 suggestions a run, and with 20 or more points a new point that names nothing to merge or replace is dropped;
 - one issue holds all open suggestions and a later run updates it; ticked items go to the agent as one task and the agent's PR is the only thing that edits the guide; struck or deleted items are not offered again;
 - the packet scrubs secrets and the prompt treats it as data.
 
