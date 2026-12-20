@@ -126,7 +126,8 @@ class FeatureTourTest(unittest.TestCase):
 
     def test_each_yes_adds_its_row_once_and_a_second_tour_skips_it(self):
         asked = []
-        on, left = features.tour(self.root, lambda q, d: asked.append(q) or d, say=lambda line: None)
+        on, left = features.tour(self.root, lambda q, d: asked.append((q, d)) or d or "reviewer claude" in q, say=lambda line: None)
+        self.assertEqual([d for q, d in asked if "reviewer claude" in q], [False])
         self.assertIn("peer-review", on)
         self.assertIn("review-rounds", on)
         self.assertNotIn("auto-merge", on)
@@ -136,8 +137,11 @@ class FeatureTourTest(unittest.TestCase):
         self.assertEqual(text.count("reviewer claude"), 1)
         self.assertIn("option   review-rounds  3", text)
         again = []
+        path = os.path.join(self.root, "kit-settings")
+        os.utime(path, (1, 1))
         features.tour(self.root, lambda q, d: again.append(q) or False, say=lambda line: None)
         self.assertFalse([q for q in again if "review-rounds" in q or "reviewer claude" in q])
+        self.assertEqual(os.stat(path).st_mtime, 1)
 
     def test_the_xcode_project_makes_ios_fit(self):
         settings = features.load_text("")
@@ -402,30 +406,20 @@ class StatusTest(SandboxTest):
 
 
 class AdminReadsTheGatekeepersCloneTest(SandboxTest):
-    """git refuses a clone another user owns (GIT_TEST_ASSUME_DIFFERENT_OWNER). An admin's reads go through sudo -u the
-    gatekeeper; the fake sudo here drops the knob, standing in for git now running as the clone's owner."""
-
     def setUp(self):
         super().setUp()
         self.calls = os.path.join(self.sb.dir, "sudo-calls")
-        fake_bin = os.path.join(self.sb.dir, "fake-sudo-bin")
-        os.makedirs(fake_bin)
-        with open(os.path.join(fake_bin, "sudo"), "w") as handle:
-            handle.write('#!/bin/sh\necho "$*" >> %s\nwhile [ "$1" != -- ]; do shift; done; shift\n'
-                         'unset GIT_TEST_ASSUME_DIFFERENT_OWNER\nexec "$@"\n' % self.calls)
-        os.chmod(os.path.join(fake_bin, "sudo"), 0o755)
+        fake_bin = harness.other_owner_bin(self.sb.dir, self.calls)
         self.installed = os.path.join(self.sb.dir, "launcher", "kit.pyz")
         os.makedirs(os.path.dirname(self.installed))
         shutil.copy(pyz("release-2"), self.installed)
         pin(self.sb, "release-1", source="https://github.com/org/kit/releases/download")
         self.sb.poll()
-        patcher = mock.patch.dict(os.environ, {"KIT_HOST_CONFIG": self.sb.hosts["wsl-a"], "GIT_TEST_ASSUME_DIFFERENT_OWNER": "1",
+        patcher = mock.patch.dict(os.environ, {"KIT_HOST_CONFIG": self.sb.hosts["wsl-a"], "KIT_TEST_OTHER_OWNER": "1",
                                                "PATH": fake_bin + os.pathsep + os.environ["PATH"]})
         patcher.start()
         self.addCleanup(patcher.stop)
         self.host = hostmod.load()
-        if subprocess.run(["git", "rev-parse", "HEAD"], cwd=launcher.state_clones(self.host)[0], capture_output=True).returncode == 0:
-            self.skipTest("this git ignores GIT_TEST_ASSUME_DIFFERENT_OWNER")
 
     def test_a_non_admin_is_refused_and_an_admin_reads_as_the_gatekeeper(self):
         with mock.patch.dict(os.environ, harness.fake_os_users(self.sb.dir, admin=False)):
@@ -442,12 +436,12 @@ class AdminReadsTheGatekeepersCloneTest(SandboxTest):
             self.assertTrue(setupcmd.host_key_listed())
         with open(self.calls) as handle:
             calls = handle.read().splitlines()
-        self.assertTrue(calls and all(line.startswith("-n -u %s -H -- git " % self.host.users()["gatekeeper"]) for line in calls), calls)
+        self.assertTrue(calls and all(line.startswith("sudo -n -u %s -H -- git " % self.host.users()["gatekeeper"]) for line in calls), calls)
         self.assertEqual(gitutil.RUN_AS, [])
 
     def test_update_launcher_says_it_needs_sudo_before_reading_anything(self):
         proc = self.sb.kit_run(["host", "update-launcher", "--path", self.installed], self.sb.dir, "kit-gatekeeper[bot]", "wsl-a",
-                               check=False, GIT_TEST_ASSUME_DIFFERENT_OWNER="1", **harness.fake_os_users(self.sb.dir, admin=False))
+                               check=False, KIT_TEST_OTHER_OWNER="1", **harness.fake_os_users(self.sb.dir, admin=False))
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("needs an admin", proc.stdout + proc.stderr)
         self.assertNotIn("another user owns", proc.stdout + proc.stderr)
@@ -603,6 +597,43 @@ class FindInstallationTest(unittest.TestCase):
             with self.assertRaises(errors.KitError):
                 appcmd.find_installation("1", "/no/key.pem", "https://api.invalid", "org", timeout=900, sleep=slept.append)
         self.assertEqual(slept, [])
+
+
+class AgentAndProjectStepsTest(unittest.TestCase):
+    def test_agent_steps_need_a_repo_and_skip_what_is_done(self):
+        with self.assertRaises(errors.KitError):
+            setupcmd.agent_steps(mock.Mock(repo=[]))
+        home = tempfile.mkdtemp()
+        with mock.patch.dict(os.environ, {"HOME": home}), mock.patch.object(setupcmd, "agent_token", return_value="tok"):
+            steps = setupcmd.agent_steps(mock.Mock(repo=["org/app"]))
+            self.assertEqual([s.needed() for s in steps], [True, True])
+            os.makedirs(os.path.join(home, "kit-repos", "app", ".git"))
+            os.makedirs(os.path.join(home, "Library", "LaunchAgents"))
+            open(os.path.join(home, "Library", "LaunchAgents", "dev.kit.watch.plist"), "w").close()
+            self.assertEqual([s.needed() for s in steps], [False, False])
+
+    def test_yes_reaches_install_and_the_tour(self):
+        with mock.patch.object(setupcmd, "here", return_value=(None, None)):
+            steps = setupcmd.project_steps(mock.Mock(yes=True))
+            self.assertIn("--no-tour", steps[0].argv)
+            self.assertTrue(steps[1].needed())
+            self.assertIn("--yes", steps[1].argv)
+            plain = setupcmd.project_steps(mock.Mock(yes=False))
+            self.assertNotIn("--no-tour", plain[0].argv)
+            self.assertFalse(plain[1].needed())
+
+    def test_the_launcher_step_is_not_done_while_the_pins_are_unknown(self):
+        args = mock.Mock(repo=[], with_agent=False, first_host=False, name="")
+        unknown = launcher.LauncherUpdate(None, "what org/app pins is not known yet")
+        with mock.patch.object(setupcmd.hostmod, "load", return_value=mock.Mock(repos=lambda: [], users=lambda: {"gatekeeper": "gk"},
+                                                                                     github=lambda: {})), \
+                mock.patch.object(launcher, "update_source", return_value=unknown):
+            step = [s for s in setupcmd.host_steps(args) if s.name == "launcher"][0]
+            self.assertTrue(step.needed())
+        with mock.patch.object(setupcmd.hostmod, "load", return_value=mock.Mock(repos=lambda: [], users=lambda: {"gatekeeper": "gk"},
+                                                                                     github=lambda: {})), \
+                mock.patch.object(launcher, "update_source", return_value=launcher.LauncherUpdate(None, "already", True)):
+            self.assertFalse([s for s in setupcmd.host_steps(args) if s.name == "launcher"][0].needed())
 
 
 if __name__ == "__main__":

@@ -57,6 +57,22 @@ def fake_os_users(folder: str, users: Optional[Dict[str, str]] = None, admin: bo
     return {"KIT_FAKE_OS_USERS": path}
 
 
+def other_owner_bin(folder: str, sudo_log: str) -> str:
+    """A git that refuses every repo while KIT_TEST_OTHER_OWNER is set, as git refuses a clone another user owns, and a
+    sudo that runs its command without that variable, standing in for git then running as the clone's owner."""
+    path = os.path.join(folder, "other-owner-bin")
+    os.makedirs(path)
+    scripts = {"git": '#!/bin/sh\nif [ -n "${KIT_TEST_OTHER_OWNER:-}" ]; then\n  echo "fatal: detected dubious ownership in repository" >&2\n'
+                      '  exit 128\nfi\nexec %s "$@"\n' % shutil.which("git"),
+               "sudo": '#!/bin/sh\necho "sudo $*" >> %s\nwhile [ "$1" != -- ]; do shift; done; shift\nunset KIT_TEST_OTHER_OWNER\n'
+                       'exec "$@"\n' % sudo_log}
+    for name, text in scripts.items():
+        with open(os.path.join(path, name), "w") as handle:
+            handle.write(text)
+        os.chmod(os.path.join(path, name), 0o755)
+    return path
+
+
 def write_owner_only(path: str, text: str) -> None:
     """Mode 0600 whatever the umask: kit refuses a KIT_FAKE_OS_USERS file that others can write."""
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)

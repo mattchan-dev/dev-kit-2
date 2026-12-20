@@ -536,8 +536,6 @@ def agent_token_file() -> str:
             if info.st_uid != os.getuid() or info.st_mode & 0o077:
                 raise errors.KitError("%s must belong to you with mode 600 (chmod 600 %s)" % (path, path))
             return handle.read().strip()
-    except FileNotFoundError:
-        return ""
     except OSError:
         return ""
 

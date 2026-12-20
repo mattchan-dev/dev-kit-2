@@ -388,7 +388,7 @@ def host_steps(args) -> List[Step]:
              kit + ["app", "add-key"] + (["--org", org] if org else []), "one download on GitHub; the kit moves the key into place"),
         Step("host key in kit.lock", lambda: not host_key_listed(), kit + ["host", "join"],
              "opens the kit.lock PR as the Agent, or prints the line"),
-        Step("launcher", lambda: launcher.update_source(hostmod.load(), friendly.INSTALLED_PYZ).source is not None,
+        Step("launcher", lambda: not launcher.update_source(hostmod.load(), friendly.INSTALLED_PYZ).current,
              kit + ["host", "update-launcher"], "the kit the repos pin"),
         Step("check", lambda: True, ["sudo", "-u", hostmod.load().users()["gatekeeper"], "-H"] + [sys.executable, friendly.INSTALLED_PYZ, "host", "check"],
              "the runner and reviewer users can read none of the keys"),
@@ -397,21 +397,26 @@ def host_steps(args) -> List[Step]:
 
 
 def agent_steps(args) -> List[Step]:
+    if not args.repo:
+        raise errors.KitError("kit setup --role agent needs the repo: kit setup --role agent --repo <org>/<repo>")
     kit = kit_argv()
-    return [Step("agent token, fork and clone", lambda: True, kit + ["agent", "setup"] + sum((["--repo", r] for r in args.repo), []),
+    clones = [os.path.expanduser(os.path.join(AGENT_CLONES, repo.split("/")[1])) for repo in args.repo]
+    return [Step("agent token, fork and clone", lambda: not agent_token() or not all(os.path.isdir(os.path.join(c, ".git")) for c in clones),
+                 kit + ["agent", "setup"] + sum((["--repo", r] for r in args.repo), []),
                  "the Agent's token (hidden input), its fork and its main clone"),
-            Step("agent wake", lambda: True, ["sh", "-c", "cd %s && %s watch install --agent claude" % (
-                shlex.quote(os.path.expanduser(os.path.join(AGENT_CLONES, args.repo[0].split("/")[1]))) if args.repo else ".",
-                " ".join(shlex.quote(w) for w in kit))], "start an agent session when a PR waits on it")]
+            Step("agent wake", lambda: not features.watch_installed(), ["sh", "-c", "cd %s && %s watch install --agent claude" % (
+                shlex.quote(clones[0]), " ".join(shlex.quote(w) for w in kit))], "start an agent session when a PR waits on it")]
 
 
 def project_steps(args) -> List[Step]:
     kit = kit_argv()
     root, settings = here()
     fresh = settings is None
-    return [Step("install the kit", lambda: fresh, kit + ["install"], "kit.pyz, kit.lock, kit-settings, docs and the quick check, "
-                 "then a short tour of the optional features"),
-            Step("optional features", lambda: not fresh, kit + ["setup", "features"], "a short tour; each yes becomes a kit-settings line"),
+    assume = ["--yes"] if args.yes else []
+    return [Step("install the kit", lambda: fresh, kit + ["install"] + (["--no-tour"] if args.yes else []),
+                 "kit.pyz, kit.lock, kit-settings, docs and the quick check, then a short tour of the optional features"),
+            Step("optional features", lambda: not fresh or args.yes, kit + ["setup", "features"] + assume,
+                 "a short tour; each yes becomes a kit-settings line"),
             Step("open the install PR", lambda: fresh, kit + ["pr", "--summary", "Install dev-kit"], "the Owner merges this first PR by hand")]
 
 

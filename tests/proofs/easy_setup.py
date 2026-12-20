@@ -13,7 +13,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from harness import Sandbox, fake_os_users, pyz
+from harness import Sandbox, fake_os_users, other_owner_bin, pyz
 from test_pinned_kit import pin
 
 from kit import host as hostmod, installer, launcher, lockfile
@@ -85,18 +85,12 @@ def main() -> int:
             log += ["$ kit host check   (the launcher line, after main pins release-1)", "INFO " + line]
             checks.append(("host check says the launcher is behind and how to update it", "host update-launcher" in line))
             clone = launcher.state_clones(host)[0]
-            fake_sudo = os.path.join(work, "sudo-bin")
-            os.makedirs(fake_sudo)
-            with open(os.path.join(fake_sudo, "sudo"), "w") as handle:
-                handle.write('#!/bin/sh\necho "sudo $*" >> %s\nwhile [ "$1" != -- ]; do shift; done; shift\n'
-                             'unset GIT_TEST_ASSUME_DIFFERENT_OWNER\nexec "$@"\n' % os.path.join(work, "sudo.log"))
-            os.chmod(os.path.join(fake_sudo, "sudo"), 0o755)
-            admin = dict(fake_os_users(work, admin=True), GIT_TEST_ASSUME_DIFFERENT_OWNER="1",
-                         PATH=fake_sudo + os.pathsep + os.environ["PATH"])
+            fake_bin = other_owner_bin(work, os.path.join(work, "sudo.log"))
+            admin = dict(fake_os_users(work, admin=True), KIT_TEST_OTHER_OWNER="1", PATH=fake_bin + os.pathsep + os.environ["PATH"])
             refused = subprocess.run(["git", "rev-parse", "HEAD"], cwd=clone, env=dict(os.environ, **admin), capture_output=True, text=True)
             log += ["$ git rev-parse HEAD   (in the state clone, as an admin under sudo sees it: owned by another user; exit %d)"
                     % refused.returncode, refused.stdout + refused.stderr,
-                    "(the fake sudo below stands in for `sudo -u <gatekeeper>`: git then runs as the clone's owner)"]
+                    "(a stand-in git refuses the clone like git refuses one another user owns; the stand-in sudo runs git as that owner)"]
             plan = sb.kit_run(["setup", "--role", "host", "--repo", "org/app", "--dry-run"], sb.dir, "kit-gatekeeper[bot]", "wsl-a",
                               check=False, **admin)
             log += ["$ sudo kit setup --role host --repo org/app --dry-run   (exit %d)" % plan.returncode, plan.stdout + plan.stderr]

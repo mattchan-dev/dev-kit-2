@@ -94,7 +94,8 @@ FEATURES: List[Feature] = [
             "After the full check passes, a fresh AI session (run as the reviewer user, read-only) reviews the PR and "
             "posts its findings; advice until you mark the row trusted=yes.",
             CLAUDE_REVIEWER, lambda s: bool(kinds(s, "reviewer")),
-            always("it catches what tests miss, and it starts as advice only"),
+            never("it catches what tests miss, but turn it on only after `sudo kit reviewer setup` on the Runner host, or every "
+                  "review fails until then"),
             "On the Runner host, once: sudo kit reviewer setup claude --repo <org>/<repo>"),
     Feature("review-rounds", "Review loop limit",
             "The agent fixes To fix items on its own; after this many rounds the kit stops waking it and hands the PR to "
@@ -148,6 +149,7 @@ def tour(root: str, ask: Callable[[str, bool], bool], say: Callable[[str], None]
     with open(path, encoding="utf-8") as handle:
         text = handle.read()
     settings = load_text(text)
+    before = text
     turned_on, left_off = [], []
     for feature in off(settings):
         fit, why = feature.fits(root, settings)
@@ -165,6 +167,7 @@ def tour(root: str, ask: Callable[[str, bool], bool], say: Callable[[str], None]
                 say("  then: %s" % feature.how)
         else:
             left_off.append(feature.key)
-    with open(path, "w", encoding="utf-8") as handle:
-        handle.write(text)
+    if text != before:
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(text)
     return turned_on, left_off
