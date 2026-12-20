@@ -78,10 +78,18 @@ def found(area: str, name: str, ok: Optional[bool], detail: str = "", fix: str =
 
 def agent_token() -> str:
     """The Agent's token the way kit reads it: KIT_AGENT_GITHUB_TOKEN, else the token file `kit agent setup` writes."""
+    return agent_token_and_problem()[0]
+
+
+def agent_token_and_problem() -> Tuple[str, str]:
+    """(the Agent's token or "", why there is none: "" when nothing is saved, else the reason, such as a token file that
+    is not private)."""
+    if not os.environ.get(github.AGENT_TOKEN_VAR, "").strip() and not os.path.exists(os.path.expanduser(github.AGENT_TOKEN_FILE)):
+        return "", ""
     try:
-        return github.gh_token_source(allow_gh=False)()[0]
-    except errors.KitError:
-        return ""
+        return github.gh_token_source(allow_gh=False)()[0], ""
+    except errors.KitError as exc:
+        return "", str(exc)
 
 
 def state_lock(host: hostmod.Host, row) -> Optional[Dict[str, str]]:
@@ -199,8 +207,8 @@ def anonymous_get(path: str):
 
 def agent_items(root: Optional[str], settings, offline: bool = False) -> List[Item]:
     area = "Agent"
-    token = agent_token()
-    items = [found(area, "agent token", bool(token), fix="kit agent setup --repo <org>/<repo>")]
+    token, problem = agent_token_and_problem()
+    items = [found(area, "agent token", bool(token), problem, fix="kit agent setup --repo <org>/<repo>")]
     want = settings.role_login("agent") if settings else ""
     if token and want and not offline:
         try:
@@ -585,7 +593,7 @@ def cmd_setup(args) -> int:
         unreadable = ""
         try:
             needed = step.needed()
-        except errors.KitError as exc:
+        except (errors.KitError, OSError) as exc:
             needed, unreadable = True, str(exc)
         print("")
         print("%d. %s: %s" % (number, step.name, step.why))

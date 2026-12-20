@@ -640,6 +640,13 @@ class GuidedSetupTest(unittest.TestCase):
         finally:
             os.chdir(cwd)
 
+    def test_a_step_whose_probe_fails_with_an_os_error_is_offered_with_the_reason(self):
+        def probe():
+            raise PermissionError("cannot read /etc/kit")
+        code, ran, _, _, out = run_guided_setup([setupcmd.Step("probe", probe, ["probe"], "x")])
+        self.assertEqual((code, ran), (0, [["probe"]]))
+        self.assertIn("cannot tell whether it is done (cannot read /etc/kit)", out)
+
     def test_a_failed_step_stops_with_its_exit_code(self):
         code, ran, _, _, out = run_guided_setup(self.steps(), codes=[0, 7])
         self.assertEqual(code, 7)
@@ -919,6 +926,21 @@ class GitUserPerThreadTest(unittest.TestCase):
             with self.assertRaises(errors.KitError):
                 gitutil.git_argv(["push"], {"GIT_CONFIG_VALUE_0": "AUTHORIZATION: basic secret"})
         self.assertEqual(gitutil.git_argv(["push"], {"GIT_X": "1"}), ["git", "push"])
+
+
+class AgentTokenProblemTest(unittest.TestCase):
+    def test_status_shows_why_a_saved_token_does_not_count(self):
+        home = tempfile.mkdtemp()
+        with mock.patch.dict(os.environ, {"HOME": home}):
+            os.environ.pop(github.AGENT_TOKEN_VAR, None)
+            self.assertEqual(setupcmd.agent_token_and_problem(), ("", ""))
+            path = os.path.join(home, ".config", "kit", "agent-token")
+            setupcmd.write_private(path, "tok-123\n")
+            self.assertEqual(setupcmd.agent_token_and_problem(), ("tok-123", ""))
+            os.chmod(path, 0o644)
+            item = setupcmd.agent_items(None, None, offline=True)[0]
+        self.assertEqual(item.state, "missing")
+        self.assertIn("chmod 600", item.detail)
 
 
 class OfflineStatusTest(unittest.TestCase):

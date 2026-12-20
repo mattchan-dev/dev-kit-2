@@ -15,10 +15,10 @@ GitHub needs a person for these, so the kit opens the right page and waits. `kit
 ## A new Runner host
 
 ```sh
-curl -fsSL https://github.com/<org>/dev-kit-2/releases/latest/download/install.sh | sh -s -- --role host --repo <org>/<repo> --with-agent --first-host
+curl -fsSL https://github.com/<kit-org>/dev-kit-2/releases/latest/download/install.sh | sh -s -- --role host --repo <org>/<repo> --with-agent --first-host
 ```
 
-On the org's first Runner host keep `--first-host` (it creates the Gatekeeper App); on another host use `--another-host` instead. Left out, `kit setup` asks.
+`<kit-org>` is the GitHub org that publishes the kit's releases; `<org>/<repo>` is your own repo, usually in another org. On the org's first Runner host keep `--first-host` (it creates the Gatekeeper App); on another host use `--another-host` instead. Left out, `kit setup` asks.
 
 install.sh downloads from the kit's GitHub releases without signing in, so the kit's release repo must be public (from a private one, download kit.pyz with `gh release download` and run `sudo python3 kit.pyz setup --role host ...` instead). It checks its download against the sha256 it carries, installs the kit at `/usr/local/lib/kit/kit.pyz` with a `kit` command, then runs `kit setup`, which asks before each step:
 
