@@ -20,7 +20,7 @@ New here, or not an engineer? Start with [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORK
 
 Set up:
 
-- A new machine or project: [docs/setup/start-here.md](docs/setup/start-here.md). One line: `curl -fsSL https://github.com/<org>/dev-kit-2/releases/latest/download/install.sh | sh`; then `kit setup status` shows what is left.
+- A new machine or project: [docs/setup/start-here.md](docs/setup/start-here.md). One line per role, for example a Runner host: `curl -fsSL https://github.com/<org>/dev-kit-2/releases/latest/download/install.sh | sh -s -- --role host --repo <org>/<repo>` (start-here has the agent and project lines); then `kit setup status` shows what is left.
 - A project by hand: `python3 kit.pyz install --dry-run`, then without `--dry-run`. `python3 kit.pyz --help` lists every command.
 - GitHub org and Gatekeeper App: [docs/setup/github-app.md](docs/setup/github-app.md).
 - Doors and peer review: [docs/setup/doors-and-review.md](docs/setup/doors-and-review.md).

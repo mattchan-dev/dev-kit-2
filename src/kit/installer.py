@@ -51,7 +51,7 @@ else
   say "Installed kit $KIT_VERSION at $LAUNCHER"
 fi
 if [ ! -e "$BIN/kit" ] || grep -qF "$LAUNCHER" "$BIN/kit" 2>/dev/null; then
-  printf '#!/bin/sh\nexec python3 %s "$@"\n' "$LAUNCHER" > "$d/kit"
+  printf '#!/bin/sh\nexec python3 "%s" "$@"\n' "$LAUNCHER" > "$d/kit"
   sudo install -d -m 755 "$BIN"
   sudo install -m 755 "$d/kit" "$BIN/kit"
 else

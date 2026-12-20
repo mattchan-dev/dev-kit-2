@@ -458,7 +458,9 @@ def host_steps(args) -> List[Step]:
 
 def agent_steps(args) -> List[Step]:
     if not args.repo:
-        raise errors.KitError("kit setup --role agent needs the repo: kit setup --role agent --repo <org>/<repo>")
+        raise errors.KitError("kit setup --role agent needs the repo: kit setup --role agent --repo <org>/<repo>. "
+                              "Another role? A Runner host: sudo kit setup --role host --repo <org>/<repo>; a project: "
+                              "run kit setup inside its clone (docs/setup/start-here.md)")
     kit = kit_argv()
     clones = [os.path.expanduser(os.path.join(AGENT_CLONES, repo.split("/")[1])) for repo in args.repo]
     return [Step("agent token, fork and clone", lambda: not agent_token() or not all(os.path.isdir(os.path.join(c, ".git")) for c in clones),
@@ -577,12 +579,15 @@ def cmd_setup(args) -> int:
     print("kit setup for a %s. Each step says what it does; say no to skip it." % {"host": "Runner host", "agent": "agent machine",
                                                                                    "project": "project"}[role])
     for number, step in enumerate(steps, 1):
+        unreadable = ""
         try:
             needed = step.needed()
-        except errors.KitError:
-            needed = True
+        except errors.KitError as exc:
+            needed, unreadable = True, str(exc)
         print("")
         print("%d. %s: %s" % (number, step.name, step.why))
+        if unreadable:
+            print("   cannot tell whether it is done (%s); offering it anyway" % unreadable)
         if isinstance(needed, str):
             print("   skipped for now: " + needed)
             continue

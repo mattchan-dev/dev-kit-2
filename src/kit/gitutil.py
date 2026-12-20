@@ -34,8 +34,10 @@ def git_argv(args: List[str], env: Optional[Dict[str, str]] = None) -> List[str]
     users = run_as()
     if not users:
         return ["git"] + args
-    passed = ["env"] + ["%s=%s" % pair for pair in sorted((env or {}).items())] if env else []
-    return ["sudo", "-n", "-u", users[-1], "-H", "--"] + passed + ["git"] + args
+    if env:
+        raise errors.KitError("git %s as %s: an environment would go on the sudo command line, where ps shows it; "
+                              "run it as this user instead" % (args[0] if args else "", users[-1]))
+    return ["sudo", "-n", "-u", users[-1], "-H", "--", "git"] + args
 
 
 def run(args: List[str], cwd: Optional[str] = None, check: bool = True, env: Optional[Dict[str, str]] = None,

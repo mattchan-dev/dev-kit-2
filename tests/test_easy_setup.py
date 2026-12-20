@@ -233,9 +233,10 @@ class InstallerTest(unittest.TestCase):
                 handle.write("#!/bin/sh\n" + body + "\n")
             os.chmod(path, 0o755)
 
-    def run_script(self, checksum):
+    def run_script(self, checksum, launcher=None):
         text = installer.script("release-9", checksum, "org/dev-kit-2")
-        env = dict(os.environ, PATH=self.bin + os.pathsep + os.environ["PATH"], KIT_LAUNCHER=os.path.join(self.work, "lib", "kit.pyz"),
+        env = dict(os.environ, PATH=self.bin + os.pathsep + os.environ["PATH"],
+                   KIT_LAUNCHER=launcher or os.path.join(self.work, "lib", "kit.pyz"),
                    KIT_BIN=os.path.join(self.work, "ubin"), KIT_NO_SETUP="1")
         return subprocess.run(["sh", "-c", text], env=env, capture_output=True, text=True)
 
@@ -247,6 +248,18 @@ class InstallerTest(unittest.TestCase):
         with open(os.path.join(self.work, "ubin", "kit")) as handle:
             self.assertIn("lib/kit.pyz", handle.read())
         self.assertIn("Next: kit setup", proc.stdout)
+
+    def test_the_kit_command_works_for_a_launcher_path_with_a_space(self):
+        launcher = os.path.join(self.work, "my lib", "kit.pyz")
+        proc = self.run_script("sha256:" + hashlib.sha256(b"the released kit").hexdigest(), launcher=launcher)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        path = os.path.join(self.bin, "python3")
+        with open(path, "w") as handle:
+            handle.write('#!/bin/sh\nprintf "%s\\n" "$1"\n')
+        os.chmod(path, 0o755)
+        ran = subprocess.run([os.path.join(self.work, "ubin", "kit"), "status"], capture_output=True, text=True,
+                             env=dict(os.environ, PATH=self.bin + os.pathsep + os.environ["PATH"]))
+        self.assertEqual(ran.stdout, launcher + "\n", ran.stderr)
 
     def test_a_download_that_fails_its_checksum_installs_nothing(self):
         proc = self.run_script("sha256:" + "0" * 64)
@@ -562,6 +575,20 @@ class GuidedSetupTest(unittest.TestCase):
         self.assertIn("already done", out)
         wait.assert_called_once_with("org/app", None)
 
+    def test_a_step_whose_state_cannot_be_read_says_why_and_is_offered(self):
+        def unreadable():
+            raise errors.KitError("the clone is not readable")
+        code, ran, asked, _, out = run_guided_setup([setupcmd.Step("odd", unreadable, ["odd"], "x")])
+        self.assertEqual((code, ran, len(asked)), (0, [["odd"]], 1))
+        self.assertIn("cannot tell whether it is done (the clone is not readable)", out)
+
+    def test_an_agent_without_a_repo_is_told_the_other_roles(self):
+        args = mock.Mock(role="agent", repo=[], dry_run=True, yes=False)
+        with self.assertRaises(errors.KitError) as caught:
+            setupcmd.agent_steps(args)
+        self.assertIn("sudo kit setup --role host", str(caught.exception))
+        self.assertIn("inside its clone", str(caught.exception))
+
     def test_a_failed_step_stops_with_its_exit_code(self):
         code, ran, _, _, out = run_guided_setup(self.steps(), codes=[0, 7])
         self.assertEqual(code, 7)
@@ -739,6 +766,12 @@ class GitUserPerThreadTest(unittest.TestCase):
             worker.join()
         self.assertEqual(seen, [["git", "status"]])
         self.assertEqual(gitutil.git_argv(["status"]), ["git", "status"])
+
+    def test_an_environment_is_never_put_on_the_sudo_line(self):
+        with gitutil.as_user("kit-gatekeeper"):
+            with self.assertRaises(errors.KitError):
+                gitutil.git_argv(["push"], {"GIT_CONFIG_VALUE_0": "AUTHORIZATION: basic secret"})
+        self.assertEqual(gitutil.git_argv(["push"], {"GIT_X": "1"}), ["git", "push"])
 
 
 class OfflineStatusTest(unittest.TestCase):

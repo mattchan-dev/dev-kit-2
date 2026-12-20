@@ -168,7 +168,7 @@ def wsl_distro() -> str:
 
 
 def windows_script(distro: str) -> str:
-    """What the WSL2 host needs on the Windows side, as a PowerShell script the Owner runs once (no admin needed)."""
+    """What the WSL2 host needs on the Windows side, as a PowerShell script the Owner runs once (the task is registered for this user, so it should need no admin; not yet run on Windows)."""
     distro = re.sub(r"[^A-Za-z0-9._-]", "", distro) or "Ubuntu"
     return ("$ErrorActionPreference = 'Stop'\r\n"
             "$cfg = Join-Path $env:USERPROFILE '.wslconfig'\r\n"
