@@ -197,12 +197,12 @@ def anonymous_get(path: str):
                              status if isinstance(status, int) else None)
 
 
-def agent_items(root: Optional[str], settings) -> List[Item]:
+def agent_items(root: Optional[str], settings, offline: bool = False) -> List[Item]:
     area = "Agent"
     token = agent_token()
     items = [found(area, "agent token", bool(token), fix="kit agent setup --repo <org>/<repo>")]
     want = settings.role_login("agent") if settings else ""
-    if token and want:
+    if token and want and not offline:
         try:
             login = client(token).login
             items.append(found(area, "token logs in as the agent (%s)" % want, github.same_login(login, want),
@@ -234,7 +234,7 @@ def project_items(root: str, settings) -> List[Item]:
     hosts = sorted(k.split(".", 1)[1] for k in lock if k.startswith("host-key."))
     items.append(found(area, "a Runner host key in kit.lock", bool(hosts), ", ".join(hosts), "on the Runner host: sudo kit host join"))
     for feature in features.off(settings):
-        if feature.fits(root, settings)[0]:
+        if feature.has_state and feature.fits(root, settings)[0]:
             items.append(Item(area, "optional: %s" % feature.title, "off", feature.what, "kit setup features"))
     return items
 
@@ -278,7 +278,7 @@ def collect(offline: bool) -> List[Item]:
     if settings is not None:
         items += project_items(root, settings)
     if settings is not None or agent_token():
-        items += agent_items(root if settings is not None else None, settings)
+        items += agent_items(root if settings is not None else None, settings, offline)
     if not offline:
         repos = [row.name for row in host.repos()]
         if settings is not None and not repos:

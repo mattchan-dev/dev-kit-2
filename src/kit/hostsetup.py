@@ -179,7 +179,7 @@ def windows_script(distro: str) -> str:
             "  Set-Content -Path $cfg -Value $text\r\n"
             "}\r\n"
             "$action = New-ScheduledTaskAction -Execute 'wsl.exe' -Argument '-d %s --exec /bin/true'\r\n"
-            "$trigger = New-ScheduledTaskTrigger -AtLogOn\r\n"
+            "$trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME\r\n"
             "Register-ScheduledTask -TaskName 'WSL keepalive (dev-kit)' -Action $action -Trigger $trigger -Force | Out-Null\r\n"
             "powercfg /change standby-timeout-ac 0\r\n"
             "powercfg /change hibernate-timeout-ac 0\r\n"

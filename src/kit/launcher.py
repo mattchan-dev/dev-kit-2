@@ -209,7 +209,7 @@ def version_of(data: bytes) -> str:
     return found.group(1) if found else "?"
 
 
-def status_line(host: hostmod.Host, installed: str, now: Optional[float] = None) -> str:
+def status_line(host: hostmod.Host, installed: str, now: Optional[float] = None, found: Optional[Comparison] = None) -> str:
     """One line `kit host check` always prints, so a launcher that is behind is never silent: which kit the launcher
     is, which kit the repos pin, and how old that knowledge is (the poll fetches main every few minutes)."""
     try:
@@ -217,7 +217,7 @@ def status_line(host: hostmod.Host, installed: str, now: Optional[float] = None)
             data = handle.read()
     except OSError:
         return "no launcher at %s; install one with `sudo python3 kit.pyz host setup --apply`" % installed
-    found = compare(host, lockfile.checksum(data))
+    found = found or compare(host, lockfile.checksum(data))
     mine = version_of(data)
     age = ""
     if found.checked_at:
@@ -231,7 +231,7 @@ def status_line(host: hostmod.Host, installed: str, now: Optional[float] = None)
     return "launcher %s is %s, but %s%s; update it with: %s" % (installed, mine, found.pins(), age, UPDATE_COMMAND % installed)
 
 
-def warnings(host: hostmod.Host, installed: str) -> List[str]:
+def warnings(host: hostmod.Host, installed: str, found: Optional[Comparison] = None) -> List[str]:
     """One warning per repo whose pinned kit is not the launcher, or cannot be read or run. The install line is printed
     only when every repo's pin is known and the same kit: the launcher runs the sweep and the audit for all of them,
     including the repos that pin the launcher's own kit."""
@@ -240,7 +240,7 @@ def warnings(host: hostmod.Host, installed: str) -> List[str]:
     mine = own_checksum(installed)
     if mine is None:
         return []
-    found = compare(host, mine)
+    found = found or compare(host, mine)
     out, differ, every_pin, unknown = found.out, found.differ, found.every_pin, found.unknown
     if not differ:
         return out

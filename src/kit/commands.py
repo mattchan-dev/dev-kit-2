@@ -224,8 +224,10 @@ def cmd_host_check(args) -> int:
     problems = hostsetup.separation_problems(host.users(), secrets)
     if any("sudo rule missing" in line for line in problems) and getpass.getuser() != host.users()["gatekeeper"] and not osusers.is_admin():
         raise errors.NeedsUser("host check tests the other users through the gatekeeper's sudo rule", host.users()["gatekeeper"])
-    print("INFO " + launcher.status_line(host, friendly.INSTALLED_PYZ))
-    for line in launcher.warnings(host, friendly.INSTALLED_PYZ):
+    mine = launcher.own_checksum(friendly.INSTALLED_PYZ)
+    pins = launcher.compare(host, mine) if mine else None
+    print("INFO " + launcher.status_line(host, friendly.INSTALLED_PYZ, found=pins))
+    for line in launcher.warnings(host, friendly.INSTALLED_PYZ, found=pins):
         print("WARN " + line)
     for line in problems:
         print("FAIL " + line)

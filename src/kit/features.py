@@ -24,6 +24,7 @@ class Feature(NamedTuple):
     is_on: Callable[[Settings], bool]
     fits: Callable[[str, Settings], Tuple[bool, str]]
     how: str = ""
+    has_state: bool = True
 
 
 def has_files(root: str, pattern: str, limit: int = 3000) -> bool:
@@ -115,7 +116,7 @@ FEATURES: List[Feature] = [
             "Add a row such as: door  app-store-release  one-way  run=\"./scripts/release.sh\""),
     Feature("ios", "iOS helpers",
             "Simulator, xcodebuild and screenshot helpers, and queue rules so two simulator jobs never run at once.",
-            "", lambda s: False, fits_ios, "See kit ios --help; the Mac Runner host runs these"),
+            "", lambda s: False, fits_ios, "See kit ios --help; the Mac Runner host runs these", has_state=False),
     Feature("maintenance", "Maintenance bots",
             "Scheduled scripts (refresh data, bump dependencies) whose changes arrive as normal PRs through the gate.",
             "", lambda s: bool(kinds(s, "maintenance")), never("only if you have a chore to schedule"),

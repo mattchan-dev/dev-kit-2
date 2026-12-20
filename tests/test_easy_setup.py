@@ -3,13 +3,16 @@
 feature tour writes kit-settings rows once, kit.lock host lines, rulesets that only ever gain, install.sh refuses a bad
 download, the agent's token file, fork and clone, the WSL2 Windows script and the App key download."""
 import hashlib
+import io
 import os
 import shutil
 import stat
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
+import zipfile
 from unittest import mock
 
 import harness
@@ -338,6 +341,7 @@ class HostPlanTest(unittest.TestCase):
         script = [s.files[hostsetup.WINDOWS_SCRIPT] for s in steps if hostsetup.WINDOWS_SCRIPT in s.files][0]
         self.assertIn("vmIdleTimeout=-1", script)
         self.assertIn("-d Ubuntu-20.04calc --exec /bin/true", script)
+        self.assertIn("New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME", script)
         self.assertIn("powercfg /change standby-timeout-ac 0", script)
         self.assertIn("powershell.exe -ExecutionPolicy Bypass -File", hints[0])
 
@@ -496,7 +500,7 @@ class WatchInstallNotesTest(unittest.TestCase):
         with mock.patch.object(commands, "watch_plan", return_value=plan), \
                 mock.patch.object(watch, "system_name", return_value="macos"), \
                 mock.patch.object(watch, "apply", return_value=["loaded"]), \
-                mock.patch("sys.stdout", new_callable=__import__("io").StringIO) as out:
+                mock.patch("sys.stdout", new_callable=io.StringIO) as out:
             self.assertEqual(commands.cmd_watch_install(args), 0)
         self.assertIn("note: The Mac runs it only while it is awake", out.getvalue())
 
@@ -525,24 +529,25 @@ class ShellSafeValuesTest(unittest.TestCase):
             self.assertEqual(handle.read(), "version=release-8\n")
 
 
+def run_guided_setup(steps, answers=(), codes=(), **flags):
+    args = mock.Mock(role="project", repo=["org/app"], dry_run=False, yes=False)
+    for key, value in flags.items():
+        setattr(args, key, value)
+    ran, asked, answers, codes = [], [], list(answers), list(codes)
+
+    def run(argv):
+        ran.append(argv)
+        return mock.Mock(returncode=codes.pop(0) if codes else 0)
+    with mock.patch.object(setupcmd, "project_steps", return_value=steps), \
+            mock.patch.object(setupcmd, "wait_for_accounts") as wait, \
+            mock.patch.object(setupcmd, "yes_no", side_effect=lambda q, d, a=None: asked.append(q) or (answers.pop(0) if answers else True)), \
+            mock.patch.object(setupcmd.subprocess, "run", side_effect=run), \
+            mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+        code = setupcmd.cmd_setup(args)
+    return code, ran, asked, wait, out.getvalue()
+
+
 class GuidedSetupTest(unittest.TestCase):
-    def run_setup(self, steps, answers=(), codes=(), **flags):
-        args = mock.Mock(role="project", repo=["org/app"], dry_run=False, yes=False)
-        for key, value in flags.items():
-            setattr(args, key, value)
-        ran, asked, answers, codes = [], [], list(answers), list(codes)
-
-        def run(argv):
-            ran.append(argv)
-            return mock.Mock(returncode=codes.pop(0) if codes else 0)
-        with mock.patch.object(setupcmd, "project_steps", return_value=steps), \
-                mock.patch.object(setupcmd, "wait_for_accounts") as wait, \
-                mock.patch.object(setupcmd, "yes_no", side_effect=lambda q, d, a=None: asked.append(q) or (answers.pop(0) if answers else True)), \
-                mock.patch.object(setupcmd.subprocess, "run", side_effect=run), \
-                mock.patch("sys.stdout", new_callable=__import__("io").StringIO) as out:
-            code = setupcmd.cmd_setup(args)
-        return code, ran, asked, wait, out.getvalue()
-
     def steps(self):
         return [setupcmd.Step("done one", lambda: False, ["done"], "already there"),
                 setupcmd.Step("first", lambda: True, ["first"], "a"),
@@ -550,7 +555,7 @@ class GuidedSetupTest(unittest.TestCase):
                 setupcmd.Step("third", lambda: True, ["third"], "c")]
 
     def test_done_steps_are_skipped_a_no_skips_one_and_the_rest_run(self):
-        code, ran, asked, wait, out = self.run_setup(self.steps(), answers=[True, False, True])
+        code, ran, asked, wait, out = run_guided_setup(self.steps(), answers=[True, False, True])
         self.assertEqual(code, 0)
         self.assertEqual(ran, [["first"], ["third"]])
         self.assertEqual(len(asked), 3)
@@ -558,13 +563,13 @@ class GuidedSetupTest(unittest.TestCase):
         wait.assert_called_once_with("org/app", None)
 
     def test_a_failed_step_stops_with_its_exit_code(self):
-        code, ran, _, _, out = self.run_setup(self.steps(), codes=[0, 7])
+        code, ran, _, _, out = run_guided_setup(self.steps(), codes=[0, 7])
         self.assertEqual(code, 7)
         self.assertEqual(ran, [["first"], ["second"]])
         self.assertIn("that step failed (exit 7)", out)
 
     def test_dry_run_lists_the_commands_without_waiting_for_accounts_or_running(self):
-        code, ran, asked, wait, out = self.run_setup(self.steps(), dry_run=True)
+        code, ran, asked, wait, out = run_guided_setup(self.steps(), dry_run=True)
         self.assertEqual((code, ran, asked), (0, [], []))
         wait.assert_not_called()
         self.assertIn("$ first", out)
@@ -575,7 +580,7 @@ class GuidedSetupTest(unittest.TestCase):
                 mock.patch.object(setupcmd, "guess_role", return_value="host"), \
                 mock.patch.object(setupcmd.os, "execvp", side_effect=SystemExit(0)) as execvp, \
                 mock.patch.object(sys, "argv", ["kit.pyz", "setup", "--repo", "org/app"]), \
-                mock.patch("sys.stdout", new_callable=__import__("io").StringIO):
+                mock.patch("sys.stdout", new_callable=io.StringIO):
             with self.assertRaises(SystemExit):
                 setupcmd.cmd_setup(args)
         argv = execvp.call_args[0][1]
@@ -637,8 +642,8 @@ class AgentAndProjectStepsTest(unittest.TestCase):
 
     def test_the_launcher_step_skips_with_a_reason_while_pins_are_unknown_or_too_old(self):
         def kit(with_setup):
-            buffer = __import__("io").BytesIO()
-            with __import__("zipfile").ZipFile(buffer, "w") as archive:
+            buffer = io.BytesIO()
+            with zipfile.ZipFile(buffer, "w") as archive:
                 archive.writestr("kit/__main__.py", "")
                 if with_setup:
                     archive.writestr("kit/setupcmd.py", "")
@@ -658,7 +663,7 @@ class AgentAndProjectStepsTest(unittest.TestCase):
     def test_a_skip_reason_is_printed_and_the_next_steps_still_run(self):
         steps = [setupcmd.Step("launcher", lambda: "pins not known yet", ["launcher"], "x"),
                  setupcmd.Step("check", lambda: True, ["check"], "y")]
-        code, ran, _, _, out = GuidedSetupTest.run_setup(GuidedSetupTest(), steps)
+        code, ran, _, _, out = run_guided_setup(steps)
         self.assertEqual((code, ran), (0, [["check"]]))
         self.assertIn("skipped for now: pins not known yet", out)
 
@@ -669,7 +674,7 @@ class HostStepReasonsTest(unittest.TestCase):
         patcher = mock.patch.dict(os.environ, harness.fake_os_users(self.home, {setupcmd.AGENT_USER: os.path.join(self.home, "agent")}))
         patcher.start()
         self.addCleanup(patcher.stop)
-        row = __import__("types").SimpleNamespace(name="org/app")
+        row = types.SimpleNamespace(name="org/app")
         self.host = mock.Mock(repos=lambda: [row], github=lambda: {})
         loader = mock.patch.object(setupcmd.hostmod, "load", return_value=self.host)
         loader.start()
@@ -687,7 +692,7 @@ class HostStepReasonsTest(unittest.TestCase):
     def args(self, **flags):
         values = dict(first_host=False, another_host=False, yes=True, dry_run=False, asked_kind=None)
         values.update(flags)
-        return __import__("types").SimpleNamespace(**values)
+        return types.SimpleNamespace(**values)
 
     def test_the_app_steps_say_which_applies(self):
         first, another = self.args(first_host=True), self.args(another_host=True)
@@ -734,6 +739,22 @@ class GitUserPerThreadTest(unittest.TestCase):
             worker.join()
         self.assertEqual(seen, [["git", "status"]])
         self.assertEqual(gitutil.git_argv(["status"]), ["git", "status"])
+
+
+class OfflineStatusTest(unittest.TestCase):
+    def test_offline_status_does_not_ask_github_who_the_token_is(self):
+        settings = features.load_text("role     agent  github=bot\n")
+        with mock.patch.object(setupcmd, "agent_token", return_value="tok"), \
+                mock.patch.object(setupcmd, "client", side_effect=AssertionError("asked GitHub")):
+            names = [item.name for item in setupcmd.agent_items(None, settings, offline=True)]
+        self.assertIn("agent token", names)
+        self.assertFalse([n for n in names if "logs in" in n])
+
+    def test_a_feature_with_no_on_state_is_not_listed_as_off(self):
+        root = tempfile.mkdtemp()
+        os.makedirs(os.path.join(root, "App.xcodeproj"))
+        items = setupcmd.project_items(root, features.load_text("role     owner  github=boss\nrole     agent  github=bot\n"))
+        self.assertFalse([i for i in items if "iOS" in i.name])
 
 
 if __name__ == "__main__":
