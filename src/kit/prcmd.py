@@ -94,6 +94,7 @@ def publish_author_evidence(root: str, gh: github.GitHub, repo: str, number: int
         text = proofs.render_evidence(results, list(got["files"]), lambda path: github.blob_url(fork, commit, path),
                                       lambda path: gitutil.show(commit, path, cwd=root), marker,
                                       AUTHOR_TITLE % str(drive.get("head", ""))[:7])
+        text += proofs.author_summary_line(str(drive.get("head", "")), bool(drive.get("dirty")), commit, results) + "\n"
         gh.upsert_comment(repo, number, marker, text)
         return dict(got, link="[%s](%s)" % (commit[:7], github.tree_url(fork, commit)))
     except (errors.KitError, OSError) as exc:
