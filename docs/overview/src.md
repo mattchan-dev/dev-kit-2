@@ -1,8 +1,8 @@
 # src
 
 covers: src/
-fingerprint: src/=f3512bcef6fc7270d406ed481459fd538036afd5
-last-confirmed: feat-new-feature-proof-judging
+fingerprint: src/=44dc6a28c3b52978ab86fb99646fbb8ea490e5bf
+last-confirmed: feat-skip-review
 
 The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.8+, standard library only: the Runner's full check runs the tests on its hosts' 3.8; releases test and build on 3.9).
 
@@ -82,7 +82,7 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.8
 
 - `kit/queues.py`: machine-wide express / standard / heavy queues; standard and heavy slots are sized per host (cores, else the host config's `queue <name> slots=N` row, else `KIT_QUEUE_<NAME>_SLOTS`). A run's status record is left out once its pid is gone, or when `ps` says the process holding that pid started after the record was written (the run died and the pid came back).
 
-- `kit/review.py`: reviewer rows, fresh-session check, trust bound to command and version, last-line verdict, skip agreement notes, `ACCEPT:`/`REJECT:` answers to the agent's defer and won't-fix answers, per-row timeout, merge rule with `option owner-only-review-tools` trusted tools for owner-only files (default 1), where a tool's `changes` verdict turns into approval once every blocker that tool raised is cleared (release 3); `option review-guide <path>` checks (a plain repo path; the file exists and no part of its path is a symlink, from the settings check) and the packet's `guide.md` with the prompt lines that name it. The prompt asks the reviewer to check that a new feature row's proof really exercises the feature.
+- `kit/review.py`: reviewer rows, fresh-session check, trust bound to command and version, last-line verdict, skip agreement notes, `ACCEPT:`/`REJECT:` answers to the agent's defer and won't-fix answers, per-row timeout, merge rule with `option owner-only-review-tools` trusted tools for owner-only files (default 1), where a tool's `changes` verdict turns into approval once every blocker that tool raised is cleared (release 3); `option review-guide <path>` checks (a plain repo path; the file exists and no part of its path is a symlink, from the settings check) and the packet's `guide.md` with the prompt lines that name it. The prompt asks the reviewer to check that a new feature row's proof really exercises the feature. `skip-review in=` rows: a PR whose every changed file (kit bookkeeping left out, owner-only files and the review guide never) is in scope gets no review, the review gate does not hold it and the sign-off box says so (`review_skip`, `render_skipped`, `skipped_sign_off_line`).
 
 - `kit/reviewcmd.py`: `kit door`, `kit peer-review` (release 3).
 

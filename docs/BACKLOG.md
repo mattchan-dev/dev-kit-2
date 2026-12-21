@@ -38,6 +38,7 @@ Generated from `docs/backlog/` (one file per ticket; add one with `kit backlog a
 | [B-035](backlog/B-035-split-setupcmd-py-rulesets-and-app-key-handling.md) | Split setupcmd.py: rulesets and App key handling in their own modules | open | 2026-12-20 |
 | [B-036](backlog/B-036-a-renamed-feature-row-is-judged-as-new-from-the.md) | A renamed feature row is judged as new from the author's proof | open | 2026-12-20 |
 | [B-037](backlog/B-037-formal-model-mark-says-no-model-row-ran-while-th.md) | Formal model mark says no model row ran while the Runner ran one | open | 2026-12-20 |
+| [B-038](backlog/B-038-model-the-skip-review-merge-path-in-the-runner-p.md) | Model the skip-review merge path in the runner pr lifecycle model | open | 2026-12-21 |
 
 ## Reported problems
 

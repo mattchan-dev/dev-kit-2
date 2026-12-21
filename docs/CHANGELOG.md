@@ -2,6 +2,10 @@
 
 Newest first. Each PR adds a file in `changelog.d/` with `kit changelog add`; the runner folds them in here.
 
+## 2026-12-21
+
+- PRs that change only folders named by a skip-review row (experiments, say) get no peer review and merge on the Owner's approval
+
 ## 2026-12-20
 
 - One command sets up a new machine or project: kit setup, setup status, a feature tour, and sudo kit host update-launcher after a release

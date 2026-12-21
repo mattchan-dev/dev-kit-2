@@ -1,8 +1,8 @@
 # tests
 
 covers: tests/
-fingerprint: tests/=929a3adda45e738b1d2c7a90d40ac569e62f4b08
-last-confirmed: feat-new-feature-proof-judging
+fingerprint: tests/=df1b598b165a9aa1f322c8b0d7db615e00fd3211
+last-confirmed: feat-skip-review
 
 Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_CPUS` workers, else one per core), longest first by the last run's times in the git-ignored `tests/.test-times.json`. Most tests drive the real kit.pyz in a sandbox; small unit cases (such as `LayoutTest`, `FoldTest` and `NotesPropertyTest` in `test_overview_notes.py`) import `kit` directly.
 
@@ -51,6 +51,8 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 - `proofs/reviewer_agreement.py`: the `reviewer agreement` feature proof: a declined blocker accepted on a re-review of the same head merges with the Owner's approval; a changes verdict with nothing to answer merges after the Owner's override tick and reason.
 
 - `proofs/scripted_marks.py`: the `scripted marks` feature proof: the kit sets the marks it can prove, the agent types over one, and the Runner writes it back and keeps the sign-off box in step. Runs on the verify driver.
+
+- `proofs/skip_review.py`: the `skip review` feature proof: with `skip-review in=app/experiments/`, a PR inside it merges on the Owner's approval with no review while a trusted reviewer would block, and a PR with a file outside it is held.
 
 - `props/pr_body_marks.py`: the `pr body marks` property row: marks the kit writes read back on the new and old habit lists, and a mark pasted or quoted outside the preflight section never adds a mark or a sign-off line.
 
@@ -145,6 +147,8 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 - `test_review_loop.py`: the review loop (findings, Owner comments only, answers, ticks, `kit pr --watch` reading only the Gatekeeper's list, the scheduled watcher, the round limit).
 
 - `test_rules.py`: small rule cases.
+
+- `test_skip_review.py`: `skip-review` rows: which changes skip review (bookkeeping left out, owner-only files and refused rows never), how deep a scope reaches, moves and deletions from outside it, the settings check (the review guide too), the merge rule, the not-used mark and sign-off line, and in a sandbox a skipped PR merging while a mixed one and a self-exempting one are reviewed, a mixed PR that drops its outside file losing the earlier blocker and merging, and a row the Owner adds on the target taking effect for an open PR.
 
 - `test_skipped_marks.py`: marks read only from the preflight section, a failed check keeping the review items (the Dec 18 case), the hotspots sweep, the verify driver's scenarios, and each property row on a fixed seed.
 

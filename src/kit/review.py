@@ -30,7 +30,7 @@ import subprocess
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from kit import errors, preflight, secretguard
+from kit import errors, generate, preflight, rules, secretguard
 from kit.settings import Row, Settings
 
 MARKER = "<!-- kit:review -->"
@@ -153,6 +153,63 @@ def prompt(pr: Dict[str, Any], guide: bool = False) -> str:
             "End with this block and nothing after it: one line `ACCEPT-SKIP: <habit name>` for each habit the PR marks "
             "skipped whose reason holds (none if no reason holds), then exactly one last line: `VERDICT: approve` or "
             "`VERDICT: changes`.\n\nPR #%d: %s\n" % (pr["number"], " ".join(str(pr.get("title", "")).split())))
+
+
+SKIP_KIND = "skip-review"
+BOOKKEEPING = (generate.CHANGELOG_DIR + "/", generate.OVERVIEW_NOTES_DIR + "/") + generate.GENERATED_FILES
+
+
+def skip_rows(settings: Settings) -> List[Row]:
+    return settings.of(SKIP_KIND)
+
+
+def review_skip(settings: Settings, changed: List[str]) -> str:
+    """The `skip-review` scope that covers this change (its in= folders), or "" when it gets a peer review: every changed
+    file outside the kit's bookkeeping must match a row's in=. Owner-only files never qualify, and neither does a change
+    made only of bookkeeping files."""
+    from kit import checks
+    rows = [row for row in skip_rows(settings) if not skip_scope_problem(row, always_reviewed(settings))]
+    files = [path for path in changed if not rules.in_any(path, BOOKKEEPING)]
+    if not rows or not files or checks.owner_files_changed(set(changed)):
+        return ""
+    used: List[str] = []
+    for path in files:
+        spec = next((spec for row in rows for spec in row.list_opt("in") if rules.path_matches(path, spec)), None)
+        if spec is None:
+            return ""
+        if spec not in used:
+            used.append(spec)
+    return ", ".join(used)
+
+
+def always_reviewed(settings: Settings) -> List[str]:
+    """Paths a skip-review scope may not cover: the owner-only files and the review guide."""
+    from kit import checks
+    return list(checks.OWNER_ONLY) + ([guide_path(settings)] if guide_set(settings) and guide_path(settings) else [])
+
+
+def skip_scope_problem(row: Row, protected: List[str]) -> str:
+    specs = row.list_opt("in")
+    if not specs:
+        return "%s: skip-review needs in=<folders or globs>, such as in=experiments/" % row.where()
+    for spec in specs:
+        if spec in rules.BROAD_SCOPES:
+            return "%s: skip-review in=%s covers the whole repo; name the folders that need no peer review" % (row.where(), spec)
+        if spec.startswith("/") or "\\" in spec or ".." in spec.split("/"):
+            return "%s: skip-review in=%s must be a path inside the repo" % (row.where(), spec)
+        if any(rules.path_matches(owned.rstrip("/"), spec) or rules.path_matches(spec, owned) for owned in protected):
+            return ("%s: skip-review in=%s covers owner-only files or the review guide, which are always reviewed; name other "
+                    "folders" % (row.where(), spec))
+    return ""
+
+
+def skipped_sign_off_line(scope: str) -> str:
+    return "No peer review ran: every changed file is under skip-review %s" % clean(scope, 300)
+
+
+def render_skipped(scope: str) -> str:
+    return "%s\n### Peer review\n\nNot run: every changed file is under %s (`skip-review` on the target), so this PR needs no " \
+           "peer review. The full check and the Owner's approval still apply.\n" % (MARKER, clean(scope, 300))
 
 
 def guide_set(settings: Settings) -> bool:
@@ -388,11 +445,12 @@ def owner_only_tools(settings: Settings) -> Optional[int]:
 
 
 def merge_problem(reviews: List[Dict[str, Any]], head: str, settings: Settings, owner_files: List[str],
-                  base: Optional[str] = None, blockers_cleared: Optional[List[str]] = None) -> str:
-    """Why the reviews do not yet allow a merge, or "" when they do. Without a trusted=yes row reviews are advice only.
+                  base: Optional[str] = None, blockers_cleared: Optional[List[str]] = None, skipped: bool = False) -> str:
+    """Why the reviews do not yet allow a merge, or "" when they do. Without a trusted=yes row reviews are advice only,
+    and a PR inside a `skip-review` scope (skipped) needs none.
     A trusted "changes" verdict counts as approval only from a tool in blockers_cleared (tofix.blockers_cleared: it
     raised blockers and each is ticked by the Owner or accepted by a reviewer)."""
-    if not [row for row in reviewers(settings) if row.opts.get("trusted") == "yes"]:
+    if skipped or not [row for row in reviewers(settings) if row.opts.get("trusted") == "yes"]:
         return ""
     good = counting(reviews, head, base)
     changes = [r for r in current(reviews, head, base) if r.get("counts") and r.get("verdict") == "changes"]
@@ -516,6 +574,7 @@ def settings_problems(settings: Settings) -> List[str]:
                         "must approve owner-only changes)" % settings.option("owner-only-review-tools"))
     if guide_set(settings) and guide_path_problem(guide_path(settings)):
         problems.append(guide_path_problem(guide_path(settings)))
+    problems += [p for p in (skip_scope_problem(row, always_reviewed(settings)) for row in skip_rows(settings)) if p]
     for row in reviewers(settings):
         if not row.opts.get("run"):
             problems.append("%s: reviewer %s needs run=\"<command>\"" % (row.where(), row.name))
