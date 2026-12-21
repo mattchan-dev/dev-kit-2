@@ -108,12 +108,13 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 
 - `test_layout.py`: the ported layout cases.
 
-- `test_new_feature_proof.py`: the Runner judges the author's posted proof of a feature row new in the PR without running it: the author-summary line, each way a run does not count, the Feature proof mark and its skip reason, the reviewer prompt, and a sandbox PR adding a row (fresh run applied, stale run skipped).
 - `test_marks.py`: scripted marks: the 13 habits and old 14-line lists, "not used", each mark rule, the "consider a row" hints, the comment check, the Runner writing its lines back and keeping the sign-off box current, and the review round count in the box and the Peer review mark.
 
 - `test_merge_gate.py`: the To fix merge gate (Owner items, trusted blockers, the Owner's tick override, an Owner comment after approval still holds the merge).
 
 - `test_model_rows.py`: the `model` row kind, the Formal model mark it earns, model rows in the hotspots report, and the lifecycle model holding, with each invariant breaking when the kit helper or model rule it rests on is dropped.
+
+- `test_new_feature_proof.py`: the Runner judges the author's posted proof of a feature row new in the PR without running it: the author-summary line, each way a run does not count, the Feature proof mark and its skip reason, the reviewer prompt, and a sandbox PR adding a row (fresh run applied, stale run skipped).
 
 - `test_osusers.py`: fails if any module asks the machine for OS users directly (`import pwd`, `from pwd import ...`, `os.geteuid`, `from os import geteuid`), and checks that a fake file owned by someone else or writable by others is refused; a broken record (null, a number, a text or negative uid, an empty home) or a file of the wrong shape is a plain error for every lookup; `harness.fake_os_users` writes it mode 600 whatever the umask.
 
