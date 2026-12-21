@@ -168,7 +168,7 @@ def review_skip(settings: Settings, changed: List[str]) -> str:
     file outside the kit's bookkeeping must match a row's in=. Owner-only files never qualify, and neither does a change
     made only of bookkeeping files."""
     from kit import checks
-    rows = [row for row in skip_rows(settings) if not skip_scope_problem(row)]
+    rows = [row for row in skip_rows(settings) if not skip_scope_problem(row, always_reviewed(settings))]
     files = [path for path in changed if not rules.in_any(path, BOOKKEEPING)]
     if not rows or not files or checks.owner_files_changed(set(changed)):
         return ""
@@ -182,8 +182,13 @@ def review_skip(settings: Settings, changed: List[str]) -> str:
     return ", ".join(used)
 
 
-def skip_scope_problem(row: Row) -> str:
+def always_reviewed(settings: Settings) -> List[str]:
+    """Paths a skip-review scope may not cover: the owner-only files and the review guide."""
     from kit import checks
+    return list(checks.OWNER_ONLY) + ([guide_path(settings)] if guide_set(settings) and guide_path(settings) else [])
+
+
+def skip_scope_problem(row: Row, protected: List[str]) -> str:
     specs = row.list_opt("in")
     if not specs:
         return "%s: skip-review needs in=<folders or globs>, such as in=experiments/" % row.where()
@@ -192,9 +197,9 @@ def skip_scope_problem(row: Row) -> str:
             return "%s: skip-review in=%s covers the whole repo; name the folders that need no peer review" % (row.where(), spec)
         if spec.startswith("/") or "\\" in spec or ".." in spec.split("/"):
             return "%s: skip-review in=%s must be a path inside the repo" % (row.where(), spec)
-        if any(rules.path_matches(owned.rstrip("/"), spec) or rules.path_matches(spec, owned) for owned in checks.OWNER_ONLY):
-            return ("%s: skip-review in=%s covers owner-only files, which are always reviewed; name other folders"
-                    % (row.where(), spec))
+        if any(rules.path_matches(owned.rstrip("/"), spec) or rules.path_matches(spec, owned) for owned in protected):
+            return ("%s: skip-review in=%s covers owner-only files or the review guide, which are always reviewed; name other "
+                    "folders" % (row.where(), spec))
     return ""
 
 
@@ -569,7 +574,7 @@ def settings_problems(settings: Settings) -> List[str]:
                         "must approve owner-only changes)" % settings.option("owner-only-review-tools"))
     if guide_set(settings) and guide_path_problem(guide_path(settings)):
         problems.append(guide_path_problem(guide_path(settings)))
-    problems += [p for p in map(skip_scope_problem, skip_rows(settings)) if p]
+    problems += [p for p in (skip_scope_problem(row, always_reviewed(settings)) for row in skip_rows(settings)) if p]
     for row in reviewers(settings):
         if not row.opts.get("run"):
             problems.append("%s: reviewer %s needs run=\"<command>\"" % (row.where(), row.name))

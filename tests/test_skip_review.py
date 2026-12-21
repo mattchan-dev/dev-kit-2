@@ -1,12 +1,14 @@
 """Done when for skip-review: a PR whose every changed file (the kit's bookkeeping left out) is under a `skip-review` row's
 in= on the target gets no peer review, nothing from a reviewer holds it, and it merges on the Owner's approval; one file
 outside, an owner-only file or a row the PR adds for itself means the usual review."""
+import os
+import tempfile
 import unittest
 
 from harness import git
 from test_doors_review import ReviewBase
 
-from kit import marks, preflight, review, tofix
+from kit import gitutil, marks, preflight, review, tofix
 from kit.settings import load_text
 
 ROWS = 'skip-review  in=experiments/,lab/*.md\nreviewer  t  run="true"  trusted=yes\n'
@@ -42,6 +44,33 @@ class SkipUnitTest(unittest.TestCase):
             problems = review.settings_problems(load_text(row))
             self.assertTrue(any(said in p for p in problems), (row, problems))
         self.assertEqual(review.settings_problems(load_text("skip-review  in=mechanical/experiments/\n")), [])
+
+    def test_a_scope_over_the_review_guide_is_refused_and_skips_nothing(self):
+        settings = load_text("option  review-guide  docs/REVIEW.md\nskip-review  in=docs/\n")
+        self.assertTrue(any("review guide" in p for p in review.settings_problems(settings)), review.settings_problems(settings))
+        self.assertEqual(review.review_skip(settings, ["docs/REVIEW.md"]), "")
+        self.assertEqual(review.review_skip(settings, ["docs/notes.md"]), "")
+
+    def test_moving_or_deleting_a_file_outside_the_scope_is_reviewed(self):
+        with tempfile.TemporaryDirectory() as repo:
+            run = lambda *args: gitutil.out(["-c", "user.name=t", "-c", "user.email=t@example.invalid"] + list(args), cwd=repo)
+            run("init", "-q", "-b", "main")
+            for path in ("docs/guide.md", "app/old.py"):
+                os.makedirs(os.path.join(repo, os.path.dirname(path)), exist_ok=True)
+                with open(os.path.join(repo, path), "w") as handle:
+                    handle.write("text that stays the same so git sees a rename\n" * 5)
+            run("add", "-A")
+            run("commit", "-qm", "base")
+            run("checkout", "-qb", "pr")
+            os.makedirs(os.path.join(repo, "experiments"))
+            run("mv", "docs/guide.md", "experiments/guide.md")
+            run("rm", "-q", "app/old.py")
+            run("commit", "-qm", "move and delete")
+            changed = gitutil.changed_paths("main", "pr", cwd=repo)
+        self.assertEqual(changed, ["app/old.py", "docs/guide.md", "experiments/guide.md"], "both names of a rename are listed")
+        settings = load_text(ROWS)
+        self.assertEqual(review.review_skip(settings, ["docs/guide.md", "experiments/guide.md"]), "", "a move into the scope")
+        self.assertEqual(review.review_skip(settings, ["app/old.py", "experiments/a.md"]), "", "a deletion outside the scope")
 
     def test_merge_rule_needs_no_review_for_a_skipped_pr(self):
         settings = load_text(ROWS)
@@ -107,6 +136,22 @@ class SkipSandboxTest(ReviewBase):
         self.assertEqual(tofix.open_count(self.to_fix(mixed)), 0)
         sb.approve(mixed)
         self.assertIn(mixed, sb.poll()["merged"])
+
+    def test_the_rows_come_from_the_target_not_the_pr(self):
+        sb = self.sb
+        self.trust_tools()
+        self.reviewer_says(session="fresh-6", note="\\nBLOCKER: no", verdict="changes")
+        number = self.pr({"app/lab/a.md": "a\n"}, "Add a lab note")
+        sb.poll()
+        self.assertNotIn("Not run", self.review_comment(number), "app/lab/ has no skip-review row on the target yet")
+        git(["pull", "-q", "origin", "main"], sb.owner, env={"KIT_FAKE_PUSHER": "owner"})
+        with open(sb.owner + "/kit-settings", "a") as handle:
+            handle.write("skip-review  in=app/lab/\n")
+        git(["commit", "-qam", "owner-override: no review for app/lab/"], sb.owner)
+        git(["push", "-q", "origin", "HEAD:main"], sb.owner, env={"KIT_FAKE_PUSHER": "owner"})
+        sb.poll()
+        self.assertIn("Not run: every changed file is under app/lab/", self.review_comment(number),
+                      "once the target has the row, the same PR head skips review")
 
     def test_a_pr_cannot_add_its_own_skip_row(self):
         sb = self.sb

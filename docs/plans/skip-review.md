@@ -9,7 +9,7 @@ Asked by the Owner on Dec 20, 2026, for crochet-robot: PRs that only add or chan
 - The Runner decides it once per full check, from kit-settings on the target tip (never the PR's own), and keeps it in the check record, so a PR cannot exempt itself.
 - On such a PR the Runner runs no reviewer, posts a review comment saying why, keeps no reviewer items from an earlier head on the To fix list, and the review gate does not hold the merge. The kit marks Peer review "not used" with the reason (also in `kit marks` on the agent's machine), so the sign-off box has no round count; it shows one line saying no peer review ran and which scope covered the PR.
 - Nothing else changes: the full check, proofs, the Owner's comments and the Owner's approval (`approver=owner` on the target) still apply. Auto-merge still needs an approving review, so these PRs never auto-merge.
-- Settings check: a `skip-review` row needs `in=`; a scope must be a path inside the repo and not the whole repo (`.`, `*`, `**`); a scope that covers an owner-only file fails, since those are always reviewed. A refused row exempts nothing.
+- Settings check: a `skip-review` row needs `in=`; a scope must be a path inside the repo and not the whole repo (`.`, `*`, `**`); a scope that covers an owner-only file or the review guide (`option review-guide`) fails, since those are always reviewed. A refused row exempts nothing.
 - An older kit warns that it does not know `skip-review` rows and ignores them, so a project that adds the row before its pinned kit knows it just gets the usual review.
 
 ## First take, dropped
