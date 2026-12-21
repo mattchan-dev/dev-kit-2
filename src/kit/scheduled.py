@@ -18,8 +18,8 @@ import subprocess
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
-from kit import automation, checks, errors, gitutil, prcmd, preflight, proofs, review, runas, secretguard, sweep, tofix
-from kit.runner import Candidate, Workspace, flaky_report, make_bundle, run_level_as_runner
+from kit import automation, checks, errors, gitutil, lessons, prcmd, preflight, proofs, review, runas, secretguard, sweep, tofix
+from kit.runner import Candidate, Workspace, flaky_report, make_bundle, reviewer_setup, run_level_as_runner
 from kit.settings import Settings
 
 ISSUE_NIGHTLY = "kit nightly: %s failed on %s"
@@ -99,10 +99,24 @@ def nightly(ws: Workspace, settings: Settings, runner_user: Optional[str]) -> Di
             out["pr"] = gatekeeper_pr(ws, "kit/nightly-numbers", "Nightly: flaky list in STATUS",
                                       "Machine numbers from the nightly run of %s." % candidate.commit[:12], {"docs/STATUS.md": wanted})
     out["notes_pr"] = file_review_notes(ws)
+    out["guide_line"] = guide_suggestions(ws, settings)
     out["line"] = "nightly %s: %s%s%s; %s" % (candidate.commit[:10], "ok" if out["ok"] else "FAILED (issue #%s)" % out["report"],
                                               ", PR #%s" % out["pr"] if out["pr"] else "",
                                               ", notes PR #%s" % out["notes_pr"] if out["notes_pr"] else "", hotspots_line)
+    if out["guide_line"]:
+        out["line"] += "; " + out["guide_line"]
     return out
+
+
+def guide_suggestions(ws: Workspace, settings: Settings) -> str:
+    """The review guide suggestions pass (kit.lessons); a failure says why in one line and never stops the run."""
+    if settings.first("option", "review-guide") is None:
+        return ""
+    try:
+        tool_runner, _ = reviewer_setup(ws.host, ws.gh)
+        return lessons.suggest(ws, settings, tool_runner, gatekeeper_pr)
+    except Exception as exc:
+        return "guide suggestions: could not run (%s: %s)" % (type(exc).__name__, str(exc)[:200])
 
 
 def file_review_notes(ws: Workspace) -> Optional[int]:

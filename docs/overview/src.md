@@ -1,8 +1,8 @@
 # src
 
 covers: src/
-fingerprint: src/=304107cdbc1398fecfb65ceff98078ae9c5243cc
-last-confirmed: feat-easy-setup
+fingerprint: src/=25ecd3da872b1859d66f4ccb81c297743f1d0d39
+last-confirmed: feat-review-guide-suggestions
 
 The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.8+, standard library only: the Runner's full check runs the tests on its hosts' 3.8; releases test and build on 3.9).
 

@@ -51,6 +51,8 @@ no-skip  in={code_scope}
 # option   owner-only-review-tools  2
 # the project's review checklist, read from the target branch and given to every reviewer as guide.md:
 # option   review-guide  docs/REVIEW.md
+# suggest points for that guide from repeated review findings, in one issue (monthly, weekly or off; default monthly):
+# option   review-guide-suggest  monthly
 
 # maintenance bots: routine chores run by the Runner host as the runner user; a change becomes a PR (never merged by the bot)
 # maintenance  refresh-data  run="python3 scripts/refresh.py"  every=daily  title="refresh data"
