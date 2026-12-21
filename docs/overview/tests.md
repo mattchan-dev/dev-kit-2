@@ -1,8 +1,8 @@
 # tests
 
 covers: tests/
-fingerprint: tests/=abcd1c1f4065bd26725909916c23ad53b694921b
-last-confirmed: feat-easy-setup
+fingerprint: tests/=6151483784b5d35f410f7abf3b192b8db4e74230
+last-confirmed: feat-review-guide-suggestions
 
 Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_CPUS` workers, else one per core), longest first by the last run's times in the git-ignored `tests/.test-times.json`. Most tests drive the real kit.pyz in a sandbox; small unit cases (such as `LayoutTest`, `FoldTest` and `NotesPropertyTest` in `test_overview_notes.py`) import `kit` directly.
 
