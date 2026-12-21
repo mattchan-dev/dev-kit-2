@@ -95,6 +95,18 @@ class SkipUnitTest(unittest.TestCase):
         self.assertEqual(review.skipped_sign_off_line("experiments/"), "No peer review ran: every changed file is under skip-review experiments/")
 
 
+class RequestUnitTest(unittest.TestCase):
+
+    def test_only_the_owners_unedited_request_counts(self):
+        ask = lambda **c: tofix.review_requested([dict({"author": "owner", "body": "request-review"}, **c)], "owner")
+        self.assertTrue(ask())
+        self.assertTrue(ask(body="  Request-Review  "))
+        self.assertFalse(ask(author="agent"))
+        self.assertFalse(ask(tampered=True))
+        self.assertFalse(ask(body="please request-review"))
+        self.assertFalse(tofix.review_requested([{"author": "owner", "body": "request-review"}], ""))
+
+
 class SkipSandboxTest(ReviewBase):
     def more_reviewers(self):
         return "skip-review  in=app/experiments/\n"
@@ -136,6 +148,29 @@ class SkipSandboxTest(ReviewBase):
         self.assertEqual(tofix.open_count(self.to_fix(mixed)), 0)
         sb.approve(mixed)
         self.assertIn(mixed, sb.poll()["merged"])
+
+    def test_the_owner_can_ask_for_a_review_anyway(self):
+        sb = self.sb
+        self.trust_tools()
+        self.reviewer_says(session="fresh-7", note="\\nBLOCKER: rename it", verdict="changes")
+        number = self.pr({"app/experiments/arm/README.md": "# Arm try 2\n"}, "Add another arm experiment")
+        sb.poll()
+        self.assertIn("comment that says only `request-review`", self.review_comment(number))
+        sb.fake("agent").add_comment("org/app", number, "request-review")
+        sb.fake("owner").add_comment("org/app", number, "request-review please")
+        sb.poll()
+        self.assertIn("Not run", self.review_comment(number), "only the Owner's comment of exactly request-review counts")
+        sb.fake("owner").add_comment("org/app", number, "request-review")
+        sb.poll()
+        comment = self.review_comment(number)
+        self.assertNotIn("Not run", comment)
+        self.assertIn("counts: trusted tool, fresh session", comment)
+        body = self.to_fix(number)
+        self.assertIn("rename it", body)
+        self.assertNotIn("Owner comment): request-review\n", body + "\n", "the request is not a To fix item")
+        self.assertIn("Peer review (fresh session): applied", sb.fake("x").get_pr("org/app", number)["body"])
+        sb.approve(number)
+        self.assertNotIn(number, sb.poll()["merged"], "the requested review's blocker holds the merge like any other")
 
     def test_the_rows_come_from_the_target_not_the_pr(self):
         sb = self.sb

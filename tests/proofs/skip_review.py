@@ -1,6 +1,7 @@
 """Proof for "skip review": with `skip-review in=app/experiments/` on main and a trusted stand-in reviewer that always asks
 for changes with a blocker, a PR that changes only that folder gets no peer review, nothing is open for the agent, and it
-merges on the Owner's approval; a PR that also changes a file outside it is reviewed and held by the blocker.
+merges on the Owner's approval; a PR that also changes a file outside it, or one the Owner asks to have reviewed with a
+`request-review` comment, is reviewed and held by the blocker.
 Writes $KIT_EVIDENCE_DIR/skip-review.log."""
 import os
 import sys
@@ -60,6 +61,18 @@ def main() -> int:
         log += ["== PR #%d also changes app/util.py" % mixed, "== To fix", owed, "== merged after the Owner's approval: %s" % merged]
         checks += [("a PR with a file outside the folder is reviewed", "**blocker**" in owed, "**blocker**" in owed),
                    ("and its trusted blocker holds the merge", mixed not in merged, merged)]
+
+        asked = pr({"app/experiments/arm-try-3/README.md": "# Arm try 3\n"}, "Add a third try")
+        sb.poll()
+        sb.fake("owner").add_comment("org/app", asked, "request-review")
+        sb.poll()
+        said, owed = comment(asked, review.MARKER), comment(asked, tofix.MARKER)
+        sb.approve(asked)
+        merged = sb.poll()["merged"]
+        log += ["== PR #%d changes only app/experiments/, and the Owner comments `request-review`" % asked, "== review comment", said,
+                "== To fix", owed, "== merged after the Owner's approval: %s" % merged]
+        checks += [("the Owner's request-review brings the review back", "Not run" not in said and "**blocker**" in owed, said[:80]),
+                   ("and that review's blocker holds the merge", asked not in merged, merged)]
     finally:
         sb.cleanup()
         for path in (tool, tool + ".env"):
