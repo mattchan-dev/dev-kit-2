@@ -738,6 +738,17 @@ def judge_new_feature_rows(ws: Workspace, pr: Dict[str, Any], base: str, head: s
     return proofs.judge_author_proofs(new_rows, summary, changed_since)
 
 
+def with_review_request(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], settings: Settings) -> Dict[str, Any]:
+    """The check record as the review gate reads it: a PR that `skip-review` exempts is reviewed as usual once the Owner
+    commented `request-review` on it (tofix.review_requested). Returns a copy; the stored record keeps the scope."""
+    if not record.get("review_skipped"):
+        return record
+    comments = doors.mark_tampered(ws.gh, ws.repo, ws.gh.list_comments(ws.repo, pr["number"]))
+    if not tofix.review_requested(comments, settings.role_login("owner")):
+        return record
+    return dict(record, review_skipped="", review_requested=record["review_skipped"])
+
+
 def refresh_marks(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], reviews: List[Dict[str, Any]], settings: Settings) -> str:
     """Run `kit marks` on the checked commit and write the kit's lines into the PR body (the agent's judgment lines
     stay). Runs on every poll, so a body the agent edited, a new review or a new yes on the doors issue shows at once.
@@ -752,6 +763,8 @@ def refresh_marks(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], rev
     found.fix_proof = record.get("fix_proof")
     found.evidence_posted = bool((record.get("evidence") or {}).get("commit"))
     found.author_judged = judge_new_feature_rows(ws, pr, base, head, settings)
+    if "review_skipped" in record:
+        found.review_skipped = record["review_skipped"]
     found.reviews = review.current(reviews, head, base) if record.get("ok") else None
     found.review_round = review_round(ws, pr) if found.reviews else None
     if found.one_way_rows:
@@ -978,6 +991,7 @@ def merge(ws: Workspace, number: int, settings: Settings, record: Optional[Dict[
     if not record or not record.get("ok"):
         raise errors.KitError("PR #%d has no passing full check on the current %s (%s) and head; the runner checks it next poll"
                               % (number, ws.target, base[:10]))
+    record = with_review_request(ws, pr, record, settings)
     approved = owner_approved(gh, ws.repo, pr, owner)
     reviews = reviews_for(ws, pr, base)
     if not approved:
@@ -1272,6 +1286,7 @@ def check_pr(ws: Workspace, host: hostmod.Host, number: int, merge_ready: bool) 
                 checked["needs_update"] = True
             summary["checked"].append(checked)
         reviews: List[Dict[str, Any]] = []
+        record = with_review_request(ws, pr, record, settings)
         if record.get("ok") and review.reviewers(settings) and record.get("review_skipped"):
             gh.upsert_comment(repo, number, review.MARKER, review.render_skipped(record["review_skipped"]))
         elif record.get("ok") and review.reviewers(settings):

@@ -209,7 +209,8 @@ def skipped_sign_off_line(scope: str) -> str:
 
 def render_skipped(scope: str) -> str:
     return "%s\n### Peer review\n\nNot run: every changed file is under %s (`skip-review` on the target), so this PR needs no " \
-           "peer review. The full check and the Owner's approval still apply.\n" % (MARKER, clean(scope, 300))
+           "peer review. The full check and the Owner's approval still apply. The Owner can ask for a review anyway with a " \
+           "PR comment that says only `request-review`.\n" % (MARKER, clean(scope, 300))
 
 
 def guide_set(settings: Settings) -> bool:

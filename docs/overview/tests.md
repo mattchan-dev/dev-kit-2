@@ -148,7 +148,7 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 
 - `test_rules.py`: small rule cases.
 
-- `test_skip_review.py`: `skip-review` rows: which changes skip review (bookkeeping left out, owner-only files and refused rows never), how deep a scope reaches, moves and deletions from outside it, the settings check (the review guide too), the merge rule, the not-used mark and sign-off line, and in a sandbox a skipped PR merging while a mixed one and a self-exempting one are reviewed, a mixed PR that drops its outside file losing the earlier blocker and merging, and a row the Owner adds on the target taking effect for an open PR.
+- `test_skip_review.py`: `skip-review` rows: which changes skip review (bookkeeping left out, owner-only files and refused rows never), how deep a scope reaches, moves and deletions from outside it, the settings check (the review guide too), the merge rule, the not-used mark and sign-off line, and in a sandbox a skipped PR merging while a mixed one and a self-exempting one are reviewed, a mixed PR that drops its outside file losing the earlier blocker and merging, and a row the Owner adds on the target taking effect for an open PR, and the Owner's `request-review` comment bringing the review back.
 
 - `test_skipped_marks.py`: marks read only from the preflight section, a failed check keeping the review items (the Dec 18 case), the hotspots sweep, the verify driver's scenarios, and each property row on a fixed seed.
 

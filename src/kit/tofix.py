@@ -46,6 +46,7 @@ DEFAULT_QUIET = 300
 DEFAULT_ROUNDS = 3
 ANSWER = re.compile(r"^\s*kit answer\s+(?P<id>[0-9a-f]{8})\s*:\s*(?P<text>.+?)\s*$", re.M)
 OVERRIDE = re.compile(r"^\s*owner-override:\s*(?P<reason>\S.*?)\s*$", re.M | re.I)
+REVIEW_REQUEST = re.compile(r"^\s*request-review\s*$", re.I)
 SETTLING = re.compile(r"^(defer|won['\u2019]t fix|wont fix)\b", re.I)
 ITEM_LINE = re.compile(r"^\s*[-*]\s*\[(?P<mark>[ xX])\]\s*`(?P<id>[0-9a-f]{8})`")
 TAG_PART = re.compile(r"\s*\*\*(?P<tag>[a-z-]+)\*\*")
@@ -104,7 +105,8 @@ def collect(record: Dict[str, Any], reviews: List[Dict[str, Any]], comments: Lis
     for comment in comments:
         if approved_at is not None and (comment.get("created_at") or 0.0) <= approved_at:
             continue
-        if owner and comment.get("author") == owner and OVERRIDE.match(comment.get("body") or ""):
+        if owner and comment.get("author") == owner and (OVERRIDE.match(comment.get("body") or "")
+                                                         or REVIEW_REQUEST.match(comment.get("body") or "")):
             continue
         if owner and comment.get("author") == owner and not comment.get("tampered") and "<!-- kit:" not in (comment.get("body") or ""):
             add("owner", "Owner comment", comment.get("body") or "", "comment:%s" % comment.get("id"))
@@ -216,6 +218,13 @@ def blockers_cleared(items: List[Dict[str, Any]], ticks: Dict[str, bool]) -> Lis
             done = bool(ticks.get(item["id"]) or item.get("accepted"))
             tools[item["tool"]] = tools.get(item["tool"], True) and done
     return sorted(tool for tool, done in tools.items() if done)
+
+
+def review_requested(comments: List[Dict[str, Any]], owner: str) -> bool:
+    """The Owner asked for a peer review of a PR that `skip-review` would exempt: a comment of theirs, unedited, whose
+    whole text is `request-review`. It stands for every later head of the PR."""
+    return any(owner and comment.get("author") == owner and not comment.get("tampered")
+               and REVIEW_REQUEST.match(comment.get("body") or "") for comment in comments)
 
 
 def owner_override(comments: List[Dict[str, Any]], owner: str, since: float = 0.0) -> str:
