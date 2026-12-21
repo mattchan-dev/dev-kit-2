@@ -633,7 +633,8 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
         diff = gitutil.run(["diff", "%s...%s" % (base, pr["head_sha"])], cwd=ws.git_dir).stdout
         evidence = render_evidence(ws, record) if record.get("proofs") else "No feature proofs ran.\n"
         review.write_packet(packet, diff, rules_text(ws, base), evidence, pr.get("body") or "",
-                            history + agent_answers(ws, pr["number"], settings.role_login("agent")), guide)
+                            history + agent_answers(ws, pr["number"], settings.role_login("agent")), guide,
+                            author_evidence_text(ws, pr, settings))
         tested = review.load_tested(ws.host.state_dir())
         for row in rows:
             if row.name in finished:
@@ -713,6 +714,29 @@ def retest_if_new_version(ws: Workspace, row: Any, run: review.ToolRunner, folde
         row.name, version, row.name, "; ".join(result["problems"]))
 
 
+def author_evidence_text(ws: Workspace, pr: Dict[str, Any], settings: Settings) -> str:
+    """The Agent's author-evidence comment on the PR, or "" when it posted none."""
+    agent = settings.role_login("agent")
+    comment = ws.gh.find_comment(ws.repo, pr["number"], proofs.AUTHOR_EVIDENCE_MARKER, agent) if agent else None
+    return comment["body"] if comment else ""
+
+
+def judge_new_feature_rows(ws: Workspace, pr: Dict[str, Any], base: str, head: str,
+                           settings: Settings) -> Dict[str, Tuple[bool, str]]:
+    """The author's posted proof of each feature row new in the PR, judged without running it (proofs.judge_author_proofs):
+    read from the Agent's author-evidence comment, fresh only for a test-drive on an ancestor of the checked head."""
+    new_rows = proofs.new_feature_rows(ws.show(base, "kit-settings"), ws.show(head, "kit-settings"))
+    if not new_rows:
+        return {}
+    summary = proofs.read_author_summary(author_evidence_text(ws, pr, settings))
+
+    def changed_since(commit: str) -> Optional[List[str]]:
+        if gitutil.run(["merge-base", "--is-ancestor", commit, head], cwd=ws.git_dir, check=False).returncode != 0:
+            return None
+        return gitutil.changed_paths(commit, head, cwd=ws.git_dir)
+    return proofs.judge_author_proofs(new_rows, summary, changed_since)
+
+
 def refresh_marks(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], reviews: List[Dict[str, Any]], settings: Settings) -> str:
     """Run `kit marks` on the checked commit and write the kit's lines into the PR body (the agent's judgment lines
     stay). Runs on every poll, so a body the agent edited, a new review or a new yes on the doors issue shows at once.
@@ -726,6 +750,7 @@ def refresh_marks(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], rev
     found.named = preflight.named_features(body)
     found.fix_proof = record.get("fix_proof")
     found.evidence_posted = bool((record.get("evidence") or {}).get("commit"))
+    found.author_judged = judge_new_feature_rows(ws, pr, base, head, settings)
     found.reviews = review.current(reviews, head, base) if record.get("ok") else None
     found.review_round = review_round(ws, pr) if found.reviews else None
     if found.one_way_rows:

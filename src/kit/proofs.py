@@ -32,6 +32,7 @@ fails the check. An applied mark that names nothing, on a PR that touches no row
 `kit test-drive` runs the touched features. "Still works" is the tests' job on a PR. A proof's `suite=` only groups it
 in `kit report tests`. The nightly and release runs drive every feature and count toward graduation, once per commit.
 """
+import base64
 import json
 import os
 import random
@@ -448,6 +449,73 @@ def render_evidence(results: List[Dict[str, Any]], files: List[Dict[str, Any]], 
 
 
 AUTHOR_EVIDENCE_MARKER = "<!-- kit:author-evidence -->"
+AUTHOR_SUMMARY = re.compile(r"<!-- kit:author-summary ([A-Za-z0-9+/=]+) -->")
+AUTHOR_CHECKED = "author's proof on %s, checked by the Runner (not re-run)"
+
+
+def author_summary_line(head: str, dirty: bool, evidence_commit: str, results: List[Dict[str, Any]]) -> str:
+    """The machine-readable line in the author-evidence comment that the Runner judges a new feature row's proof by."""
+    data = {"head": head, "dirty": dirty, "evidence_commit": evidence_commit,
+            "results": [{"feature": r.get("feature"), "kind": r.get("kind"), "ok": bool(r.get("ok")),
+                         "command": r.get("command") or ""} for r in results]}
+    return "<!-- kit:author-summary %s -->" % base64.b64encode(json.dumps(data, sort_keys=True).encode()).decode()
+
+
+def read_author_summary(comment_body: Optional[str]) -> Optional[Dict[str, Any]]:
+    """That line's data, or None when the comment's last line is not one (a copy quoted in an evidence file earlier in
+    the comment never counts) or it does not parse."""
+    lines = (comment_body or "").replace("\r\n", "\n").strip().split("\n")
+    match = AUTHOR_SUMMARY.fullmatch(lines[-1].strip())
+    if not match:
+        return None
+    try:
+        data = json.loads(base64.b64decode(match.group(1)).decode())
+    except (ValueError, UnicodeDecodeError):
+        return None
+    return data if isinstance(data, dict) and isinstance(data.get("results"), list) else None
+
+
+def new_feature_rows(base_settings: Optional[str], head_settings: Optional[str]) -> Dict[str, str]:
+    """name -> proof command for each feature row the PR's kit-settings adds; main has no row of that name."""
+    before, after = _proof_rows(base_settings), _proof_rows(head_settings)
+    return {name: _command(row) or "" for name, row in after.items() if row.kind == "feature" and name not in before}
+
+
+def judge_author_proofs(new_rows: Dict[str, str], summary: Optional[Dict[str, Any]],
+                        changed_since: Callable[[str], Optional[List[str]]]) -> Dict[str, Tuple[bool, str]]:
+    """For each feature row new in the PR, which main's kit-settings cannot give the Runner yet: (counts, why), judged
+    from the author's posted test-drive without running it. It counts only when that run is fresh for the PR head (an
+    ancestor, clean tree, only docs changed since), its evidence commit was published, and the feature passed with
+    exactly the command the new row names. The row is in kit-settings, so the Owner approves that command anyway."""
+    judged = {}
+    for name, command in sorted(new_rows.items()):
+        problem = _author_problem(name, command, summary, changed_since)
+        judged[name] = (not problem, problem or AUTHOR_CHECKED % str((summary or {}).get("head", ""))[:7])
+    return judged
+
+
+def _author_problem(name: str, command: str, summary: Optional[Dict[str, Any]],
+                    changed_since: Callable[[str], Optional[List[str]]]) -> str:
+    if not summary:
+        return "the author posted no test-drive evidence for it"
+    if summary.get("dirty"):
+        return "the author's test-drive ran with uncommitted changes"
+    if not is_fresh(summary, changed_since):
+        return "the author's test-drive ran on %s, and the code changed since" % str(summary.get("head", "?"))[:7]
+    if not re.fullmatch(r"[0-9a-f]{40}", str(summary.get("evidence_commit", ""))):
+        return "the author's test-drive records no published evidence commit"
+    result = next((r for r in summary["results"]
+                   if isinstance(r, dict) and r.get("feature") == name and r.get("kind") == "feature"), None)
+    if result is None:
+        return "the author's test-drive did not run it"
+    if result.get("command") != command:
+        ran = str(result.get("command")).replace("`", "'")
+        return "the author ran `%s`, but the new row's proof is `%s`" % (ran, command.replace("`", "'"))
+    if not result.get("ok"):
+        return "it failed in the author's test-drive"
+    return ""
+
+
 SIGNERS = {"gatekeeper": "kit-gatekeeper", "agent": "kit-agent"}
 
 

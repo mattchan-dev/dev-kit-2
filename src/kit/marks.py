@@ -79,6 +79,7 @@ class Evidence:
         self.state_machines_added: List[str] = []
         self.feature_rows_after = 0
         self.verify_rows_after = 0
+        self.author_judged: Dict[str, Tuple[bool, str]] = {}
 
 
 def from_git(root: str, base: str, head: str, main_settings: Settings) -> Evidence:
@@ -259,14 +260,23 @@ def proof_mark(e: Evidence) -> Optional[Mark]:
 
 def proof_line(e: Evidence) -> Optional[Mark]:
     """Applied only on passing proofs with evidence. When main has feature rows the kit decides every case, so an
-    agent cannot mark it applied over a failed or missing proof. Without feature rows it is the agent's line."""
+    agent cannot mark it applied over a failed or missing proof. Without feature rows it is the agent's line. A feature
+    row new in the PR has no row on main for the Runner to run, so the author's posted proof of it counts once the
+    Runner has checked it (author_judged)."""
     features = [p for p in e.proofs or [] if p.get("kind") == "feature"]
     ran = [str(p.get("feature")) for p in features]
-    not_run = [n for n in e.named if n not in ran]
-    if features and all(p.get("ok") for p in features) and e.evidence_posted:
+    checked = sorted(n for n, (counts, _) in e.author_judged.items() if counts and n not in ran)
+    refused = {n: why for n, (counts, why) in e.author_judged.items() if not counts and n not in ran}
+    not_run = [n for n in e.named if n not in ran and n not in checked]
+    runner_ok = bool(features) and all(p.get("ok") for p in features) and e.evidence_posted
+    if (runner_ok or not features) and refused:
+        return "skipped", KIT + "; ".join(new_row_reason(n, refused[n]) for n in sorted(refused))
+    if runner_ok or (checked and not features and e.proofs is not None):
         if not_run:
             return "skipped", KIT + "%s did not run on this commit" % preflight.feature_reason(not_run)
-        return "applied", KIT + "%s passed on this commit; the evidence is on the PR" % preflight.feature_reason(ran)
+        parts = ["%s passed on this commit; the evidence is on the PR" % preflight.feature_reason(ran)] if ran else []
+        parts += ["%s: %s" % (preflight.feature_reason([n]), e.author_judged[n][1]) for n in checked]
+        return "applied", KIT + "; ".join(parts)
     if not e.feature_rows:
         return None
     if e.proofs is None:
@@ -277,6 +287,11 @@ def proof_line(e: Evidence) -> Optional[Mark]:
     if not features:
         return "skipped", KIT + "no feature proof ran on this commit"
     return "skipped", KIT + "the proofs passed but their evidence is not on the PR"
+
+
+def new_row_reason(name: str, why: str) -> str:
+    return ("%s is new in this PR, so main's kit-settings has no row for the Runner to run, and the author's proof "
+            "does not count yet: %s" % (preflight.feature_reason([name]), why))
 
 
 def review_mark(e: Evidence) -> Mark:

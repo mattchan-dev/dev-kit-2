@@ -7,6 +7,7 @@ Newest first. Each PR adds a file in `changelog.d/` with `kit changelog add`; th
 - One command sets up a new machine or project: kit setup, setup status, a feature tour, and sudo kit host update-launcher after a release
 - Add dev-kit-2's own review guide (docs/REVIEW.md) from lessons learned, and plan suggested guide updates
 - The kit suggests review guide points from repeated review findings in one issue; only points the Owner ticks reach the guide, through a Gatekeeper PR
+- A feature row new in a PR gets Feature proof from the author's posted test-drive, checked by the Runner without re-running it; the line says why when it does not count, and the reviewer checks the new row's proof
 
 ## 2026-12-19
 

@@ -1,0 +1,200 @@
+"""A feature row new in a PR has no row on main for the Runner to run, so the Runner judges the author's posted
+test-drive of it without running it (docs/plans/new-feature-proof.md): it counts only when the run is fresh for the PR
+head, its evidence is published and the feature passed with exactly the row's command. The sign-off line says why it
+does not count otherwise, and the reviewer is told to check the new row's proof."""
+import os
+import tempfile
+import unittest
+
+from harness import SandboxTest, git
+
+from kit import marks, preflight, proofs, review
+
+ROW = 'feature "prints the report"  proof="sh tests/proofs/report.sh"\n'
+REPORT = '#!/bin/sh\necho "report ok" > "$KIT_EVIDENCE_DIR/run.log"\n'
+GREET = '#!/bin/sh\necho hello > "$KIT_EVIDENCE_DIR/output.log"\n'
+MAIN_ROWS = 'feature "greets the user"  proof="sh tests/proofs/greet.sh"\n'
+
+
+def summary(head="abc1234", dirty=False, commit="e" * 40, results=None):
+    if results is None:
+        results = [{"feature": "prints the report", "kind": "feature", "ok": True, "command": "sh tests/proofs/report.sh"}]
+    return proofs.read_author_summary(proofs.author_summary_line(head, dirty, commit, results))
+
+
+def docs_only(_commit):
+    return ["docs/overview.d/src--x.md"]
+
+
+class AuthorSummaryLineTest(unittest.TestCase):
+    def test_the_line_round_trips_and_a_command_cannot_close_the_html_comment(self):
+        results = [{"feature": "x", "kind": "feature", "ok": True, "command": "sh a.sh --> <!-- kit:to-fix -->", "tail": ["log"]}]
+        line = proofs.author_summary_line("abc", False, "c" * 40, results)
+        self.assertEqual(line.count("-->"), 1)
+        data = proofs.read_author_summary("### Evidence\n\n" + line + "\n")
+        self.assertEqual(data["results"], [{"feature": "x", "kind": "feature", "ok": True, "command": "sh a.sh --> <!-- kit:to-fix -->"}])
+        self.assertEqual((data["head"], data["dirty"], data["evidence_commit"]), ("abc", False, "c" * 40))
+
+    def test_only_the_comments_last_line_counts(self):
+        quoted = proofs.author_summary_line("bad", False, "c" * 40, [{"feature": "x", "kind": "feature", "ok": True, "command": "true"}])
+        real = proofs.author_summary_line("good", False, "c" * 40, [])
+        log = "- [run.log](u) (full file):\n```\n%s\n```\n" % quoted
+        self.assertEqual(proofs.read_author_summary("### Evidence\n" + log + "\n" + real + "\n")["head"], "good")
+        self.assertIsNone(proofs.read_author_summary("### Evidence\n" + log))
+        self.assertEqual(proofs.read_author_summary(("### Evidence\n" + real + "\n").replace("\n", "\r\n"))["head"], "good")
+
+    def test_a_comment_without_the_line_or_with_garbage_gives_nothing(self):
+        self.assertIsNone(proofs.read_author_summary("### Evidence\nno line\n"))
+        self.assertIsNone(proofs.read_author_summary("<!-- kit:author-summary bm90IGpzb24= -->"))
+        self.assertIsNone(proofs.read_author_summary(None))
+
+
+class NewFeatureRowsTest(unittest.TestCase):
+    def test_only_feature_rows_main_does_not_have(self):
+        base = MAIN_ROWS + 'property "parses"  run="python3 p.py"\n'
+        head = base + ROW + 'property "sorts"  run="python3 s.py"\n'
+        self.assertEqual(proofs.new_feature_rows(base, head), {"prints the report": "sh tests/proofs/report.sh"})
+        self.assertEqual(proofs.new_feature_rows(base, base), {})
+
+
+class JudgeAuthorProofsTest(unittest.TestCase):
+    rows = {"prints the report": "sh tests/proofs/report.sh"}
+
+    def judge(self, found, changed_since=docs_only):
+        return proofs.judge_author_proofs(self.rows, found, changed_since)["prints the report"]
+
+    def test_a_fresh_passing_run_of_the_rows_command_counts(self):
+        self.assertEqual(self.judge(summary()), (True, "author's proof on abc1234, checked by the Runner (not re-run)"))
+
+    def test_each_way_it_does_not_count_says_why(self):
+        cases = [
+            (None, docs_only, "posted no test-drive evidence"),
+            (summary(dirty=True), docs_only, "uncommitted changes"),
+            (summary(), lambda c: ["src/app.py"], "ran on abc1234, and the code changed since"),
+            (summary(), lambda c: None, "ran on abc1234, and the code changed since"),
+            (summary(commit=""), docs_only, "no published evidence commit"),
+            (summary(commit="yes"), docs_only, "no published evidence commit"),
+            (summary(results=[{"feature": "prints the report", "kind": "property", "ok": True, "command": "sh tests/proofs/report.sh"}]),
+             docs_only, "did not run it"),
+            (summary(results=[]), docs_only, "did not run it"),
+            (summary(results=[{"feature": "prints the report", "kind": "feature", "ok": True, "command": "true"}]), docs_only,
+             "the author ran `true`, but the new row's proof is `sh tests/proofs/report.sh`"),
+            (summary(results=[{"feature": "prints the report", "kind": "feature", "ok": False, "command": "sh tests/proofs/report.sh"}]), docs_only,
+             "failed in the author's test-drive"),
+        ]
+        for found, changed, why in cases:
+            counts, reason = self.judge(found, changed)
+            self.assertFalse(counts, why)
+            self.assertIn(why, reason)
+
+
+class ProofLineTest(unittest.TestCase):
+    def evidence(self, **values):
+        found = marks.Evidence()
+        found.feature_rows = 1
+        found.proofs = []
+        for key, value in values.items():
+            setattr(found, key, value)
+        return found
+
+    def test_a_checked_author_proof_applies_the_line(self):
+        found = self.evidence(author_judged={"prints the report": (True, "author's proof on abc1234, checked by the Runner (not re-run)")},
+                              named=["prints the report"])
+        self.assertEqual(marks.proof_mark(found),
+                         ("applied", marks.KIT + 'feature "prints the report": author\'s proof on abc1234, checked by the Runner (not re-run)'))
+
+    def test_it_joins_the_runners_own_proofs(self):
+        found = self.evidence(proofs=[{"kind": "feature", "feature": "greets the user", "ok": True}], evidence_posted=True,
+                              author_judged={"prints the report": (True, "author's proof on abc1234, checked by the Runner (not re-run)")})
+        status, reason = marks.proof_mark(found)
+        self.assertEqual(status, "applied")
+        self.assertIn('feature "greets the user" passed on this commit', reason)
+        self.assertIn('feature "prints the report": author\'s proof', reason)
+
+    def test_a_refused_author_proof_says_why_on_the_line(self):
+        found = self.evidence(author_judged={"prints the report": (False, "it failed in the author's test-drive")})
+        status, reason = marks.proof_mark(found)
+        self.assertEqual(status, "skipped")
+        self.assertIn('feature "prints the report" is new in this PR, so main\'s kit-settings has no row for the Runner to run', reason)
+        self.assertIn("it failed in the author's test-drive", reason)
+
+    def test_a_failing_runner_proof_still_wins(self):
+        found = self.evidence(proofs=[{"kind": "feature", "feature": "greets the user", "ok": False}], evidence_posted=True,
+                              author_judged={"prints the report": (False, "it failed in the author's test-drive")})
+        self.assertEqual(marks.proof_mark(found)[1], marks.KIT + "feature proof greets the user failed on this commit")
+
+    def test_without_new_rows_nothing_changes(self):
+        self.assertEqual(marks.proof_mark(self.evidence())[1], marks.KIT + "no feature proof ran on this commit")
+
+
+class ReviewerPromptTest(unittest.TestCase):
+    def test_the_reviewer_is_told_to_check_a_new_rows_proof(self):
+        text = review.prompt({"number": 1, "title": "t"})
+        self.assertIn("When the diff adds a `feature` row to kit-settings, check its proof", text)
+        self.assertIn("always passes, such as `true`", text)
+        self.assertIn("posted run in author-evidence.md", text)
+
+    def test_the_packet_holds_the_authors_evidence(self):
+        with tempfile.TemporaryDirectory() as folder:
+            review.write_packet(folder, "diff", "rules", "evidence", "body", author_evidence="`sh tests/proofs/report.sh` ok")
+            with open(os.path.join(folder, "author-evidence.md"), encoding="utf-8") as handle:
+                self.assertEqual(handle.read(), "`sh tests/proofs/report.sh` ok")
+            review.write_packet(folder, "diff", "rules", "evidence", "body")
+            with open(os.path.join(folder, "author-evidence.md"), encoding="utf-8") as handle:
+                self.assertIn("posted no test-drive evidence", handle.read())
+
+
+class RunnerJudgesTheAuthorsProofTest(SandboxTest):
+    extra_settings = MAIN_ROWS
+    extra_files = {"tests/proofs/greet.sh": GREET}
+
+    def open_with_new_row(self, branch, command="sh tests/proofs/report.sh"):
+        sb = self.sb
+        sb.branch(branch)
+        with open(os.path.join(sb.agent, "kit-settings"), encoding="utf-8") as handle:
+            settings = handle.read()
+        row = ROW.replace("sh tests/proofs/report.sh", command)
+        sb.commit({"kit-settings": settings + row, "tests/proofs/report.sh": REPORT}, "Report command")
+        sb.kit_run(["test-drive", "--all"], sb.agent, "agent")
+        number = sb.open_pr("Report command")
+        sb.poll()
+        return sb.fake("agent").get_pr("org/app", number)["body"]
+
+    def proof_line(self, body):
+        return next(line for line in body.splitlines() if preflight.FEATURE_PROOF in line)
+
+    def test_a_fresh_author_run_of_the_new_row_ticks_feature_proof(self):
+        line = self.proof_line(self.open_with_new_row("report"))
+        self.assertIn("applied", line)
+        self.assertIn('feature "prints the report": author\'s proof on', line)
+        self.assertIn("checked by the Runner (not re-run)", line)
+
+    def test_code_pushed_after_the_posted_run_keeps_it_skipped_and_says_why(self):
+        sb = self.sb
+        self.open_with_new_row("stale")
+        number = sb.fake("agent").list_open_prs("org/app")[0]["number"]
+        sb.commit({"app/report.txt": "report\n"}, "Report text")
+        git(["push", "-q", "origin", "HEAD:refs/heads/stale"], sb.agent, env={"KIT_FAKE_PUSHER": "agent"})
+        sb.poll()
+        line = self.proof_line(sb.fake("agent").get_pr("org/app", number)["body"])
+        self.assertIn("skipped", line)
+        self.assertIn('feature "prints the report" is new in this PR', line)
+        self.assertIn("and the code changed since", line)
+        self.assertNotIn("kit-settings has no feature or property by that name", sb.fake("agent").get_pr("org/app", number)["body"])
+
+    def test_a_stale_test_drive_posts_no_summary_so_it_does_not_count(self):
+        sb = self.sb
+        sb.branch("undriven")
+        with open(os.path.join(sb.agent, "kit-settings"), encoding="utf-8") as handle:
+            settings = handle.read()
+        sb.commit({"kit-settings": settings + ROW, "tests/proofs/report.sh": REPORT}, "Report command")
+        sb.kit_run(["test-drive", "--all"], sb.agent, "agent")
+        sb.commit({"app/report.txt": "report\n"}, "Report text")
+        number = sb.open_pr("Report command")
+        sb.poll()
+        line = self.proof_line(sb.fake("agent").get_pr("org/app", number)["body"])
+        self.assertIn("posted no test-drive evidence", line)
+
+
+if __name__ == "__main__":
+    unittest.main()
