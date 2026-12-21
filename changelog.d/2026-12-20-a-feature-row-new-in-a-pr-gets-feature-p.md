@@ -1,0 +1,1 @@
+A feature row new in a PR gets Feature proof from the author's posted test-drive, checked by the Runner without re-running it; the line says why when it does not count, and the reviewer checks the new row's proof
