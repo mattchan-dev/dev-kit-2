@@ -156,8 +156,7 @@ def prompt(pr: Dict[str, Any], guide: bool = False) -> str:
 
 
 SKIP_KIND = "skip-review"
-BOOKKEEPING = tuple(d + "/" for d in (generate.CHANGELOG_DIR, generate.OVERVIEW_DIR, generate.OVERVIEW_NOTES_DIR,
-                                      generate.BACKLOG_DIR)) + generate.GENERATED_FILES
+BOOKKEEPING = (generate.CHANGELOG_DIR + "/", generate.OVERVIEW_NOTES_DIR + "/") + generate.GENERATED_FILES
 
 
 def skip_rows(settings: Settings) -> List[Row]:
@@ -197,6 +196,10 @@ def skip_scope_problem(row: Row) -> str:
             return ("%s: skip-review in=%s covers owner-only files, which are always reviewed; name other folders"
                     % (row.where(), spec))
     return ""
+
+
+def skipped_sign_off_line(scope: str) -> str:
+    return "No peer review ran: every changed file is under skip-review %s" % clean(scope, 300)
 
 
 def render_skipped(scope: str) -> str:

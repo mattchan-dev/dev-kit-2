@@ -3,6 +3,7 @@ in= on the target gets no peer review, nothing from a reviewer holds it, and it 
 outside, an owner-only file or a row the PR adds for itself means the usual review."""
 import unittest
 
+from harness import git
 from test_doors_review import ReviewBase
 
 from kit import marks, preflight, review, tofix
@@ -16,7 +17,13 @@ class SkipUnitTest(unittest.TestCase):
     def test_which_changes_skip_review(self):
         settings = load_text(ROWS)
         skip = lambda *paths: review.review_skip(settings, list(paths))
-        self.assertEqual(skip("experiments/arm/a.FCStd", "changelog.d/pr-x.md", "docs/overview/mech.md"), "experiments/")
+        self.assertEqual(skip("experiments/arm/a.FCStd", "changelog.d/pr-x.md", "docs/overview.d/mech--x.md", "docs/CHANGELOG.md"),
+                         "experiments/")
+        self.assertEqual(skip("experiments/a.md", "docs/overview/mech.md"), "", "the hand-written overview is reviewed")
+        self.assertEqual(skip("experiments/a.md", "docs/backlog/x.md"), "", "deferred review findings are reviewed")
+        self.assertEqual(skip("lab/old/notes.md"), "lab/*.md", "a * in a glob reaches into subfolders, as in every row")
+        self.assertEqual(skip("lab/old/notes.txt"), "")
+        self.assertEqual(skip("experiments/deep/er/a.md"), "experiments/", "a folder covers everything under it")
         self.assertEqual(skip("experiments/a.md", "lab/notes.md"), "experiments/, lab/*.md")
         self.assertEqual(skip("experiments/a.md", "src/main.py"), "", "one file outside the scope means a review")
         self.assertEqual(skip("changelog.d/pr-x.md", "docs/CODE_OVERVIEW.md"), "", "bookkeeping alone is not an experiment")
@@ -56,6 +63,7 @@ class SkipUnitTest(unittest.TestCase):
         self.assertTrue(text.startswith(review.MARKER))
         self.assertIn("Not run: every changed file is under experiments/", text)
         self.assertIn("Owner's approval still apply", text)
+        self.assertEqual(review.skipped_sign_off_line("experiments/"), "No peer review ran: every changed file is under skip-review experiments/")
 
 
 class SkipSandboxTest(ReviewBase):
@@ -77,6 +85,9 @@ class SkipSandboxTest(ReviewBase):
         self.assertEqual(tofix.open_count(self.to_fix(number)), 0)
         body = sb.fake("x").get_pr("org/app", number)["body"]
         self.assertIn("Peer review (fresh session): not used", body)
+        sign_off = sb.fake("x").find_comment("org/app", number, preflight.SIGN_OFF_MARKER)["body"]
+        self.assertIn("- No peer review ran: every changed file is under skip-review app/experiments/", sign_off)
+        self.assertNotIn("Peer review: ", sign_off, "no round count when no review ran")
         self.assertNotIn(number, sb.poll()["merged"], "the Owner still approves")
         sb.approve(number)
         self.assertIn(number, sb.poll()["merged"])
@@ -86,6 +97,16 @@ class SkipSandboxTest(ReviewBase):
         self.assertIn("rename it", self.to_fix(mixed))
         sb.approve(mixed)
         self.assertNotIn(mixed, sb.poll()["merged"], "a file outside the scope gets the usual review and its blocker holds")
+
+        git(["rm", "-q", "app/util.py"], sb.agent)
+        git(["commit", "-qm", "Drop the helper"], sb.agent)
+        sb.open_pr("Add an experiment and a helper")
+        sb.poll()
+        self.assertIn("Not run: every changed file is under app/experiments/", self.review_comment(mixed))
+        self.assertNotIn("rename it", self.to_fix(mixed), "the blocker from the earlier head is dropped once the PR is in scope")
+        self.assertEqual(tofix.open_count(self.to_fix(mixed)), 0)
+        sb.approve(mixed)
+        self.assertIn(mixed, sb.poll()["merged"])
 
     def test_a_pr_cannot_add_its_own_skip_row(self):
         sb = self.sb

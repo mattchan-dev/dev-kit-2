@@ -815,9 +815,11 @@ def override_line(head: str) -> str:
 
 def review_extra(pr: Dict[str, Any], record: Dict[str, Any], reviews: List[Dict[str, Any]], settings: Settings,
                  fix: Dict[str, Any]) -> List[tuple]:
-    """Sign-off lines from peer review that never hold the merge by themselves: a note when the Runner re-tested a
-    reviewer tool, and, while the review gate blocks a passing head, the Owner's override line for that head."""
+    """Sign-off lines from peer review that never hold the merge by themselves: a note when no review ran (skip-review), a
+    note when the Runner re-tested a reviewer tool, and, while the review gate blocks a passing head, the Owner's override line for that head."""
     items: List[tuple] = []
+    if record.get("review_skipped"):
+        items.append(("info", review.skipped_sign_off_line(record["review_skipped"]), ""))
     for done in review.current(reviews, pr["head_sha"], record.get("base")):
         if done.get("retest"):
             items.append(("info", done["retest"], ""))
