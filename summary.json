@@ -1,0 +1,21 @@
+{
+ "pr": 72,
+ "results": [
+  {
+   "feature": "runner pr lifecycle",
+   "kind": "model",
+   "required": false,
+   "ok": true,
+   "retried": false,
+   "attempts": 1,
+   "seconds": 13.1,
+   "evidence_dir": "runner-pr-lifecycle",
+   "tail": [
+    "runner pr lifecycle: 22840 states, 70228 transitions (pushes <= 2, main moves <= 1, round limit 2)",
+    "all invariants hold: certified, cleared, once, approval, carry, no-revert, loop-ends"
+   ],
+   "command": "python3 tests/models/pr_lifecycle.py",
+   "flaky": false
+  }
+ ]
+}
