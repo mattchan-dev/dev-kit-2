@@ -1,7 +1,7 @@
 # Owner-only. Which kit judges this project, and the signing key of every Runner host (host-key.<name>).
 # Changed only in a PR the Owner approves (`kit upgrade`, or adding a host's key).
-version=release-9
-checksum=sha256:8088e65b849b6c6b4e9e48fe4ed98c12be7081de89a80e056737cd4e9cee1f69
+version=release-11
+checksum=sha256:5742eba10e2da276fd7444dfb6477e56f6e55bcc5c4a1f1483f9b389ababc280
 source=https://github.com/mattchan-dev/dev-kit-2/releases/download
 host-key.mac=ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIVnVLQnDuSkKuWcwAnY+wxNmT7L2G0ds436kddPBRoZ
 host-key.thinkpad=ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFV59au/HJoPTohSKILOL6WbdeCLDVAStXHJTbV79Wfs
