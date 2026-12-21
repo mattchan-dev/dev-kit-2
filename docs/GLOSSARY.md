@@ -22,5 +22,6 @@ The users' own words for features, alphabetical. Feature proofs are named with t
 - **review loop**: every problem on a PR goes back to the agent through one To fix list until it is fixed, answered or ticked by the Owner.
 - **review items survive a failed check**: when the Runner's full check fails on a new push (a merge conflict, say), no review runs on it, and the To fix list keeps the reviewer items still open from the earlier head instead of dropping them.
 - **reviewer agreement**: the agent settles each reviewer blocker by fixing it, or by deferring or declining it with a reason the reviewer accepts on a fresh look at the same head; when the review still blocks, the Owner can override it for that one head with a tick and a reason.
+- **skip review**: a PR that changes only files in folders the Owner names with `skip-review in=...` (experiments, say) gets no peer review and merges on the Owner's approval; a file outside those folders, or an owner-only file, brings the usual review back.
 - **scripted marks**: the kit sets the preflight marks it can prove and writes them in the PR body; the agent marks only judgment habits.
 - **two-way door**: a door whose action can be undone; the Owner may say yes to all of them for a while (`kit door yes two-way`). Its old name was ask-first. A one-way door cannot be undone and needs a yes for every run.

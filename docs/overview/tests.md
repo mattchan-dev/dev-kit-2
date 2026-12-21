@@ -52,6 +52,8 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 
 - `proofs/scripted_marks.py`: the `scripted marks` feature proof: the kit sets the marks it can prove, the agent types over one, and the Runner writes it back and keeps the sign-off box in step. Runs on the verify driver.
 
+- `proofs/skip_review.py`: the `skip review` feature proof: with `skip-review in=app/experiments/`, a PR inside it merges on the Owner's approval with no review while a trusted reviewer would block, and a PR with a file outside it is held.
+
 - `props/pr_body_marks.py`: the `pr body marks` property row: marks the kit writes read back on the new and old habit lists, and a mark pasted or quoted outside the preflight section never adds a mark or a sign-off line.
 
 - `props/prop.py`: the property rows' shared runner: seed and case count from `KIT_SEED`/`KIT_RUNS`, the reproduce line first, the failing case's number.
@@ -145,6 +147,8 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 - `test_review_loop.py`: the review loop (findings, Owner comments only, answers, ticks, `kit pr --watch` reading only the Gatekeeper's list, the scheduled watcher, the round limit).
 
 - `test_rules.py`: small rule cases.
+
+- `test_skip_review.py`: `skip-review` rows: which changes skip review (bookkeeping left out, owner-only files and refused rows never), the settings check, the merge rule, the not-used mark, and in a sandbox a skipped PR merging while a mixed one and a self-exempting one are reviewed.
 
 - `test_skipped_marks.py`: marks read only from the preflight section, a failed check keeping the review items (the Dec 18 case), the hotspots sweep, the verify driver's scenarios, and each property row on a fixed seed.
 

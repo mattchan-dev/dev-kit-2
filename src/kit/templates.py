@@ -53,6 +53,8 @@ no-skip  in={code_scope}
 # option   review-guide  docs/REVIEW.md
 # suggest points for that guide from repeated review findings, in one issue (monthly, weekly or off; default monthly):
 # option   review-guide-suggest  monthly
+# folders whose PRs need no peer review, such as experiments (owner-only files are always reviewed):
+# skip-review  in=experiments/
 
 # maintenance bots: routine chores run by the Runner host as the runner user; a change becomes a PR (never merged by the bot)
 # maintenance  refresh-data  run="python3 scripts/refresh.py"  every=daily  title="refresh data"

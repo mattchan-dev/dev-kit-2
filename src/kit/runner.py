@@ -474,6 +474,7 @@ def supervise(ws: Workspace, pr: Dict[str, Any], base: str, settings: Settings, 
         habits = preflight.habits_from(ws.show(base, "PREFLIGHT.md"))
         todo_new = new_todo_items(ws, base, candidate.commit)
         record.update(ok=ok, tree=candidate.tree, candidate_commit=candidate.commit, generated=candidate.generated,
+                      review_skipped=review.review_skip(settings, sorted(changed)),
                       results=[r.to_dict() for r in results], seconds=round(time.time() - started, 1), habits=habits,
                       sign_off=preflight.sign_off_items("", habits, checks.owner_files_changed(changed), todo_new),
                       checked_skips=[text for kind, text in preflight.sign_off_items(pr.get("body") or "", habits, [], [])
@@ -796,7 +797,7 @@ def to_fix_state(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], revi
     owner = settings.role_login("owner")
     comments = doors.mark_tampered(gh, ws.repo, gh.list_comments(ws.repo, number))
     items = tofix.collect(record, reviews, comments, gh.reviews(ws.repo, number), owner, settings.role_login("agent"),
-                          earlier_reviews(ws, pr, record.get("base", "")))
+                          [] if record.get("review_skipped") else earlier_reviews(ws, pr, record.get("base", "")))
     existing = gh.find_comment(ws.repo, number, tofix.MARKER, gh.login)
     ticks = tofix.owner_ticks(gh.comment_revisions(ws.repo, existing["id"]), owner) if existing and existing["author"] == gh.login else {}
     round_number = review_round(ws, pr)
@@ -822,7 +823,7 @@ def review_extra(pr: Dict[str, Any], record: Dict[str, Any], reviews: List[Dict[
             items.append(("info", done["retest"], ""))
     if record.get("ok"):
         problem = review.merge_problem(reviews, pr["head_sha"], settings, owner_files_in(record), record.get("base"),
-                                       tofix.blockers_cleared(fix["items"], fix["ticks"]))
+                                       tofix.blockers_cleared(fix["items"], fix["ticks"]), bool(record.get("review_skipped")))
         if problem:
             items.append(("override", override_line(pr["head_sha"]), "peer review blocks: %s" % problem))
     return items
@@ -988,7 +989,7 @@ def merge(ws: Workspace, number: int, settings: Settings, record: Optional[Dict[
     fix = to_fix_state(ws, pr, record, reviews, settings)
     overridden = ""
     problem = review.merge_problem(reviews, pr["head_sha"], settings, owner_files_in(record), base,
-                                   tofix.blockers_cleared(fix["items"], fix["ticks"]))
+                                   tofix.blockers_cleared(fix["items"], fix["ticks"]), bool(record.get("review_skipped")))
     if problem:
         ticked = sign_off_ticks(gh, ws.repo, number, owner).get(override_line(pr["head_sha"]))
         if not (ticked and fix["override"]):
@@ -1269,14 +1270,16 @@ def check_pr(ws: Workspace, host: hostmod.Host, number: int, merge_ready: bool) 
                 checked["needs_update"] = True
             summary["checked"].append(checked)
         reviews: List[Dict[str, Any]] = []
-        if record.get("ok") and review.reviewers(settings):
+        if record.get("ok") and review.reviewers(settings) and record.get("review_skipped"):
+            gh.upsert_comment(repo, number, review.MARKER, review.render_skipped(record["review_skipped"]))
+        elif record.get("ok") and review.reviewers(settings):
             runner_fn, isolated = reviewer_setup(host, gh)
             reviews = peer_review(ws, pr, record, settings, runner_fn, isolated)
         refresh_marks(ws, pr, record, reviews, settings)
         fix = to_fix_state(ws, pr, record, reviews, settings)
         post_to_fix(ws, pr, fix)
         post_sign_off(gh, repo, pr, record, settings.role_login("owner"), reviews,
-                      tofix.loop_sign_off(fix) + review_extra(pr, record, reviews, settings, fix), review_round=fix["round"] if review.reviewers(settings) else None)
+                      tofix.loop_sign_off(fix) + review_extra(pr, record, reviews, settings, fix), review_round=fix["round"] if review.reviewers(settings) and not record.get("review_skipped") else None)
         summary["prs"] = [pr_view(pr, record, reviews)]
         if record.get("ok") and merge_ready:
             try:

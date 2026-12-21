@@ -25,7 +25,7 @@ can add the row and a reviewer can raise it. It is a hint, never a mark.
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
-from kit import doors, errors, fixproof, generate, gitutil, nocomments, preflight, rules
+from kit import doors, errors, fixproof, generate, gitutil, nocomments, preflight, review, rules
 from kit.settings import Settings, parse_rows
 
 KIT = "kit: "
@@ -68,6 +68,7 @@ class Evidence:
         self.named: List[str] = []
         self.reviewer_rows = 0
         self.reviews: Optional[List[Dict[str, Any]]] = None
+        self.review_skipped = ""
         self.review_round: Optional[int] = None
         self.one_way_rows = 0
         self.doors: Optional[List[Tuple[str, bool]]] = None
@@ -99,6 +100,7 @@ def from_git(root: str, base: str, head: str, main_settings: Settings) -> Eviden
     evidence.property_rows = len(main_settings.of("property"))
     evidence.model_rows = len(main_settings.of("model"))
     evidence.reviewer_rows = len(main_settings.of("reviewer"))
+    evidence.review_skipped = review.review_skip(main_settings, changed)
     evidence.one_way_rows = len([r for r in main_settings.of("door") if r.args[1:2] == ["one-way"]])
     row = fixproof.row_of(main_settings)
     if row is not None:
@@ -302,6 +304,8 @@ def review_mark(e: Evidence) -> Mark:
 
 
 def review_verdict(e: Evidence) -> Mark:
+    if e.review_skipped:
+        return preflight.NOT_USED, KIT + "every changed file is under skip-review %s on main, so no peer review runs" % e.review_skipped
     if not e.reviewer_rows:
         return "skipped", KIT + "main's kit-settings has no reviewer rows"
     if e.reviews is None:
