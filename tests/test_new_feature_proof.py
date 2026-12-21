@@ -3,6 +3,7 @@ test-drive of it without running it (docs/plans/new-feature-proof.md): it counts
 head, its evidence is published and the feature passed with exactly the row's command. The sign-off line says why it
 does not count otherwise, and the reviewer is told to check the new row's proof."""
 import os
+import tempfile
 import unittest
 
 from harness import SandboxTest, git
@@ -72,6 +73,7 @@ class JudgeAuthorProofsTest(unittest.TestCase):
             (summary(), lambda c: ["src/app.py"], "ran on abc1234, and the code changed since"),
             (summary(), lambda c: None, "ran on abc1234, and the code changed since"),
             (summary(commit=""), docs_only, "no published evidence commit"),
+            (summary(commit="yes"), docs_only, "no published evidence commit"),
             (summary(results=[{"feature": "prints the report", "kind": "property", "ok": True, "command": "sh tests/proofs/report.sh"}]),
              docs_only, "did not run it"),
             (summary(results=[]), docs_only, "did not run it"),
@@ -130,6 +132,16 @@ class ReviewerPromptTest(unittest.TestCase):
         text = review.prompt({"number": 1, "title": "t"})
         self.assertIn("When the diff adds a `feature` row to kit-settings, check its proof", text)
         self.assertIn("always passes, such as `true`", text)
+        self.assertIn("posted run in author-evidence.md", text)
+
+    def test_the_packet_holds_the_authors_evidence(self):
+        with tempfile.TemporaryDirectory() as folder:
+            review.write_packet(folder, "diff", "rules", "evidence", "body", author_evidence="`sh tests/proofs/report.sh` ok")
+            with open(os.path.join(folder, "author-evidence.md"), encoding="utf-8") as handle:
+                self.assertEqual(handle.read(), "`sh tests/proofs/report.sh` ok")
+            review.write_packet(folder, "diff", "rules", "evidence", "body")
+            with open(os.path.join(folder, "author-evidence.md"), encoding="utf-8") as handle:
+                self.assertIn("posted no test-drive evidence", handle.read())
 
 
 class RunnerJudgesTheAuthorsProofTest(SandboxTest):
@@ -168,6 +180,7 @@ class RunnerJudgesTheAuthorsProofTest(SandboxTest):
         self.assertIn("skipped", line)
         self.assertIn('feature "prints the report" is new in this PR', line)
         self.assertIn("and the code changed since", line)
+        self.assertNotIn("kit-settings has no feature or property by that name", sb.fake("agent").get_pr("org/app", number)["body"])
 
     def test_a_stale_test_drive_posts_no_summary_so_it_does_not_count(self):
         sb = self.sb

@@ -456,8 +456,8 @@ AUTHOR_CHECKED = "author's proof on %s, checked by the Runner (not re-run)"
 def author_summary_line(head: str, dirty: bool, evidence_commit: str, results: List[Dict[str, Any]]) -> str:
     """The machine-readable line in the author-evidence comment that the Runner judges a new feature row's proof by."""
     data = {"head": head, "dirty": dirty, "evidence_commit": evidence_commit,
-            "results": [{"feature": r.get("feature"), "kind": r.get("kind"), "ok": bool(r.get("ok")), "command": r.get("command") or ""}
-                        for r in results]}
+            "results": [{"feature": r.get("feature"), "kind": r.get("kind"), "ok": bool(r.get("ok")),
+                         "command": r.get("command") or ""} for r in results]}
     return "<!-- kit:author-summary %s -->" % base64.b64encode(json.dumps(data, sort_keys=True).encode()).decode()
 
 
@@ -502,7 +502,7 @@ def _author_problem(name: str, command: str, summary: Optional[Dict[str, Any]],
         return "the author's test-drive ran with uncommitted changes"
     if not is_fresh(summary, changed_since):
         return "the author's test-drive ran on %s, and the code changed since" % str(summary.get("head", "?"))[:7]
-    if not summary.get("evidence_commit"):
+    if not re.fullmatch(r"[0-9a-f]{40}", str(summary.get("evidence_commit", ""))):
         return "the author's test-drive records no published evidence commit"
     result = next((r for r in summary["results"]
                    if isinstance(r, dict) and r.get("feature") == name and r.get("kind") == "feature"), None)
