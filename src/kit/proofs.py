@@ -449,7 +449,7 @@ def render_evidence(results: List[Dict[str, Any]], files: List[Dict[str, Any]], 
 
 
 AUTHOR_EVIDENCE_MARKER = "<!-- kit:author-evidence -->"
-AUTHOR_SUMMARY = re.compile(r"^<!-- kit:author-summary ([A-Za-z0-9+/=]+) -->$", re.M)
+AUTHOR_SUMMARY = re.compile(r"<!-- kit:author-summary ([A-Za-z0-9+/=]+) -->")
 AUTHOR_CHECKED = "author's proof on %s, checked by the Runner (not re-run)"
 
 
@@ -462,8 +462,10 @@ def author_summary_line(head: str, dirty: bool, evidence_commit: str, results: L
 
 
 def read_author_summary(comment_body: Optional[str]) -> Optional[Dict[str, Any]]:
-    """That line's data, or None when the comment has none or it does not parse."""
-    match = AUTHOR_SUMMARY.search(comment_body or "")
+    """That line's data, or None when the comment's last line is not one (a copy quoted in an evidence file earlier in
+    the comment never counts) or it does not parse."""
+    lines = (comment_body or "").replace("\r\n", "\n").strip().split("\n")
+    match = AUTHOR_SUMMARY.fullmatch(lines[-1].strip())
     if not match:
         return None
     try:
@@ -487,9 +489,8 @@ def judge_author_proofs(new_rows: Dict[str, str], summary: Optional[Dict[str, An
     exactly the command the new row names. The row is in kit-settings, so the Owner approves that command anyway."""
     judged = {}
     for name, command in sorted(new_rows.items()):
-        judged[name] = (False, _author_problem(name, command, summary, changed_since) or "")
-        if not judged[name][1]:
-            judged[name] = (True, AUTHOR_CHECKED % str(summary.get("head", ""))[:7])
+        problem = _author_problem(name, command, summary, changed_since)
+        judged[name] = (not problem, problem or AUTHOR_CHECKED % str((summary or {}).get("head", ""))[:7])
     return judged
 
 
@@ -502,15 +503,19 @@ def _author_problem(name: str, command: str, summary: Optional[Dict[str, Any]],
     if not is_fresh(summary, changed_since):
         return "the author's test-drive ran on %s, and the code changed since" % str(summary.get("head", "?"))[:7]
     if not summary.get("evidence_commit"):
-        return "the author's evidence is not published on the PR's evidence ref"
-    result = next((r for r in summary["results"] if isinstance(r, dict) and r.get("feature") == name), None)
+        return "the author's test-drive records no published evidence commit"
+    result = next((r for r in summary["results"]
+                   if isinstance(r, dict) and r.get("feature") == name and r.get("kind") == "feature"), None)
     if result is None:
         return "the author's test-drive did not run it"
     if result.get("command") != command:
-        return "the author ran `%s`, but the new row's proof is `%s`" % (str(result.get("command")).replace("`", "'"), command.replace("`", "'"))
+        ran = str(result.get("command")).replace("`", "'")
+        return "the author ran `%s`, but the new row's proof is `%s`" % (ran, command.replace("`", "'"))
     if not result.get("ok"):
         return "it failed in the author's test-drive"
     return ""
+
+
 SIGNERS = {"gatekeeper": "kit-gatekeeper", "agent": "kit-agent"}
 
 

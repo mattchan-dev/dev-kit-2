@@ -5,7 +5,7 @@ does not count otherwise, and the reviewer is told to check the new row's proof.
 import os
 import unittest
 
-from harness import SandboxTest
+from harness import SandboxTest, git
 
 from kit import marks, preflight, proofs, review
 
@@ -33,6 +33,14 @@ class AuthorSummaryLineTest(unittest.TestCase):
         data = proofs.read_author_summary("### Evidence\n\n" + line + "\n")
         self.assertEqual(data["results"], [{"feature": "x", "kind": "feature", "ok": True, "command": "sh a.sh --> <!-- kit:to-fix -->"}])
         self.assertEqual((data["head"], data["dirty"], data["evidence_commit"]), ("abc", False, "c" * 40))
+
+    def test_only_the_comments_last_line_counts(self):
+        quoted = proofs.author_summary_line("bad", False, "c" * 40, [{"feature": "x", "kind": "feature", "ok": True, "command": "true"}])
+        real = proofs.author_summary_line("good", False, "c" * 40, [])
+        log = "- [run.log](u) (full file):\n```\n%s\n```\n" % quoted
+        self.assertEqual(proofs.read_author_summary("### Evidence\n" + log + "\n" + real + "\n")["head"], "good")
+        self.assertIsNone(proofs.read_author_summary("### Evidence\n" + log))
+        self.assertEqual(proofs.read_author_summary(("### Evidence\n" + real + "\n").replace("\n", "\r\n"))["head"], "good")
 
     def test_a_comment_without_the_line_or_with_garbage_gives_nothing(self):
         self.assertIsNone(proofs.read_author_summary("### Evidence\nno line\n"))
@@ -63,11 +71,13 @@ class JudgeAuthorProofsTest(unittest.TestCase):
             (summary(dirty=True), docs_only, "uncommitted changes"),
             (summary(), lambda c: ["src/app.py"], "ran on abc1234, and the code changed since"),
             (summary(), lambda c: None, "ran on abc1234, and the code changed since"),
-            (summary(commit=""), docs_only, "not published"),
+            (summary(commit=""), docs_only, "no published evidence commit"),
+            (summary(results=[{"feature": "prints the report", "kind": "property", "ok": True, "command": "sh tests/proofs/report.sh"}]),
+             docs_only, "did not run it"),
             (summary(results=[]), docs_only, "did not run it"),
-            (summary(results=[{"feature": "prints the report", "ok": True, "command": "true"}]), docs_only,
+            (summary(results=[{"feature": "prints the report", "kind": "feature", "ok": True, "command": "true"}]), docs_only,
              "the author ran `true`, but the new row's proof is `sh tests/proofs/report.sh`"),
-            (summary(results=[{"feature": "prints the report", "ok": False, "command": "sh tests/proofs/report.sh"}]), docs_only,
+            (summary(results=[{"feature": "prints the report", "kind": "feature", "ok": False, "command": "sh tests/proofs/report.sh"}]), docs_only,
              "failed in the author's test-drive"),
         ]
         for found, changed, why in cases:
@@ -147,9 +157,21 @@ class RunnerJudgesTheAuthorsProofTest(SandboxTest):
         self.assertIn('feature "prints the report": author\'s proof on', line)
         self.assertIn("checked by the Runner (not re-run)", line)
 
-    def test_code_changed_after_the_test_drive_keeps_it_skipped_and_says_why(self):
+    def test_code_pushed_after_the_posted_run_keeps_it_skipped_and_says_why(self):
         sb = self.sb
-        sb.branch("stale")
+        self.open_with_new_row("stale")
+        number = sb.fake("agent").list_open_prs("org/app")[0]["number"]
+        sb.commit({"app/report.txt": "report\n"}, "Report text")
+        git(["push", "-q", "origin", "HEAD:refs/heads/stale"], sb.agent, env={"KIT_FAKE_PUSHER": "agent"})
+        sb.poll()
+        line = self.proof_line(sb.fake("agent").get_pr("org/app", number)["body"])
+        self.assertIn("skipped", line)
+        self.assertIn('feature "prints the report" is new in this PR', line)
+        self.assertIn("and the code changed since", line)
+
+    def test_a_stale_test_drive_posts_no_summary_so_it_does_not_count(self):
+        sb = self.sb
+        sb.branch("undriven")
         with open(os.path.join(sb.agent, "kit-settings"), encoding="utf-8") as handle:
             settings = handle.read()
         sb.commit({"kit-settings": settings + ROW, "tests/proofs/report.sh": REPORT}, "Report command")
@@ -158,8 +180,6 @@ class RunnerJudgesTheAuthorsProofTest(SandboxTest):
         number = sb.open_pr("Report command")
         sb.poll()
         line = self.proof_line(sb.fake("agent").get_pr("org/app", number)["body"])
-        self.assertIn("skipped", line)
-        self.assertIn('feature "prints the report" is new in this PR', line)
         self.assertIn("posted no test-drive evidence", line)
 
 
