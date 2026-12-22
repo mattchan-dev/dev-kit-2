@@ -6,6 +6,7 @@ Newest first. Each PR adds a file in `changelog.d/` with `kit changelog add`; th
 
 - PRs that change only folders named by a skip-review row (experiments, say) get no peer review and merge on the Owner's approval
 - The Owner can ask for a review on a PR that skip-review exempts by commenting request-review
+- Upgrade the kit from release-9 to release-11
 
 ## 2026-12-20
 
