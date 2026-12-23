@@ -141,7 +141,7 @@ class FeatureTourTest(unittest.TestCase):
         row, = features.load_text(text, "tour output").of("reviewer")
         self.assertEqual(row.opts["session"], "json:thread_id")
         self.assertTrue(row.opts["run"].startswith('PATH="$HOME/.local/bin:$PATH" codex exec '))
-        self.assertIn("--sandbox read-only", row.opts["run"])
+        self.assertIn("default_permissions=kit-review", row.opts["run"])
         self.assertEqual(row.opts["trusted"], "no")
         self.assertIn("option   review-rounds  3", text)
         again = []

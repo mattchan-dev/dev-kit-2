@@ -13,7 +13,9 @@ from kit.settings import Settings, load_text
 
 CODEX_REVIEWER = (
     "reviewer codex  run='PATH=\"$HOME/.local/bin:$PATH\" codex exec --ignore-user-config "
-    "--config approval_policy=never --web-search disabled --json --sandbox read-only --skip-git-repo-check -'  "
+    "--config approval_policy=never --config default_permissions=kit-review "
+    "--config \"permissions.kit-review.filesystem={\\\":root\\\"=\\\"deny\\\",\\\":minimal\\\"=\\\"read\\\",\\\":workspace_roots\\\"=\\\"read\\\",\\\"$HOME/.local/lib/node_modules/@openai/codex\\\"=\\\"read\\\"}\" "
+    "--web-search disabled --json --skip-git-repo-check -'  "
     "session=json:thread_id  version='PATH=\"$HOME/.local/bin:$PATH\" codex --version'  trusted=no"
 )
 

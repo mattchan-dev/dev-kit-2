@@ -92,6 +92,8 @@ When the review gate still blocks a passing head (a `changes` verdict with nothi
 
 Set up on the Runner host, as the Owner:
 
+The Codex setup tour uses a read-only permissions profile for the review packet. The reviewer’s credentials stay outside the model’s filesystem scope. Install the Codex npm package under the reviewer user’s `~/.local` prefix for that profile.
+
 Steps 1 and 2 in one command for Codex or Claude: `sudo kit reviewer setup codex --repo <org>/<repo>` (agy by hand, as below).
 
 1. Sign in to each tool as the reviewer user: `sudo -u kit-reviewer -H codex login` (or `claude`, `agy`), then quit. Its logins stay in `/Users/kit-reviewer` (mode 700).
