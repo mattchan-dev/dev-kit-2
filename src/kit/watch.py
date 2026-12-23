@@ -42,7 +42,7 @@ LOG_KEEP_S = 14 * 86400
 STOP_GRACE_S = 10
 CLAUDE_TOOLS = ["Read", "Edit", "Write", "Glob", "Grep", "Bash(git:*)", "Bash(kit:*)", "Bash(python3:*)", "Bash(python3.9:*)",
                 "Bash(cd:*)", "Bash(ls:*)", "Bash(cat:*)", "Bash(grep:*)", "Bash(head:*)", "Bash(tail:*)", "Bash(wc:*)"]
-CLAUDE_PROMPT = (
+AGENT_PROMPT = (
     "You were started by `kit watch` because a PR you wrote has new items on its To fix list. The PR, its branch and "
     "the list are below; this folder is a worktree of that branch. Read AGENTS.md first and follow it. You want this PR "
     "to merge, so settle every item. A BLOCKER must be fixed, or answered with `kit answer <id> \"defer: <reason>\"` (it "
@@ -404,7 +404,26 @@ def stop(proc: subprocess.Popen) -> None:
 
 def claude_command(allow: Optional[List[str]] = None) -> str:
     tools = ",".join(CLAUDE_TOOLS + list(allow or []))
-    return "claude -p %s --permission-mode acceptEdits --allowedTools %s" % (shlex.quote(CLAUDE_PROMPT), shlex.quote(tools))
+    return "claude -p %s --permission-mode acceptEdits --allowedTools %s" % (shlex.quote(AGENT_PROMPT), shlex.quote(tools))
+
+
+
+def codex_argv(root: str) -> List[str]:
+    common_dir = gitutil.out(["rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=root)
+    worktree_git_dir = gitutil.out(["rev-parse", "--absolute-git-dir"], cwd=root)
+    if common_dir == worktree_git_dir:
+        raise errors.KitError("Codex PR follow-up must run in a linked worktree")
+    filesystem = "{%s}" % ", ".join(
+        '%s="write"' % json.dumps(path) for path in (common_dir, worktree_git_dir)
+    )
+    return [
+        "codex", "exec", "--ignore-user-config", "--web-search", "disabled", "--enable", "network_proxy",
+        "--config", "approval_policy=never", "--config", "default_permissions=kit-watch",
+        "--config", 'permissions.kit-watch.extends=":workspace"',
+        "--config", "permissions.kit-watch.filesystem=" + filesystem,
+        "--config", 'permissions.kit-watch.network={enabled=true,domains={"github.com"="allow","api.github.com"="allow"}}',
+        AGENT_PROMPT,
+    ]
 
 
 def schedule(system: str, home: str, clone: str, watch_argv: List[str], every_s: int = 120) -> Dict[str, Any]:

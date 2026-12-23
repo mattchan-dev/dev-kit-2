@@ -3,6 +3,8 @@ import argparse
 import getpass
 import json
 import os
+import shlex
+import subprocess
 import sys
 from typing import List, Optional, Tuple
 
@@ -359,7 +361,7 @@ def answer_pairs(words: List[str]) -> List[Tuple[str, str]]:
 
 
 WATCH_AGENT_OPTIONS = [
-    opt("--agent", choices=["claude"], help="start Claude Code headless with the kit's prompt and an allowlist of commands"),
+    opt("--agent", choices=["codex", "claude"], help="start Codex or Claude Code with the kit's follow-up prompt"),
     opt("--agent-command", help="or any shell command that starts an agent session; it reads the PR line and the To fix list on stdin"),
     opt("--allow", action="append", default=[], help="with --agent claude: one more allowed tool, e.g. \"Bash(make:*)\" (repeatable)"),
     opt("--limit-minutes", type=float, default=watch.DEFAULT_LIMIT_S / 60, help="stop a session after this many minutes"),
@@ -368,15 +370,19 @@ WATCH_AGENT_OPTIONS = [
 
 
 def agent_command(args) -> str:
+    if args.allow and args.agent != "claude":
+        raise errors.KitError("--allow is only available with --agent claude")
+    if args.agent == "codex":
+        return shlex.join(watch.kit_words() + ["watch", "codex"])
     if args.agent == "claude":
         return watch.claude_command(args.allow)
     if args.agent_command:
         return args.agent_command
-    raise errors.KitError("say which agent to start: --agent claude or --agent-command \"<cmd>\"")
+    raise errors.KitError("say which agent to start: --agent codex, --agent claude or --agent-command \"<cmd>\"")
 
 
 @command("watch", "Start an agent session for each of your PRs whose To fix list has new items for you (for a schedule)",
-         "kit watch --agent claude", list(WATCH_AGENT_OPTIONS), runnable_example=False)
+         "kit watch --agent codex", list(WATCH_AGENT_OPTIONS), runnable_example=False)
 def cmd_watch(args) -> int:
     root = repo_root()
     settings = settings_here(root)
@@ -404,21 +410,27 @@ def cmd_watch_session(args) -> int:
                              folder=watch.state_dir(args.worktree))
 
 
+@command("watch codex", "Start Codex in a linked PR worktree with the watcher prompt",
+         "kit watch codex", [], runnable_example=False)
+def cmd_watch_codex(args) -> int:
+    root = repo_root()
+    return subprocess.run(watch.codex_argv(root), cwd=root).returncode
+
+
 def watch_plan(args) -> dict:
     root = repo_root()
     argv = watch.which_kit() + ["watch"]
-    if args.agent == "claude":
-        argv += ["--agent", "claude"] + ["--allow=%s" % a for a in args.allow]
-    elif args.agent_command:
-        argv += ["--agent-command", args.agent_command]
+    agent_command(args)
+    if args.agent:
+        argv += ["--agent", args.agent] + ["--allow=%s" % a for a in args.allow]
     else:
-        raise errors.KitError("say which agent to start: --agent claude or --agent-command \"<cmd>\"")
+        argv += ["--agent-command", args.agent_command]
     argv += ["--limit-minutes", "%g" % args.limit_minutes, "--max-sessions", str(args.max_sessions)]
     return watch.schedule(watch.system_name(), os.path.expanduser("~"), root, argv)
 
 
 @command("watch install", "Run `kit watch` every 2 minutes from this clone, as this user (systemd user timer or launchd agent)",
-         "kit watch install --agent claude", list(WATCH_AGENT_OPTIONS) + [opt("--dry-run", action="store_true", help="only print the plan")],
+         "kit watch install --agent codex", list(WATCH_AGENT_OPTIONS) + [opt("--dry-run", action="store_true", help="only print the plan")],
          runnable_example=False)
 def cmd_watch_install(args) -> int:
     plan = watch_plan(args)
@@ -428,6 +440,13 @@ def cmd_watch_install(args) -> int:
         for argv in plan["install"]:
             print("$ " + " ".join(argv))
     else:
+        if args.agent == "codex":
+            try:
+                login = subprocess.run(["codex", "login", "status"], capture_output=True)
+            except FileNotFoundError:
+                raise errors.KitError("install Codex on the agent user's PATH before installing its timer")
+            if login.returncode:
+                raise errors.KitError("run `codex login` as the agent user before installing its timer")
         env = None
         if watch.system_name() == "linux":
             env = watch.user_bus_env(getpass.getuser(), os.getuid())

@@ -11,9 +11,11 @@ from typing import Callable, List, NamedTuple, Optional, Tuple
 
 from kit.settings import Settings, load_text
 
-CLAUDE_REVIEWER = ('reviewer claude  run="claude -p --output-format json --allowedTools Read,Grep,Glob '
-                   '--disallowedTools Bash,Edit,Write,WebFetch,WebSearch"  session=json:session_id  '
-                   'version="claude --version"  trusted=no')
+CODEX_REVIEWER = (
+    "reviewer codex  run='PATH=\"$HOME/.local/bin:$PATH\" codex exec --ignore-user-config "
+    "--config approval_policy=never --web-search disabled --json --sandbox read-only --skip-git-repo-check -'  "
+    "session=json:thread_id  version='PATH=\"$HOME/.local/bin:$PATH\" codex --version'  trusted=no"
+)
 
 
 class Feature(NamedTuple):
@@ -94,10 +96,10 @@ FEATURES: List[Feature] = [
     Feature("peer-review", "Peer review by a second AI",
             "After the full check passes, a fresh AI session (run as the reviewer user, read-only) reviews the PR and "
             "posts its findings; advice until you mark the row trusted=yes.",
-            CLAUDE_REVIEWER, lambda s: bool(kinds(s, "reviewer")),
+            CODEX_REVIEWER, lambda s: bool(kinds(s, "reviewer")),
             never("it catches what tests miss, but turn it on only after `sudo kit reviewer setup` on the Runner host, or every "
                   "review fails until then"),
-            "On the Runner host, once: sudo kit reviewer setup claude --repo <org>/<repo>"),
+            "On the Runner host, once: sudo kit reviewer setup codex --repo <org>/<repo>"),
     Feature("review-rounds", "Review loop limit",
             "The agent fixes To fix items on its own; after this many rounds the kit stops waking it and hands the PR to "
             "you.", "option   review-rounds  3", option_on("review-rounds"),
