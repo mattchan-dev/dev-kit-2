@@ -129,21 +129,26 @@ class FeatureTourTest(unittest.TestCase):
 
     def test_each_yes_adds_its_row_once_and_a_second_tour_skips_it(self):
         asked = []
-        on, left = features.tour(self.root, lambda q, d: asked.append((q, d)) or d or "reviewer claude" in q, say=lambda line: None)
-        self.assertEqual([d for q, d in asked if "reviewer claude" in q], [False])
+        on, left = features.tour(self.root, lambda q, d: asked.append((q, d)) or d or "reviewer codex" in q, say=lambda line: None)
+        self.assertEqual([d for q, d in asked if "reviewer codex" in q], [False])
         self.assertIn("peer-review", on)
         self.assertIn("review-rounds", on)
         self.assertNotIn("auto-merge", on)
         self.assertIn("ios", left)
         with open(os.path.join(self.root, "kit-settings")) as handle:
             text = handle.read()
-        self.assertEqual(text.count("reviewer claude"), 1)
+        self.assertEqual(text.count("reviewer codex"), 1)
+        row, = features.load_text(text, "tour output").of("reviewer")
+        self.assertEqual(row.opts["session"], "json:thread_id")
+        self.assertTrue(row.opts["run"].startswith('PATH="$HOME/.local/bin:$PATH" codex exec '))
+        self.assertIn("default_permissions=kit-review", row.opts["run"])
+        self.assertEqual(row.opts["trusted"], "no")
         self.assertIn("option   review-rounds  3", text)
         again = []
         path = os.path.join(self.root, "kit-settings")
         os.utime(path, (1, 1))
         features.tour(self.root, lambda q, d: again.append(q) or False, say=lambda line: None)
-        self.assertFalse([q for q in again if "review-rounds" in q or "reviewer claude" in q])
+        self.assertFalse([q for q in again if "review-rounds" in q or "reviewer codex" in q])
         self.assertEqual(os.stat(path).st_mtime, 1)
 
     def test_the_xcode_project_makes_ios_fit(self):
@@ -781,6 +786,7 @@ class AgentAndProjectStepsTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"HOME": home}), mock.patch.object(setupcmd, "agent_token", return_value="tok"):
             steps = setupcmd.agent_steps(mock.Mock(repo=["org/app"]))
             self.assertEqual([s.needed() for s in steps], [True, True])
+            self.assertIn("watch install --agent codex", steps[1].argv[-1])
             os.makedirs(os.path.join(home, "kit-repos", "app", ".git"))
             os.makedirs(os.path.join(home, "Library", "LaunchAgents"))
             open(os.path.join(home, "Library", "LaunchAgents", "dev.kit.watch.plist"), "w").close()

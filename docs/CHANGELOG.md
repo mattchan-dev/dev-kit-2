@@ -5,6 +5,7 @@ Newest first. Each PR adds a file in `changelog.d/` with `kit changelog add`; th
 ## 2026-12-23
 
 - Use OpenAI Codex for dev-kit-2 peer review
+- Use Codex by default for new reviewer and PR follow-up setups
 
 ## 2026-12-21
 

@@ -92,10 +92,16 @@ When the review gate still blocks a passing head (a `changes` verdict with nothi
 
 Set up on the Runner host, as the Owner:
 
-Steps 1 and 2 in one command for claude or codex: `sudo kit reviewer setup claude --repo <org>/<repo>` (agy by hand, as below).
+The Codex setup tour adds the reviewer row. The profile gives Codex read access to the review packet and runtime files. Reviewer credentials stay outside that scope. The setup command signs in and tests the reviewer row on the target branch.
 
-1. Sign in to each tool as the reviewer user: `sudo -u kit-reviewer -H claude` (or `codex login`, `agy`), then quit. Its logins stay in `/Users/kit-reviewer` (mode 700).
-2. As the gatekeeper user: `kit peer-review --test claude --repo <org>/<repo>`. It prints PASS or what is wrong.
+0. Install the Codex CLI as the reviewer user.
+
+       sudo -u kit-reviewer -H bash -lc 'npm install --global --prefix "$HOME/.local" @openai/codex'
+
+Steps 1 and 2 in one command for Codex or Claude: `sudo kit reviewer setup codex --repo <org>/<repo>` (agy by hand, as below).
+
+1. Sign in to each tool as the reviewer user: `sudo -u kit-reviewer -H codex login` (or `claude`, `agy`), then quit. Its logins stay in `/Users/kit-reviewer` (mode 700).
+2. As the gatekeeper user: `kit peer-review --test codex --repo <org>/<repo>`. It prints PASS or what is wrong.
 3. Set `trusted=yes` on the row in `kit-settings` (a PR, or an `owner-override` push).
 4. `kit host check` checks both ways: the runner user cannot read the gatekeeper's keys or the reviewer's login files (each file, so a mode 711 home is caught too), and the reviewer user cannot read the gatekeeper's keys or state. A missing runner or reviewer user fails the check.
 
@@ -105,8 +111,8 @@ Re-run a review: `kit peer-review --pr <n> --again`. If the runner is working on
 
 The Runner refreshes each PR's To fix list on every poll, also on a head it already certified, so a new Owner comment shows there within a poll. On the agent's always-on machine, in the agent's own clone and as the agent's user:
 
-    kit watch install --agent claude
+    kit watch install --agent codex
 
-That runs `kit watch --agent claude` every 2 minutes (a systemd user timer on Linux and WSL; a launchd agent on a Mac, which runs only while it is awake). On Linux an admin runs `sudo loginctl enable-linger <agent user>` once, so the timer runs with nobody logged in. The job uses a login shell, so the agent token and PATH from the user's profile apply.
+Install Codex and run `codex login` as the agent OS user first. The timer runs `kit watch --agent codex` every 2 minutes (a systemd user timer on Linux and WSL; a launchd agent on a Mac, which runs only while it is awake). On Linux an admin runs `sudo loginctl enable-linger <agent user>` once, so the timer runs with nobody logged in. The job uses a login shell, so the agent token and PATH from the user's profile apply.
 
-Each run starts one session per PR whose open items are new: a new head, or a new Owner comment on the same head. The same open items never start a second session, and after the round limit nothing starts. A session runs in a worktree of the PR's branch (never the main clone), gets the PR line and the To fix list on stdin, posts a claim comment on the PR when it starts and ends, and is stopped after 60 minutes (`--limit-minutes`). At most 2 run at once (`--max-sessions`). `kit pr --watch` posts the same claim, so a second host skips a PR another host's agent is on. Claude runs headless with an allowlist of tools (`--allow` adds one), never with every permission skipped. The allowlist is not a sandbox: it includes `git` and `python3`, which can run any code, so the agent machine's own user account (kit-agent) is what limits it. `kit watch status` shows the last run, live sessions and logs; `kit watch uninstall` removes the schedule. Other agents: `--agent-command "<cmd>"`.
+Each run starts one session per PR whose open items are new: a new head, or a new Owner comment on the same head. The same open items never start a second session, and after the round limit nothing starts. A session runs in a worktree of the PR's branch (never the main clone), gets the PR line and the To fix list on stdin, posts a claim comment on the PR when it starts and ends, and is stopped after 60 minutes (`--limit-minutes`). At most 2 run at once (`--max-sessions`). `kit pr --watch` posts the same claim, so a second host skips a PR another host's agent is on. Codex can write to the PR worktree, its own Git metadata, and the shared objects, refs and logs. Other worktrees, Git configuration and hooks stay read-only. Shell network access is limited to github.com and api.github.com. Its agent login is separate from the read-only reviewer. With `--agent claude`, Claude runs headless with an allowlist of tools (`--allow` adds one), never with every permission skipped. The allowlist is not a sandbox: it includes `git` and `python3`, which can run any code, so the agent machine's own user account (kit-agent) is what limits it. `kit watch status` shows the last run, live sessions and logs; `kit watch uninstall` removes the schedule. Other agents: `--agent-command "<cmd>"`.

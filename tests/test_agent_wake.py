@@ -17,7 +17,7 @@ from unittest import mock
 from harness import git
 from test_doors_review import ReviewBase
 
-from kit import preflight, review, runner, tofix, watch
+from kit import commands, errors, preflight, review, runner, tofix, watch
 from kit.settings import Row
 
 AGENT, GATEKEEPER = "agent", "kit-gatekeeper"
@@ -335,6 +335,54 @@ class CommandAndScheduleTest(unittest.TestCase):
         self.assertIn("kit pr --summary", line)
         self.assertIn("also fix each NOTE", line)
         self.assertIn("kit backlog add", line)
+
+    def test_codex_uses_a_linked_worktree_and_a_scoped_permissions_profile(self):
+        with mock.patch.object(watch.gitutil, "out", side_effect=["/test clone/.git", "/test clone/.git/worktrees/branch"]):
+            argv = watch.codex_argv("/test worktree")
+        self.assertEqual(argv[:2], ["codex", "exec"])
+        self.assertIn("default_permissions=kit-watch", argv)
+        filesystem = next(item for item in argv if item.startswith("permissions.kit-watch.filesystem="))
+        for name in ("/test clone/.git", "/test clone/.git/worktrees/branch/config.worktree"):
+            self.assertIn('%s="read"' % json.dumps(name), filesystem)
+        for directory in ("objects", "refs", "logs", "worktrees/branch"):
+            self.assertIn('%s="write"' % json.dumps("/test clone/.git/" + directory), filesystem)
+        self.assertIn('permissions.kit-watch.network={enabled=true,domains={"github.com"="allow","api.github.com"="allow"}}', argv)
+        self.assertIn("network_proxy", argv)
+        self.assertEqual(argv[-1], "-")
+
+    def test_codex_refuses_the_main_clone(self):
+        with mock.patch.object(watch.gitutil, "out", return_value="/clone/.git"):
+            with self.assertRaisesRegex(errors.KitError, "linked worktree"):
+                watch.codex_argv("/clone")
+
+    def test_codex_choice_reaches_the_session_and_installed_timer(self):
+        args = types.SimpleNamespace(agent="codex", agent_command=None, allow=[], limit_minutes=60, max_sessions=2)
+        with mock.patch.object(commands, "repo_root", return_value="/clone"), \
+             mock.patch.object(watch, "which_kit", return_value=["kit"]), \
+             mock.patch.object(watch, "kit_words", return_value=["python3", "/path with spaces/kit.pyz"]), \
+             mock.patch.object(watch, "system_name", return_value="linux"):
+            self.assertEqual(commands.agent_command(args), "python3 '/path with spaces/kit.pyz' watch codex")
+            files = commands.watch_plan(args)["files"]
+        service = next(text for path, text in files.items() if path.endswith(".service"))
+        self.assertIn("kit watch --agent codex --limit-minutes 60 --max-sessions 2", service)
+
+    def test_install_does_not_replace_the_timer_before_codex_is_logged_in(self):
+        args = types.SimpleNamespace(agent="codex", dry_run=False)
+        with mock.patch.object(commands, "watch_plan", return_value={}), \
+             mock.patch.object(commands.subprocess, "run", return_value=types.SimpleNamespace(returncode=1)), \
+             mock.patch.object(watch, "apply") as apply:
+            with self.assertRaisesRegex(errors.KitError, "codex login"):
+                commands.cmd_watch_install(args)
+        apply.assert_not_called()
+
+    def test_install_does_not_replace_the_timer_when_codex_is_missing(self):
+        args = types.SimpleNamespace(agent="codex", dry_run=False)
+        with mock.patch.object(commands, "watch_plan", return_value={}), \
+             mock.patch.object(commands.subprocess, "run", side_effect=FileNotFoundError), \
+             mock.patch.object(watch, "apply") as apply:
+            with self.assertRaisesRegex(errors.KitError, "install Codex"):
+                commands.cmd_watch_install(args)
+        apply.assert_not_called()
 
     def test_a_list_with_only_notes_wakes_nobody(self):
         folder = tempfile.mkdtemp(prefix="kit-notes-")

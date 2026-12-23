@@ -1,8 +1,8 @@
 # src
 
 covers: src/
-fingerprint: src/=0dc383acc91a63414320d2f42861b2391210d800
-last-confirmed: feat-request-review
+fingerprint: src/=f264eb88c65e89de897a66f49f52d76078355ebb
+last-confirmed: codex-codex-setup-defaults
 
 The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.8+, standard library only: the Runner's full check runs the tests on its hosts' 3.8; releases test and build on 3.9).
 
@@ -116,4 +116,4 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.8
 
 - `kit/upgrade.py`: `kit upgrade`.
 
-- `kit/watch.py`: `kit pr --watch` and the scheduled `kit watch`: it reads only the Gatekeeper's To fix comment, starts one agent session per new set of open items (a new head or a new Owner comment), skips a PR with a live session, a live watch or another host's fresh claim, caps sessions at once; `kit watch session` runs one in a worktree of the PR's branch with the PR in its environment, a claim comment (open ids in words, a rejected answer marked), a time limit and a log; `kit watch install` writes the systemd user timer or launchd agent (on Linux it finds the user bus, turns linger on when it may, and otherwise stops with the admin's command; a failed systemctl stops the install); `kit watch status`.
+- `kit/watch.py`: `kit pr --watch` and the scheduled `kit watch`: it reads only the Gatekeeper's To fix comment, uses Codex by default in new setup (Claude and custom commands remain options), starts one agent session per new set of open items (a new head or a new Owner comment), skips a PR with a live session, a live watch or another host's fresh claim, caps sessions at once; `kit watch session` runs one in a worktree of the PR's branch with the PR in its environment, a claim comment (open ids in words, a rejected answer marked), a time limit and a log; `kit watch install` writes the systemd user timer or launchd agent (on Linux it finds the user bus, turns linger on when it may, and otherwise stops with the admin's command; a failed systemctl stops the install); `kit watch status`.

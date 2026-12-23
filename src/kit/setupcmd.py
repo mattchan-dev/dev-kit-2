@@ -224,7 +224,7 @@ def agent_items(root: Optional[str], settings, offline: bool = False) -> List[It
             items.append(found(area, "origin is the agent's fork", ("/%s/" % want.lower()) in origin.lower().replace(":", "/"),
                                origin or "no origin", "kit agent setup --repo <org>/<repo>"))
         items.append(found(area, "upstream remote", bool(upstream), upstream, "git remote add upstream <org repo url>"))
-    items.append(found(area, "agent wake (kit watch)", features.watch_installed(), fix="kit watch install --agent claude"))
+    items.append(found(area, "agent wake (kit watch)", features.watch_installed(), fix="kit watch install --agent codex"))
     return items
 
 
@@ -478,7 +478,7 @@ def agent_steps(args) -> List[Step]:
     return [Step("agent token, fork and clone", lambda: not agent_token() or not all(os.path.isdir(os.path.join(c, ".git")) for c in clones),
                  kit + ["agent", "setup"] + sum((["--repo", r] for r in args.repo), []),
                  "the Agent's token (hidden input), its fork and its main clone"),
-            Step("agent wake", lambda: not features.watch_installed(), ["sh", "-c", "cd %s && %s watch install --agent claude" % (
+            Step("agent wake", lambda: not features.watch_installed(), ["sh", "-c", "cd %s && %s watch install --agent codex" % (
                 shlex.quote(clones[0]), " ".join(shlex.quote(w) for w in kit))], "start an agent session when a PR waits on it")]
 
 
@@ -739,7 +739,7 @@ def cmd_agent_setup(args) -> int:
         ensure_clone(folder, "%s/%s.git" % (web_base(), fork), "%s/%s.git" % (web_base(), repo), login, token_file)
         print("%s: fork %s, main clone %s (origin = fork, upstream = %s). PR worktrees go beside it as %s-pr-<branch>."
               % (repo, fork, folder, repo, os.path.basename(folder)))
-    print("Next, in a main clone: kit watch install --agent claude")
+    print("Next, in a main clone: kit watch install --agent codex")
     return 0
 
 
