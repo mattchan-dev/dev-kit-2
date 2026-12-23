@@ -3,7 +3,7 @@
 The one rules file for every coding agent here (CLAUDE.md links to it; Gemini reads it through .gemini/settings.json).
 
 <!-- kit:kit -->
-## How to work here (kit-managed; kit release release-9)
+## How to work here (kit-managed; kit release release-11)
 
 Read in this order: this file, `docs/STATUS.md` (where things stand, next step), `PREFLIGHT.md` (the habits every plan and PR marks), then the plan your task links in `docs/plans/`.
 
