@@ -413,11 +413,9 @@ def codex_argv(root: str) -> List[str]:
     if common_dir == worktree_git_dir:
         raise errors.KitError("Codex PR follow-up must run in a linked worktree")
     git_permissions = {
-        common_dir: "write",
+        common_dir: "read",
+        **{os.path.join(common_dir, directory): "write" for directory in ("objects", "refs", "logs")},
         worktree_git_dir: "write",
-        os.path.join(common_dir, "config"): "read",
-        os.path.join(common_dir, "hooks"): "read",
-        os.path.join(common_dir, "config.worktree"): "read",
         os.path.join(worktree_git_dir, "config.worktree"): "read",
     }
     filesystem = "{%s}" % ", ".join(

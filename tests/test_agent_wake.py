@@ -342,8 +342,10 @@ class CommandAndScheduleTest(unittest.TestCase):
         self.assertEqual(argv[:2], ["codex", "exec"])
         self.assertIn("default_permissions=kit-watch", argv)
         filesystem = next(item for item in argv if item.startswith("permissions.kit-watch.filesystem="))
-        for name in ("/test clone/.git/config", "/test clone/.git/hooks", "/test clone/.git/worktrees/branch/config.worktree"):
+        for name in ("/test clone/.git", "/test clone/.git/worktrees/branch/config.worktree"):
             self.assertIn('%s="read"' % json.dumps(name), filesystem)
+        for directory in ("objects", "refs", "logs", "worktrees/branch"):
+            self.assertIn('%s="write"' % json.dumps("/test clone/.git/" + directory), filesystem)
         self.assertIn('permissions.kit-watch.network={enabled=true,domains={"github.com"="allow","api.github.com"="allow"}}', argv)
         self.assertIn("network_proxy", argv)
         self.assertEqual(argv[-1], "-")
@@ -370,6 +372,15 @@ class CommandAndScheduleTest(unittest.TestCase):
              mock.patch.object(commands.subprocess, "run", return_value=types.SimpleNamespace(returncode=1)), \
              mock.patch.object(watch, "apply") as apply:
             with self.assertRaisesRegex(errors.KitError, "codex login"):
+                commands.cmd_watch_install(args)
+        apply.assert_not_called()
+
+    def test_install_does_not_replace_the_timer_when_codex_is_missing(self):
+        args = types.SimpleNamespace(agent="codex", dry_run=False)
+        with mock.patch.object(commands, "watch_plan", return_value={}), \
+             mock.patch.object(commands.subprocess, "run", side_effect=FileNotFoundError), \
+             mock.patch.object(watch, "apply") as apply:
+            with self.assertRaisesRegex(errors.KitError, "install Codex"):
                 commands.cmd_watch_install(args)
         apply.assert_not_called()
 
