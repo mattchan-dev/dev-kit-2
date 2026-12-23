@@ -16,7 +16,7 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 
 - `proofs/check_cache.py`: the `check cache` feature proof: on a sandbox with a 4-second project check, times a cold `kit check`, a re-run on the same code (reuses the pass), a 1-line edit (runs fresh), the edit undone (reuses the pass) and `--no-cache`. It gives kit a fake OS users file, so the Runner's own users, which never use the cache, get the same result.
 
-- `proofs/codex_reviewer.py`: runs the configured advisory Codex command against a stand-in CLI and checks the JSON session and verdict. The connection test on the Runner verifies the real login separately.
+- `proofs/codex_peer_review.py`: the `Codex peer review` feature proof checks the CLI arguments and JSON parsing with a stand-in executable. The connection test on the Runner verifies the real login separately.
 
 - `proofs/dashboard_open_anywhere.py`: the `dashboard open anywhere` feature proof, using the fakes in `proofs/remote_fakes.py`.
 

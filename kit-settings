@@ -15,7 +15,7 @@ target   main        check=full-check  approver=owner  signing-role=gatekeeper
 check    tests  run="cd tests && python3 run_tests.py"   queue=standard  pick=trace  pick-all=tests/run_tests.py,scripts/,src/kit/trace_hook.py,src/kit/trace_site.py
 # feature proofs: `kit test-drive` runs them and the Runner posts their evidence on the PR
 feature  "agent wakes on To fix"  proof="python3 tests/proofs/agent_wakes.py"  suite=src
-feature  "Codex peer review"  proof="python3 tests/proofs/codex_reviewer.py"
+feature  "Codex peer review"  proof="python3 tests/proofs/codex_peer_review.py"  suite=src
 feature  "reviewer agreement"  proof="python3 tests/proofs/reviewer_agreement.py"  suite=src
 feature  "review guide"  proof="python3 tests/proofs/review_guide.py"  suite=src
 feature  "review guide suggestions"  proof="python3 tests/proofs/review_guide_suggestions.py"  suite=src

@@ -11,9 +11,10 @@ from kit import review, settings
 
 def main():
     root = Path(__file__).resolve().parents[2]
-    row, = review.reviewers(settings.load(str(root / "kit-settings")))
-    if row.name != "codex" or row.opts["trusted"] != "no":
-        raise SystemExit("Expected Codex to be the advisory reviewer")
+    reviewers = review.reviewers(settings.load(str(root / "kit-settings")))
+    row = next((reviewer for reviewer in reviewers if reviewer.name == "codex"), None)
+    if row is None:
+        raise SystemExit("No Codex reviewer row found in kit-settings")
     with tempfile.TemporaryDirectory() as folder:
         executable = Path(folder) / ".local" / "bin" / "codex"
         executable.parent.mkdir(parents=True)
@@ -24,7 +25,9 @@ def main():
             '[ "$5" = --config ] && [ "$6" = default_permissions=kit-review ] &&\n'
             '[ "$7" = --config ] && [ "$9" = --web-search ] && [ "${10}" = disabled ] &&\n'
             '[ "${11}" = --json ] && [ "${12}" = --skip-git-repo-check ] && [ "${13}" = - ] || exit 1\n'
-            'case "$8" in permissions.kit-review.filesystem=*workspace_roots*) ;; *) exit 1;; esac\n'
+            'printf \'%s\' "$8" | grep -Fq \'":root"="deny"\' || exit 1\n'
+            'printf \'%s\' "$8" | grep -Fq \'":minimal"="read"\' || exit 1\n'
+            'printf \'%s\' "$8" | grep -Fq \'":workspace_roots"="read"\' || exit 1\n'
             'test -n "$(cat)" || exit 1\n'
             'printf "%s\\n" \'{"type":"thread.started","thread_id":"fresh-review-thread"}\'\n'
             'printf "%s\\n" \'{"type":"item.completed","item":{"type":"agent_message","text":"## Implementation review\\nPassed.\\n## Design review\\nPassed.\\nVERDICT: approve"}}\'\n'
@@ -37,7 +40,7 @@ def main():
         result = review.run_review(row, {"number": 1, "head_sha": "candidate", "body": "session: codex:author"}, folder, shell, {})
         if result["session"] != connection["session"] or result["verdict"] != "approve" or result["counts"]:
             raise SystemExit("Expected a parseable advisory verdict from the configured Codex command")
-    line = "PASS: configured Codex command resolves under the Runner PATH and returns an advisory JSON verdict"
+    line = "PASS: the configured Codex command and Kit JSON parsing work against the stand-in CLI"
     print(line)
     evidence = os.environ.get("KIT_EVIDENCE_DIR")
     if evidence:
