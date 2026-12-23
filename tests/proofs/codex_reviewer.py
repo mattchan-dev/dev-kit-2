@@ -21,9 +21,11 @@ def main():
             "#!/bin/sh\n"
             'if [ "$1" = --version ]; then echo "codex-cli 0.180.0"; exit 0; fi\n'
             '[ "$1" = exec ] && [ "$2" = --ignore-user-config ] && [ "$4" = approval_policy=never ] &&\n'
-            '[ "$5" = --web-search ] && [ "$6" = disabled ] && [ "$7" = --json ] &&\n'
-            '[ "$8" = --sandbox ] && [ "$9" = read-only ] && [ "${10}" = --skip-git-repo-check ] &&\n'
-            '[ "${11}" = - ] && test -n "$(cat)" || exit 1\n'
+            '[ "$5" = --config ] && [ "$6" = default_permissions=kit-review ] &&\n'
+            '[ "$7" = --config ] && [ "$9" = --web-search ] && [ "${10}" = disabled ] &&\n'
+            '[ "${11}" = --json ] && [ "${12}" = --skip-git-repo-check ] && [ "${13}" = - ] || exit 1\n'
+            'case "$8" in permissions.kit-review.filesystem=*workspace_roots*) ;; *) exit 1;; esac\n'
+            'test -n "$(cat)" || exit 1\n'
             'printf "%s\\n" \'{"type":"thread.started","thread_id":"fresh-review-thread"}\'\n'
             'printf "%s\\n" \'{"type":"item.completed","item":{"type":"agent_message","text":"## Implementation review\\nPassed.\\n## Design review\\nPassed.\\nVERDICT: approve"}}\'\n'
         )

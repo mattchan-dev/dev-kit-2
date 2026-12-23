@@ -63,7 +63,7 @@ also-update  docs/HOW_IT_WORKS.md  when=PREFLIGHT.md,docs/setup/doors-and-review
 # peer reviewers: run as the reviewer OS user in a fresh session, read-only. A row counts only with trusted=yes AND a
 # passing `kit peer-review --test <name>` on the Runner host for its current command and version; otherwise its review
 # is advice. timeout= is seconds per review (default 900).
-reviewer codex  run='PATH="$HOME/.local/bin:$PATH" codex exec --ignore-user-config --config approval_policy=never --web-search disabled --json --sandbox read-only --skip-git-repo-check -'  session=json:thread_id  version='PATH="$HOME/.local/bin:$PATH" codex --version'  trusted=no
+reviewer codex  run='PATH="$HOME/.local/bin:$PATH" codex exec --ignore-user-config --config approval_policy=never --config default_permissions=kit-review --config "permissions.kit-review.filesystem={\":root\"=\"deny\",\":minimal\"=\"read\",\":workspace_roots\"=\"read\",\"$HOME/.local/lib/node_modules/@openai/codex\"=\"read\"}" --web-search disabled --json --skip-git-repo-check -'  session=json:thread_id  version='PATH="$HOME/.local/bin:$PATH" codex --version'  trusted=no
 
 # one-way doors
 door     release-tag  one-way  run="python3 scripts/release_tag.py"  msg="tags main as the next release-N; kit.pyz is published from it"
