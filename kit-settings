@@ -62,7 +62,7 @@ also-update  docs/HOW_IT_WORKS.md  when=PREFLIGHT.md,docs/setup/doors-and-review
 # peer reviewers: run as the reviewer OS user in a fresh session, read-only. A row counts only with trusted=yes AND a
 # passing `kit peer-review --test <name>` on the Runner host for its current command and version; otherwise its review
 # is advice. timeout= is seconds per review (default 900).
-reviewer codex  run='"$HOME/.local/bin/codex" --ask-for-approval never exec --ignore-user-config --config web_search=disabled --json --sandbox read-only --skip-git-repo-check -'  session=json:thread_id  version='"$HOME/.local/bin/codex" --version'  trusted=no
+reviewer codex  run='"$HOME/.local/bin/codex" exec --ignore-user-config --config approval_policy=never --web-search disabled --json --sandbox read-only --skip-git-repo-check -'  session=json:thread_id  version='"$HOME/.local/bin/codex" --version'  trusted=no
 
 # one-way doors
 door     release-tag  one-way  run="python3 scripts/release_tag.py"  msg="tags main as the next release-N; kit.pyz is published from it"
