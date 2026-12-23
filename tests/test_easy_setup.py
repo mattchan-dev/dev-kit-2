@@ -138,6 +138,11 @@ class FeatureTourTest(unittest.TestCase):
         with open(os.path.join(self.root, "kit-settings")) as handle:
             text = handle.read()
         self.assertEqual(text.count("reviewer codex"), 1)
+        row, = features.load_text(text, "tour output").of("reviewer")
+        self.assertEqual(row.opts["session"], "json:thread_id")
+        self.assertTrue(row.opts["run"].startswith('PATH="$HOME/.local/bin:$PATH" codex exec '))
+        self.assertIn("--sandbox read-only", row.opts["run"])
+        self.assertEqual(row.opts["trusted"], "no")
         self.assertIn("option   review-rounds  3", text)
         again = []
         path = os.path.join(self.root, "kit-settings")

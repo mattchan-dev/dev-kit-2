@@ -34,6 +34,11 @@ def main() -> int:
     try:
         sessions = os.path.join(sb.dir, "sessions")
         os.makedirs(sessions)
+        codex = os.path.join(sb.dir, "bin", "codex")
+        sb.write(sb.dir, "bin/codex", '#!/bin/sh\nfor argument in "$@"; do last=$argument; done\n'
+                 '[ "$last" = - ] || exit 1\n' + FAKE_AGENT + "\n")
+        os.chmod(codex, 0o755)
+        proof_path = os.path.dirname(codex) + os.pathsep + os.environ["PATH"]
         sb.branch("helper")
         sb.commit({"app/util.py": "def first(items):\n    return items[0]\n"}, "Add a helper")
         number = sb.open_pr("Add a helper")
@@ -50,7 +55,8 @@ def main() -> int:
             return found["body"] if found else ""
 
         def kit_watch(label: str) -> str:
-            proc = sb.kit_run(["watch", "--agent-command", FAKE_AGENT], sb.agent, "agent", check=False, OUT=sessions, KIT_WATCH_HOST="thinkpad")
+            proc = sb.kit_run(["watch", "--agent", "codex"], sb.agent, "agent", check=False, OUT=sessions,
+                              PATH=proof_path, KIT_WATCH_HOST="thinkpad")
             log.append("$ kit watch  (%s: exit %d)\n%s%s" % (label, proc.returncode, proc.stdout, proc.stderr))
             return proc.stdout
 
@@ -66,7 +72,7 @@ def main() -> int:
                    ("it runs in a worktree of the PR's branch, not the main clone",
                     "pwd=%s" % os.path.realpath(os.path.join(sb.dir, "agent-clone-pr-helper")) in text, text.splitlines()[0] if text else "none"),
                    ("it gets the PR, the branch and the Owner's item", "KIT_PR=%d KIT_PR_BRANCH=helper" % number in text
-                    and "Please handle an empty list" in text, "PR and list on stdin")]
+                    and "Please handle an empty list" in text and watch.AGENT_PROMPT in text, "watcher prompt, PR and list on stdin")]
         again = kit_watch("again, nothing new")
         checks.append(("the same open items never start a second session", "nothing new waits" in again
                        and not os.path.exists(os.path.join(sessions, "session-2.txt")), again.strip()))

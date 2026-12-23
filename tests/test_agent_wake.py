@@ -341,10 +341,12 @@ class CommandAndScheduleTest(unittest.TestCase):
             argv = watch.codex_argv("/test worktree")
         self.assertEqual(argv[:2], ["codex", "exec"])
         self.assertIn("default_permissions=kit-watch", argv)
-        self.assertIn('permissions.kit-watch.filesystem={"/test clone/.git"="write", "/test clone/.git/worktrees/branch"="write"}', argv)
+        filesystem = next(item for item in argv if item.startswith("permissions.kit-watch.filesystem="))
+        for name in ("/test clone/.git/config", "/test clone/.git/hooks", "/test clone/.git/worktrees/branch/config.worktree"):
+            self.assertIn('%s="read"' % json.dumps(name), filesystem)
         self.assertIn('permissions.kit-watch.network={enabled=true,domains={"github.com"="allow","api.github.com"="allow"}}', argv)
         self.assertIn("network_proxy", argv)
-        self.assertIn("kit answer", argv[-1])
+        self.assertEqual(argv[-1], "-")
 
     def test_codex_refuses_the_main_clone(self):
         with mock.patch.object(watch.gitutil, "out", return_value="/clone/.git"):

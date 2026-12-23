@@ -414,7 +414,8 @@ def cmd_watch_session(args) -> int:
          "kit watch codex", [], runnable_example=False)
 def cmd_watch_codex(args) -> int:
     root = repo_root()
-    return subprocess.run(watch.codex_argv(root), cwd=root).returncode
+    prompt = watch.AGENT_PROMPT + "\n\n" + sys.stdin.read()
+    return subprocess.run(watch.codex_argv(root), cwd=root, input=prompt, text=True).returncode
 
 
 def watch_plan(args) -> dict:

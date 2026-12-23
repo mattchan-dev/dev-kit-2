@@ -407,14 +407,21 @@ def claude_command(allow: Optional[List[str]] = None) -> str:
     return "claude -p %s --permission-mode acceptEdits --allowedTools %s" % (shlex.quote(AGENT_PROMPT), shlex.quote(tools))
 
 
-
 def codex_argv(root: str) -> List[str]:
     common_dir = gitutil.out(["rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=root)
     worktree_git_dir = gitutil.out(["rev-parse", "--absolute-git-dir"], cwd=root)
     if common_dir == worktree_git_dir:
         raise errors.KitError("Codex PR follow-up must run in a linked worktree")
+    git_permissions = {
+        common_dir: "write",
+        worktree_git_dir: "write",
+        os.path.join(common_dir, "config"): "read",
+        os.path.join(common_dir, "hooks"): "read",
+        os.path.join(common_dir, "config.worktree"): "read",
+        os.path.join(worktree_git_dir, "config.worktree"): "read",
+    }
     filesystem = "{%s}" % ", ".join(
-        '%s="write"' % json.dumps(path) for path in (common_dir, worktree_git_dir)
+        "%s=%s" % (json.dumps(path), json.dumps(access)) for path, access in git_permissions.items()
     )
     return [
         "codex", "exec", "--ignore-user-config", "--web-search", "disabled", "--enable", "network_proxy",
@@ -422,7 +429,7 @@ def codex_argv(root: str) -> List[str]:
         "--config", 'permissions.kit-watch.extends=":workspace"',
         "--config", "permissions.kit-watch.filesystem=" + filesystem,
         "--config", 'permissions.kit-watch.network={enabled=true,domains={"github.com"="allow","api.github.com"="allow"}}',
-        AGENT_PROMPT,
+        "-",
     ]
 
 
