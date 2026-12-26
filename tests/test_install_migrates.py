@@ -257,10 +257,31 @@ class OldKitRepoTest(Repo):
         root = self.repo({"kit/tools/saw.py": "x = 1\n", "README.md": "# x\n"})
         self.installed(root)
         self.assertEqual(self.text(root, "kit/tools/saw.py"), "x = 1\n")
-        for extra in ({"kit/VERSION": "1.4\n"}, {"kit/VERSION": "7.0\n", "kit.env": "A=1\n"}):
+        for extra in ({"kit/VERSION": "1.4\n"}, {"kit/VERSION": "7.0\n", "kit.env": "KIT_PROJECT=x\n"},
+                      {"kit/VERSION": "1.4\n", "kit.env": "BLADE=thin\n"}):
             root = self.repo(dict(extra, **{"kit/tools/saw.py": "x = 1\n", "README.md": "# x\n"}))
             self.assertIn("so install left it alone", "\n".join(self.installed(root).notes))
             self.assertEqual(self.text(root, "kit/tools/saw.py"), "x = 1\n")
+
+    def test_an_untracked_settings_file_does_not_make_kit_the_old_kit(self):
+        root = self.repo({"kit/VERSION": "1.4\n", "kit/tools/saw.py": "x = 1\n", ".gitignore": "kit.env\n", "README.md": "# x\n"})
+        old_repo.write(root, {"kit.env": "KIT_PROJECT=x\n"})
+        self.installed(root)
+        self.assertEqual(self.text(root, "kit/tools/saw.py"), "x = 1\n")
+
+    def test_text_that_a_clean_filter_removes_stops_the_install(self):
+        root = self.repo(dict(old_repo.FILES, **{".gitattributes": "kit.env filter=strip\n"}))
+        git(["config", "filter.strip.clean", "sed /TOKEN/d"], root)
+        old_repo.write(root, {"kit.env": old_repo.FILES["kit.env"] + "TOKEN=local\n"})
+        plan = install.make_plan(root, b"kit")
+        self.assertIn("kit.env has edits that are not in git", " ".join(plan.blockers))
+        self.assertNotIn("TOKEN=local", "".join(plan.writes.values()))
+
+    def test_windows_line_ends_are_not_an_edit(self):
+        root = self.repo()
+        git(["config", "core.autocrlf", "true"], root)
+        old_repo.write(root, {"kit.ios.env": old_repo.FILES["kit.ios.env"].replace("\n", "\r\n")})
+        self.assertEqual(migrate.differs_from_head(root, "kit.ios.env"), [])
 
     def test_edits_that_git_status_hides_stop_the_install(self):
         for path in ("kit.env", "kit/tools/lane.sh"):
@@ -410,6 +431,18 @@ class OtherLayoutsTest(Repo):
         root = self.repo({"docs/backlog/Old(2025)/APP-001.md": "# One\n", "README.md": "([a](docs/backlog/Old(2025)/APP-001.md)) [b](x(y)z.md)\n"})
         self.installed(root)
         self.assertIn("([a](docs/backlog/APP-001-one.md)) [b](x(y)z.md)", self.text(root, "README.md"))
+
+    def test_a_to_do_row_keeps_a_file_name_with_spaces_and_quotes(self):
+        name = 'tools/build "my" app.sh'
+        root = self.repo({name: "oldname\n", "README.md": "# x\n", "kit-settings": "forbid \"oldname\" in=tools/ msg=\"no\"\n"})
+        self.installed(root)
+        self.assertEqual([r.opts["file"] for r in parse_rows(self.text(root, "kit-todo")) if r.kind == "todo"], [name])
+        self.assertEqual([a for a in install.make_plan(root, b"kit").actions if "kit-todo" in a[1]], [], "a second install adds no row")
+
+    def test_indented_link_definitions_follow(self):
+        root = self.repo({"docs/backlog/APP/APP-001.md": "# One\n", "README.md": "[a][t]\n\n  [t]: docs/backlog/APP/APP-001.md\n"})
+        self.installed(root)
+        self.assertIn("  [t]: docs/backlog/APP-001-one.md\n", self.text(root, "README.md"))
 
     def test_a_title_keeps_its_own_punctuation(self):
         for heading, title in (("APP-001 .NET migration", ".NET migration"), ("APP-001: One", "One"), ("APP-001 - One", "One"), ("APP-001. One", "One"),

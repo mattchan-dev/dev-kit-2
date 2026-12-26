@@ -69,6 +69,10 @@ def has_pytest_tests(root: str) -> bool:
         bool(found) and any(os.path.exists(os.path.join(root, name)) for name in PYTHON_PROJECT))
 
 
+def quoted(value: str) -> str:
+    return value if re.fullmatch(r"[\w./-]+", value) else '"%s"' % value.replace("\\", "\\\\").replace('"', '\\"')
+
+
 def existing_violations(root: str, rows: List[Row], plan: Plan) -> List[Tuple[str, str]]:
     """(rule id, path) of each violation as it will be after the install: in the files it leaves alone, in what it writes at
     its new path, and in the indexes generated from those."""
@@ -100,7 +104,7 @@ def make_plan(root: str, pyz: bytes, owner: str = "<owner>", agent: str = "<agen
     if old_kit:
         migrate.remove_old_kit(root, plan)
     elif migrate.looks_like_old_kit(root):
-        plan.notes.append("kit/ has a VERSION file and a tools folder, but no 1.x version with a kit.env beside the folder, so install left it "
+        plan.notes.append("kit/ has a VERSION file and a tools folder, but no 1.x version with a kit.env in git that sets KIT_ values, so install left it "
                           "alone. If it is the old dev-kit, delete it in this PR.")
     old_checks = migrate.move_old_settings(root, plan)
     uses_old_kit = old_kit or bool(plan.moves)
@@ -179,7 +183,7 @@ def make_plan(root: str, pyz: bytes, owner: str = "<owner>", agent: str = "<agen
                  "deadline %s" % deadline]
         if old_todo:
             lines = [old_todo.rstrip("\n")]
-        lines += ['todo rule="%s" file=%s reason="existing before kit install"' % violation for violation in violations]
+        lines += ['todo rule="%s" file=%s reason="existing before kit install"' % (rule, quoted(path)) for rule, path in violations]
         plan.write("kit-todo", "\n".join(lines) + "\n", "%d existing violation(s)" % len(violations))
     if uses_old_kit:
         migrate.note_old_kit_calls(root, plan)

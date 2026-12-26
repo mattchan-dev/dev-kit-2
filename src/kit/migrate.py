@@ -5,6 +5,7 @@ order as fields; the hand-kept table, a hand-written code overview, a changelog 
 settings files are kept under a new name. Links to anything that moved follow it, in every Markdown file. What cannot be
 moved reliably stays where it is and is named in the install notes. `Plan` is shared by the dry run and the real run.
 """
+import hashlib
 import os
 import posixpath
 import re
@@ -26,12 +27,13 @@ JUNK = re.compile(r"(^|/)(\.DS_Store|__pycache__/[^/]+\.py[co])$")
 CODE = re.compile(r"\b([A-Z][A-Z0-9]*-\d+)\b")
 TICKET_FILE = re.compile(r"^([A-Z][A-Z0-9]*-\d+)(?:-.+)?\.md$")
 FINISHED = re.compile(r"[#\s]*(recently )?(done|closed|completed?|finished|shipped)( (items|tickets|work))?( \(.*\))?[:#\s]*", re.I)
-LINK = re.compile(r"(\]\(\s*|^\[[^\]]+\]:\s+|\b(?:src|href)=\")(?:<([^>\n]+)>|"
+LINK = re.compile(r"(\]\(\s*|^ {0,3}\[[^\]]+\]:\s+|\b(?:src|href)=\")(?:<([^>\n]+)>|"
                   r"((?:[^()\s<>\"]|\((?:[^()\s<>\"]|\([^()\s<>\"]*\))*\))+))", re.M)
 ELSEWHERE = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:|/|#")
 GENERATED_BACKLOG = re.compile(r"^Generated from `docs/backlog/` \(one file per ticket;", re.M)
 CODE_TEXT = re.compile(r"^[ \t]*(?P<fence>`{3,}|~{3,})[^\n]*\n(?:.*?^[ \t]*(?P=fence)[`~]*[ \t]*\r?$|.*\Z)"
                        r"|(?<!`)(?P<ticks>`+)(?!`)(?:(?!\n\s*\n).)+?(?<!`)(?P=ticks)(?!`)", re.M | re.S)
+OLD_SETTING = re.compile(r"^[ \t]*(?:export[ \t]+)?KIT_[A-Z][A-Z_]*=", re.M)
 KIT_CHECKS = re.compile(r"^[ \t]*(?:export[ \t]+)?KIT_CHECKS=(?:\"((?:[^\"\\]|\\.)*)\"|'([^']*)'|(\S*))", re.M)
 SHOWN = 12
 
@@ -105,10 +107,12 @@ def free_path(root: str, plan: Plan, path: str) -> str:
 
 
 def is_old_kit(root: str) -> bool:
-    """True only with a 1.x version, the tools folder and a 1.x settings file: install deletes this folder, and a product may
-    have a `kit/` of its own."""
-    return looks_like_old_kit(root) and bool(re.match(r"v?1\.\d+", read(root, OLD_KIT + "/VERSION") or "")) and any(
-        os.path.lexists(os.path.join(root, name)) for name in OLD_SETTINGS)
+    """True only with a 1.x version, the tools folder and a 1.x settings file in git that sets a `KIT_...` value: install
+    deletes this folder, and a product may have a `kit/` of its own."""
+    if not looks_like_old_kit(root) or not re.match(r"v?1\.\d+", read(root, OLD_KIT + "/VERSION") or ""):
+        return False
+    tracked = set(gitutil.tracked_files(root))
+    return any(name in tracked and OLD_SETTING.search(read(root, name) or "") for name in OLD_SETTINGS)
 
 
 def looks_like_old_kit(root: str) -> bool:
@@ -117,8 +121,9 @@ def looks_like_old_kit(root: str) -> bool:
 
 
 def differs_from_head(root: str, path: str) -> List[str]:
-    """Files at or under path whose content is not the committed one, found by hash: `git status` says nothing about a file
-    marked assume-unchanged or skip-worktree."""
+    """Files at or under path whose content is not the committed one, found by hashing its bytes: `git status` says nothing
+    about a file marked assume-unchanged or skip-worktree, or about text a clean filter removes. Windows line ends are no
+    difference."""
     if gitutil.rev("HEAD", cwd=root) is None:
         return []
     committed = {}
@@ -126,7 +131,15 @@ def differs_from_head(root: str, path: str) -> List[str]:
         about, _, name = entry.partition("\t")
         if about.startswith("100") and os.path.isfile(os.path.join(root, name)) and not linked(root, name):
             committed[name] = about.split()[2]
-    return [name for name, digest in committed.items() if gitutil.run(["hash-object", "--", name], cwd=root).stdout.strip() != digest]
+    changed = []
+    for name, digest in committed.items():
+        with open(os.path.join(root, name), "rb") as handle:
+            content = handle.read()
+        algorithm = hashlib.sha1 if len(digest) == 40 else hashlib.sha256
+        same = [algorithm(b"blob %d\0" % len(data) + data).hexdigest() for data in (content, content.replace(b"\r\n", b"\n"))]
+        if digest not in same:
+            changed.append(name)
+    return changed
 
 
 def remove_old_kit(root: str, plan: Plan) -> None:
