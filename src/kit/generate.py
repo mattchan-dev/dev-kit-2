@@ -11,9 +11,11 @@ Generation reads only the tree, so the same tree always gives the same result. A
 """
 import os
 import re
-from typing import Dict, List, Optional, Tuple
+import stat
+import tempfile
+from typing import Dict, List, Optional, Tuple, Union
 
-from kit import VERSION, gitutil, roller
+from kit import VERSION, errors, gitutil, roller
 from kit.settings import Settings, parse_rows
 
 CHANGELOG = "docs/CHANGELOG.md"
@@ -23,11 +25,14 @@ BACKLOG = "docs/BACKLOG.md"
 BACKLOG_DIR = "docs/backlog"
 BACKLOG_ARCHIVE = "docs/backlog/archive"
 OVERVIEW = "docs/CODE_OVERVIEW.md"
+OVERVIEW_DETAILS = "docs/CODE_OVERVIEW_DETAILS.md"
+DETAILS_NAME = re.compile(r"CODE_OVERVIEW_DETAILS(-\d+)?\.md$")
 OVERVIEW_DIR = "docs/overview"
 OVERVIEW_NOTES_DIR = "docs/overview.d"
 STATUS = "docs/STATUS.md"
 TODO = "kit-todo"
 GENERATED_FILES = (CHANGELOG, BACKLOG, OVERVIEW)
+CHANGELOG_HEAD = "# Changelog\n\nNewest first. Each PR adds a file in `changelog.d/` with `kit changelog add`; the runner folds them in here.\n"
 BLOCKS = {STATUS: "compliance", "README.md": "badge", "AGENTS.md": "kit"}
 BACKLOG_MAX_BYTES = 60_000
 BACKLOG_TARGET_BYTES = 30_000
@@ -48,13 +53,35 @@ def _read(root: str, path: str) -> Optional[str]:
         return handle.read()
 
 
+def outside(root: str, path: str) -> bool:
+    """True when symlinks on the way take path out of the repo."""
+    home = os.path.realpath(root)
+    return not os.path.realpath(os.path.join(root, path)).startswith(home.rstrip(os.sep) + os.sep)
+
+
+def write_file(root: str, path: str, content: Union[str, bytes]) -> None:
+    """Replace a file in one step, so a write that fails leaves the old one whole. Never writes outside root."""
+    if outside(root, path):
+        raise errors.KitError("%s leads outside the repo through a symlink; put a real file there" % path)
+    full = os.path.realpath(os.path.join(root, path))
+    os.makedirs(os.path.dirname(full), exist_ok=True)
+    mask = os.umask(0)
+    os.umask(mask)
+    handle, fresh = tempfile.mkstemp(prefix=".kit-new-", dir=os.path.dirname(full))
+    try:
+        with os.fdopen(handle, "wb") as out:
+            out.write(content.encode("utf-8") if isinstance(content, str) else content)
+        os.chmod(fresh, stat.S_IMODE(os.stat(full).st_mode) if os.path.exists(full) else 0o666 & ~mask)
+        os.replace(fresh, full)
+    except BaseException:
+        os.unlink(fresh)
+        raise
+
+
 def _write(root: str, path: str, text: str, changed: List[str]) -> None:
     if _read(root, path) == text:
         return
-    full = os.path.join(root, path)
-    os.makedirs(os.path.dirname(full) or ".", exist_ok=True)
-    with open(full, "w", encoding="utf-8") as handle:
-        handle.write(text)
+    write_file(root, path, text)
     changed.append(path)
 
 
@@ -88,10 +115,10 @@ def get_block(text: Optional[str], name: str) -> Optional[str]:
     return match.group(1) if match else None
 
 
-def fold_changelog(root: str, changed: List[str]) -> None:
+def fold_changelog(root: str, changed: List[str], tidy: bool = True) -> None:
     entries: Dict[str, List[str]] = {}
     files = []
-    for name in _list(root, CHANGELOG_DIR):
+    for name in (_list(root, CHANGELOG_DIR) if tidy else []):
         match = ENTRY_NAME.match(name)
         if not match:
             continue
@@ -101,20 +128,19 @@ def fold_changelog(root: str, changed: List[str]) -> None:
             item = "- " + lines[0].lstrip("-* ").strip() + ("\n" + "\n".join("  " + l for l in lines[1:]) if lines[1:] else "")
             entries.setdefault(match.group(1), []).append(item)
         files.append(os.path.join(CHANGELOG_DIR, name))
-    text = _read(root, CHANGELOG) or "# Changelog\n\nNewest first. Each PR adds a file in `changelog.d/` with `kit changelog add`; the runner folds them in here.\n"
+    text = _read(root, CHANGELOG) or CHANGELOG_HEAD
     if entries:
         preamble, old = roller.split_entries(text)
-        by_date: Dict[str, str] = {roller.entry_date(e): e for e in old}
         for date, items in entries.items():
-            existing = by_date.get(date)
-            if existing:
-                by_date[date] = existing.rstrip("\n") + "\n" + "\n".join(items) + "\n"
+            plain = next((i for i, e in enumerate(old) if e.split("\n", 1)[0].rstrip() == "## " + date), None)
+            if plain is None:
+                old.insert(0, "## %s\n\n%s\n" % (date, "\n".join(items)))
             else:
-                by_date[date] = "## %s\n\n%s\n" % (date, "\n".join(items))
-        ordered = [by_date[d] for d in sorted(by_date, reverse=True)]
+                old[plain] = old[plain].rstrip("\n") + "\n" + "\n".join(items) + "\n"
+        ordered = sorted(old, key=roller.entry_date, reverse=True)
         text = preamble.rstrip("\n") + "\n\n" + "\n".join(ordered)
     archives_existing = _list(root, CHANGELOG_ARCHIVE)
-    text, archives = roller.roll(text, archives_existing, archive_folder=CHANGELOG_ARCHIVE)
+    text, archives = roller.roll(text, archives_existing, archive_folder=CHANGELOG_ARCHIVE) if tidy else (text, {})
     for name, body in archives.items():
         _write(root, os.path.join(CHANGELOG_ARCHIVE, name), body, changed)
     _write(root, CHANGELOG, text, changed)
@@ -133,28 +159,41 @@ def ticket_fields(text: str) -> Tuple[str, Dict[str, str]]:
     return title, fields
 
 
-def build_backlog(root: str, settings: Optional[Settings], changed: List[str]) -> None:
-    prefix = (settings.option("backlog-prefix", "B") if settings else "B").upper()
-    names = _list(root, BACKLOG_DIR)
-    numbers = [int(m.group(2)) for m in (TICKET_NAME.match(n) for n in names) if m]
-    for name in _list(root, BACKLOG_ARCHIVE):
-        text = _read(root, os.path.join(BACKLOG_ARCHIVE, name)) or ""
-        numbers += [int(n) for n in re.findall(r"^## %s-(\d+)" % re.escape(prefix), text, re.M)]
-    next_number = max(numbers or [0]) + 1
-    for name in names:
-        if NEW_TICKET.match(name):
-            new_name = "%s-%03d-%s" % (prefix, next_number, name[len("new-"):])
-            next_number += 1
-            os.rename(os.path.join(root, BACKLOG_DIR, name), os.path.join(root, BACKLOG_DIR, new_name))
-            changed.extend([os.path.join(BACKLOG_DIR, name), os.path.join(BACKLOG_DIR, new_name)])
+def backlog_tickets(root: str) -> List[tuple]:
     tickets = []
     for name in _list(root, BACKLOG_DIR):
         match = TICKET_NAME.match(name)
         if match:
             title, fields = ticket_fields(_read(root, os.path.join(BACKLOG_DIR, name)) or "")
             tickets.append(("%s-%s" % (match.group(1), match.group(2)), name, title, fields))
+    return tickets
+
+
+def is_generated(root: str, path: str, text: str) -> bool:
+    """True when this backlog or overview index is exactly what the kit writes from the repo's files, so replacing it loses
+    nothing. An index with any other text, a stale one included, counts as a person's."""
+    now = render_backlog(backlog_tickets(root)) if path == BACKLOG else render_overview(root)
+    return text.replace("\r\n", "\n") == now
+
+
+def new_ticket_names(names: List[str], archived: List[str], settings: Optional[Settings]) -> Dict[str, str]:
+    """{new-<slug>.md: its numbered name}, counting on from the tickets there and those in the archive texts."""
+    prefix = (settings.option("backlog-prefix", "B") if settings else "B").upper()
+    numbers = [int(m.group(2)) for m in (TICKET_NAME.match(n) for n in names) if m]
+    for text in archived:
+        numbers += [int(n) for n in re.findall(r"^## %s-(\d+)" % re.escape(prefix), text, re.M)]
+    new = [name for name in sorted(names) if NEW_TICKET.match(name)]
+    return {name: "%s-%03d-%s" % (prefix, number, name[len("new-"):]) for number, name in enumerate(new, max(numbers or [0]) + 1)}
+
+
+def build_backlog(root: str, settings: Optional[Settings], changed: List[str], tidy: bool = True) -> None:
+    archived = [_read(root, os.path.join(BACKLOG_ARCHIVE, name)) or "" for name in _list(root, BACKLOG_ARCHIVE)]
+    for name, new_name in new_ticket_names(_list(root, BACKLOG_DIR), archived, settings).items():
+        os.rename(os.path.join(root, BACKLOG_DIR, name), os.path.join(root, BACKLOG_DIR, new_name))
+        changed.extend([os.path.join(BACKLOG_DIR, name), os.path.join(BACKLOG_DIR, new_name)])
+    tickets = backlog_tickets(root)
     index = render_backlog(tickets)
-    if len(index.encode()) > BACKLOG_MAX_BYTES:
+    if tidy and len(index.encode()) > BACKLOG_MAX_BYTES:
         done = sorted((t for t in tickets if t[3].get("status") == "done"), key=lambda t: (t[3].get("done", ""), t[0]))
         moved = []
         while done and len(render_backlog([t for t in tickets if t not in moved]).encode()) > BACKLOG_TARGET_BYTES:
@@ -261,17 +300,23 @@ def fold_overview_notes(root: str, changed: List[str]) -> None:
 
 
 def build_overview(root: str, changed: List[str]) -> None:
-    areas = overview_areas(root)
-    if not areas and _read(root, OVERVIEW) is None:
-        return
+    if overview_areas(root) or _read(root, OVERVIEW) is not None:
+        _write(root, OVERVIEW, render_overview(root), changed)
+
+
+def render_overview(root: str) -> str:
     lines = ["# Code overview", "", "Pointers to one file per code area in `docs/overview/`. Generated; edit the area files, not this one. "
-             "The big-picture diagram is in the README.", "",
+             "The big-picture diagram is in the README.", ""]
+    details = [name for name in _list(root, "docs") if DETAILS_NAME.match(name)]
+    if details:
+        lines += ["How it is built, written by hand: %s." % ", ".join("[%s](%s)" % (name, name) for name in details), ""]
+    lines += [
              "In an area file, write one bullet per covered file, sorted by file name, with a blank line between bullets. "
              "Never edit its `fingerprint:` or `last-confirmed:` lines: run `kit overview confirm <area>` (it writes a note in "
              "`docs/overview.d/`) and the Runner writes those lines at merge.", ""]
-    for area in areas:
+    for area in overview_areas(root):
         lines.append("- [%s](overview/%s.md): %s" % (area["title"], area["name"], ", ".join(area["covers"]) or "covers nothing yet"))
-    _write(root, OVERVIEW, "\n".join(lines) + "\n", changed)
+    return "\n".join(lines) + "\n"
 
 
 def compliance(root: str) -> Tuple[bool, int, str]:
@@ -311,12 +356,13 @@ def agents_section() -> str:
     ])
 
 
-def generate(root: str, settings: Optional[Settings] = None, fold_notes: bool = False) -> List[str]:
+def generate(root: str, settings: Optional[Settings] = None, fold_notes: bool = False, tidy: bool = True) -> List[str]:
     """Write every generated file under root. Returns the paths that changed. Only the Runner's candidate build passes
-    fold_notes: everywhere else a branch's overview notes stay, since its own checks read them."""
+    fold_notes: everywhere else a branch's overview notes stay, since its own checks read them. `tidy=False`
+    leaves changelog.d/ and long docs as they are (`kit install`, whose plan must name every move)."""
     changed: List[str] = []
-    fold_changelog(root, changed)
-    build_backlog(root, settings, changed)
+    fold_changelog(root, changed, tidy)
+    build_backlog(root, settings, changed, tidy)
     build_overview(root, changed)
     status = _read(root, STATUS)
     if status is not None:

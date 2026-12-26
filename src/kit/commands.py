@@ -156,7 +156,7 @@ def cmd_runner_poll(args) -> int:
 def cmd_install(args) -> int:
     root = repo_root()
     if args.hooks_only:
-        for path in installmod.install_hooks(root):
+        for path in installmod.install_hooks(root) or ["the kit's hooks are installed already"]:
             print("hook: %s" % path)
         return 0
     pyz = own_pyz_bytes(args.pyz) if (args.pyz or runner.running_pyz()) else b""
@@ -166,6 +166,8 @@ def cmd_install(args) -> int:
     print(installmod.render(plan, args.dry_run))
     if args.dry_run:
         return 0
+    if plan.blockers:
+        raise errors.KitError("kit install changed nothing: %s" % " ".join(plan.blockers))
     has_head = gitutil.rev("HEAD", cwd=root) is not None
     if has_head and not args.no_commit:
         gitutil.run(["checkout", "-q", "-b", "kit/install"], cwd=root)

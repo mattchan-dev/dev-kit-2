@@ -2,6 +2,10 @@
 
 Newest first. Each PR adds a file in `changelog.d/` with `kit changelog add`; the runner folds them in here.
 
+## 2026-12-26
+
+- Make kit install move existing docs into the 2.0 layout instead of overwriting them
+
 ## 2026-12-23
 
 - Use OpenAI Codex for dev-kit-2 peer review
