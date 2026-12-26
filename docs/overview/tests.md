@@ -1,8 +1,8 @@
 # tests
 
 covers: tests/
-fingerprint: tests/=ecd8932b00232c5ac992b3411b798e8398fe8dfe
-last-confirmed: feat-install-migrates
+fingerprint: tests/=969c22190c79a6743fda694e00acc65de9bc6b0e
+last-confirmed: feat-runner-only-quick-check
 
 Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_CPUS` workers, else one per core), longest first by the last run's times in the git-ignored `tests/.test-times.json`. Most tests drive the real kit.pyz in a sandbox; small unit cases (such as `LayoutTest`, `FoldTest` and `NotesPropertyTest` in `test_overview_notes.py`) import `kit` directly.
 
@@ -55,6 +55,8 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 - `proofs/review_loop.py`: the `review loop` feature proof: a reviewer blocker and an Owner comment reach the agent (a stranger's comment is ignored), the agent answers with `kit answer`, `kit pr --watch` wakes, and the round limit stops the loop; the answer comment and the PR body link to the sign-off box.
 
 - `proofs/reviewer_agreement.py`: the `reviewer agreement` feature proof: a declined blocker accepted on a re-review of the same head merges with the Owner's approval; a changes verdict with nothing to answer merges after the Owner's override tick and reason.
+
+- `proofs/runner_quick_check.py`: the `quick check on the Runner` feature proof: `kit install --quick-check runner` writes no GitHub workflow, and on a sandbox with that option a PR that breaks a quick-check rule is held by the Runner while a clean one merges.
 
 - `proofs/scripted_marks.py`: the `scripted marks` feature proof: the kit sets the marks it can prove, the agent types over one, and the Runner writes it back and keeps the sign-off box in step. Runs on the verify driver.
 

@@ -27,7 +27,7 @@ install.sh downloads from the kit's GitHub releases without signing in, so the k
 3. `kit host join`: the host's key goes into each repo's `kit.lock` through a PR the Agent opens. Approve it on GitHub. When this host replaces another, `kit host switch <name>` afterwards.
 4. `kit host check`.
 
-With your own gh login (as the Owner), once per repo: `kit github protect --repo <org>/<repo> --app-id <id>` shows the ruleset changes (main needs quick-check; only the App and admins bypass), and `--apply` makes them. It never removes a rule. Add `--release-tags` on the kit's own repo.
+With your own gh login (as the Owner), once per repo: `kit github protect --repo <org>/<repo> --app-id <id>` shows the ruleset changes (main needs quick-check; only the App and admins bypass), and `--apply` makes them. It never removes a rule, except the `quick-check` requirement in a project with `option quick-check runner`. Add `--release-tags` on the kit's own repo.
 
 Peer review: `sudo kit reviewer setup codex --repo <org>/<repo>`.
 
@@ -46,6 +46,8 @@ It runs `kit agent setup` (the token, saved mode 600 in `~/.config/kit/agent-tok
 In a clone of the project: `kit setup --role project`. It runs `kit install`, which ends with a short tour of the optional features (peer review, the review loop limit, feature proofs, doors, iOS helpers, maintenance bots, auto-merge). Each feature gets one sentence and the kit's guess at whether it fits (agent wake is set up on the agent's machine by `kit setup --role agent`, not in the tour). Each yes becomes a `kit-settings` line in the install PR, which you approve. `kit setup features` repeats the tour any time.
 
 In a repo that already has docs or dev-kit 1.x, run `kit install --dry-run` first: it lists every file it moves, writes, updates or removes, and the git hooks it replaces. Hand-written content is never overwritten: a hand-written `docs/CODE_OVERVIEW.md` becomes `docs/CODE_OVERVIEW_DETAILS.md`, tickets in `docs/backlog/<KIND>/` become one flat folder, the old backlog table is kept in `docs/backlog/archive/`, the 1.x settings files in `docs/archive/dev-kit-1/`, and `KIT_CHECKS` lines become `check` rows. The notes at the end name what still needs a person, such as scripts that call the old kit. New files are written and read back before old ones are removed. The old `kit/` folder is removed, and the settings files archived, only when git has a 0.x or 1.x `kit/VERSION` and dev-kit's own `kit/tools/kit.sh`; a product's own `kit/` folder or `kit.env` stays as it is. Commit first: install stops, changing nothing, when the old `kit/` folder has a git submodule or anything that is not in git, when a symlink or another file is in the way, or when a git-ignored file would be moved into git.
+
+To use no GitHub Actions minutes, run `kit install --quick-check runner`. It adds `option quick-check runner` to `kit-settings` and leaves the GitHub workflow out (or removes it). The Runner's full check includes the quick check; a PR just gets no answer while the Runner host is asleep. Once that is on main, run `kit github protect --repo <org>/<repo> --app-id <id> --apply`: it stops requiring the `quick-check` job and makes sure that only the App and admins can update main; if anyone else is on the bypass list of `protect-main`, it stops and names them. That rule is what keeps unchecked work out, because no GitHub check guards main any more: without it, anyone with write access can merge past the Runner.
 
 ## A new kit release on a Runner host
 

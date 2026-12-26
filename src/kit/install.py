@@ -14,7 +14,7 @@ import stat
 import tempfile
 from typing import List, Optional, Tuple
 
-from kit import VERSION, errors, generate, gitutil, lockfile, migrate, preflight, proofs, rules, templates
+from kit import VERSION, checks as checksmod, errors, features, generate, gitutil, lockfile, migrate, preflight, proofs, rules, templates
 from kit.migrate import Plan
 from kit.settings import Row, load_text, parse_rows
 
@@ -96,7 +96,7 @@ def existing_violations(root: str, rows: List[Row], plan: Plan) -> List[Tuple[st
 
 
 def make_plan(root: str, pyz: bytes, owner: str = "<owner>", agent: str = "<agent>", public_key: str = "",
-              deadline: Optional[str] = None) -> Plan:
+              deadline: Optional[str] = None, quick_check: str = "") -> Plan:
     plan = Plan()
     exists = lambda p: os.path.lexists(os.path.join(root, p))
     read = lambda p: migrate.read(root, p)
@@ -140,8 +140,13 @@ def make_plan(root: str, pyz: bytes, owner: str = "<owner>", agent: str = "<agen
         plan.writes["CLAUDE.md@link"] = "AGENTS.md"
     elif not exists("AGENTS.md"):
         plan.write("AGENTS.md", templates.AGENTS_MD, "the one rules file")
-        if not exists("CLAUDE.md"):
-            plan.writes["CLAUDE.md@link"] = "AGENTS.md"
+    if not exists("CLAUDE.md"):
+        plan.writes["CLAUDE.md@link"] = "AGENTS.md"
+        plan.actions.append(("write", "CLAUDE.md (a link to AGENTS.md)"))
+    elif os.path.exists(os.path.join(root, "AGENTS.md")) and os.path.exists(os.path.join(root, "CLAUDE.md")) and not os.path.samefile(os.path.join(root, "AGENTS.md"), os.path.join(root, "CLAUDE.md")) \
+            and "AGENTS.md" not in (read("CLAUDE.md") or ""):
+        plan.notes.append("CLAUDE.md is a separate file, so Claude does not see the kit's rules in AGENTS.md: move its text there and "
+                          "make CLAUDE.md a link to it, or add the line `@AGENTS.md` to it.")
     if not exists(".gemini/settings.json"):
         plan.write(".gemini/settings.json", json.dumps({"context": {"fileName": "AGENTS.md"}}, indent=2) + "\n", "Gemini reads AGENTS.md")
     for path, text in (("docs/STATUS.md", templates.STATUS_MD), ("PREFLIGHT.md", preflight.preflight_md()),
@@ -171,8 +176,21 @@ def make_plan(root: str, pyz: bytes, owner: str = "<owner>", agent: str = "<agen
     if proofs.EVIDENCE_DIR + "/" not in ignore.split("\n"):
         plan.write(".gitignore", (ignore.rstrip("\n") + "\n" if ignore.strip() else "") + proofs.EVIDENCE_DIR + "/\n",
                    "kit test-drive's evidence stays out of git")
-    if not exists(".github/workflows/kit-quick-check.yml"):
-        plan.write(".github/workflows/kit-quick-check.yml", templates.QUICK_CHECK_WORKFLOW, "quick check in GitHub Actions")
+    before = plan.writes.get("kit-settings") or read("kit-settings") or ""
+    if quick_check and quick_check != load_text(before).option(checksmod.QUICK_CHECK_OPTION, checksmod.QUICK_CHECK_PLACES[0]):
+        if load_text(before).first("option", checksmod.QUICK_CHECK_OPTION):
+            plan.blockers.append("kit-settings already has an `option %s` row; change it there." % checksmod.QUICK_CHECK_OPTION)
+        else:
+            if "kit-settings" not in plan.writes:
+                plan.actions.append(("update", "kit-settings (`option %s %s`)" % (checksmod.QUICK_CHECK_OPTION, quick_check)))
+            before = plan.writes["kit-settings"] = features.add_row(before, "option   %s  %s" % (checksmod.QUICK_CHECK_OPTION, quick_check))
+    if checksmod.quick_check_on_github(load_text(before)):
+        if not exists(checksmod.QUICK_CHECK_WORKFLOW):
+            plan.write(checksmod.QUICK_CHECK_WORKFLOW, templates.QUICK_CHECK_WORKFLOW, "quick check in GitHub Actions")
+    elif exists(checksmod.QUICK_CHECK_WORKFLOW):
+        if checksmod.QUICK_CHECK_WORKFLOW not in gitutil.tracked_files(root) or migrate.unsaved_edits(root, checksmod.QUICK_CHECK_WORKFLOW):
+            plan.blockers.append("%s has text that is not in git, and install would delete it; commit it first." % checksmod.QUICK_CHECK_WORKFLOW)
+        plan.remove(checksmod.QUICK_CHECK_WORKFLOW, "`option %s runner`: the Runner's full check runs the quick check" % checksmod.QUICK_CHECK_OPTION)
     migrate.follow_links(root, plan)
     settings_text = plan.writes.get("kit-settings") or read("kit-settings") or ""
     settings = load_text(settings_text)

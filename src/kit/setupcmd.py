@@ -19,7 +19,7 @@ import urllib.parse
 import urllib.request
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
-from kit import appcmd, errors, features, friendly, github, gitutil, host as hostmod, hostsetup, launcher, lockfile, osusers, runner
+from kit import appcmd, checks as checksmod, errors, features, friendly, github, gitutil, host as hostmod, hostsetup, launcher, lockfile, osusers, runner
 from kit.cli import command, opt
 from kit.settings import load_text
 
@@ -178,11 +178,22 @@ def github_items(repos: List[str], token: str) -> List[Item]:
         try:
             rules = (gh._call("GET", "/repos/%s/rules/branches/main" % repo) if gh else
                      anonymous_get("/repos/%s/rules/branches/main" % repo))
+            settings = main_settings(gh, repo)
         except errors.KitError as exc:
             items.append(Item(area, "%s main protected" % repo, "unknown", str(exc), "kit github protect --repo %s" % repo))
             continue
         checks = [c.get("context") for r in rules or [] if r.get("type") == "required_status_checks"
                   for c in (r.get("parameters") or {}).get("required_status_checks", [])]
+        if settings and not checksmod.quick_check_on_github(settings):
+            name = "%s main protected, quick check on the Runner" % repo
+            others = other_updaters(gh, repo)
+            if not any(r.get("type") == "update" for r in rules or []) or "quick-check" in checks:
+                items.append(Item(area, name, "missing", "", "kit github protect --repo %s --apply" % repo))
+            else:
+                items.append(found(area, name, None if others is None else not others, "%s can update main past the Runner" % ", ".join(others or []),
+                                   "take them off the bypass list of protect-main in the repo's settings on GitHub",
+                                   "only the Owner's login can see who may update main past the Runner"))
+            continue
         items.append(found(area, "%s main requires quick-check" % repo, "quick-check" in checks,
                            fix="kit github protect --repo %s --apply" % repo))
     return items
@@ -653,14 +664,27 @@ def token_link(host_name: str) -> str:
         {"scopes": "repo,workflow", "description": "kit agent (%s)" % host_name}))
 
 
-def remote_settings(gh: github.RealGitHub, repo: str):
+def main_settings(gh: Optional[github.RealGitHub], repo: str):
+    """kit-settings on main; None when main has no such file. Raises when that is not known."""
+    path = "/repos/%s/contents/kit-settings?ref=main" % repo
     try:
-        data = gh._call("GET", "/repos/%s/contents/kit-settings" % repo)
-    except errors.KitError:
-        return None
+        data = gh._call("GET", path) if gh else anonymous_get(path)
+    except errors.KitError as exc:
+        if str(exc).endswith(("HTTP 404", "failed: 404")):
+            return None
+        raise
+    if data.get("encoding") != "base64" or "content" not in data:
+        raise errors.KitError("%s: GitHub answered without the text of kit-settings on main" % repo)
     try:
         return load_text(base64.b64decode(data.get("content", "")).decode("utf-8"))
-    except (ValueError, UnicodeDecodeError, errors.KitError):
+    except ValueError as exc:
+        raise errors.KitError("%s: kit-settings on main could not be read: %s" % (repo, exc))
+
+
+def remote_settings(gh: Optional[github.RealGitHub], repo: str):
+    try:
+        return main_settings(gh, repo)
+    except errors.KitError:
         return None
 
 
@@ -963,12 +987,14 @@ MAIN_RULES = [{"type": "deletion"}, {"type": "non_fast_forward"}, {"type": "upda
 TAG_RULES = [{"type": "deletion"}, {"type": "non_fast_forward"}, {"type": "update"}]
 
 
-def protect_plan(gh, repo: str, app_id: int, release_tags: bool) -> List[Tuple[str, str, str, Optional[Dict]]]:
+def protect_plan(gh, repo: str, app_id: int, release_tags: bool, on_github: bool = True) -> List[Tuple[str, str, str, Optional[Dict]]]:
     """(what, method, path, body) for each change, from what GitHub has now: a missing ruleset is made; an existing one only
-    gains the App on its bypass list and the quick-check requirement; nothing is ever removed."""
+    gains the App on its bypass list and the quick-check requirement. With `option quick-check runner` (on_github False)
+    that requirement is left out, or taken off, because no GitHub job would ever answer it, and main gets the rule that only
+    the bypass list may update it, so the Gatekeeper stays the gate. Nothing else is ever removed."""
     plan = []
     existing = {r.get("name"): r for r in gh._call("GET", "/repos/%s/rulesets" % repo) or []}
-    wanted = [("protect-main", "branch", ["~DEFAULT_BRANCH"], MAIN_RULES)]
+    wanted = [("protect-main", "branch", ["~DEFAULT_BRANCH"], MAIN_RULES if on_github else MAIN_RULES[:-1])]
     if release_tags:
         wanted.append(("release-tags", "tag", ["refs/tags/release-*"], TAG_RULES))
     for name, target, include, rules in wanted:
@@ -986,7 +1012,13 @@ def protect_plan(gh, repo: str, app_id: int, release_tags: bool) -> List[Tuple[s
         if target == "branch":
             checks = [r for r in new_rules if r.get("type") == "required_status_checks"]
             contexts = [c.get("context") for r in checks for c in (r.get("parameters") or {}).get("required_status_checks", [])]
-            if "quick-check" not in contexts:
+            if not on_github and not any(r.get("type") == "update" for r in new_rules):
+                new_rules.append({"type": "update"})
+                changed.append("let only the bypass list update main")
+            if not on_github and "quick-check" in contexts:
+                new_rules = [r for r in (without_quick_check(rule) for rule in new_rules) if r]
+                changed.append("stop requiring quick-check")
+            elif on_github and "quick-check" not in contexts:
                 if checks:
                     checks[0].setdefault("parameters", {}).setdefault("required_status_checks", []).append({"context": "quick-check"})
                 else:
@@ -996,6 +1028,31 @@ def protect_plan(gh, repo: str, app_id: int, release_tags: bool) -> List[Tuple[s
             plan.append(("%s: %s" % (name, " and ".join(changed)), "PUT", "/repos/%s/rulesets/%s" % (repo, existing[name]["id"]),
                          {"bypass_actors": bypass, "rules": new_rules}))
     return plan
+
+
+def other_updaters(gh, repo: str, app_id: int = 0) -> Optional[List[str]]:
+    """Who else than the App and admins may bypass protect-main; None when this login cannot see that. With no app_id, any
+    App counts as the App."""
+    try:
+        ids = [r["id"] for r in (gh._call("GET", "/repos/%s/rulesets" % repo) if gh else None) or [] if r.get("name") == "protect-main"]
+        bypass = gh._call("GET", "/repos/%s/rulesets/%s" % (repo, ids[0])).get("bypass_actors") if ids else None
+    except errors.KitError:
+        return None
+    if bypass is None:
+        return None
+    expected = [("RepositoryRole", 5)] + ([("Integration", app_id)] if app_id else [])
+    return ["%s %s" % (b.get("actor_type"), b.get("actor_id")) for b in bypass
+            if (b.get("actor_type"), b.get("actor_id")) not in expected and b.get("actor_type") != "OrganizationAdmin"
+            and not (b.get("actor_type") == "Integration" and not app_id)]
+
+
+def without_quick_check(rule: Dict) -> Optional[Dict]:
+    """The rule with quick-check off its required checks; None when that leaves it nothing to require."""
+    if rule.get("type") != "required_status_checks":
+        return rule
+    wanted = (rule.get("parameters") or {}).get("required_status_checks", [])
+    kept = [c for c in wanted if c.get("context") != "quick-check"]
+    return dict(rule, parameters=dict(rule["parameters"], required_status_checks=kept)) if kept else None
 
 
 def owner_token() -> str:
@@ -1021,9 +1078,24 @@ def cmd_github_protect(args) -> int:
     if not str(app_id).isdigit():
         raise errors.KitError("which App? pass --app-id (the number on the App's settings page, or in `kit setup status`)")
     gh = client(owner_token())
-    total = 0
+    total, stopped = 0, 0
     for repo in args.repo:
-        plan = protect_plan(gh, repo, int(app_id), args.release_tags)
+        try:
+            settings = main_settings(gh, repo)
+        except errors.KitError as exc:
+            stopped += 1
+            print("%s: nothing changed, because kit-settings on main says where the quick check runs and it could not be read: %s" % (repo, exc))
+            continue
+        if settings is None:
+            print("%s: main has no kit-settings yet, so this plans for the quick check on GitHub" % repo)
+        on_github = not settings or checksmod.quick_check_on_github(settings)
+        others = [] if on_github else other_updaters(gh, repo, int(app_id))
+        if others:
+            stopped += 1
+            print("%s: nothing changed, because %s can update main past the Runner, which is the only check there; take them off the bypass "
+                  "list of protect-main in the repo's settings on GitHub, then run this again" % (repo, ", ".join(others)))
+            continue
+        plan = protect_plan(gh, repo, int(app_id), args.release_tags, on_github)
         if not plan:
             print("%s: already protected; nothing to change" % repo)
         for what, method, path, body in plan:
@@ -1035,4 +1107,4 @@ def cmd_github_protect(args) -> int:
                 print("would %s" % what)
     if total and not args.apply:
         print("Run again with --apply to make these changes.")
-    return 0
+    return 1 if stopped else 0

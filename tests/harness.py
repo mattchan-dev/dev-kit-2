@@ -129,7 +129,8 @@ DEFAULT_MARKS = {preflight.FEATURE_PROOF: "%s: skipped: no feature in this test 
 
 class Sandbox:
     def __init__(self, runner_user: Optional[str] = None, host_name: str = "wsl-a", version: str = "release-1",
-                 extra_settings: str = "", extra_files: Optional[Dict[str, str]] = None):
+                 extra_settings: str = "", extra_files: Optional[Dict[str, str]] = None,
+                 install_args: Tuple[str, ...] = ()):
         self.dir = tempfile.mkdtemp(prefix="kit-sandbox-", dir="/tmp")
         os.chmod(self.dir, 0o755)
         self.version = version
@@ -154,7 +155,7 @@ class Sandbox:
         self.add_host(host_name, runner_user)
         self.owner = os.path.join(self.dir, "owner-clone")
         git(["clone", "-q", self.base, self.owner], self.dir)
-        self._bootstrap(extra_settings, extra_files or {})
+        self._bootstrap(extra_settings, extra_files or {}, install_args)
         git(["clone", "-q", "--bare", self.base, self.fork], self.dir)
         self.agent = os.path.join(self.dir, "agent-clone")
         git(["clone", "-q", self.fork, self.agent], self.dir)
@@ -216,13 +217,13 @@ class Sandbox:
         with open(full, "w") as handle:
             handle.write(text)
 
-    def _bootstrap(self, extra_settings: str, extra_files: Dict[str, str]) -> None:
+    def _bootstrap(self, extra_settings: str, extra_files: Dict[str, str], install_args: Tuple[str, ...]) -> None:
         self.write(self.owner, "app/main.py", "print('hello')\n")
         self.write(self.owner, "tests/run.sh", "#!/bin/sh\npython3 app/main.py >/dev/null && echo tests passed\n")
         self.write(self.owner, "docs/API.md", "# API\n")
         git(["add", "-A"], self.owner)
         git(["commit", "-q", "-m", "app before the kit"], self.owner)
-        self.kit_run(["install", "--no-commit", "--owner", "owner", "--agent", "agent"], self.owner, "owner")
+        self.kit_run(["install", "--no-commit", "--owner", "owner", "--agent", "agent"] + list(install_args), self.owner, "owner")
         self.write(self.owner, "kit-settings", SETTINGS + extra_settings)
         self.write(self.owner, "kit.lock", self.lock_text())
         for path, text in extra_files.items():

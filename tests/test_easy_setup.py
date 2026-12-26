@@ -2,6 +2,9 @@
 `kit watch install` gets the user bus or fails loudly, `kit setup status` names the next command for each gap, the
 feature tour writes kit-settings rows once, kit.lock host lines, rulesets that only ever gain, install.sh refuses a bad
 download, the agent's token file, fork and clone, the WSL2 Windows script and the App key download."""
+import argparse
+import base64
+import contextlib
 import hashlib
 import io
 import os
@@ -216,6 +219,84 @@ class ProtectTest(unittest.TestCase):
         self.assertIn({"actor_id": 9, "actor_type": "Team", "bypass_mode": "always"}, body["bypass_actors"])
         self.assertIn({"type": "pull_request", "parameters": {"required_approving_review_count": 1}}, body["rules"])
         self.assertIn("quick-check", str(body["rules"]))
+
+    def test_quick_check_on_the_runner_is_not_required_on_github(self):
+        fresh = setupcmd.protect_plan(FakeRules([]), "org/app", 42, release_tags=False, on_github=False)
+        self.assertNotIn("quick-check", str(fresh[0][3]["rules"]))
+        app = [{"actor_id": 42, "actor_type": "Integration"}]
+        both = {"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "quick-check"}, {"context": "lint"}]}}
+        old = {"id": 7, "name": "protect-main", "bypass_actors": app, "rules": [{"type": "deletion"}, both]}
+        what, method, _, body = setupcmd.protect_plan(FakeRules([old]), "org/app", 42, release_tags=False, on_github=False)[0]
+        self.assertEqual((what, method), ("protect-main: let only the bypass list update main and stop requiring quick-check", "PUT"))
+        self.assertEqual(body["rules"], [{"type": "deletion"}, {"type": "required_status_checks", "parameters": {
+            "required_status_checks": [{"context": "lint"}]}}, {"type": "update"}])
+        kept = [{"type": "deletion"}, {"type": "non_fast_forward"}, {"type": "update"}]
+        only = dict(old, rules=setupcmd.MAIN_RULES)
+        body = setupcmd.protect_plan(FakeRules([only]), "org/app", 42, release_tags=False, on_github=False)[0][3]
+        self.assertEqual(body["rules"], kept)
+        done = dict(old, rules=kept)
+        self.assertEqual(setupcmd.protect_plan(FakeRules([done]), "org/app", 42, release_tags=False, on_github=False), [])
+
+    def test_protect_changes_nothing_when_it_cannot_read_where_the_quick_check_runs(self):
+        for failure, code, changed in (("HTTP 502", 1, []), ("HTTP 404", 0, ["POST"])):
+            class Hub(FakeRules):
+                made = []
+
+                def _call(self, method, path, data=None):
+                    if path.endswith("/contents/kit-settings?ref=main"):
+                        raise errors.KitError("GitHub GET %s failed: %s" % (path, failure))
+                    if method != "GET":
+                        self.made.append(method)
+                        return None
+                    return FakeRules._call(self, method, path, data)
+            args = argparse.Namespace(app_id="42", repo=["org/app"], release_tags=False, apply=True)
+            with mock.patch.object(setupcmd, "owner_token", return_value="x"), mock.patch.object(setupcmd, "client", return_value=Hub([])), \
+                    contextlib.redirect_stdout(io.StringIO()) as printed:
+                self.assertEqual(setupcmd.cmd_github_protect(args), code)
+            self.assertEqual(Hub.made, changed)
+            self.assertEqual("nothing changed" in printed.getvalue(), bool(code))
+
+    def test_status_calls_a_runner_only_main_protected_only_with_the_update_rule(self):
+        content = base64.b64encode(b"option quick-check runner\n").decode()
+        update = [{"type": "deletion"}, {"type": "update"}]
+        app, team = {"actor_id": 42, "actor_type": "Integration"}, {"actor_id": 9, "actor_type": "Team"}
+        admins = [{"actor_id": 5, "actor_type": "RepositoryRole"}, {"actor_id": None, "actor_type": "OrganizationAdmin"}]
+        for rules, bypass, state in (([{"type": "deletion"}], [app], "missing"), (update, [app] + admins, "ok"), (update, [app, team], "missing"),
+                                     (update, [app, {"actor_id": 2, "actor_type": "RepositoryRole"}], "missing"), (update, None, "unknown")):
+            hub = FakeRules([{"id": 7, "name": "protect-main", "bypass_actors": bypass}])
+            answers = {"/repos/org/app/rules/branches/main": rules,
+                       "/repos/org/app/contents/kit-settings?ref=main": {"content": content, "encoding": "base64"}}
+            fake = mock.Mock()
+            fake._call.side_effect = lambda method, path, answers=answers, hub=hub: answers[path] if path in answers else hub._call(method, path)
+            with mock.patch.object(setupcmd, "client", return_value=fake):
+                item, = setupcmd.github_items(["org/app"], "x")
+            self.assertEqual(item.state, state, (rules, bypass))
+            self.assertEqual("Team 9" in item.detail, team in (bypass or []))
+
+    def test_protect_stops_when_someone_else_can_update_a_runner_only_main(self):
+        content = base64.b64encode(b"option quick-check runner\n").decode()
+        for actor, code in (({"actor_id": 9, "actor_type": "Team"}, 1), ({"actor_id": 43, "actor_type": "Integration"}, 1),
+                            ({"actor_id": 5, "actor_type": "RepositoryRole"}, 0)):
+            hub = FakeRules([{"id": 7, "name": "protect-main", "bypass_actors": [{"actor_id": 42, "actor_type": "Integration"}, actor],
+                              "rules": setupcmd.MAIN_RULES}])
+            calls = []
+
+            def answer(method, path, data=None, hub=hub, calls=calls):
+                calls.append(method)
+                return {"content": content, "encoding": "base64"} if "/contents/" in path else hub._call(method, path) if method == "GET" else None
+            fake = mock.Mock()
+            fake._call.side_effect = answer
+            args = argparse.Namespace(app_id="42", repo=["org/app"], release_tags=False, apply=True)
+            with mock.patch.object(setupcmd, "owner_token", return_value="x"), mock.patch.object(setupcmd, "client", return_value=fake), \
+                    contextlib.redirect_stdout(io.StringIO()) as printed:
+                self.assertEqual(setupcmd.cmd_github_protect(args), code)
+            self.assertEqual("PUT" in calls, not code)
+            self.assertEqual("%s %s can update main" % (actor["actor_type"], actor["actor_id"]) in printed.getvalue(), bool(code))
+
+    def test_an_answer_without_the_settings_text_is_not_empty_settings(self):
+        for data in ({"content": "", "encoding": "none"}, {"encoding": "base64"}):
+            with self.assertRaisesRegex(errors.KitError, "without the text of kit-settings"):
+                setupcmd.main_settings(mock.Mock(_call=mock.Mock(return_value=data)), "org/app")
 
     def test_a_protected_repo_needs_nothing(self):
         done = {"id": 7, "name": "protect-main", "bypass_actors": [{"actor_id": 42, "actor_type": "Integration"}],

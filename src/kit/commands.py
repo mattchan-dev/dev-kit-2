@@ -151,6 +151,8 @@ def cmd_runner_poll(args) -> int:
           opt("--public-key", default="", help="the Gatekeeper's public key for kit.lock"),
           opt("--deadline", help="deadline for the migration to-do list (YYYY-MM-DD)"),
           opt("--pyz", help="kit.pyz to install (default: this one)"),
+          opt("--quick-check", default="", choices=checks.QUICK_CHECK_PLACES,
+              help="runner: no GitHub Actions job, the Runner's full check runs the quick check (default: github)"),
           opt("--no-commit", action="store_true"), opt("--no-tour", action="store_true", help="skip the optional-feature questions"),
           opt("--yes", action="store_true", help="answer the optional-feature questions with the kit's guess"), opt("--hooks-only", action="store_true", help="only install the git hooks in this clone")])
 def cmd_install(args) -> int:
@@ -162,7 +164,7 @@ def cmd_install(args) -> int:
     pyz = own_pyz_bytes(args.pyz) if (args.pyz or runner.running_pyz()) else b""
     if not pyz and not args.dry_run:
         own_pyz_bytes(None)
-    plan = installmod.make_plan(root, pyz, args.owner, args.agent, args.public_key, args.deadline)
+    plan = installmod.make_plan(root, pyz, args.owner, args.agent, args.public_key, args.deadline, args.quick_check)
     print(installmod.render(plan, args.dry_run))
     if args.dry_run:
         return 0

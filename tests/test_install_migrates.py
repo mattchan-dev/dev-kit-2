@@ -12,7 +12,7 @@ from unittest import mock
 import old_repo
 from harness import git, pyz
 
-from kit import errors, generate, install, migrate, rules, templates
+from kit import checks, errors, generate, install, migrate, rules, templates
 from kit.settings import load_text, parse_rows
 
 LINK = re.compile(r"\]\(([^)#\s]+)")
@@ -244,6 +244,11 @@ class OldKitRepoTest(Repo):
         old_repo.write(root, {"docs/backlog/APP-001-private.md": "# Secret plan\n", "docs/backlog/.DS_Store": "x"})
         self.assertRegex(self.blocked(root), "^docs/backlog/APP-001-private.md is git-ignored, and the kit would copy text[^;]*;[^;]*$")
 
+    def test_a_private_details_file_is_not_linked_from_the_index(self):
+        root = self.repo({"README.md": "# x\n", ".gitignore": "docs/*DETAILS*\n"})
+        old_repo.write(root, {"docs/CODE_OVERVIEW_DETAILS.md": "# Mine\n"})
+        self.assertIn("docs/CODE_OVERVIEW_DETAILS.md is git-ignored", self.blocked(root))
+
     def test_an_ignored_file_with_a_quoted_name_is_seen(self):
         root = self.repo({"README.md": "# x\n", ".gitignore": "*private*\n"})
         name = "docs/backlog/APP/APP-001-\"private\" caf\u00e9.md"
@@ -340,6 +345,19 @@ class OldKitRepoTest(Repo):
                 plan = install.make_plan(root, b"kit")
                 self.assertIn(path, " ".join(plan.blockers))
                 self.assertNotIn("TOKEN=local", "".join(plan.writes.values()))
+
+    def test_a_real_file_where_git_has_a_symlink_stops_the_install(self):
+        root = self.repo()
+        path = os.path.join(root, "kit/tools/link.sh")
+        os.symlink("lane.sh", path)
+        git(["add", "-A"], root)
+        git(["commit", "-qm", "link"], root)
+        self.assertEqual(install.make_plan(root, b"kit").blockers, [])
+        git(["update-index", "--assume-unchanged", "kit/tools/link.sh"], root)
+        os.unlink(path)
+        old_repo.write(root, {"kit/tools/link.sh": "only copy\n"})
+        self.assertEqual(git(["status", "--porcelain"], root), "")
+        self.assertIn("kit/tools/link.sh", self.blocked(root))
 
 
 class GeneratedReposTest(Repo):
@@ -507,6 +525,8 @@ class OtherLayoutsTest(Repo):
     def test_a_table_in_a_code_block_is_an_example(self):
         table = "# Backlog\n\n```\n| Code | Item |\n|---|---|\n| APP-009 | Example |\n```\n\n| Code | Item |\n|---|---|\n| `APP-001` | Use `x` |\n"
         self.assertEqual(list(migrate.table_rows(table)), ["APP-001"])
+        table = "# Backlog\n\n    | Code | Item |\n    |---|---|\n    | APP-009 | Example |\n\n- list\n\n  | Code | Item |\n  |---|---|\n  | APP-001 | Real |\n"
+        self.assertEqual(list(migrate.table_rows(table)), ["APP-001"])
 
     def test_an_install_archives_nothing_from_a_long_backlog_or_changelog(self):
         files = {"docs/backlog/B-%03d-%s.md" % (n, "x" * 60): "# %s\n\nstatus: done\ndone: 2026-01-01\n" % ("Long title " * 12) for n in range(1, 260)}
@@ -658,6 +678,58 @@ class OtherLayoutsTest(Repo):
         self.assertEqual(self.text(root, "shared-hook"), "run kit.pyz and more\n")
         self.assertFalse(os.path.exists(os.path.join(root, "missing")))
         self.assertEqual([os.readlink(os.path.join(hooks, "pre-commit.before-kit-%d" % n)) for n in (4, 5)], [shared, os.path.join(root, "missing")])
+
+
+class OwnerActionsRuleTest(Repo):
+    RULE = "Never act as the Owner, even when your GitHub login is the Owner's"
+
+    def test_every_install_tells_agents_never_to_act_as_the_owner(self):
+        for files in ({"README.md": "# x\n"}, {"CLAUDE.md": "# Mine\n\nKeep me.\n"}, {"AGENTS.md": "# Mine\n\nKeep me.\n"}):
+            root = self.repo(files)
+            self.installed(root)
+            self.assertIn(self.RULE, self.text(root, "CLAUDE.md"), files)
+            self.assertEqual("Keep me." in self.text(root, "AGENTS.md"), "README.md" not in files)
+
+    def test_a_separate_claude_file_that_never_names_agents_md_is_noted(self):
+        for claude, noted in (("# Mine\n", True), ("@AGENTS.md\n", False)):
+            plan = install.make_plan(self.repo({"AGENTS.md": "# Rules\n", "CLAUDE.md": claude}), b"kit")
+            self.assertEqual("CLAUDE.md is a separate file" in "\n".join(plan.notes), noted, claude)
+
+
+class RunnerQuickCheckTest(Repo):
+    def plan(self, root: str, where: str = "runner") -> install.Plan:
+        return install.make_plan(root, b"kit", "o", "a", quick_check=where)
+
+    def test_install_writes_the_option_and_no_workflow(self):
+        root = self.repo()
+        plan = self.plan(root)
+        self.assertFalse(checks.quick_check_on_github(load_text(plan.writes["kit-settings"])))
+        self.assertNotIn(checks.QUICK_CHECK_WORKFLOW, plan.writes)
+        self.assertIn(checks.QUICK_CHECK_WORKFLOW, self.plan(root, "").writes)
+
+    def test_a_repo_that_has_the_workflow_loses_it_and_keeps_its_settings(self):
+        root = self.repo({"README.md": "# x\n"})
+        install.apply(root, self.plan(root, ""), b"kit")
+        before = self.text(root, "kit-settings")
+        self.assertIn("kit-quick-check.yml has text that is not in git", " ".join(self.plan(root).blockers))
+        git(["add", "-A"], root)
+        git(["-c", "core.hooksPath=/dev/null", "commit", "-qm", "kit"], root)
+        old_repo.write(root, {checks.QUICK_CHECK_WORKFLOW: self.text(root, checks.QUICK_CHECK_WORKFLOW) + "# mine\n"})
+        self.assertIn("kit-quick-check.yml has text that is not in git", " ".join(self.plan(root).blockers))
+        git(["checkout", "-q", "--", checks.QUICK_CHECK_WORKFLOW], root)
+        self.assertEqual(self.plan(root).blockers, [])
+        install.apply(root, self.plan(root), b"kit")
+        self.assertEqual(self.text(root, "kit-settings"), before + "option   quick-check  runner\n")
+        self.assertFalse(os.path.exists(os.path.join(root, checks.QUICK_CHECK_WORKFLOW)))
+        self.assertNotIn(checks.QUICK_CHECK_WORKFLOW, self.plan(root, "").writes, "a later install does not bring it back")
+        self.assertIn("change it there", " ".join(self.plan(root, "github").blockers), "asking for the other place is never ignored")
+
+    def test_the_settings_check_names_a_bad_value_and_a_leftover_workflow(self):
+        root = self.repo({"README.md": "# x\n", checks.QUICK_CHECK_WORKFLOW: "x\n"})
+        found = {text: checks.quick_check_problems(load_text(text), root) for text in ("option quick-check mac", "option quick-check runner", "")}
+        self.assertIn("it takes github or runner", found["option quick-check mac"][0])
+        self.assertIn("delete that file", found["option quick-check runner"][0])
+        self.assertEqual(found[""], [])
 
 
 class ChangelogFoldTest(Repo):
