@@ -16,6 +16,8 @@ from kit import checks, errors, generate, gitutil, roller, rules
 from kit.settings import Settings, parse_rows
 
 OLD_KIT = "kit"
+OLD_SCRIPT = OLD_KIT + "/tools/kit.sh"
+OLD_SIGNATURE = "The vendored dev-kit in this repo: kit/ at a pinned tag"
 OLD_SETTINGS = ("kit.env", "kit.ios.env", "kit.env.example")
 OLD_SETTINGS_ARCHIVE = "docs/archive/dev-kit-1"
 OLD_KIT_CALL = r"(^|[^A-Za-z0-9_-])(kit/(tools|ios|ops|roles)/|kit(\.ios)?\.env)"
@@ -33,7 +35,9 @@ ELSEWHERE = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:|/|#")
 GENERATED_BACKLOG = re.compile(r"^Generated from `docs/backlog/` \(one file per ticket;", re.M)
 CODE_TEXT = re.compile(r"^[ \t]*(?P<fence>`{3,}|~{3,})[^\n]*\n(?:.*?^[ \t]*(?P=fence)[`~]*[ \t]*\r?$|.*\Z)"
                        r"|(?<!`)(?P<ticks>`+)(?!`)(?:(?!\n\s*\n).)+?(?<!`)(?P=ticks)(?!`)", re.M | re.S)
-OLD_SETTING = re.compile(r"^[ \t]*(?:export[ \t]+)?KIT_[A-Z][A-Z_]*=", re.M)
+OLD_INCLUDE = re.compile(r"^[ \t]*(?:source|\.)[ \t]+[\"']?(?:\./)?([^\s\"'$;&|]+)[\"']?[ \t]*(?:#.*)?$", re.M)
+OTHER_INCLUDE = re.compile(r"^(?![ \t]*#)(?:.*(?:[;&|{(]|\bthen|\bdo))?[ \t]*(?:source|\.)[ \t]+\S", re.M)
+LIST_ITEM = re.compile(r" *(?:[-*+]|\d{1,9}[.)])(?: +|$)")
 KIT_CHECKS = re.compile(r"^[ \t]*(?:export[ \t]+)?KIT_CHECKS=(?:\"((?:[^\"\\]|\\.)*)\"|'([^']*)'|(\S*))", re.M)
 SHOWN = 12
 
@@ -107,12 +111,11 @@ def free_path(root: str, plan: Plan, path: str) -> str:
 
 
 def is_old_kit(root: str) -> bool:
-    """True only with a 1.x version, the tools folder and a 1.x settings file in git that sets a `KIT_...` value: install
-    deletes this folder, and a product may have a `kit/` of its own."""
-    if not looks_like_old_kit(root) or not re.match(r"v?1\.\d+", read(root, OLD_KIT + "/VERSION") or ""):
+    """True only with a 0.x or 1.x version and dev-kit's own `kit/tools/kit.sh`, both in git. Every 0.x and 1.x release has
+    that script with the same first sentence. Install deletes this folder, and a product may have a `kit/` of its own."""
+    if not {OLD_KIT + "/VERSION", OLD_SCRIPT} <= set(gitutil.tracked_files(root)):
         return False
-    tracked = set(gitutil.tracked_files(root))
-    return any(name in tracked and OLD_SETTING.search(read(root, name) or "") for name in OLD_SETTINGS)
+    return bool(re.match(r"v?[01]\.\d+", read(root, OLD_KIT + "/VERSION") or "")) and OLD_SIGNATURE in (read(root, OLD_SCRIPT) or "")
 
 
 def looks_like_old_kit(root: str) -> bool:
@@ -148,13 +151,42 @@ def remove_old_kit(root: str, plan: Plan) -> None:
     status = gitutil.run(["status", "--porcelain", "-z", "--no-renames", "--ignored", "--untracked-files=all", "--", OLD_KIT], cwd=root).stdout
     unsaved = [entry[3:] for entry in status.split("\0") if entry and not JUNK.search(entry[3:])]
     unsaved += [name for name in differs_from_head(root, OLD_KIT) if name not in unsaved]
+    modules = [entry.split("\t", 1)[1] for entry in gitutil.run(["ls-files", "-s", "-z", "--", OLD_KIT], cwd=root).stdout.split("\0")
+               if entry.startswith("160000 ")]
+    if modules:
+        plan.blockers.append("%s/ has git submodules, which can hold files that are in no git history, and install deletes that folder: "
+                             "%s. Move them out first." % (OLD_KIT, shown(modules)))
     if unsaved:
         plan.blockers.append("%s/ has files or edits that are not in git, and install deletes that folder: %s. "
                              "Commit them or move them out first." % (OLD_KIT, shown(unsaved)))
 
 
+def unsaved_edits(root: str, name: str) -> bool:
+    return bool(gitutil.run(["status", "--porcelain", "--", name], cwd=root).stdout.strip() or differs_from_head(root, name))
+
+
+def with_included(root: str, plan: Plan, tracked: Set[str], name: str, text: str) -> str:
+    """The settings file's text with each tracked file that it loads (`source ./ops.env`) in its place. Those files stay."""
+    def included(match: "re.Match") -> str:
+        other = posixpath.normpath(match.group(1))
+        if other not in tracked:
+            plan.notes.append("%s loads %s, which is not in git, so nothing in it is copied." % (name, other))
+            return ""
+        if unsaved_edits(root, other):
+            plan.blockers.append("%s has edits that are not in git, and install would copy its KIT_CHECKS lines; commit or undo them first." % other)
+            return ""
+        plan.notes.append("%s loads its settings from %s, which stays where it is; 2.0 does not read it." % (name, other))
+        return read(root, other) or ""
+    text = OLD_INCLUDE.sub(included, text)
+    if OTHER_INCLUDE.search(text):
+        plan.notes.append("%s also loads settings in a way that install does not follow; if those set KIT_CHECKS, add the lines you need as "
+                          "check rows in kit-settings." % name)
+    return text
+
+
 def move_old_settings(root: str, plan: Plan) -> str:
-    """Archive the 1.x settings files. Returns their KIT_CHECKS value ("" when none), the last file winning as in 1.x."""
+    """Archive the settings files of the old kit that is_old_kit found. Returns their KIT_CHECKS value ("" when none), the
+    last file winning as in 1.x."""
     tracked, value = set(gitutil.tracked_files(root)), ""
     for name in OLD_SETTINGS:
         if not os.path.lexists(os.path.join(root, name)):
@@ -163,14 +195,14 @@ def move_old_settings(root: str, plan: Plan) -> str:
             plan.notes.append("%s is not in git, so it stays and nothing in it is copied; 2.0 does not read it. Copy what you need "
                               "(such as KIT_CHECKS lines, as check rows), then delete it." % name)
             continue
-        if gitutil.run(["status", "--porcelain", "--", name], cwd=root).stdout.strip() or differs_from_head(root, name):
+        if unsaved_edits(root, name):
             plan.blockers.append("%s has edits that are not in git, and install would commit them in its archive; commit or undo them first." % name)
             continue
         text = read(root, name)
         if text is None:
             continue
         if name != "kit.env.example":
-            for match in KIT_CHECKS.finditer(text):
+            for match in KIT_CHECKS.finditer(with_included(root, plan, tracked, name, text)):
                 value = next((g for g in match.groups() if g is not None), "")
         plan.move(name, free_path(root, plan, "%s/%s.txt" % (OLD_SETTINGS_ARCHIVE, name)), text,
                   "2.0 reads kit-settings instead")
@@ -385,6 +417,38 @@ def move_changelog(root: str, plan: Plan) -> None:
             generate.CHANGELOG_HEAD, posixpath.basename(new), posixpath.relpath(new, "docs"))
 
 
+def code_spans(text: str) -> List[Tuple[int, int]]:
+    """Where the code in a Markdown text is: fenced blocks, inline spans and indented blocks. Text indented under a list item
+    is part of that item, so it is code only when it is four columns further in."""
+    spans = [match.span() for match in CODE_TEXT.finditer(text)]
+    fenced, indented, lists = iter(spans + [(len(text) + 1, len(text) + 1)]), [], []
+    start, end = next(fenced)
+    at, may_start, after_blank = 0, True, True
+    for line in text.splitlines(keepends=True):
+        begin, at = at, at + len(line)
+        while end <= begin:
+            start, end = next(fenced)
+        plain = line.expandtabs(4)
+        indent = len(plain) - len(plain.lstrip())
+        if start < begin or (start < at and not text[begin:start].strip() and "\n" in text[start:end]):
+            may_start = after_blank = True
+            continue
+        if not plain.strip():
+            may_start = after_blank = True
+            continue
+        item, heading = LIST_ITEM.match(plain), re.match(r" *#{1,6}\s", plain)
+        while lists and indent < lists[-1] and (after_blank or item or heading):
+            lists.pop()
+        if may_start and indent >= (lists[-1] if lists else 0) + 4:
+            indented.append((begin, at))
+            after_blank = False
+            continue
+        if item:
+            lists.append(len(item.group(0)))
+        may_start, after_blank = bool(heading), False
+    return sorted(indented + [span for span in spans if not any(a <= span[0] < b for a, b in indented)])
+
+
 def relink(text: str, old: str, new: str, plan: Plan) -> str:
     """The text of a file that was at old and is now at new, with its relative links still pointing at the same things. A
     link to a section of a hand-kept index follows the old text; one to the index itself stays with the new index."""
@@ -407,9 +471,9 @@ def relink(text: str, old: str, new: str, plan: Plan) -> str:
         slash = "/" if target.endswith("/") else ""
         return before + posixpath.relpath(now, new_folder or ".") + slash + mark + query + sep + section + after
     parts, at = [], 0
-    for code in CODE_TEXT.finditer(text):
-        parts += [LINK.sub(fix, text[at:code.start()]), code.group(0)]
-        at = code.end()
+    for start, end in code_spans(text):
+        parts += [LINK.sub(fix, text[at:start]), text[start:end]]
+        at = end
     return "".join(parts) + LINK.sub(fix, text[at:])
 
 

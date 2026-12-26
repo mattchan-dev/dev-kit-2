@@ -52,7 +52,7 @@ Newest first. Lessons go here too.
 
 FILES = {
     "kit/VERSION": "v1.7.3\n",
-    "kit/tools/kit.sh": "#!/bin/sh\necho kit\n",
+    "kit/tools/kit.sh": "#!/bin/bash\n# The vendored dev-kit in this repo: kit/ at a pinned tag (kit/VERSION).\necho kit\n",
     "kit/tools/lane.sh": "#!/bin/sh\nexec \"$@\"\n",
     "kit/ios/xcodebuild.sh": "#!/bin/sh\nxcodebuild \"$@\"\n",
     "kit/ios/simctl.sh": "#!/bin/sh\nxcrun simctl \"$@\"\n",

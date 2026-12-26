@@ -120,14 +120,15 @@ class OldKitRepoTest(Repo):
         self.assertEqual(self.text(root, "docs/archive/dev-kit-1/kit.env.txt"), old_repo.FILES["kit.env"])
         self.assertEqual(self.text(root, "docs/archive/dev-kit-1/kit.ios.env.txt"), old_repo.FILES["kit.ios.env"])
         self.assertFalse(os.path.exists(os.path.join(root, "kit.ios.env")))
-        other = self.repo({"README.md": "# x\n", ".gitignore": "kit.env\n"})
+        files = {path: text for path, text in old_repo.FILES.items() if path != "kit.env"}
+        other = self.repo(dict(files, **{".gitignore": "kit.env\n"}))
         old_repo.write(other, {"kit.env": "PRIVATE=1\n"})
         plan = self.installed(other)
         self.assertEqual(self.text(other, "kit.env"), "PRIVATE=1\n")
         self.assertIn("kit.env is not in git, so it stays", "\n".join(plan.notes))
 
     def test_checks_in_a_settings_file_that_is_not_in_git_are_not_copied(self):
-        root = self.repo({"README.md": "# x\n", ".gitignore": "kit.env\n"})
+        root = self.repo(dict({path: text for path, text in old_repo.FILES.items() if path != "kit.env"}, **{".gitignore": "kit.env\n"}))
         old_repo.write(root, {"kit.env": "KIT_CHECKS=\"tools/private_check.sh --as someone\"\n"})
         plan = self.installed(root)
         self.assertNotIn("private_check", "\n".join(list(plan.writes.values()) + plan.notes))
@@ -155,14 +156,15 @@ class OldKitRepoTest(Repo):
         outside = tempfile.TemporaryDirectory(prefix="kit-outside-")
         self.addCleanup(outside.cleanup)
         old_repo.write(outside.name, {"private": "KIT_CHECKS=\"tools/private_check.sh\"\n"})
-        root = self.repo({"README.md": "# x\n"})
+        root = self.repo({path: text for path, text in old_repo.FILES.items() if path != "kit.env"})
         os.symlink(os.path.join(outside.name, "private"), os.path.join(root, "kit.env"))
         git(["add", "kit.env"], root)
         git(["commit", "-qm", "link"], root)
         self.assertIn("kit.env is a symlink", self.blocked(root))
         self.assertNotIn("private_check", self.blocked(root))
         for path in ("docs/archive", "docs/backlog", "docs/CODE_OVERVIEW.md", "docs/backlog/APP-001-private.md"):
-            root = self.repo({"kit.env": "A=1\n", "docs/PLAN.md": "# Plan\n", "README.md": "# x\n"})
+            files = {"docs/PLAN.md": "# Plan\n", "README.md": "# x\n", "kit.env": "A=1\n"}
+            root = self.repo(dict(files, **{name: old_repo.FILES[name] for name in ("kit/VERSION", "kit/tools/kit.sh")}))
             os.makedirs(os.path.dirname(os.path.join(root, path)), exist_ok=True)
             os.symlink(os.path.join(outside.name, "private") if path.endswith("private.md") else outside.name, os.path.join(root, path))
             self.assertIn(path, self.blocked(root), path)
@@ -258,10 +260,55 @@ class OldKitRepoTest(Repo):
         self.installed(root)
         self.assertEqual(self.text(root, "kit/tools/saw.py"), "x = 1\n")
         for extra in ({"kit/VERSION": "1.4\n"}, {"kit/VERSION": "7.0\n", "kit.env": "KIT_PROJECT=x\n"},
-                      {"kit/VERSION": "1.4\n", "kit.env": "BLADE=thin\n"}):
+                      {"kit/VERSION": "1.4\n", "kit.env": "BLADE=thin\n"}, {"kit/VERSION": "1.4\n", "kit.env": "KIT_COLOR=blue\n"},
+                      {"kit/VERSION": "1.4\n", "kit.env": "KIT_CHECKS=\"make\"\n", "kit/tools/kit.sh": "#!/bin/sh\necho our own\n"},
+                      {"kit/VERSION": "2.1\n", "kit/tools/kit.sh": old_repo.FILES["kit/tools/kit.sh"], "kit.ios.env": "KIT_SCHEME=x\n"}):
             root = self.repo(dict(extra, **{"kit/tools/saw.py": "x = 1\n", "README.md": "# x\n"}))
             self.assertIn("so install left it alone", "\n".join(self.installed(root).notes))
-            self.assertEqual(self.text(root, "kit/tools/saw.py"), "x = 1\n")
+            for path, text in dict(extra, **{"kit/tools/saw.py": "x = 1\n"}).items():
+                self.assertEqual(self.text(root, path), text, "a product's own file stays where it is")
+
+    def test_every_0x_and_1x_kit_is_the_old_kit(self):
+        for version in ("v0.1.0\n", "v0.7.4\n", "v1.0.0\n", "1.7.3\n"):
+            root = self.repo(dict(old_repo.FILES, **{"kit/VERSION": version}))
+            self.installed(root)
+            self.assertFalse(os.path.exists(os.path.join(root, "kit")), version)
+            self.assertNotIn("file=kit/", self.text(root, "kit-todo"))
+
+    def test_settings_that_kit_env_loads_from_another_file_become_rows(self):
+        ops = "KIT_PROJECT=sample\nKIT_CHECKS='tools/test.sh\nserver/more.sh'\n"
+        files = dict(old_repo.FILES, **{"kit.env": "# The settings are in ops.env.\nsource ./ops.env\n", "ops.env": ops})
+        root = self.repo(files)
+        self.assertIn("kit.env loads its settings from ops.env, which stays", "\n".join(self.installed(root).notes))
+        self.assertEqual([row.opts["run"] for row in load_text(self.text(root, "kit-settings")).of("check")], ["tools/test.sh", "server/more.sh"])
+        self.assertEqual(self.text(root, "ops.env"), ops)
+        self.assertFalse(os.path.exists(os.path.join(root, "kit")))
+        root = self.repo(files)
+        old_repo.write(root, {"ops.env": ops + "KIT_CHECKS=tools/private_check.sh\n"})
+        self.assertIn("ops.env has edits that are not in git", self.blocked(root))
+        root = self.repo(dict({path: text for path, text in files.items() if path != "ops.env"}, **{".gitignore": "ops.env\n"}))
+        old_repo.write(root, {"ops.env": "KIT_CHECKS=tools/private_check.sh\n"})
+        plan = self.installed(root)
+        self.assertIn("ops.env, which is not in git", "\n".join(plan.notes))
+        self.assertNotIn("private_check", "\n".join(list(plan.writes.values()) + plan.notes))
+
+    def test_a_settings_file_that_install_cannot_follow_is_named(self):
+        ops = {"ops.env": "KIT_CHECKS=tools/test.sh\n", "first.env": "source ops.env\n"}
+        for line in ("source \"$(dirname \"$0\")/ops.env\"\n", "[ -f ops.env ] && . ./ops.env\n", "source first.env\n"):
+            root = self.repo(dict(old_repo.FILES, **dict(ops, **{"kit.env": line})))
+            self.assertIn("kit.env also loads settings in a way that install does not follow", "\n".join(install.make_plan(root, b"kit").notes), line)
+        root = self.repo(dict(old_repo.FILES, **dict(ops, **{"kit.env": "# do source it; . here\nsource ops.env\n"})))
+        self.assertNotIn("does not follow", "\n".join(install.make_plan(root, b"kit").notes))
+
+    def test_a_submodule_in_the_old_kit_folder_stops_the_install(self):
+        module = self.repo({"tool.sh": "echo tool\n", ".gitignore": "secret\n"})
+        root = self.repo()
+        git(["-c", "protocol.file.allow=always", "submodule", "add", "-q", module, "kit/extra"], root)
+        git(["commit", "-qm", "submodule"], root)
+        old_repo.write(root, {"kit/extra/secret": "only copy\n"})
+        self.assertIn("kit/ has git submodules", self.blocked(root))
+        self.assertIn("kit/extra", self.blocked(root))
+        self.assertEqual(self.text(root, "kit/extra/secret"), "only copy\n")
 
     def test_an_untracked_settings_file_does_not_make_kit_the_old_kit(self):
         root = self.repo({"kit/VERSION": "1.4\n", "kit/tools/saw.py": "x = 1\n", ".gitignore": "kit.env\n", "README.md": "# x\n"})
@@ -443,6 +490,14 @@ class OtherLayoutsTest(Repo):
         root = self.repo({"docs/backlog/APP/APP-001.md": "# One\n", "README.md": "[a][t]\n\n  [t]: docs/backlog/APP/APP-001.md\n"})
         self.installed(root)
         self.assertIn("  [t]: docs/backlog/APP-001-one.md\n", self.text(root, "README.md"))
+
+    def test_links_in_an_indented_code_block_are_examples(self):
+        old, new = "[a](docs/backlog/APP/APP-001.md)", "[a](docs/backlog/APP-001-one.md)"
+        page = ("Real %s.\n\n    Example %s\n\n    more %s\n\nText\n    real %s\n\n- item\n\n    real %s\n\n        example %s\n\n"
+                "1. one\n    - sub %s\n\nEnd\n\n\texample %s\n")
+        root = self.repo({"docs/backlog/APP/APP-001.md": "# One\n", "README.md": page % ((old,) * 8)})
+        self.installed(root)
+        self.assertIn(page % (new, old, old, new, new, old, new, old), self.text(root, "README.md"))
 
     def test_a_title_keeps_its_own_punctuation(self):
         for heading, title in (("APP-001 .NET migration", ".NET migration"), ("APP-001: One", "One"), ("APP-001 - One", "One"), ("APP-001. One", "One"),

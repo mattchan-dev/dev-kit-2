@@ -104,10 +104,13 @@ def make_plan(root: str, pyz: bytes, owner: str = "<owner>", agent: str = "<agen
     if old_kit:
         migrate.remove_old_kit(root, plan)
     elif migrate.looks_like_old_kit(root):
-        plan.notes.append("kit/ has a VERSION file and a tools folder, but no 1.x version with a kit.env in git that sets KIT_ values, so install left it "
-                          "alone. If it is the old dev-kit, delete it in this PR.")
-    old_checks = migrate.move_old_settings(root, plan)
-    uses_old_kit = old_kit or bool(plan.moves)
+        plan.notes.append("kit/ has a VERSION file and a tools folder, but not dev-kit 1.x's own version and kit/tools/kit.sh in git, so install left it alone. "
+                          "If it is the old dev-kit, delete it in this PR.")
+    old_checks = migrate.move_old_settings(root, plan) if old_kit else ""
+    unread = [] if old_kit else [name for name in migrate.OLD_SETTINGS if exists(name)]
+    if unread:
+        plan.notes.append("%s: left alone, because the old dev-kit's kit/ folder is not here; 2.0 does not read it. If it is from dev-kit 1.x, "
+                          "copy the KIT_CHECKS lines you need as check rows in kit-settings, then delete it." % ", ".join(unread))
     plan.write("kit.pyz", "", "the kit, %s" % VERSION)
     old_lock = lockfile.parse(read("kit.lock"))
     plan.write("kit.lock", lockfile.render({"version": VERSION, "checksum": lockfile.checksum(pyz),
@@ -185,7 +188,7 @@ def make_plan(root: str, pyz: bytes, owner: str = "<owner>", agent: str = "<agen
             lines = [old_todo.rstrip("\n")]
         lines += ['todo rule="%s" file=%s reason="existing before kit install"' % (rule, quoted(path)) for rule, path in violations]
         plan.write("kit-todo", "\n".join(lines) + "\n", "%d existing violation(s)" % len(violations))
-    if uses_old_kit:
+    if old_kit:
         migrate.note_old_kit_calls(root, plan)
     migrate.check_destinations(root, plan)
     if shared_hooks(root):
