@@ -50,7 +50,7 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.8
 
 - `kit/hostsetup.py`: `kit host setup` for macOS, Linux and WSL2; `--with-agent` adds the agent OS user; on WSL2 it writes the Windows side as one PowerShell script.
 
-- `kit/install.py`: `kit install` (with `templates.py` for starting files and `migrate.py` for what the repo already has); kit-todo lists violations as they stand after the install, and a pytest row is added only for real Python tests.
+- `kit/install.py`: `kit install` (with `templates.py` for starting files and `migrate.py` for what the repo already has); kit-todo lists violations as they stand after the install, and a pytest row is added only for real Python tests; `--quick-check runner` leaves the GitHub workflow out.
 
 - `kit/installer.py`: install.sh, made per release with its version and sha256 inside: checks the tools and Python 3.8+ (Ubuntu 20.04's, which the Runner hosts run), installs the checked kit.pyz when there is no launcher, adds a `kit` command and starts `kit setup` (an existing launcher too old for `kit setup` gets the update line instead).
 

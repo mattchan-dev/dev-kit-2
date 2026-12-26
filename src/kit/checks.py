@@ -23,6 +23,9 @@ DEFAULT_LEVELS = [
     Row("level", ["nightly"], {"checks": "full-check", "queue": "heavy", "trigger": "scheduler"}, 0, "default"),
     Row("level", ["release-run"], {"checks": "proofs", "queue": "heavy", "trigger": "scheduler"}, 0, "default"),
 ]
+QUICK_CHECK_OPTION = "quick-check"
+QUICK_CHECK_PLACES = ("github", "runner")
+QUICK_CHECK_WORKFLOW = ".github/workflows/kit-quick-check.yml"
 REQUIRED_DOCS = ["README.md", "AGENTS.md", "PREFLIGHT.md", "docs/STATUS.md", "docs/CHANGELOG.md", "docs/BACKLOG.md",
                  "docs/GLOSSARY.md", "docs/CODE_OVERVIEW.md"]
 OWNER_ONLY = ["kit-settings", "kit-todo", "kit.lock", "PREFLIGHT.md", "AGENTS.md", ".kit/exceptions", ".github/workflows/"]
@@ -134,6 +137,21 @@ def may_trigger(level_row: Row, role: str) -> bool:
     return "any" in allowed or role in allowed
 
 
+def quick_check_on_github(settings: Settings) -> bool:
+    """False with `option quick-check runner`: no GitHub Actions job, the Runner's full check runs the quick check."""
+    return settings.option(QUICK_CHECK_OPTION, QUICK_CHECK_PLACES[0]) != "runner"
+
+
+def quick_check_problems(settings: Settings, root: str) -> List[str]:
+    place = settings.option(QUICK_CHECK_OPTION, QUICK_CHECK_PLACES[0])
+    if place not in QUICK_CHECK_PLACES:
+        return ["option %s is %s; it takes %s" % (QUICK_CHECK_OPTION, place, " or ".join(QUICK_CHECK_PLACES))]
+    if place == "runner" and os.path.exists(os.path.join(root, QUICK_CHECK_WORKFLOW)):
+        return ["option %s runner says no GitHub job runs the quick check, but %s still does; delete that file" % (
+            QUICK_CHECK_OPTION, QUICK_CHECK_WORKFLOW)]
+    return []
+
+
 def suite_folders(settings: Settings, suite: str) -> List[str]:
     row = settings.first("suite", suite)
     return row.list_opt("folders") if row else []
@@ -147,7 +165,7 @@ def run_builtin(name: str, ctx: Context) -> Result:
         lines += ["warning: " + w for w in ctx.settings.warnings + doors.settings_notes(ctx.settings) + lessons.settings_notes(ctx.settings)]
         found = (proofs.problems(ctx.settings, ctx.root) + doors.settings_problems(ctx.settings) + review.settings_problems(ctx.settings)
                  + review.guide_problems(ctx.settings, ctx.root) + lessons.settings_problems(ctx.settings)
-                 + fixproof.settings_problems(ctx.settings))
+                 + fixproof.settings_problems(ctx.settings) + quick_check_problems(ctx.settings, ctx.root))
         lines += found
         ok = not found
     elif name == "proofs":

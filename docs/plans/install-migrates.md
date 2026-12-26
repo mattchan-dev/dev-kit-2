@@ -30,7 +30,8 @@ Asked by the Owner on Dec 26, 2026: "installer should migrate rather than overwr
 - An old generated index is kept, but its rows never become tickets: a missing ticket there was deleted.
 - `docs/backlog/new-*.md` files get their numbers in the plan, so links follow them. The generator then only rebuilds the indexes; `changelog.d/` files and long docs stay as they are until the next merge.
 - The old `kit/` folder is deleted, and `kit.env` files archived, only when git has a 0.x or 1.x `kit/VERSION` and the `kit/tools/kit.sh` that every such release has, told by its first sentence. Otherwise all of them stay and are named.
-- A git submodule in the old `kit/` folder stops the install.
+- A git submodule in the old `kit/` folder stops the install, and so does a file that is not the kind git has there, such as a real file in place of a symlink.
+- A git-ignored `docs/CODE_OVERVIEW_DETAILS.md` stops the install: the index that is in git would link to it.
 - Hooks are replaced only in the repo's own hooks folder; a shared one stops the install.
 - Nothing is read or written through a symlink; install stops and names it.
 - An index is replaced only when it is exactly what the kit generates from the repo; otherwise it is kept like a hand-written one.

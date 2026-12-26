@@ -124,23 +124,28 @@ def looks_like_old_kit(root: str) -> bool:
 
 
 def differs_from_head(root: str, path: str) -> List[str]:
-    """Files at or under path whose content is not the committed one, found by hashing its bytes: `git status` says nothing
-    about a file marked assume-unchanged or skip-worktree, or about text a clean filter removes. Windows line ends are no
-    difference."""
+    """Files at or under path that are not the committed ones, found by hashing them: `git status` says nothing about a file
+    marked assume-unchanged or skip-worktree, or about text a clean filter removes. Windows line ends are no difference, but
+    another kind of file is, such as a real file where git has a symlink. A deleted file has nothing to lose."""
     if gitutil.rev("HEAD", cwd=root) is None:
         return []
-    committed = {}
+    changed = []
     for entry in gitutil.run(["ls-tree", "-r", "-z", "HEAD", "--", path], cwd=root).stdout.split("\0"):
         about, _, name = entry.partition("\t")
-        if about.startswith("100") and os.path.isfile(os.path.join(root, name)) and not linked(root, name):
-            committed[name] = about.split()[2]
-    changed = []
-    for name, digest in committed.items():
-        with open(os.path.join(root, name), "rb") as handle:
-            content = handle.read()
+        full = os.path.join(root, name)
+        if not name or about.split()[1] != "blob" or not os.path.lexists(full):
+            continue
+        digest, link = about.split()[2], about.startswith("120000")
+        if link and os.path.islink(full):
+            contents = [os.fsencode(os.readlink(full))]
+        elif not link and os.path.isfile(full) and not linked(root, name):
+            with open(full, "rb") as handle:
+                content = handle.read()
+            contents = [content, content.replace(b"\r\n", b"\n")]
+        else:
+            contents = []
         algorithm = hashlib.sha1 if len(digest) == 40 else hashlib.sha256
-        same = [algorithm(b"blob %d\0" % len(data) + data).hexdigest() for data in (content, content.replace(b"\r\n", b"\n"))]
-        if digest not in same:
+        if digest not in [algorithm(b"blob %d\0" % len(data) + data).hexdigest() for data in contents]:
             changed.append(name)
     return changed
 
@@ -253,6 +258,8 @@ def table_rows(text: str, repeated: Optional[List[str]] = None) -> Dict[str, Dic
     found: Dict[str, Dict[str, str]] = {}
     header: List[str] = []
     finished = False
+    for start, end in reversed(indented_code(text)):
+        text = text[:start] + "\n" + text[end:]
     for line in CODE_TEXT.sub(lambda code: "" if code.group("fence") else code.group(0), text).splitlines():
         if line.startswith("#"):
             finished = bool(FINISHED.fullmatch(line))
@@ -417,9 +424,9 @@ def move_changelog(root: str, plan: Plan) -> None:
             generate.CHANGELOG_HEAD, posixpath.basename(new), posixpath.relpath(new, "docs"))
 
 
-def code_spans(text: str) -> List[Tuple[int, int]]:
-    """Where the code in a Markdown text is: fenced blocks, inline spans and indented blocks. Text indented under a list item
-    is part of that item, so it is code only when it is four columns further in."""
+def indented_code(text: str) -> List[Tuple[int, int]]:
+    """Where the lines of indented code blocks are in a Markdown text. Text indented under a list item is part of that item,
+    so it is code only when it is four columns further in."""
     spans = [match.span() for match in CODE_TEXT.finditer(text)]
     fenced, indented, lists = iter(spans + [(len(text) + 1, len(text) + 1)]), [], []
     start, end = next(fenced)
@@ -446,6 +453,12 @@ def code_spans(text: str) -> List[Tuple[int, int]]:
         if item:
             lists.append(len(item.group(0)))
         may_start, after_blank = bool(heading), False
+    return indented
+
+
+def code_spans(text: str) -> List[Tuple[int, int]]:
+    """Where the code in a Markdown text is: fenced blocks, inline spans and indented blocks."""
+    indented, spans = indented_code(text), [match.span() for match in CODE_TEXT.finditer(text)]
     return sorted(indented + [span for span in spans if not any(a <= span[0] < b for a, b in indented)])
 
 
@@ -534,7 +547,8 @@ def check_destinations(root: str, plan: Plan) -> None:
     """Stop the install when a new file could not be written or committed, or when a move would commit a private file."""
     targets = sorted({path.replace("@link", "") for path in plan.writes} | set(generate.GENERATED_FILES))
     inputs = generator_inputs(root)
-    ignored = git_ignored(root, targets + list(plan.moves) + inputs)
+    linked_from_index = ["docs/" + name for name in generate._list(root, "docs") if generate.DETAILS_NAME.match(name)]
+    ignored = git_ignored(root, targets + list(plan.moves) + inputs + linked_from_index)
     for path in targets:
         if path in ignored and path not in plan.moves:
             plan.blockers.append("%s is git-ignored, so what install writes there would not be committed; change .gitignore first." % path)
@@ -547,8 +561,8 @@ def check_destinations(root: str, plan: Plan) -> None:
                                  "it first." % path)
     for path in sorted(path for path in generate.BLOCKS if generate.outside(root, path)):
         plan.blockers.append("%s leads outside the repo through a symlink, and the kit writes to it; put a real file there." % path)
-    for path in sorted(p for p in inputs if p in ignored and p.endswith(".md") and p not in plan.moves):
-        plan.blockers.append("%s is git-ignored, and the kit would copy text from it into an index that is in git; move it out of "
+    for path in sorted(p for p in inputs + linked_from_index if p in ignored and p.endswith(".md") and p not in plan.moves):
+        plan.blockers.append("%s is git-ignored, and the kit would copy text from it into an index that is in git, or link to it there; move it out of "
                              "that folder or stop ignoring it first." % path)
     for old, new in plan.moves.items():
         if old in ignored:

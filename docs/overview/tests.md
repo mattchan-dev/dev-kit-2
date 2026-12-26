@@ -56,6 +56,8 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 
 - `proofs/reviewer_agreement.py`: the `reviewer agreement` feature proof: a declined blocker accepted on a re-review of the same head merges with the Owner's approval; a changes verdict with nothing to answer merges after the Owner's override tick and reason.
 
+- `proofs/runner_quick_check.py`: the `quick check on the Runner` feature proof: `kit install --quick-check runner` writes no GitHub workflow, and on a sandbox with that option a PR that breaks a quick-check rule is held by the Runner while a clean one merges.
+
 - `proofs/scripted_marks.py`: the `scripted marks` feature proof: the kit sets the marks it can prove, the agent types over one, and the Runner writes it back and keeps the sign-off box in step. Runs on the verify driver.
 
 - `proofs/skip_review.py`: the `skip review` feature proof: with `skip-review in=app/experiments/`, a PR inside it merges on the Owner's approval with no review while a trusted reviewer would block, and a PR with a file outside it is held.

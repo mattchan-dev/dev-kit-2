@@ -217,6 +217,22 @@ class ProtectTest(unittest.TestCase):
         self.assertIn({"type": "pull_request", "parameters": {"required_approving_review_count": 1}}, body["rules"])
         self.assertIn("quick-check", str(body["rules"]))
 
+    def test_quick_check_on_the_runner_is_not_required_on_github(self):
+        fresh = setupcmd.protect_plan(FakeRules([]), "org/app", 42, release_tags=False, on_github=False)
+        self.assertNotIn("quick-check", str(fresh[0][3]["rules"]))
+        app = [{"actor_id": 42, "actor_type": "Integration"}]
+        both = {"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "quick-check"}, {"context": "lint"}]}}
+        old = {"id": 7, "name": "protect-main", "bypass_actors": app, "rules": [{"type": "deletion"}, both]}
+        what, method, _, body = setupcmd.protect_plan(FakeRules([old]), "org/app", 42, release_tags=False, on_github=False)[0]
+        self.assertEqual((what, method), ("protect-main: stop requiring quick-check", "PUT"))
+        self.assertEqual(body["rules"], [{"type": "deletion"}, {"type": "required_status_checks", "parameters": {
+            "required_status_checks": [{"context": "lint"}]}}])
+        only = dict(old, rules=setupcmd.MAIN_RULES)
+        body = setupcmd.protect_plan(FakeRules([only]), "org/app", 42, release_tags=False, on_github=False)[0][3]
+        self.assertEqual(body["rules"], setupcmd.MAIN_RULES[:-1])
+        done = dict(old, rules=setupcmd.MAIN_RULES[:-1])
+        self.assertEqual(setupcmd.protect_plan(FakeRules([done]), "org/app", 42, release_tags=False, on_github=False), [])
+
     def test_a_protected_repo_needs_nothing(self):
         done = {"id": 7, "name": "protect-main", "bypass_actors": [{"actor_id": 42, "actor_type": "Integration"}],
                 "rules": setupcmd.MAIN_RULES}
