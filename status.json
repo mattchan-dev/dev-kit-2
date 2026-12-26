@@ -1,0 +1,2300 @@
+{
+ "auto_merge": {
+  "conditions": [
+   {
+    "detail": "the latest audit flags extra writers",
+    "name": "protected main verified",
+    "ok": false
+   },
+   {
+    "detail": "24 merged since the last revert or owner-override push",
+    "name": "20 certified PRs, none reverted",
+    "ok": true
+   },
+   {
+    "detail": "none",
+    "name": "nothing through a one-way door without a yes",
+    "ok": true
+   },
+   {
+    "detail": "0 to-do items left",
+    "name": "compliant (to-do list empty)",
+    "ok": true
+   },
+   {
+    "detail": "no `reviewer ... trusted=yes` row",
+    "name": "a trusted peer reviewer is set up",
+    "ok": false
+   }
+  ],
+  "enabled": false,
+  "on": false
+ },
+ "flaky": [
+  {
+   "feature": "agent wakes on To fix",
+   "flagged": false,
+   "green": 8,
+   "required": false,
+   "retried": 0,
+   "retry_rate": 0.0,
+   "runs": 8
+  },
+  {
+   "feature": "Codex peer review",
+   "flagged": false,
+   "green": 1,
+   "required": false,
+   "retried": 0,
+   "retry_rate": 0.0,
+   "runs": 1
+  },
+  {
+   "feature": "reviewer agreement",
+   "flagged": false,
+   "green": 7,
+   "required": false,
+   "retried": 0,
+   "retry_rate": 0.0,
+   "runs": 7
+  },
+  {
+   "feature": "review guide",
+   "flagged": false,
+   "green": 4,
+   "required": false,
+   "retried": 0,
+   "retry_rate": 0.0,
+   "runs": 4
+  },
+  {
+   "feature": "review guide suggestions",
+   "flagged": false,
+   "green": 4,
+   "required": false,
+   "retried": 0,
+   "retry_rate": 0.0,
+   "runs": 4
+  },
+  {
+   "feature": "dashboard open anywhere",
+   "flagged": false,
+   "green": 10,
+   "required": false,
+   "retried": 0,
+   "retry_rate": 0.0,
+   "runs": 17
+  },
+  {
+   "feature": "dashboard split layout",
+   "flagged": false,
+   "green": 18,
+   "required": true,
+   "retried": 0,
+   "retry_rate": 0.0,
+   "runs": 18
+  },
+  {
+   "feature": "check cache",
+   "flagged": false,
+   "green": 9,
+   "required": false,
+   "retried": 0,
+   "retry_rate": 0.0,
+   "runs": 9
+  },
+  {
+   "feature": "picked tests",
+   "flagged": false,
+   "green": 4,
+   "required": false,
+   "retried": 0,
+   "retry_rate": 0.0,
+   "runs": 4
+  },
+  {
+   "feature": "overview merges cleanly",
+   "flagged": false,
+   "green": 15,
+   "required": true,
+   "retried": 0,
+   "retry_rate": 0.0,
+   "runs": 15
+  },
+  {
+   "feature": "scripted marks",
+   "flagged": false,
+   "green": 14,
+   "required": false,
+   "retried": 0,
+   "retry_rate": 0.0,
+   "runs": 14
+  },
+  {
+   "feature": "fix proof",
+   "flagged": false,
+   "green": 13,
+   "required": false,
+   "retried": 0,
+   "retry_rate": 0.0,
+   "runs": 13
+  },
+  {
+   "feature": "review loop",
+   "flagged": false,
+   "green": 15,
+   "required": true,
+   "retried": 0,
+   "retry_rate": 0.0,
+   "runs": 15
+  },
+  {
+   "feature": "merge gate",
+   "flagged": false,
+   "green": 13,
+   "required": false,
+   "retried": 0,
+   "retry_rate": 0.0,
+   "runs": 13
+  },
+  {
+   "feature": "kit pr posts evidence",
+   "flagged": false,
+   "green": 13,
+   "required": false,
+   "retried": 0,
+   "retry_rate": 0.0,
+   "runs": 13
+  },
+  {
+   "feature": "release-door",
+   "flagged": false,
+   "green": 12,
+   "required": false,
+   "retried": 0,
+   "retry_rate": 0.0,
+   "runs": 12
+  },
+  {
+   "feature": "one-command setup",
+   "flagged": false,
+   "green": 5,
+   "required": false,
+   "retried": 0,
+   "retry_rate": 0.0,
+   "runs": 5
+  },
+  {
+   "feature": "parallel full checks",
+   "flagged": false,
+   "green": 8,
+   "required": false,
+   "retried": 0,
+   "retry_rate": 0.0,
+   "runs": 8
+  },
+  {
+   "feature": "publish on tag",
+   "flagged": false,
+   "green": 4,
+   "required": false,
+   "retried": 0,
+   "retry_rate": 0.0,
+   "runs": 8
+  },
+  {
+   "feature": "hotspots report",
+   "flagged": false,
+   "green": 8,
+   "required": false,
+   "retried": 0,
+   "retry_rate": 0.0,
+   "runs": 8
+  },
+  {
+   "feature": "review items survive a failed check",
+   "flagged": false,
+   "green": 8,
+   "required": false,
+   "retried": 0,
+   "retry_rate": 0.0,
+   "runs": 8
+  },
+  {
+   "feature": "model rows",
+   "flagged": false,
+   "green": 7,
+   "required": false,
+   "retried": 0,
+   "retry_rate": 0.0,
+   "runs": 7
+  },
+  {
+   "feature": "skip review",
+   "flagged": false,
+   "green": 5,
+   "required": false,
+   "retried": 0,
+   "retry_rate": 0.0,
+   "runs": 5
+  },
+  {
+   "feature": "pr body marks",
+   "flagged": false,
+   "green": 7,
+   "required": false,
+   "retried": 0,
+   "retry_rate": 0.0,
+   "runs": 7
+  },
+  {
+   "feature": "to fix list",
+   "flagged": false,
+   "green": 7,
+   "required": false,
+   "retried": 0,
+   "retry_rate": 0.0,
+   "runs": 7
+  },
+  {
+   "feature": "sign-off box",
+   "flagged": false,
+   "green": 8,
+   "required": false,
+   "retried": 0,
+   "retry_rate": 0.0,
+   "runs": 8
+  },
+  {
+   "feature": "settings rows",
+   "flagged": false,
+   "green": 6,
+   "required": false,
+   "retried": 0,
+   "retry_rate": 0.0,
+   "runs": 6
+  },
+  {
+   "feature": "runner pr lifecycle",
+   "flagged": false,
+   "green": 12,
+   "required": false,
+   "retried": 0,
+   "retry_rate": 0.0,
+   "runs": 12
+  }
+ ],
+ "kit_version": "release-11",
+ "last_poll": {
+  "actions": [],
+  "at_once": 2,
+  "auto_merge": false,
+  "checked": [],
+  "host": "thinkpad",
+  "kit_version": "release-11",
+  "merged": [],
+  "prs": [
+   {
+    "certificate": "refs/kit/pass-certificates/c1fd7b085319f41a952fc2b594c8399b9eb8acca",
+    "failing": [],
+    "flaky": [],
+    "needs_update": false,
+    "ok": true,
+    "pr": 74,
+    "reviews": [
+     "codex: changes"
+    ],
+    "sign_off": [
+     "Plan and design first: skipped: scheduled run by the Gatekeeper; the Owner reviews it",
+     "Every correction becomes a check: skipped: scheduled run by the Gatekeeper; the Owner reviews it",
+     "Feature proof with evidence: skipped: kit: no feature proof ran on this commit",
+     "Clean up old patterns: skipped: scheduled run by the Gatekeeper; the Owner reviews it",
+     "Ban what is easy to misuse: skipped: scheduled run by the Gatekeeper; the Owner reviews it",
+     "Peer review (fresh session): skipped: scheduled run by the Gatekeeper; the Owner reviews it (changed after the full check)",
+     "One-way doors: skipped: scheduled run by the Gatekeeper; the Owner reviews it (changed after the full check)",
+     "No comments: skipped: scheduled run by the Gatekeeper; the Owner reviews it (changed after the full check)",
+     "Property tests where useful: skipped: scheduled run by the Gatekeeper; the Owner reviews it (changed after the full check)",
+     "Formal model for hard state machines: skipped: scheduled run by the Gatekeeper; the Owner reviews it (changed after the full check)",
+     "Reusable verify driver: skipped: scheduled run by the Gatekeeper; the Owner reviews it (changed after the full check)",
+     "Keep written rules thin: skipped: scheduled run by the Gatekeeper; the Owner reviews it (changed after the full check)"
+    ],
+    "title": "Backlog: reviewer notes from merged PRs"
+   }
+  ],
+  "release_tags": [],
+  "repo": "mattchan-dev/dev-kit-2",
+  "tip": "87c41b96008d097fbdea6c76cca5487da48c9413",
+  "waiting": [
+   {
+    "pr": 74,
+    "why": "PR #74 waits for the Owner's approval on head 2d91e02c8d"
+   }
+  ]
+ },
+ "proof_history": [
+  {
+   "at": 1797494883.6294203,
+   "feature": "dashboard split layout",
+   "ok": true,
+   "pr": 20,
+   "retried": false
+  },
+  {
+   "at": 1797526092.249827,
+   "feature": "dashboard open anywhere",
+   "ok": false,
+   "pr": 33,
+   "retried": false
+  },
+  {
+   "at": 1797526092.249828,
+   "feature": "dashboard split layout",
+   "ok": true,
+   "pr": 33,
+   "retried": false
+  },
+  {
+   "at": 1797528337.299287,
+   "feature": "dashboard open anywhere",
+   "ok": false,
+   "pr": 31,
+   "retried": false
+  },
+  {
+   "at": 1797528337.2992883,
+   "feature": "dashboard split layout",
+   "ok": true,
+   "pr": 31,
+   "retried": false
+  },
+  {
+   "at": 1797532499.5853806,
+   "feature": "dashboard open anywhere",
+   "ok": false,
+   "pr": 36,
+   "retried": false
+  },
+  {
+   "at": 1797532499.585382,
+   "feature": "dashboard split layout",
+   "ok": true,
+   "pr": 36,
+   "retried": false
+  },
+  {
+   "at": 1797532499.5853825,
+   "feature": "overview merges cleanly",
+   "ok": true,
+   "pr": 36,
+   "retried": false
+  },
+  {
+   "at": 1797536646.0211804,
+   "feature": "dashboard open anywhere",
+   "ok": false,
+   "pr": 34,
+   "retried": false
+  },
+  {
+   "at": 1797536646.021182,
+   "feature": "dashboard split layout",
+   "ok": true,
+   "pr": 34,
+   "retried": false
+  },
+  {
+   "at": 1797536646.0211823,
+   "feature": "overview merges cleanly",
+   "ok": true,
+   "pr": 34,
+   "retried": false
+  },
+  {
+   "at": 1797569182.9167342,
+   "feature": "dashboard open anywhere",
+   "ok": false,
+   "pr": 37,
+   "retried": false
+  },
+  {
+   "at": 1797569182.9167356,
+   "feature": "dashboard split layout",
+   "ok": true,
+   "pr": 37,
+   "retried": false
+  },
+  {
+   "at": 1797569182.9167366,
+   "feature": "overview merges cleanly",
+   "ok": true,
+   "pr": 37,
+   "retried": false
+  },
+  {
+   "at": 1797573283.496868,
+   "feature": "dashboard open anywhere",
+   "ok": false,
+   "pr": 39,
+   "retried": false
+  },
+  {
+   "at": 1797573283.4968743,
+   "feature": "dashboard split layout",
+   "ok": true,
+   "pr": 39,
+   "retried": false
+  },
+  {
+   "at": 1797573283.4968767,
+   "feature": "overview merges cleanly",
+   "ok": true,
+   "pr": 39,
+   "retried": false
+  },
+  {
+   "at": 1797573283.4968798,
+   "feature": "scripted marks",
+   "ok": true,
+   "pr": 39,
+   "retried": false
+  },
+  {
+   "at": 1797573283.4968815,
+   "feature": "fix proof",
+   "ok": true,
+   "pr": 39,
+   "retried": false
+  },
+  {
+   "at": 1797573283.4968827,
+   "feature": "review loop",
+   "ok": true,
+   "pr": 39,
+   "retried": false
+  },
+  {
+   "at": 1797573283.4968853,
+   "feature": "merge gate",
+   "ok": true,
+   "pr": 39,
+   "retried": false
+  },
+  {
+   "at": 1797573283.496886,
+   "feature": "kit pr posts evidence",
+   "ok": true,
+   "pr": 39,
+   "retried": false
+  },
+  {
+   "at": 1797573283.4968867,
+   "feature": "release-door",
+   "ok": true,
+   "pr": 39,
+   "retried": false
+  },
+  {
+   "at": 1797602696.9393191,
+   "commit": "f58994856a49b56f6a6fea31310a156f0e2ffee3",
+   "feature": "dashboard open anywhere",
+   "ok": false,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797602696.9393241,
+   "commit": "f58994856a49b56f6a6fea31310a156f0e2ffee3",
+   "feature": "dashboard split layout",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797602696.9393268,
+   "commit": "f58994856a49b56f6a6fea31310a156f0e2ffee3",
+   "feature": "overview merges cleanly",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797602696.9393294,
+   "commit": "f58994856a49b56f6a6fea31310a156f0e2ffee3",
+   "feature": "scripted marks",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797602696.9393313,
+   "commit": "f58994856a49b56f6a6fea31310a156f0e2ffee3",
+   "feature": "fix proof",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797602696.939334,
+   "commit": "f58994856a49b56f6a6fea31310a156f0e2ffee3",
+   "feature": "review loop",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797602696.9393363,
+   "commit": "f58994856a49b56f6a6fea31310a156f0e2ffee3",
+   "feature": "merge gate",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797602696.9393384,
+   "commit": "f58994856a49b56f6a6fea31310a156f0e2ffee3",
+   "feature": "kit pr posts evidence",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797602696.939341,
+   "commit": "f58994856a49b56f6a6fea31310a156f0e2ffee3",
+   "feature": "release-door",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797636991.6348598,
+   "feature": "dashboard open anywhere",
+   "ok": true,
+   "pr": 43,
+   "retried": false
+  },
+  {
+   "at": 1797636991.6348631,
+   "feature": "dashboard split layout",
+   "ok": true,
+   "pr": 43,
+   "retried": false
+  },
+  {
+   "at": 1797636991.634864,
+   "feature": "overview merges cleanly",
+   "ok": true,
+   "pr": 43,
+   "retried": false
+  },
+  {
+   "at": 1797636991.6348646,
+   "feature": "scripted marks",
+   "ok": true,
+   "pr": 43,
+   "retried": false
+  },
+  {
+   "at": 1797636991.6348665,
+   "feature": "fix proof",
+   "ok": true,
+   "pr": 43,
+   "retried": false
+  },
+  {
+   "at": 1797636991.6348672,
+   "feature": "review loop",
+   "ok": true,
+   "pr": 43,
+   "retried": false
+  },
+  {
+   "at": 1797636991.634868,
+   "feature": "merge gate",
+   "ok": true,
+   "pr": 43,
+   "retried": false
+  },
+  {
+   "at": 1797636991.6348703,
+   "feature": "kit pr posts evidence",
+   "ok": true,
+   "pr": 43,
+   "retried": false
+  },
+  {
+   "at": 1797636991.634871,
+   "feature": "release-door",
+   "ok": true,
+   "pr": 43,
+   "retried": false
+  },
+  {
+   "at": 1797652178.8701212,
+   "feature": "dashboard open anywhere",
+   "ok": true,
+   "pr": 53,
+   "retried": false
+  },
+  {
+   "at": 1797652178.8701248,
+   "feature": "dashboard split layout",
+   "ok": true,
+   "pr": 53,
+   "retried": false
+  },
+  {
+   "at": 1797652178.8701255,
+   "feature": "check cache",
+   "ok": true,
+   "pr": 53,
+   "retried": false
+  },
+  {
+   "at": 1797652178.870126,
+   "feature": "overview merges cleanly",
+   "ok": true,
+   "pr": 53,
+   "retried": false
+  },
+  {
+   "at": 1797652178.8701262,
+   "feature": "scripted marks",
+   "ok": true,
+   "pr": 53,
+   "retried": false
+  },
+  {
+   "at": 1797652178.870127,
+   "feature": "fix proof",
+   "ok": true,
+   "pr": 53,
+   "retried": false
+  },
+  {
+   "at": 1797652178.8701277,
+   "feature": "review loop",
+   "ok": true,
+   "pr": 53,
+   "retried": false
+  },
+  {
+   "at": 1797652178.8701282,
+   "feature": "merge gate",
+   "ok": true,
+   "pr": 53,
+   "retried": false
+  },
+  {
+   "at": 1797652178.8701286,
+   "feature": "kit pr posts evidence",
+   "ok": true,
+   "pr": 53,
+   "retried": false
+  },
+  {
+   "at": 1797652178.870129,
+   "feature": "release-door",
+   "ok": true,
+   "pr": 53,
+   "retried": false
+  },
+  {
+   "at": 1797669528.578594,
+   "feature": "scripted marks",
+   "ok": true,
+   "pr": 52,
+   "retried": false
+  },
+  {
+   "at": 1797669528.5785983,
+   "feature": "fix proof",
+   "ok": true,
+   "pr": 52,
+   "retried": false
+  },
+  {
+   "at": 1797669528.5785992,
+   "feature": "merge gate",
+   "ok": true,
+   "pr": 52,
+   "retried": false
+  },
+  {
+   "at": 1797688979.3298006,
+   "commit": "d243e5e0d6a026c7b5bf7988a4cfbfcb7f93c997",
+   "feature": "dashboard open anywhere",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797688979.3298109,
+   "commit": "d243e5e0d6a026c7b5bf7988a4cfbfcb7f93c997",
+   "feature": "dashboard split layout",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797688979.329816,
+   "commit": "d243e5e0d6a026c7b5bf7988a4cfbfcb7f93c997",
+   "feature": "check cache",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797688979.3298202,
+   "commit": "d243e5e0d6a026c7b5bf7988a4cfbfcb7f93c997",
+   "feature": "overview merges cleanly",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797688979.3298314,
+   "commit": "d243e5e0d6a026c7b5bf7988a4cfbfcb7f93c997",
+   "feature": "scripted marks",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797688979.3298368,
+   "commit": "d243e5e0d6a026c7b5bf7988a4cfbfcb7f93c997",
+   "feature": "fix proof",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797688979.3298414,
+   "commit": "d243e5e0d6a026c7b5bf7988a4cfbfcb7f93c997",
+   "feature": "review loop",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797688979.329846,
+   "commit": "d243e5e0d6a026c7b5bf7988a4cfbfcb7f93c997",
+   "feature": "merge gate",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797688979.3298502,
+   "commit": "d243e5e0d6a026c7b5bf7988a4cfbfcb7f93c997",
+   "feature": "kit pr posts evidence",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797688979.3298547,
+   "commit": "d243e5e0d6a026c7b5bf7988a4cfbfcb7f93c997",
+   "feature": "release-door",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797688979.3298593,
+   "commit": "d243e5e0d6a026c7b5bf7988a4cfbfcb7f93c997",
+   "feature": "parallel full checks",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797688979.3298645,
+   "commit": "d243e5e0d6a026c7b5bf7988a4cfbfcb7f93c997",
+   "feature": "publish on tag",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797688979.3298693,
+   "commit": "d243e5e0d6a026c7b5bf7988a4cfbfcb7f93c997",
+   "feature": "hotspots report",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797688979.3298743,
+   "commit": "d243e5e0d6a026c7b5bf7988a4cfbfcb7f93c997",
+   "feature": "review items survive a failed check",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797688979.3298793,
+   "commit": "d243e5e0d6a026c7b5bf7988a4cfbfcb7f93c997",
+   "feature": "pr body marks",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797688979.3298857,
+   "commit": "d243e5e0d6a026c7b5bf7988a4cfbfcb7f93c997",
+   "feature": "to fix list",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797688979.3298914,
+   "commit": "d243e5e0d6a026c7b5bf7988a4cfbfcb7f93c997",
+   "feature": "sign-off box",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797688979.3299003,
+   "commit": "d243e5e0d6a026c7b5bf7988a4cfbfcb7f93c997",
+   "feature": "settings rows",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797691975.8718982,
+   "feature": "pr body marks",
+   "ok": true,
+   "pr": 57,
+   "retried": false
+  },
+  {
+   "at": 1797691975.8719037,
+   "feature": "sign-off box",
+   "ok": true,
+   "pr": 57,
+   "retried": false
+  },
+  {
+   "at": 1797695581.0836024,
+   "feature": "review loop",
+   "ok": true,
+   "pr": 54,
+   "retried": false
+  },
+  {
+   "at": 1797695581.0836074,
+   "feature": "to fix list",
+   "ok": true,
+   "pr": 54,
+   "retried": false
+  },
+  {
+   "at": 1797712845.035605,
+   "feature": "agent wakes on To fix",
+   "ok": true,
+   "pr": 64,
+   "retried": false
+  },
+  {
+   "at": 1797712845.0356092,
+   "feature": "reviewer agreement",
+   "ok": true,
+   "pr": 64,
+   "retried": false
+  },
+  {
+   "at": 1797712845.0356104,
+   "feature": "dashboard open anywhere",
+   "ok": true,
+   "pr": 64,
+   "retried": false
+  },
+  {
+   "at": 1797712845.0356112,
+   "feature": "dashboard split layout",
+   "ok": true,
+   "pr": 64,
+   "retried": false
+  },
+  {
+   "at": 1797712845.0356116,
+   "feature": "check cache",
+   "ok": true,
+   "pr": 64,
+   "retried": false
+  },
+  {
+   "at": 1797712845.035612,
+   "feature": "overview merges cleanly",
+   "ok": true,
+   "pr": 64,
+   "retried": false
+  },
+  {
+   "at": 1797712845.0356126,
+   "feature": "scripted marks",
+   "ok": true,
+   "pr": 64,
+   "retried": false
+  },
+  {
+   "at": 1797712845.0356162,
+   "feature": "fix proof",
+   "ok": true,
+   "pr": 64,
+   "retried": false
+  },
+  {
+   "at": 1797712845.035617,
+   "feature": "review loop",
+   "ok": true,
+   "pr": 64,
+   "retried": false
+  },
+  {
+   "at": 1797712845.0356176,
+   "feature": "merge gate",
+   "ok": true,
+   "pr": 64,
+   "retried": false
+  },
+  {
+   "at": 1797712845.0356183,
+   "feature": "kit pr posts evidence",
+   "ok": true,
+   "pr": 64,
+   "retried": false
+  },
+  {
+   "at": 1797712845.0356185,
+   "feature": "release-door",
+   "ok": true,
+   "pr": 64,
+   "retried": false
+  },
+  {
+   "at": 1797712845.035619,
+   "feature": "parallel full checks",
+   "ok": true,
+   "pr": 64,
+   "retried": false
+  },
+  {
+   "at": 1797712845.0356207,
+   "feature": "publish on tag",
+   "ok": true,
+   "pr": 64,
+   "retried": false
+  },
+  {
+   "at": 1797712845.0356214,
+   "feature": "hotspots report",
+   "ok": true,
+   "pr": 64,
+   "retried": false
+  },
+  {
+   "at": 1797712845.0356228,
+   "feature": "review items survive a failed check",
+   "ok": true,
+   "pr": 64,
+   "retried": false
+  },
+  {
+   "at": 1797712845.0356233,
+   "feature": "model rows",
+   "ok": true,
+   "pr": 64,
+   "retried": false
+  },
+  {
+   "at": 1797775448.5934262,
+   "commit": "a393524710343bf9033a83e6d44e402cc1c70675",
+   "feature": "agent wakes on To fix",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797775448.5934372,
+   "commit": "a393524710343bf9033a83e6d44e402cc1c70675",
+   "feature": "reviewer agreement",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797775448.593444,
+   "commit": "a393524710343bf9033a83e6d44e402cc1c70675",
+   "feature": "dashboard open anywhere",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797775448.5934534,
+   "commit": "a393524710343bf9033a83e6d44e402cc1c70675",
+   "feature": "dashboard split layout",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797775448.5934606,
+   "commit": "a393524710343bf9033a83e6d44e402cc1c70675",
+   "feature": "check cache",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797775448.5934675,
+   "commit": "a393524710343bf9033a83e6d44e402cc1c70675",
+   "feature": "overview merges cleanly",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797775448.5934753,
+   "commit": "a393524710343bf9033a83e6d44e402cc1c70675",
+   "feature": "scripted marks",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797775448.5934818,
+   "commit": "a393524710343bf9033a83e6d44e402cc1c70675",
+   "feature": "fix proof",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797775448.5934887,
+   "commit": "a393524710343bf9033a83e6d44e402cc1c70675",
+   "feature": "review loop",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797775448.5934956,
+   "commit": "a393524710343bf9033a83e6d44e402cc1c70675",
+   "feature": "merge gate",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797775448.5935032,
+   "commit": "a393524710343bf9033a83e6d44e402cc1c70675",
+   "feature": "kit pr posts evidence",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797775448.59351,
+   "commit": "a393524710343bf9033a83e6d44e402cc1c70675",
+   "feature": "release-door",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797775448.593517,
+   "commit": "a393524710343bf9033a83e6d44e402cc1c70675",
+   "feature": "parallel full checks",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797775448.5935242,
+   "commit": "a393524710343bf9033a83e6d44e402cc1c70675",
+   "feature": "publish on tag",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797775448.5935323,
+   "commit": "a393524710343bf9033a83e6d44e402cc1c70675",
+   "feature": "hotspots report",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797775448.5935392,
+   "commit": "a393524710343bf9033a83e6d44e402cc1c70675",
+   "feature": "review items survive a failed check",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797775448.5935497,
+   "commit": "a393524710343bf9033a83e6d44e402cc1c70675",
+   "feature": "model rows",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797775448.5935585,
+   "commit": "a393524710343bf9033a83e6d44e402cc1c70675",
+   "feature": "pr body marks",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797775448.593566,
+   "commit": "a393524710343bf9033a83e6d44e402cc1c70675",
+   "feature": "to fix list",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797775448.593573,
+   "commit": "a393524710343bf9033a83e6d44e402cc1c70675",
+   "feature": "sign-off box",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797775448.5935807,
+   "commit": "a393524710343bf9033a83e6d44e402cc1c70675",
+   "feature": "settings rows",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797775448.593588,
+   "commit": "a393524710343bf9033a83e6d44e402cc1c70675",
+   "feature": "runner pr lifecycle",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797785130.8559427,
+   "feature": "review loop",
+   "ok": true,
+   "pr": 62,
+   "retried": false
+  },
+  {
+   "at": 1797785130.8559477,
+   "feature": "sign-off box",
+   "ok": true,
+   "pr": 62,
+   "retried": false
+  },
+  {
+   "at": 1797785130.8559484,
+   "feature": "runner pr lifecycle",
+   "ok": true,
+   "pr": 62,
+   "retried": false
+  },
+  {
+   "at": 1797785748.9440508,
+   "feature": "agent wakes on To fix",
+   "ok": true,
+   "pr": 61,
+   "retried": false
+  },
+  {
+   "at": 1797785748.9440556,
+   "feature": "reviewer agreement",
+   "ok": true,
+   "pr": 61,
+   "retried": false
+  },
+  {
+   "at": 1797785748.9440563,
+   "feature": "dashboard open anywhere",
+   "ok": true,
+   "pr": 61,
+   "retried": false
+  },
+  {
+   "at": 1797785748.9440572,
+   "feature": "dashboard split layout",
+   "ok": true,
+   "pr": 61,
+   "retried": false
+  },
+  {
+   "at": 1797785748.9440582,
+   "feature": "check cache",
+   "ok": true,
+   "pr": 61,
+   "retried": false
+  },
+  {
+   "at": 1797785748.944059,
+   "feature": "overview merges cleanly",
+   "ok": true,
+   "pr": 61,
+   "retried": false
+  },
+  {
+   "at": 1797785748.944061,
+   "feature": "scripted marks",
+   "ok": true,
+   "pr": 61,
+   "retried": false
+  },
+  {
+   "at": 1797785748.9440615,
+   "feature": "fix proof",
+   "ok": true,
+   "pr": 61,
+   "retried": false
+  },
+  {
+   "at": 1797785748.9440641,
+   "feature": "review loop",
+   "ok": true,
+   "pr": 61,
+   "retried": false
+  },
+  {
+   "at": 1797785748.9440656,
+   "feature": "merge gate",
+   "ok": true,
+   "pr": 61,
+   "retried": false
+  },
+  {
+   "at": 1797785748.9440663,
+   "feature": "kit pr posts evidence",
+   "ok": true,
+   "pr": 61,
+   "retried": false
+  },
+  {
+   "at": 1797785748.944067,
+   "feature": "release-door",
+   "ok": true,
+   "pr": 61,
+   "retried": false
+  },
+  {
+   "at": 1797785748.9440675,
+   "feature": "parallel full checks",
+   "ok": true,
+   "pr": 61,
+   "retried": false
+  },
+  {
+   "at": 1797785748.9440682,
+   "feature": "publish on tag",
+   "ok": true,
+   "pr": 61,
+   "retried": false
+  },
+  {
+   "at": 1797785748.944069,
+   "feature": "hotspots report",
+   "ok": true,
+   "pr": 61,
+   "retried": false
+  },
+  {
+   "at": 1797785748.9440718,
+   "feature": "review items survive a failed check",
+   "ok": true,
+   "pr": 61,
+   "retried": false
+  },
+  {
+   "at": 1797785748.9440732,
+   "feature": "model rows",
+   "ok": true,
+   "pr": 61,
+   "retried": false
+  },
+  {
+   "at": 1797803794.5928175,
+   "feature": "runner pr lifecycle",
+   "ok": true,
+   "pr": 63,
+   "retried": false
+  },
+  {
+   "at": 1797807161.8963783,
+   "feature": "runner pr lifecycle",
+   "ok": true,
+   "pr": 67,
+   "retried": false
+  },
+  {
+   "at": 1797815748.1680133,
+   "feature": "runner pr lifecycle",
+   "ok": true,
+   "pr": 69,
+   "retried": false
+  },
+  {
+   "at": 1797820052.7181175,
+   "feature": "scripted marks",
+   "ok": true,
+   "pr": 70,
+   "retried": false
+  },
+  {
+   "at": 1797820052.718122,
+   "feature": "review loop",
+   "ok": true,
+   "pr": 70,
+   "retried": false
+  },
+  {
+   "at": 1797820052.7181232,
+   "feature": "kit pr posts evidence",
+   "ok": true,
+   "pr": 70,
+   "retried": false
+  },
+  {
+   "at": 1797820052.718124,
+   "feature": "runner pr lifecycle",
+   "ok": true,
+   "pr": 70,
+   "retried": false
+  },
+  {
+   "at": 1797845673.1080527,
+   "feature": "runner pr lifecycle",
+   "ok": true,
+   "pr": 72,
+   "retried": false
+  },
+  {
+   "at": 1797861979.9763691,
+   "commit": "5e36157d879f6d38c1d1f0e35394e716971e52f6",
+   "feature": "agent wakes on To fix",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797861979.9763825,
+   "commit": "5e36157d879f6d38c1d1f0e35394e716971e52f6",
+   "feature": "reviewer agreement",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797861979.976392,
+   "commit": "5e36157d879f6d38c1d1f0e35394e716971e52f6",
+   "feature": "review guide",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797861979.976403,
+   "commit": "5e36157d879f6d38c1d1f0e35394e716971e52f6",
+   "feature": "review guide suggestions",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797861979.9764116,
+   "commit": "5e36157d879f6d38c1d1f0e35394e716971e52f6",
+   "feature": "dashboard open anywhere",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797861979.9764202,
+   "commit": "5e36157d879f6d38c1d1f0e35394e716971e52f6",
+   "feature": "dashboard split layout",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797861979.9764314,
+   "commit": "5e36157d879f6d38c1d1f0e35394e716971e52f6",
+   "feature": "check cache",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797861979.9764404,
+   "commit": "5e36157d879f6d38c1d1f0e35394e716971e52f6",
+   "feature": "picked tests",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797861979.9764493,
+   "commit": "5e36157d879f6d38c1d1f0e35394e716971e52f6",
+   "feature": "overview merges cleanly",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797861979.9764583,
+   "commit": "5e36157d879f6d38c1d1f0e35394e716971e52f6",
+   "feature": "scripted marks",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797861979.9764676,
+   "commit": "5e36157d879f6d38c1d1f0e35394e716971e52f6",
+   "feature": "fix proof",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797861979.976477,
+   "commit": "5e36157d879f6d38c1d1f0e35394e716971e52f6",
+   "feature": "review loop",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797861979.9764862,
+   "commit": "5e36157d879f6d38c1d1f0e35394e716971e52f6",
+   "feature": "merge gate",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797861979.976495,
+   "commit": "5e36157d879f6d38c1d1f0e35394e716971e52f6",
+   "feature": "kit pr posts evidence",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797861979.9765046,
+   "commit": "5e36157d879f6d38c1d1f0e35394e716971e52f6",
+   "feature": "release-door",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797861979.9765139,
+   "commit": "5e36157d879f6d38c1d1f0e35394e716971e52f6",
+   "feature": "one-command setup",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797861979.976525,
+   "commit": "5e36157d879f6d38c1d1f0e35394e716971e52f6",
+   "feature": "parallel full checks",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797861979.9765346,
+   "commit": "5e36157d879f6d38c1d1f0e35394e716971e52f6",
+   "feature": "publish on tag",
+   "ok": false,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797861979.9765441,
+   "commit": "5e36157d879f6d38c1d1f0e35394e716971e52f6",
+   "feature": "hotspots report",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797861979.9765542,
+   "commit": "5e36157d879f6d38c1d1f0e35394e716971e52f6",
+   "feature": "review items survive a failed check",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797861979.9765644,
+   "commit": "5e36157d879f6d38c1d1f0e35394e716971e52f6",
+   "feature": "model rows",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797861979.9765744,
+   "commit": "5e36157d879f6d38c1d1f0e35394e716971e52f6",
+   "feature": "skip review",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797861979.9765844,
+   "commit": "5e36157d879f6d38c1d1f0e35394e716971e52f6",
+   "feature": "pr body marks",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797861979.9765947,
+   "commit": "5e36157d879f6d38c1d1f0e35394e716971e52f6",
+   "feature": "to fix list",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797861979.9766045,
+   "commit": "5e36157d879f6d38c1d1f0e35394e716971e52f6",
+   "feature": "sign-off box",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797861979.9766154,
+   "commit": "5e36157d879f6d38c1d1f0e35394e716971e52f6",
+   "feature": "settings rows",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797861979.9766257,
+   "commit": "5e36157d879f6d38c1d1f0e35394e716971e52f6",
+   "feature": "runner pr lifecycle",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797877269.944182,
+   "feature": "skip review",
+   "ok": true,
+   "pr": 75,
+   "retried": false
+  },
+  {
+   "at": 1797877269.9441874,
+   "feature": "runner pr lifecycle",
+   "ok": true,
+   "pr": 75,
+   "retried": false
+  },
+  {
+   "at": 1797948373.4959736,
+   "commit": "a32f1ba36aa8515336ca6fce20d750768993d1a1",
+   "feature": "agent wakes on To fix",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797948373.495991,
+   "commit": "a32f1ba36aa8515336ca6fce20d750768993d1a1",
+   "feature": "reviewer agreement",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797948373.4960039,
+   "commit": "a32f1ba36aa8515336ca6fce20d750768993d1a1",
+   "feature": "review guide",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797948373.496015,
+   "commit": "a32f1ba36aa8515336ca6fce20d750768993d1a1",
+   "feature": "review guide suggestions",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797948373.4960258,
+   "commit": "a32f1ba36aa8515336ca6fce20d750768993d1a1",
+   "feature": "dashboard open anywhere",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797948373.4960375,
+   "commit": "a32f1ba36aa8515336ca6fce20d750768993d1a1",
+   "feature": "dashboard split layout",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797948373.4960487,
+   "commit": "a32f1ba36aa8515336ca6fce20d750768993d1a1",
+   "feature": "check cache",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797948373.49606,
+   "commit": "a32f1ba36aa8515336ca6fce20d750768993d1a1",
+   "feature": "picked tests",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797948373.496071,
+   "commit": "a32f1ba36aa8515336ca6fce20d750768993d1a1",
+   "feature": "overview merges cleanly",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797948373.496082,
+   "commit": "a32f1ba36aa8515336ca6fce20d750768993d1a1",
+   "feature": "scripted marks",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797948373.496094,
+   "commit": "a32f1ba36aa8515336ca6fce20d750768993d1a1",
+   "feature": "fix proof",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797948373.496108,
+   "commit": "a32f1ba36aa8515336ca6fce20d750768993d1a1",
+   "feature": "review loop",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797948373.4961195,
+   "commit": "a32f1ba36aa8515336ca6fce20d750768993d1a1",
+   "feature": "merge gate",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797948373.4961307,
+   "commit": "a32f1ba36aa8515336ca6fce20d750768993d1a1",
+   "feature": "kit pr posts evidence",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797948373.4961429,
+   "commit": "a32f1ba36aa8515336ca6fce20d750768993d1a1",
+   "feature": "release-door",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797948373.4961545,
+   "commit": "a32f1ba36aa8515336ca6fce20d750768993d1a1",
+   "feature": "one-command setup",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797948373.4961672,
+   "commit": "a32f1ba36aa8515336ca6fce20d750768993d1a1",
+   "feature": "parallel full checks",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797948373.4961789,
+   "commit": "a32f1ba36aa8515336ca6fce20d750768993d1a1",
+   "feature": "publish on tag",
+   "ok": false,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797948373.496191,
+   "commit": "a32f1ba36aa8515336ca6fce20d750768993d1a1",
+   "feature": "hotspots report",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797948373.4962027,
+   "commit": "a32f1ba36aa8515336ca6fce20d750768993d1a1",
+   "feature": "review items survive a failed check",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797948373.4962153,
+   "commit": "a32f1ba36aa8515336ca6fce20d750768993d1a1",
+   "feature": "model rows",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797948373.496228,
+   "commit": "a32f1ba36aa8515336ca6fce20d750768993d1a1",
+   "feature": "skip review",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797948373.496241,
+   "commit": "a32f1ba36aa8515336ca6fce20d750768993d1a1",
+   "feature": "pr body marks",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797948373.4962533,
+   "commit": "a32f1ba36aa8515336ca6fce20d750768993d1a1",
+   "feature": "to fix list",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797948373.496268,
+   "commit": "a32f1ba36aa8515336ca6fce20d750768993d1a1",
+   "feature": "sign-off box",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797948373.4962814,
+   "commit": "a32f1ba36aa8515336ca6fce20d750768993d1a1",
+   "feature": "settings rows",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1797948373.4962945,
+   "commit": "a32f1ba36aa8515336ca6fce20d750768993d1a1",
+   "feature": "runner pr lifecycle",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1798034784.8597653,
+   "commit": "fac4e9d8ab23c6f64cefe75299fc97db20ec3211",
+   "feature": "agent wakes on To fix",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1798034784.8597836,
+   "commit": "fac4e9d8ab23c6f64cefe75299fc97db20ec3211",
+   "feature": "reviewer agreement",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1798034784.859797,
+   "commit": "fac4e9d8ab23c6f64cefe75299fc97db20ec3211",
+   "feature": "review guide",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1798034784.8598115,
+   "commit": "fac4e9d8ab23c6f64cefe75299fc97db20ec3211",
+   "feature": "review guide suggestions",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1798034784.8598247,
+   "commit": "fac4e9d8ab23c6f64cefe75299fc97db20ec3211",
+   "feature": "dashboard open anywhere",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1798034784.8598394,
+   "commit": "fac4e9d8ab23c6f64cefe75299fc97db20ec3211",
+   "feature": "dashboard split layout",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1798034784.8598526,
+   "commit": "fac4e9d8ab23c6f64cefe75299fc97db20ec3211",
+   "feature": "check cache",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1798034784.8598661,
+   "commit": "fac4e9d8ab23c6f64cefe75299fc97db20ec3211",
+   "feature": "picked tests",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1798034784.8598816,
+   "commit": "fac4e9d8ab23c6f64cefe75299fc97db20ec3211",
+   "feature": "overview merges cleanly",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1798034784.8598957,
+   "commit": "fac4e9d8ab23c6f64cefe75299fc97db20ec3211",
+   "feature": "scripted marks",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1798034784.8599102,
+   "commit": "fac4e9d8ab23c6f64cefe75299fc97db20ec3211",
+   "feature": "fix proof",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1798034784.8599236,
+   "commit": "fac4e9d8ab23c6f64cefe75299fc97db20ec3211",
+   "feature": "review loop",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1798034784.8599386,
+   "commit": "fac4e9d8ab23c6f64cefe75299fc97db20ec3211",
+   "feature": "merge gate",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1798034784.8599524,
+   "commit": "fac4e9d8ab23c6f64cefe75299fc97db20ec3211",
+   "feature": "kit pr posts evidence",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1798034784.8599668,
+   "commit": "fac4e9d8ab23c6f64cefe75299fc97db20ec3211",
+   "feature": "release-door",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1798034784.859981,
+   "commit": "fac4e9d8ab23c6f64cefe75299fc97db20ec3211",
+   "feature": "one-command setup",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1798034784.8599951,
+   "commit": "fac4e9d8ab23c6f64cefe75299fc97db20ec3211",
+   "feature": "parallel full checks",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1798034784.8600094,
+   "commit": "fac4e9d8ab23c6f64cefe75299fc97db20ec3211",
+   "feature": "publish on tag",
+   "ok": false,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1798034784.8600242,
+   "commit": "fac4e9d8ab23c6f64cefe75299fc97db20ec3211",
+   "feature": "hotspots report",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1798034784.8600385,
+   "commit": "fac4e9d8ab23c6f64cefe75299fc97db20ec3211",
+   "feature": "review items survive a failed check",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1798034784.8600535,
+   "commit": "fac4e9d8ab23c6f64cefe75299fc97db20ec3211",
+   "feature": "model rows",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1798034784.8600733,
+   "commit": "fac4e9d8ab23c6f64cefe75299fc97db20ec3211",
+   "feature": "skip review",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1798034784.8600874,
+   "commit": "fac4e9d8ab23c6f64cefe75299fc97db20ec3211",
+   "feature": "pr body marks",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1798034784.8601027,
+   "commit": "fac4e9d8ab23c6f64cefe75299fc97db20ec3211",
+   "feature": "to fix list",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1798034784.8601162,
+   "commit": "fac4e9d8ab23c6f64cefe75299fc97db20ec3211",
+   "feature": "sign-off box",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1798034784.8601305,
+   "commit": "fac4e9d8ab23c6f64cefe75299fc97db20ec3211",
+   "feature": "settings rows",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1798034784.8601446,
+   "commit": "fac4e9d8ab23c6f64cefe75299fc97db20ec3211",
+   "feature": "runner pr lifecycle",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1798056016.1669374,
+   "feature": "agent wakes on To fix",
+   "ok": true,
+   "pr": 81,
+   "retried": false
+  },
+  {
+   "at": 1798056016.1669443,
+   "feature": "one-command setup",
+   "ok": true,
+   "pr": 81,
+   "retried": false
+  },
+  {
+   "at": 1798121186.880041,
+   "commit": "87c41b96008d097fbdea6c76cca5487da48c9413",
+   "feature": "agent wakes on To fix",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1798121186.8800604,
+   "commit": "87c41b96008d097fbdea6c76cca5487da48c9413",
+   "feature": "Codex peer review",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1798121186.8800743,
+   "commit": "87c41b96008d097fbdea6c76cca5487da48c9413",
+   "feature": "reviewer agreement",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1798121186.880092,
+   "commit": "87c41b96008d097fbdea6c76cca5487da48c9413",
+   "feature": "review guide",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1798121186.8801055,
+   "commit": "87c41b96008d097fbdea6c76cca5487da48c9413",
+   "feature": "review guide suggestions",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1798121186.8801196,
+   "commit": "87c41b96008d097fbdea6c76cca5487da48c9413",
+   "feature": "dashboard open anywhere",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1798121186.880134,
+   "commit": "87c41b96008d097fbdea6c76cca5487da48c9413",
+   "feature": "dashboard split layout",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1798121186.8801482,
+   "commit": "87c41b96008d097fbdea6c76cca5487da48c9413",
+   "feature": "check cache",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1798121186.880162,
+   "commit": "87c41b96008d097fbdea6c76cca5487da48c9413",
+   "feature": "picked tests",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1798121186.8801756,
+   "commit": "87c41b96008d097fbdea6c76cca5487da48c9413",
+   "feature": "overview merges cleanly",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1798121186.8801923,
+   "commit": "87c41b96008d097fbdea6c76cca5487da48c9413",
+   "feature": "scripted marks",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1798121186.880206,
+   "commit": "87c41b96008d097fbdea6c76cca5487da48c9413",
+   "feature": "fix proof",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1798121186.88022,
+   "commit": "87c41b96008d097fbdea6c76cca5487da48c9413",
+   "feature": "review loop",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1798121186.880234,
+   "commit": "87c41b96008d097fbdea6c76cca5487da48c9413",
+   "feature": "merge gate",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1798121186.8802483,
+   "commit": "87c41b96008d097fbdea6c76cca5487da48c9413",
+   "feature": "kit pr posts evidence",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1798121186.8802626,
+   "commit": "87c41b96008d097fbdea6c76cca5487da48c9413",
+   "feature": "release-door",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1798121186.8802795,
+   "commit": "87c41b96008d097fbdea6c76cca5487da48c9413",
+   "feature": "one-command setup",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1798121186.8802938,
+   "commit": "87c41b96008d097fbdea6c76cca5487da48c9413",
+   "feature": "parallel full checks",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1798121186.8803084,
+   "commit": "87c41b96008d097fbdea6c76cca5487da48c9413",
+   "feature": "publish on tag",
+   "ok": false,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1798121186.8803236,
+   "commit": "87c41b96008d097fbdea6c76cca5487da48c9413",
+   "feature": "hotspots report",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1798121186.8803382,
+   "commit": "87c41b96008d097fbdea6c76cca5487da48c9413",
+   "feature": "review items survive a failed check",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1798121186.8803525,
+   "commit": "87c41b96008d097fbdea6c76cca5487da48c9413",
+   "feature": "model rows",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1798121186.8803673,
+   "commit": "87c41b96008d097fbdea6c76cca5487da48c9413",
+   "feature": "skip review",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1798121186.880383,
+   "commit": "87c41b96008d097fbdea6c76cca5487da48c9413",
+   "feature": "pr body marks",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1798121186.8803978,
+   "commit": "87c41b96008d097fbdea6c76cca5487da48c9413",
+   "feature": "to fix list",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1798121186.8804128,
+   "commit": "87c41b96008d097fbdea6c76cca5487da48c9413",
+   "feature": "sign-off box",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1798121186.8804283,
+   "commit": "87c41b96008d097fbdea6c76cca5487da48c9413",
+   "feature": "settings rows",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  },
+  {
+   "at": 1798121186.880443,
+   "commit": "87c41b96008d097fbdea6c76cca5487da48c9413",
+   "feature": "runner pr lifecycle",
+   "ok": true,
+   "pr": null,
+   "retried": false
+  }
+ ],
+ "repo": "mattchan-dev/dev-kit-2",
+ "stats": {
+  "auto_merges": 0,
+  "full_checks": 441,
+  "full_checks_passed": 259,
+  "mean_full_check_s": 158.7,
+  "mean_pr_to_main_s": 49368.7,
+  "merges": 36,
+  "owner_overrides": 0,
+  "reverts": 3
+ },
+ "tip": "87c41b96008d097fbdea6c76cca5487da48c9413",
+ "todos": 0,
+ "updated": 1798303802.1782517
+}
