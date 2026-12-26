@@ -8,7 +8,7 @@ The Runner's full check already includes every quick-check step, and only the Ga
 
 - `option quick-check runner` in kit-settings (default `github`). `kit install --quick-check runner` adds it and writes no `.github/workflows/kit-quick-check.yml`; on a repo that has that file, it removes it. A later install does not bring it back.
 - The settings check refuses another value, and names a workflow file left behind.
-- `kit github protect` leaves out, or takes off, the required `quick-check` job for such a project. Other required checks stay. In the same change it adds the rule that only the App and admins update main, when that is missing, because it is then the only gate. It reads kit-settings on main, so run it after the option merges; when it cannot read them it changes nothing. `kit setup status` checks the same things.
+- `kit github protect` leaves out, or takes off, the required `quick-check` job for such a project. Other required checks stay. In the same change it adds the rule that only the App and admins update main, when that is missing, because it is then the only gate; if anyone else is on that ruleset's bypass list, it stops and names them. It reads kit-settings on main, so run it after the option merges; when it cannot read them it changes nothing. `kit setup status` checks the same things.
 - Cost: a PR gets no answer while the Runner host is asleep. The agent's own `kit check` is the early answer.
 
 ## Also in this PR: agents never act as the Owner
