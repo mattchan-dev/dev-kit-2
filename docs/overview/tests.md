@@ -148,7 +148,7 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 
 - `test_queue_ghosts.py`: a queue record whose pid came back as a newer process is left out; `ps` etime shapes are read, and an unknown age keeps the record.
 
-- `test_release_door.py`: the release door's "done when" (two-way rename, which tag requests the Gatekeeper honours).
+- `test_release_door.py`: the release door's "done when" (two-way rename, which tag requests the Gatekeeper honours, and the release tests running in the heavy queue).
 
 - `test_review_guide.py`: `option review-guide`: guide.md scrubbed and capped, the prompt names it only when present, bad paths and a missing file fail the settings check, a guide path that names a folder or symlink on main counts as missing, a symlinked guide fails the settings check, the reviewer gets main's guide when a PR rewrites it, and a PR that adds a missing guide is reviewed without it with a note.
 

@@ -21,7 +21,7 @@ jobs:
       - name: identity for test commits
         run: git config --global user.name ci && git config --global user.email ci@example.invalid
       - name: tests
-        run: cd tests && python3 -m unittest discover -s . -v
+        run: cd tests && python3 run_tests.py
       - name: kit.pyz builds byte-for-byte the same twice
         run: |
           a=$(python3 scripts/build_pyz.py --version ci --out /tmp/a.pyz)
@@ -39,4 +39,4 @@ jobs:
       - name: identity for test commits
         run: git config --global user.name ci && git config --global user.email ci@example.invalid
       - name: tests
-        run: cd tests && python3 -m unittest discover -s . -v
+        run: cd tests && python3 run_tests.py
