@@ -99,9 +99,10 @@ class ReleaseTestsTest(unittest.TestCase):
 
     def test_a_failing_test_refuses_the_release_with_its_report(self):
         failing = "import unittest\n\n\nclass T(unittest.TestCase):\n    def test_it(self):\n        self.fail('broken on purpose')\n"
-        for runner in (True, False):
+        for runner in (False, True):
             with self.assertRaises(errors.KitError) as caught:
                 self.run_with(failing, runner=runner)
+            self.assertEqual(os.path.exists(os.path.join(self.root, "tests", "run_tests.py")), runner)
             self.assertIn("broken on purpose", str(caught.exception))
 
 
