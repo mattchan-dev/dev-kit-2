@@ -6,6 +6,7 @@ Newest first. Each PR adds a file in `changelog.d/` with `kit changelog add`; th
 
 - Make kit install move existing docs into the 2.0 layout instead of overwriting them
 - Let a project run the quick check only on the Runner, tell agents never to act as the Owner, and fix the last review findings on kit install
+- Upgrade the kit from release-11 to release-12
 
 ## 2026-12-23
 
