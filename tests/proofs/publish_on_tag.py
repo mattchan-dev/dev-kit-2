@@ -107,7 +107,7 @@ def run(evidence):
         published = os.path.join(store, "release-1")
         proof.expect(ok and approved and built == approved.group(1), "the workflow's build of release-1 matches the approved sha256")
         names = sorted(os.listdir(published)) if os.path.isdir(published) else []
-        proof.expect(names == ["kit.pyz", "kit.pyz.sha256"], "release-1 has kit.pyz and kit.pyz.sha256: %s" % names)
+        proof.expect(names == ["install.sh", "kit.pyz", "kit.pyz.sha256"], "release-1 has install.sh, kit.pyz and kit.pyz.sha256: %s" % names)
         if names:
             digest = hashlib.sha256(data(os.path.join(published, "kit.pyz"))).hexdigest()
             line = read(os.path.join(published, "kit.pyz.sha256")).strip()
