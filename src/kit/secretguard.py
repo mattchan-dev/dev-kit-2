@@ -179,7 +179,7 @@ def scan_push(root: str, values: Dict[str, str], hook_stdin: str = "") -> List[T
     if not hook_stdin:
         ranges = [["HEAD"] + unpushed]
     for spec in ranges:
-        found.update(diff_findings(read_diff(root, ["log", "-p", "-c", "--format=", "--no-color", "--no-ext-diff"] + spec), values))
+        found.update(diff_findings(read_diff(root, ["log", "--root", "-p", "-c", "--format=", "--no-color", "--no-ext-diff"] + spec), values))
     return sorted(found)
 
 

@@ -1461,6 +1461,9 @@ class GitUserPerThreadTest(unittest.TestCase):
             git(["add", "word"], repo)
             git(["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "one"], repo)
             git(["update-ref", "refs/remotes/private/x", "HEAD"], repo)
+            git(["config", "log.showRoot", "false"], repo)
+            git(["rm", "word"], repo)
+            git(["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "remove"], repo)
             head = gitutil.out(["rev-parse", "HEAD"], cwd=repo)
             update = "refs/heads/x %s refs/heads/x " % head
             self.assertEqual(secretguard.scan_push(repo, {}, update + "a" * 40 + "\n"), [("an AWS access key", "word")])
