@@ -571,7 +571,7 @@ def save_summary(evidence_root: str, results: List[Dict[str, Any]], head: str = 
 
 def body_section(summary: Optional[Dict[str, Any]], fresh: bool, comment_url: str = "") -> List[str]:
     """Show the author's results only when readers can inspect the published proof."""
-    lines = [TESTING_HEADING, "", RUNNER_RESULTS + "Runner results pending.", ""]
+    lines = [TESTING_HEADING, "", "Runner results pending. " + RUNNER_RESULTS, ""]
     if not summary or not summary.get("results"):
         return lines + ["No author test results were supplied.", ""]
     if not fresh:
@@ -603,10 +603,10 @@ def runner_results(repo: str, gatekeeper: str, number: int, record: Dict[str, An
 
 def with_runner_results(body: str, results: str) -> str:
     """Replace only the Runner's line. Older and automated PRs may have no testing section yet."""
-    line = RUNNER_RESULTS + results
+    line = results + " " + RUNNER_RESULTS
     lines = body.splitlines()
     for index, existing in enumerate(lines):
-        if existing.startswith(RUNNER_RESULTS):
+        if existing.endswith(RUNNER_RESULTS) or existing.startswith(RUNNER_RESULTS):
             lines[index] = line
             break
     else:

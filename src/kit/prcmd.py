@@ -171,21 +171,32 @@ def validate_prose(text: str, values: Dict[str, str]) -> None:
 
 def introduction(title: str, summary: str, previous: str, description: Optional[str], technical_details: Optional[str]) -> str:
     """Keep each authored section on updates unless its flag replaces or clears it."""
-    before_session = re.split(r"^session:|^## Preflight$", previous.replace("\r\n", "\n"), maxsplit=1, flags=re.M)[0].strip()
-    before_session = "\n".join(line for line in before_session.splitlines() if not line.startswith(proofs.RUNNER_RESULTS))
-    first, _, rest = before_session.partition("\n")
-    if first.startswith(("- ", "#", "<!--")):
-        first, rest = "", before_session
+    lines = previous.strip().splitlines()
+    first = lines.pop(0) if lines and not lines[0].startswith(("- ", "#", "<!--", "session:")) else ""
     headline, _, more = summary.strip().partition("\n")
     parts = [headline or first.strip() or title]
-    authored = ("\n" + rest + "\n").replace("\n" + proofs.TESTING_HEADING + "\n", "\n" + TEST_NOTES + "\n", 1)
-    prose, _, notes = authored.partition("\n" + TEST_NOTES + "\n")
-    explanation, _, details = prose.partition("\n" + TECHNICAL_DETAILS + "\n")
-    if description is None:
-        description = more.strip() or explanation.replace("\n" + DESCRIPTION + "\n", "\n", 1)
-    if technical_details is None:
-        technical_details = details
-    for heading, text in ((DESCRIPTION, description), (TECHNICAL_DETAILS, technical_details), (TEST_NOTES, notes)):
+    sections: List[Tuple[str, List[str]]] = [(DESCRIPTION, [])]
+    fence = ""
+    for line in lines:
+        marker = line.lstrip()[:3]
+        if marker in ("```", "~~~") and fence in ("", marker):
+            fence = "" if fence else marker
+        elif not fence:
+            if line.startswith("session:") or line == preflight.SECTION:
+                break
+            if line.startswith(proofs.RUNNER_RESULTS) or line.endswith(proofs.RUNNER_RESULTS):
+                continue
+            if line.startswith("## "):
+                if line != DESCRIPTION:
+                    sections.append((TEST_NOTES if line == proofs.TESTING_HEADING else line, []))
+                continue
+        sections[-1][1].append(line)
+    edits = {DESCRIPTION: description if description is not None else more.strip() or None, TECHNICAL_DETAILS: technical_details}
+    if technical_details and not any(heading == TECHNICAL_DETAILS for heading, _ in sections):
+        sections.append((TECHNICAL_DETAILS, []))
+    for heading, content in sections:
+        replacement = edits.get(heading)
+        text = replacement if replacement is not None else "\n".join(content)
         if text.strip():
             parts.extend([heading, text.strip()])
     return "\n\n".join(parts)

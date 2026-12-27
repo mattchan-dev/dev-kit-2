@@ -13,6 +13,19 @@ HABITS = ["Plan first", "Script the chore", "Formal model"]
 
 
 class DescriptionTest(unittest.TestCase):
+    def test_editing_one_section_keeps_independent_sections_and_examples(self):
+        extra = "## What changes for authors\n\nUse the form.\n\n## Review scope\n\nOnly this form."
+        previous = "Summary\n\n## ELI10\n\nOld.\n\n" + extra + "\n\n## Technical details\n\nOld API.\n\n## Rollout\n\nTomorrow.\n\nsession: test:old"
+        for text in ("New.", "Newer."):
+            previous = prcmd.build_body("Title", "", "session: test:new", [], HABITS, previous,
+                                        description=text, technical_details="New API.")
+            self.assertEqual(previous.count(extra), 1)
+            self.assertEqual(previous.count("## Rollout\n\nTomorrow."), 1)
+            self.assertIn("## ELI10\n\n" + text, previous)
+            self.assertNotIn("Old", previous)
+        example = "Summary\n\n## ELI10\n\nExample\n\n```\n## Example heading\n```"
+        self.assertNotIn("Example", prcmd.introduction("Title", "", example, "New.", None))
+
     def test_generated_commit_identity_is_only_a_fallback_for_automated_prs(self):
         with mock.patch.dict(os.environ, {}, clear=True):
             self.assertIsNone(review.author_session(prcmd.session_line()))
@@ -28,7 +41,7 @@ class DescriptionTest(unittest.TestCase):
                                         description="New text", evidence=proofs.body_section(None, False))
             previous = proofs.with_runner_results(previous, output)
             self.assertEqual(previous.count(proofs.RUNNER_RESULTS), 1)
-            self.assertIn(proofs.RUNNER_RESULTS + output, previous)
+            self.assertIn(output + " " + proofs.RUNNER_RESULTS, previous)
             self.assertNotIn("pending", previous)
             self.assertEqual(previous.count(notes), 1)
             self.assertEqual(previous.count("## Testing and evidence"), 1)

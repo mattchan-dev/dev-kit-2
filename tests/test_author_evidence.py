@@ -137,6 +137,12 @@ class AuthorEvidenceTest(SandboxTest):
 
 
 class RenderTextEvidenceTest(unittest.TestCase):
+    def test_runner_links_start_in_markdown_outside_the_html_comment(self):
+        link = "[Full check results](https://example.org/log)"
+        body = proofs.with_runner_results("\n".join(proofs.body_section(None, False)), link)
+        self.assertIn("\n\n" + link, body)
+        self.assertEqual(body.count(link), 1)
+
     def test_refreshing_links_keeps_the_description_and_author_output(self):
         for original in ("Summary\n\n## Preflight\n", "Summary\n\n## Testing and evidence\n\nAuthor output\n"):
             first = proofs.with_runner_results(original, "Old check")
