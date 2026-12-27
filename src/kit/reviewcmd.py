@@ -169,8 +169,8 @@ def cmd_peer_review(args) -> int:
         for problem in result["problems"]:
             print("  " + problem)
         if result["network"] != "reached":
-            print("  network: %s" % ("the tool said it ran the test command and nothing arrived" if result["network"] == "blocked"
-                                     else "not shown; the tool did not say it ran the test command"))
+            print("  network: %s" % ("the tool said it ran the test command and nothing arrived at this host's own address "
+                                     "(the internet is not tested)" if result["network"] == "blocked" else "not shown; the tool did not say it ran the test command"))
         if result["ok"] and row.opts.get("trusted") != "yes":
             print("  (advice only until the Owner sets trusted=yes on its row)")
         if result["ok"] and not isolated:

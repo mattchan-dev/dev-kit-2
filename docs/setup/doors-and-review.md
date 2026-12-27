@@ -70,7 +70,7 @@ reviewer codex   run="codex exec --json --sandbox read-only --skip-git-repo-chec
 A review counts only when:
 
 1. its row has `trusted=yes` (the Owner's call), and
-2. `kit peer-review --test <name>` passed on the Runner host for the row's current command and the tool's current version (it runs the tool as the reviewer user, reads a session id, checks `min-version`, and asks the tool to fetch an address on the host: a request that arrives fails the test, because the tool's commands can reach the network). Change the row, and the row is advice until you test it again. When only the tool's version changes, the Runner runs the test again itself before the next review and says so in the sign-off box; if that test fails, the row stays advice until you run `kit peer-review --test <name>` again by hand (the Runner does not retry), and
+2. `kit peer-review --test <name>` passed on the Runner host for the row's current command and the tool's current version (it runs the tool as the reviewer user, reads a session id, checks `min-version`, and asks the tool to fetch an address on the host: a request that arrives fails the test, because the tool's commands are not cut off; it does not test whether they reach the internet). Change the row, and the row is advice until you test it again. When only the tool's version changes, the Runner runs the test again itself before the next review and says so in the sign-off box; if that test fails, the row stays advice until you run `kit peer-review --test <name>` again by hand (the Runner does not retry), and
 3. its session is not the author's: the `session: <tool>:<id>` line `kit pr` writes in the PR body. A PR with no session line gets advice only, and the review says to add the line, and
 4. the tool ran as the separate reviewer user. With `runner mode=same-user` (development only) reviews are always advice.
 
@@ -101,7 +101,7 @@ The Codex setup tour adds the reviewer row. The profile gives Codex read access 
 Steps 1 and 2 in one command for Codex or Claude: `sudo kit reviewer setup codex --repo <org>/<repo>` (agy by hand, as below).
 
 1. Sign in to each tool as the reviewer user: `sudo -u kit-reviewer -H codex login` (or `claude`, `agy`), then quit. Its logins stay in `/Users/kit-reviewer` (mode 700).
-2. As the gatekeeper user: `kit peer-review --test codex --repo <org>/<repo>`. It prints PASS or what is wrong, and a `network:` line that says whether the tool tried the test command.
+2. As the gatekeeper user: `kit peer-review --test codex --repo <org>/<repo>`. It prints PASS or what is wrong, and a `network:` line that says whether the tool tried to reach the host's own address. It says nothing about the internet, so the row's sandbox still has to close that.
 3. Set `trusted=yes` on the row in `kit-settings` (a PR, or an `owner-override` push).
 4. `kit host check` checks both ways: the runner user cannot read the gatekeeper's keys or the reviewer's login files (each file, so a mode 711 home is caught too), and the reviewer user cannot read the gatekeeper's keys or state. A missing runner or reviewer user fails the check.
 

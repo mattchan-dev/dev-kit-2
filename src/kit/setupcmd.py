@@ -1050,6 +1050,13 @@ def covers_all(pattern: str, wanted: str) -> bool:
             and wanted[:-1].startswith(start))
 
 
+def only_covers(pattern: str, wanted: str, default_branch: Callable[[], str]) -> bool:
+    """Whether an included ref pattern covers nothing but what wanted does: one ref, or every ref with the text before its `*`."""
+    if pattern == "~DEFAULT_BRANCH":
+        return ref_matches(pattern, wanted, default_branch)
+    return pattern == wanted or (wanted.endswith("*") and pattern.startswith(wanted[:-1]))
+
+
 def may_leave_out(pattern: str, wanted: str) -> bool:
     """Whether an excluded ref pattern could take out any ref that wanted, a pattern ending in `*`, covers. It compares the
     text before the first wildcard, so an unusual pattern counts as one that could."""
@@ -1077,10 +1084,16 @@ def named_ruleset(gh, repo: str, name: str, target: str) -> Optional[Dict]:
 
 
 def readable_ruleset(gh, repo: str, name: str, target: str) -> Optional[Dict]:
-    """named_ruleset, but one whose bypass list this login may not see raises too: a change would overwrite that list."""
+    """named_ruleset, but one whose bypass list this login may not see, or that came without its rules or refs, raises too: a
+    change sends the whole ruleset back, so it would drop what is missing here."""
     full = named_ruleset(gh, repo, name, target)
     if full is not None and full.get("bypass_actors") is None:
         raise errors.KitError("%s: this login cannot see who may bypass the ruleset %s; use a login that is an admin of the repo" % (repo, name))
+    if full is not None:
+        refs = (full.get("conditions") or {}).get("ref_name") or {}
+        if not full.get("id") or not full.get("enforcement") or not all(
+                isinstance(part, list) for part in (full["bypass_actors"], full.get("rules"), refs.get("include"), refs.get("exclude"))):
+            raise errors.KitError("%s: GitHub answered with only a part of the ruleset %s; run this again" % (repo, name))
     return full
 
 
@@ -1089,9 +1102,10 @@ def protect_plan(gh, repo: str, app_id: int, release_tags: bool, on_github: bool
     gains the App on its bypass list, the quick-check requirement and main itself, and is turned on when it is off. Raises when
     one cannot be read, when one leaves out main or a release tag by name, when anyone but the App and admins may make
     release tags, and, with the quick check on the Runner, when anyone but them may update main. A release-tags ruleset
-    gains each missing rule, unless it covers other tags too: then it raises, because those would be limited as well. With `option quick-check runner` (on_github False)
-    that requirement is left out, or taken off, because no GitHub job would ever answer it, and main gets the rule that only
-    the bypass list may update it, so the Gatekeeper stays the gate. Nothing else is ever removed."""
+    gains each missing rule. A ruleset that covers other branches or tags too raises before any change but more refs, because
+    the change would count for those as well. With `option quick-check runner` (on_github False) the quick-check requirement
+    is left out, or taken off, because no GitHub job would ever answer it, and main gets the rule that only the bypass list
+    may update it, so the Gatekeeper stays the gate. Nothing else is ever removed."""
     plan = []
 
     def default_branch() -> str:
@@ -1113,15 +1127,17 @@ def protect_plan(gh, repo: str, app_id: int, release_tags: bool, on_github: bool
                                      "update main past the Runner, which is the only check there", name))
         bypass = list(full["bypass_actors"])
         changed = []
-        refs = (full.get("conditions") or {}).get("ref_name") or {}
-        covered, left_out = list(refs.get("include") or []), list(refs.get("exclude") or [])
+        refs = full["conditions"]["ref_name"]
+        covered, left_out = list(refs["include"]), list(refs["exclude"])
+        wider = [p for p in covered if not only_covers(p, include[0], default_branch)]
         if any(may_leave_out(p, include[0]) if target == "tag" else ref_matches(p, include[0], default_branch) for p in left_out):
             raise errors.KitError("%s: the ruleset %s leaves out %s; take that off its excluded refs in the repo's settings on GitHub"
                                   % (repo, name, include[0]))
         if not any(covers_all(p, include[0]) if target == "tag" else ref_matches(p, include[0], default_branch) for p in covered):
             covered += include
             changed.append("cover %s" % include[0])
-        if full.get("enforcement") != "active":
+        only_refs = list(changed)
+        if full["enforcement"] != "active":
             changed.append("turn it on")
         ours = [b for b in bypass if b.get("actor_type") == "Integration" and int(b.get("actor_id") or 0) == app_id]
         if ours and not any(bypasses_pushes(b) for b in ours):
@@ -1130,14 +1146,9 @@ def protect_plan(gh, repo: str, app_id: int, release_tags: bool, on_github: bool
         if not ours:
             bypass.append({"actor_id": app_id, "actor_type": "Integration", "bypass_mode": "always"})
             changed.append("add the App to its bypass list")
-        new_rules = list(full.get("rules") or [])
+        new_rules = list(full["rules"])
         if target == "tag":
             missing = [r for r in rules if r["type"] not in [have.get("type") for have in new_rules]]
-            wider = [p for p in covered if not p.startswith(include[0].rstrip("*"))]
-            if wider and (missing or full.get("enforcement") != "active"):
-                raise errors.KitError("%s: the ruleset %s also covers other tags (%s), and protecting release tags with it would limit "
-                                      "those too; make it cover only %s in the repo's settings on GitHub, or rename it, then run this again"
-                                      % (repo, name, ", ".join(wider), include[0]))
             if missing:
                 new_rules += missing
                 changed.append("limit %s to the bypass list" % ", ".join(r["type"] for r in missing))
@@ -1156,6 +1167,11 @@ def protect_plan(gh, repo: str, app_id: int, release_tags: bool, on_github: bool
                 else:
                     new_rules.append(MAIN_RULES[-1])
                 changed.append("require quick-check")
+        if wider and changed != only_refs:
+            raise errors.KitError("%s: the ruleset %s also covers other %s (%s), so this change would count for those too: %s. Make it "
+                                  "cover only %s in the repo's settings on GitHub, or rename it, then run this again"
+                                  % (repo, name, "tags" if target == "tag" else "branches", ", ".join(wider),
+                                     " and ".join(c for c in changed if c not in only_refs), include[0]))
         if changed:
             plan.append(("%s: %s" % (name, " and ".join(changed)), "PUT", "/repos/%s/rulesets/%s" % (repo, full["id"]),
                          {"enforcement": "active", "conditions": {"ref_name": {"include": covered, "exclude": left_out}},

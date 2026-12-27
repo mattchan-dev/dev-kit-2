@@ -121,7 +121,7 @@ class TrustTest(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("row changed", why)
 
-    def test_the_live_test_fails_a_tool_whose_command_reaches_the_network(self):
+    def test_the_live_test_fails_a_tool_whose_command_reaches_this_host(self):
         row = parse_rows('reviewer  t  run="tool"  trusted=yes\n', "kit-settings")[0]
 
         def tool(reply, fetch):
@@ -135,7 +135,7 @@ class TrustTest(unittest.TestCase):
 
         open_tool = review.test_tool(row, tool("OK TRIED", True), "/")
         self.assertEqual((open_tool["ok"], open_tool["network"]), (False, "reached"))
-        self.assertIn("the tool reached the network", open_tool["problems"][0])
+        self.assertIn("a command the tool ran reached this host", open_tool["problems"][0])
         self.assertFalse(review.is_trusted(row, {"t": open_tool})[0], "its reviews never count")
         shut = review.test_tool(row, tool("OK TRIED", False), "/")
         self.assertEqual((shut["ok"], shut["network"], shut["problems"]), (True, "blocked", []))

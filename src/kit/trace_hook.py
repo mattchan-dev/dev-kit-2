@@ -13,7 +13,6 @@ _opens = set()
 _lists = set()
 _here = os.path.dirname(os.path.abspath(__file__))
 _wrappers = ("sh", "bash", "zsh", "dash", "env")
-_argv_limit = 64
 _count = [0]
 _started = [False]
 _outcome = [""]
@@ -118,12 +117,7 @@ def _argv_files(program, argv, cwd):
         if program is not None and _path_like(program):
             words.append(_text(program))
         base = _text(cwd) if cwd is not None and _path_like(cwd) else ""
-        tokens = []
-        for word in words:
-            for token in [word] + _shell_words(word) + word.split():
-                if token not in tokens:
-                    tokens.append(token)
-        for token in tokens[:_argv_limit]:
+        for token in {token for word in words for token in [word] + _shell_words(word) + word.split()}:
             path = os.path.join(base, token) if base else token
             if os.path.isfile(path):
                 found = _absolute(path)

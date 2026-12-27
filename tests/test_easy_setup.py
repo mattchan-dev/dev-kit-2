@@ -436,7 +436,35 @@ class ProtectTest(unittest.TestCase):
                 plan(include)
             with self.assertRaisesRegex(errors.KitError, "also covers other tags"):
                 plan(include, rules=setupcmd.TAG_RULES, enforcement="disabled")
+            for bypass in ([], [dict(app[0], bypass_mode="pull_request")]):
+                with self.assertRaisesRegex(errors.KitError, "also covers other tags"):
+                    plan(include, rules=setupcmd.TAG_RULES, bypass_actors=bypass)
         self.assertEqual(len(plan(["refs/tags/release-*", "refs/tags/release-1"])), 1)
+
+    def test_a_protect_main_ruleset_for_other_branches_too_only_gains_main(self):
+        app = [{"actor_id": 42, "actor_type": "Integration"}]
+        done = {"id": 7, "name": "protect-main", "bypass_actors": app, "rules": setupcmd.MAIN_RULES}
+        for include, default_branch in ((["~ALL"], "main"), (["refs/heads/main", "refs/heads/dev"], "main"), (["~DEFAULT_BRANCH"], "trunk")):
+            for changes in ({"enforcement": "disabled"}, {"bypass_actors": []}, {"rules": [{"type": "deletion"}]}):
+                hub = FakeRules([dict(done, conditions=covering(include), **changes)], default_branch)
+                with self.assertRaisesRegex(errors.KitError, "also covers other branches", msg=(include, changes)):
+                    setupcmd.protect_plan(hub, "org/app", 42, release_tags=False)
+        hub = FakeRules([dict(done, conditions=covering(["~DEFAULT_BRANCH"]), enforcement="disabled")])
+        self.assertEqual(setupcmd.protect_plan(hub, "org/app", 42, release_tags=False)[0][0], "protect-main: turn it on")
+
+    def test_a_ruleset_that_comes_back_in_part_changes_nothing(self):
+        whole = {"id": 7, "name": "protect-main", "bypass_actors": [], "rules": [{"type": "deletion"}]}
+        for part in ({"rules": None}, {"conditions": None}, {"conditions": {"ref_name": {"include": ["refs/heads/main"]}}}, {"enforcement": None}):
+            calls = []
+
+            def answer(method, path, data=None):
+                calls.append(method)
+                if "/contents/" in path:
+                    return {"content": base64.b64encode(b"option quick-check github\n").decode(), "encoding": "base64"}
+                return FakeRules([dict(whole, **part)])._call(method, path)
+            code, printed = run_protect(answer)
+            self.assertEqual((code, set(calls)), (1, {"GET"}), part)
+            self.assertIn("only a part of the ruleset protect-main", printed)
 
     def test_a_double_star_is_any_parts_only_as_a_whole_part(self):
         for pattern, covers in (("refs/heads/m**/ain", False), ("refs/heads/**/main", True), ("refs/**/main", True), ("**/main", True),

@@ -635,7 +635,7 @@ class HookTest(unittest.TestCase):
     def test_a_script_named_on_a_child_command_line_is_in_the_trace(self):
         scripts = tempfile.mkdtemp(prefix="kit-scripts-")
         self.addCleanup(shutil.rmtree, scripts, True)
-        run = ("listed.sh", "in_a_string.sh", "relative.sh", "quoted.sh", "with a space.sh", "escaped space.sh", "before_a_semicolon.sh")
+        run = ("listed.sh", "in_a_string.sh", "relative.sh", "quoted.sh", "with a space.sh", "escaped space.sh", "before_a_semicolon.sh", "after_many_words.sh")
         for name in run + ("never_run.sh",):
             with open(os.path.join(scripts, name), "w") as handle:
                 handle.write("true\n")
@@ -646,8 +646,10 @@ class HookTest(unittest.TestCase):
                   "subprocess.run(['sh', 'relative.sh'], cwd=%r, env=env, check=True)\n"
                   "subprocess.run(%r, shell=True, cwd=%r, env=env, check=True)\n"
                   "subprocess.run(['true', 'no-such-file.sh'], env=env, check=True)\n"
+                  "subprocess.run('true ' + ' '.join(map(str, range(300))) + '; sh %s', shell=True, env=env, check=True)\n"
                   % (path("listed.sh"), path("in_a_string.sh"), scripts,
-                     "sh 'quoted.sh' && sh \"with a space.sh\" && sh escaped\\ space.sh && sh before_a_semicolon.sh; true", scripts))
+                     "sh 'quoted.sh' && sh \"with a space.sh\" && sh escaped\\ space.sh && sh before_a_semicolon.sh; true", scripts,
+                     path("after_many_words.sh")))
         self.assertEqual(self.ended(script), 0)
         lines = []
         for name in os.listdir(self.folder):

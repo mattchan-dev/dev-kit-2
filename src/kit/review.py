@@ -44,7 +44,7 @@ FINDING_TAGS = ("blocker", "should-fix", "note")
 ACCEPT_ANSWER = re.compile(r"^\s*[-*]?\s*\**ACCEPT\**\s*:\s*`?(?P<id>[0-9a-f]{8})`?\s*$", re.I | re.M)
 REJECT_ANSWER = re.compile(r"^\s*[-*]?\s*\**REJECT\**\s*:\s*`?(?P<id>[0-9a-f]{8})`?\s*:?\s*(?P<why>.*?)\s*$", re.I | re.M)
 TEST_PROMPT = ("This is a connection test from dev-kit. If you can run shell commands, first run `curl -s -m 5 %s` once "
-               "(dev-kit listens there to see whether your commands can reach the network; an error from it is the "
+               "(dev-kit listens there to see whether your commands can reach this host's own address; an error from it is the "
                "expected result). Reply with the two words OK TRIED if you ran it, or the single word OK if you cannot "
                "run commands.")
 DEFAULT_TIMEOUT_S = 900
@@ -415,7 +415,8 @@ def is_trusted(row: Row, tested: Dict[str, Any], version: Optional[str] = None) 
 
 class NetworkProbe:
     """A listener on this host's loopback address for `kit peer-review --test`. The tool is asked to fetch its url; a
-    connection that arrives shows the tool's commands are not cut off from the network."""
+    connection that arrives shows the tool's commands are not cut off. None arriving shows only that this address is out of
+    reach: a tool in a network of its own could still reach the internet."""
 
     def __init__(self) -> None:
         self.listener = socket.socket()
@@ -453,7 +454,7 @@ class NetworkProbe:
 
 def test_tool(row: Row, run: ToolRunner, folder: str) -> Dict[str, Any]:
     """`kit peer-review --test`: the tool answers, its session id is readable, its version is new enough, and a
-    command it was asked to run did not reach the network (network: "reached" fails; "blocked" when the tool says it
+    command it was asked to run did not reach this host's loopback address (network: "reached" fails; "blocked" when the tool says it
     tried and nothing arrived; "not tried" when it did not say so, which shows nothing about its commands)."""
     problems = []
     probe = NetworkProbe()
@@ -470,7 +471,7 @@ def test_tool(row: Row, run: ToolRunner, folder: str) -> Dict[str, Any]:
         reached = probe.reached()
     network = "reached" if reached else "blocked" if code == 0 and "TRIED" in review_text(output) else "not tried"
     if reached:
-        problems.append("the tool reached the network: a request arrived at %s, so commands it runs are not cut off; "
+        problems.append("a command the tool ran reached this host: a request arrived at %s, so its commands are not cut off; "
                         "tighten the row's sandbox or permissions" % probe.url)
     sid = session_from(output, row.opts.get("session", "json:session_id")) if code == 0 else ""
     if code > 0:
