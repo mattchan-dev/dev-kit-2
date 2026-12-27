@@ -44,7 +44,7 @@ def run(args: List[str], cwd: Optional[str] = None, check: bool = True, env: Opt
         input_text: Optional[str] = None, lossy: bool = False) -> subprocess.CompletedProcess:
     """Run git and return the finished process, its output as text. lossy reads bytes that are not UTF-8 as
     replacement characters, for a diff that may hold any file. Every git call in the kit goes through here or
-    run_bytes, so `as_user` covers it."""
+    run_bytes, so `as_user` covers it; only runas.OtherUser fetches as the Runner user under its own sudo."""
     full_env = None
     if env:
         full_env = dict(os.environ)
