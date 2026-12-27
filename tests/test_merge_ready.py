@@ -57,6 +57,22 @@ class MergeReadyTest(SandboxTest):
                 output, errors = poll.communicate(timeout=30)
             self.assertEqual(poll.returncode, 0, output + errors)
 
+    def test_editing_the_explanation_keeps_checked_results_through_an_immediate_merge(self):
+        sb = self.sb
+        number = self.open_change("explain")
+        sb.poll()
+        read = sb.fake("x")
+        before = read.get_pr(REPO, number)
+        link = "[Full check results]"
+        self.assertIn(link, before["body"])
+        sb.kit_run(["pr", "--description", "A clearer explanation.", "--session", "test:session-1"], sb.agent, "agent")
+        after = read.get_pr(REPO, number)
+        self.assertEqual(before["head_sha"], after["head_sha"])
+        self.assertIn(link, after["body"])
+        self.assertIn("A clearer explanation.", after["body"])
+        sb.approve(number)
+        self.assertEqual(merge_job(sb)["merged"], [number])
+
     def test_skips_busy_standby_failed_missing_or_updated_pr(self):
         sb = self.sb
         number = self.open_change("ready")
@@ -115,6 +131,14 @@ class MergeReadyTest(SandboxTest):
 
 
 class JobRulesTest(unittest.TestCase):
+    def test_timeout_returns_while_a_detached_child_still_holds_stdout(self):
+        script = ("import subprocess, time; "
+                  "subprocess.Popen(['sleep', '9'], start_new_session=True); time.sleep(15)")
+        started = time.monotonic()
+        with mock.patch.object(runner, "FULL_CHECK_SECONDS", 1), self.assertRaises(runner.CheckExpired), runner.full_check_limit():
+            queues._run_capped([sys.executable, "-c", script], None, None, None, None)
+        self.assertLess(time.monotonic() - started, 5)
+
     def test_one_clock_for_multiple_commands_and_no_timer_left_behind(self):
         self.assertEqual(runner.FULL_CHECK_SECONDS, 3600)
         previous = signal.getsignal(signal.SIGALRM)

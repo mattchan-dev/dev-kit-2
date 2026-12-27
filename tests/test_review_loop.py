@@ -62,7 +62,7 @@ class FindingsTest(unittest.TestCase):
             git(["init", "-q"], repo)
             git(["commit", "--allow-empty", "-qm", "first"], repo)
             first = git(["rev-parse", "HEAD"], repo)
-            prior = {"head": first, "base": "main", "verdict": "changes", "at": 20}
+            prior = {"head": first, "base": "main", "verdict": "changes", "finished": True, "at": 20}
             older = dict(prior, at=10, head="z")
             workspace.load_state = lambda: {"reviews": {"1:main:a": [prior], "1:main:z": [older], "2:main:b": [dict(older, at=30)]}}
             pr = {"number": 1, "head_sha": first}
@@ -70,6 +70,7 @@ class FindingsTest(unittest.TestCase):
             self.assertEqual(runner.changes_since_review(workspace, pr, "main", [prior]), "")
             self.assertIsNone(runner.changes_since_review(workspace, pr, "moved", [prior]))
             self.assertIsNone(runner.changes_since_review(workspace, pr, "main", [dict(prior, verdict="")]))
+            self.assertIsNone(runner.changes_since_review(workspace, pr, "main", [dict(prior, finished=False)]))
             self.assertIsNone(runner.changes_since_review(workspace, pr, "main", [dict(prior, head="a" * 40)]))
             git(["commit", "--allow-empty", "-qm", "later"], repo)
             later = git(["rev-parse", "HEAD"], repo)

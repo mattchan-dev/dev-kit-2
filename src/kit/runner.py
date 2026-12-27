@@ -27,7 +27,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from kit import VERSION, automation, certs, hosts, checks, errors, fixproof, generate, github, gitutil, host as hostmod, lessons, lockfile, marks, pinchain, prcmd, preflight, proofs, queues, review, runas, secretguard, doors, tofix
 from kit.settings import Settings, load_text
 
-STATUS_MARKER = "<!-- kit:status -->"
+STATUS_MARKER = proofs.STATUS_MARKER
 PRIORITY_LABEL = "kit:priority"
 STATUS_REF = "refs/kit/status"
 
@@ -563,7 +563,7 @@ def run_test_files(ws: Workspace, candidate: Candidate, row: Any, files: List[st
     return codes
 
 
-EVIDENCE_MARKER = "<!-- kit:evidence -->"
+EVIDENCE_MARKER = proofs.EVIDENCE_MARKER
 
 
 def publish_evidence(ws: Workspace, number: int, drop: str, results: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -640,7 +640,8 @@ def rules_text(ws: Workspace, base: str) -> str:
 
 def changes_since_review(ws: Workspace, pr: Dict[str, Any], base: str, previous: List[Dict[str, Any]]) -> Optional[str]:
     """None requests a full review. An empty patch means the reviewer can focus on answers."""
-    if not previous or any(r.get("base") != base or not r.get("verdict") for r in previous):
+    if not previous or any(r.get("base") != base or not r.get("finished") or r.get("verdict") not in ("approve", "changes")
+                           for r in previous):
         return None
     before, head = previous[0]["head"], pr["head_sha"]
     if before == head:
@@ -995,25 +996,8 @@ def sign_off_waiting(gh: github.GitHub, repo: str, pr: Dict[str, Any], record: D
     return preflight.cleared(items, ticks, approved)
 
 
-def result_stamp(record: Dict[str, Any]) -> str:
-    return "<!-- kit:result %s %s -->" % (record["base"], record["pr_head"])
-
-
-def runner_results(ws: Workspace, number: int, record: Dict[str, Any], comments: List[Dict[str, Any]]) -> str:
-    """Use the latest Gatekeeper comments only when they describe this exact head and base."""
-    links = []
-    for marker, label in ((STATUS_MARKER, "Full check results"), (EVIDENCE_MARKER, "Runner proof and files")):
-        if marker == EVIDENCE_MARKER and not record.get("proofs"):
-            continue
-        comment = next((c for c in reversed(comments) if github.same_login(c["author"], ws.gh.login)
-                        and github.starts_with_marker(c["body"], marker)), None)
-        if comment and not comment.get("tampered") and comment["body"].rstrip().endswith(result_stamp(record)):
-            links.append("[%s](%s)" % (label, preflight.comment_url(ws.repo, number, comment["id"])))
-    return " · ".join(links) or "No Runner results are available for this revision."
-
-
 def post_comments(gh: github.GitHub, repo: str, pr: Dict[str, Any], record: Dict[str, Any], ws: Optional["Workspace"] = None) -> None:
-    stamp = "\n" + result_stamp(record)
+    stamp = "\n" + proofs.result_stamp(record)
     gh.upsert_comment(repo, pr["number"], STATUS_MARKER, render_status(record) + stamp)
     if ws is not None and record.get("proofs"):
         gh.upsert_comment(repo, pr["number"], EVIDENCE_MARKER, render_evidence(ws, record) + stamp)
@@ -1458,7 +1442,7 @@ def check_pr(ws: Workspace, host: hostmod.Host, number: int, merge_ready: bool) 
         post_to_fix(ws, pr, fix)
         post_sign_off(gh, repo, pr, record, settings.role_login("owner"), reviews,
                       tofix.loop_sign_off(fix) + review_extra(pr, record, reviews, settings, fix),
-                      results=runner_results(ws, number, record, comments),
+                      results=proofs.runner_results(repo, gh.login, number, record, comments) or "No Runner results are available for this revision.",
                       review_round=fix["round"] if review.reviewers(settings) and not record.get("review_skipped") else None)
         summary["prs"] = [pr_view(pr, record, reviews)]
         if record.get("ok") and merge_ready:

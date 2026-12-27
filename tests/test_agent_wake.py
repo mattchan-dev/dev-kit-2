@@ -17,7 +17,7 @@ from unittest import mock
 from harness import git
 from test_doors_review import ReviewBase
 
-from kit import commands, errors, preflight, review, runner, tofix, watch
+from kit import commands, errors, preflight, proofs, review, runner, tofix, watch
 from kit.settings import Row
 
 AGENT, GATEKEEPER = "agent", "kit-gatekeeper"
@@ -424,22 +424,20 @@ class CommandAndScheduleTest(unittest.TestCase):
 
 class EvidenceTest(unittest.TestCase):
     def test_only_current_untampered_runner_comments_are_linked(self):
-        ws = mock.Mock(repo="org/app")
-        ws.gh.login = "runner"
         record = {"base": "base", "pr_head": "tip", "proofs": [{}]}
         def result(marker, ident):
-            return {"author": "runner[bot]", "id": ident, "body": marker + "\ntext\n" + runner.result_stamp(record)}
+            return {"author": "runner[bot]", "id": ident, "body": marker + "\ntext\n" + proofs.result_stamp(record)}
 
         check, proof = result(runner.STATUS_MARKER, 13), result(runner.EVIDENCE_MARKER, 14)
         comments = [check, proof, dict(proof, id=15, author="someone")]
-        shown = runner.runner_results(ws, 3, record, comments)
+        shown = proofs.runner_results("org/app", "runner", 3, record, comments)
         self.assertIn("/pull/3#issuecomment-13", shown)
         self.assertIn("/pull/3#issuecomment-14", shown)
         self.assertNotIn("issuecomment-15", shown)
         for other in (dict(record, base="later"), dict(record, pr_head="other")):
-            self.assertNotIn("issuecomment", runner.runner_results(ws, 3, other, comments))
-        self.assertNotIn("issuecomment", runner.runner_results(ws, 3, record, [dict(check, tampered=True)]))
-        self.assertNotIn("issuecomment-14", runner.runner_results(ws, 3, dict(record, proofs=[]), comments))
+            self.assertNotIn("issuecomment", proofs.runner_results("org/app", "runner", 3, other, comments))
+        self.assertNotIn("issuecomment", proofs.runner_results("org/app", "runner", 3, record, [dict(check, tampered=True)]))
+        self.assertNotIn("issuecomment-14", proofs.runner_results("org/app", "runner", 3, dict(record, proofs=[]), comments))
 
     def test_a_later_check_with_no_proofs_replaces_the_old_evidence(self):
         class Gh:

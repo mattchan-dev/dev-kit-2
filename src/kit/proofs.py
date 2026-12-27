@@ -45,10 +45,12 @@ import tempfile
 import time
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
-from kit import errors, gitutil, preflight, secretguard
+from kit import errors, github, gitutil, preflight, secretguard
 from kit.settings import Row, Settings, parse_rows
 
 EVIDENCE_DIR = ".kit/evidence"
+STATUS_MARKER = "<!-- kit:status -->"
+EVIDENCE_MARKER = "<!-- kit:evidence -->"
 TESTING_HEADING = "## Testing and evidence"
 RUNNER_RESULTS = "<!-- kit:runner-results -->"
 PROOF_KINDS = ("feature", "property", "model")
@@ -580,6 +582,23 @@ def body_section(summary: Optional[Dict[str, Any]], fresh: bool, comment_url: st
     for line in verdict_lines(summary.get("results") or []):
         lines.append("- " + line if not line.startswith("  ") else "  " + line.strip())
     return lines + [""]
+
+
+def result_stamp(record: Dict[str, Any]) -> str:
+    return "<!-- kit:result %s %s -->" % (record["base"], record["pr_head"])
+
+
+def runner_results(repo: str, gatekeeper: str, number: int, record: Dict[str, Any], comments: List[Dict[str, Any]]) -> str:
+    """Use the latest Gatekeeper comments only when they describe this exact head and base."""
+    links = []
+    for marker, label in ((STATUS_MARKER, "Full check results"), (EVIDENCE_MARKER, "Runner proof and files")):
+        if marker == EVIDENCE_MARKER and "proofs" in record and not record["proofs"]:
+            continue
+        comment = next((c for c in reversed(comments) if github.same_login(c["author"], gatekeeper)
+                        and github.starts_with_marker(c["body"], marker)), None)
+        if comment and not comment.get("tampered") and comment["body"].rstrip().endswith(result_stamp(record)):
+            links.append("[%s](%s)" % (label, preflight.comment_url(repo, number, comment["id"])))
+    return " · ".join(links)
 
 
 def with_runner_results(body: str, results: str) -> str:

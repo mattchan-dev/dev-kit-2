@@ -10,7 +10,7 @@ import os
 import re
 from typing import Dict, List, Optional, Tuple
 
-from kit import changelog_cmd, checks, errors, generate, github, gitutil, marks as marksmod, overview, preflight, proofs, secretguard, upgrade
+from kit import changelog_cmd, checks, errors, generate, github, gitutil, marks as marksmod, overview, preflight, proofs, secretguard, upgrade, watch
 from kit.settings import Settings, load_text
 
 SESSION_ENV = [("claude", "CLAUDE_CODE_SESSION_ID"), ("codex", "CODEX_THREAD_ID"), ("antigravity", "ANTIGRAVITY_CONVERSATION_ID")]
@@ -219,7 +219,7 @@ def run(root: str, settings: Settings, summary: str = "", title: str = "", sessi
     if branch in targets or branch == "HEAD":
         raise errors.KitError("you are on %s; make a branch for this change first" % branch)
     upstream = upstream_remote(root)
-    gitutil.run(["fetch", "-q", upstream, targets[0]], cwd=root, check=False)
+    fetched = gitutil.run(["fetch", "-q", upstream, targets[0]], cwd=root, check=False)
     base = gitutil.rev("%s/%s" % (upstream, targets[0]), cwd=root) or gitutil.rev(targets[0], cwd=root)
     if not base:
         raise errors.KitError("cannot find %s to compare with; fetch it first" % targets[0])
@@ -267,6 +267,13 @@ def run(root: str, settings: Settings, summary: str = "", title: str = "", sessi
     drive = proofs.load_summary(root)
     fresh = proofs.is_fresh(drive, lambda commit: changed_between(root, commit))
     previous = existing["body"] if existing else ""
+    results = ""
+    if existing and fetched.returncode == 0 and existing["base"] == targets[0] and existing["head_sha"] == gitutil.rev("HEAD", cwd=root):
+        gatekeeper = watch.gatekeeper_login(main_settings(root, base))
+        if gatekeeper:
+            number = existing["number"]
+            results = proofs.runner_results(repo, gatekeeper, number, {"base": base, "pr_head": existing["head_sha"]},
+                                            gh.list_comments(repo, number))
     kit_lines = upgrade.release_lines(root) if edited & set(upgrade.PREFLIGHT_PATHS) else []
     check_habits = habits if kit_made else None
     found = preview(root, base, gh, repo)
@@ -279,9 +286,10 @@ def run(root: str, settings: Settings, summary: str = "", title: str = "", sessi
         status, reason = kit_marks.get(marksmod.PROOF, ("", ""))
         if status == "applied" and evidence_link:
             kit_marks[marksmod.PROOF] = (status, "%s: evidence %s" % (reason, evidence_link))
-        return build_body(title, summary, session_line(session), plans, habits, previous, marks,
+        body = build_body(title, summary, session_line(session), plans, habits, previous, marks,
                           proofs.body_section(drive, fresh, comment_url) + (note or []) + kit_lines, kit_marks, marksmod.hints(found), kit_made,
                           description, technical_details)
+        return proofs.with_runner_results(body, results) if results else body
 
     body = body_for()
     number, updated = open_or_update(gh, repo, head, targets[0], title, body, check_habits, rename)

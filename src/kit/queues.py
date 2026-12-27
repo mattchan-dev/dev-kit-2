@@ -15,6 +15,7 @@ import fcntl
 import json
 import os
 import re
+import select
 import signal
 import stat
 import subprocess
@@ -420,16 +421,22 @@ class RunResult:
 def _run_capped(cmd: List[str], cap: Optional[float], cwd: Optional[str], env: Optional[Dict[str, str]], log) -> tuple:
     proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
     chunks: List[bytes] = []
+    stop = threading.Event()
 
     def pump() -> None:
-        while True:
-            chunk = os.read(proc.stdout.fileno(), 65536)
-            if not chunk:
-                return
-            chunks.append(chunk)
-            if log is not None:
-                with contextlib.suppress(OSError):
-                    log.write(chunk)
+        with proc.stdout as output:
+            ready = select.poll()
+            ready.register(output, select.POLLIN)
+            while not stop.is_set():
+                if not ready.poll(100):
+                    continue
+                chunk = os.read(output.fileno(), 65536)
+                if not chunk:
+                    return
+                chunks.append(chunk)
+                if log is not None:
+                    with contextlib.suppress(OSError):
+                        log.write(chunk)
 
     reader = threading.Thread(target=pump, daemon=True)
     reader.start()
@@ -441,11 +448,16 @@ def _run_capped(cmd: List[str], cap: Optional[float], cwd: Optional[str], env: O
         _stop_group(proc)
         code = OVERRUN_EXIT
     except BaseException:
+        stop.set()
         _stop_group(proc)
         raise
     finally:
-        reader.join(5)
-        proc.stdout.close()
+        try:
+            if not stop.is_set():
+                reader.join(5)
+        finally:
+            stop.set()
+            reader.join(0.5)
     return code, b"".join(chunks).decode("utf-8", "replace"), overran
 
 

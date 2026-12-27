@@ -71,8 +71,10 @@ flowchart TD
     check --> tofix[To fix list]
     tofix -- items open --> agent
     tofix -- round limit reached --> owner
-    tofix -- nothing open --> owner[Owner: ticks and approval]
+    tofix -- nothing open --> owner[Owner approval and sign-off]
+    tofix -- eligible for auto-merge --> auto[Trusted review approval and automatic checks]
     owner --> merge[Poll or merge-ready: verify the gate and merge]
+    auto --> merge
 ```
 
 A release is its own small path, after the merge:
