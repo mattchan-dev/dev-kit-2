@@ -39,7 +39,7 @@ def main() -> int:
         sb.commit({"app/about.txt": "about\n"}, "About page")
         drive_args = ["test-drive", "--all"]
         drive = sb.kit_run(drive_args, sb.agent, "agent", check=False)
-        description = "Visitors can now find information about the app on the About page."
+        description = "Visitors used to have to ask us what the app does. Now they can read the About page."
         pr_args = ["pr", "--summary", "Add an About page", "--description", description,
                    "--technical-details", "The page reads `app/about.txt`.", "--session", "proof:pr-evidence"]
         opened = sb.kit_run(pr_args, sb.agent, "agent", check=False)
@@ -62,7 +62,7 @@ def main() -> int:
         posted = sb.fake("agent").get_pr("org/app", number)["body"]
         save(evidence, "pr-body.md", posted)
         problems = []
-        if description not in posted.split("## Technical details")[0] or "## Technical details" not in posted.split("session:")[0]:
+        if "## ELI10\n\n" + description not in posted.split("## Technical details")[0] or "## Technical details" not in posted.split("session:")[0]:
             problems.append("the PR should explain the change before technical details and checks")
         if not commit:
             problems.append("no %s on the fork" % ref)

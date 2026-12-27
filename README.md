@@ -30,7 +30,7 @@ Where things stand: [docs/STATUS.md](docs/STATUS.md).
 
 ## Writing a pull request
 
-Write for someone who knows the product and has never opened the code. Start with what changes for them. Explain the problem in a few sentences, who it affects and what they need to do. A concrete example often helps. Save implementation details for reviewers who need them.
+Kit puts `--description` under **ELI10** (explain it like I’m ten). Start with what changes for the reader. Use short sentences and everyday words. Explain the problem in a few sentences, who it affects and what they need to do. A concrete example often helps. Save implementation details for reviewers who need them.
 
 ```sh
 kit pr --summary "Download receipts from your order history" \

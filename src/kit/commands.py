@@ -284,7 +284,7 @@ def cmd_host_switch(args) -> int:
 @command("pr", "Open or update the PR for this branch and do the per-PR chores (changelog entry, session line, preflight list)",
          'kit pr --summary "Sign in with email" --description "People without a work account can now sign in with a link sent to their inbox."',
          [opt("--summary", default="", help="one line for users; becomes the changelog entry"), opt("--title", default=""),
-          opt("--description", help="in plain language, what was the problem, who benefits, and what changes for them?"),
+          opt("--description", help="ELI10 section. Explain what changes and why in everyday words a ten-year-old could understand."),
           opt("--technical-details", help="optional implementation notes for reviewers (pass an empty string to remove)"),
           opt("--session", default="", help="tool:id of the session that wrote this (detected for Claude and Codex)"),
           opt("--mark", action="append", default=[], help='a preflight mark, e.g. "Design first: applied" (repeatable)'),
@@ -300,7 +300,7 @@ def cmd_pr(args) -> int:
                        features=args.feature, description=args.description, technical_details=args.technical_details)
     print("%s PR #%d in %s" % ("updated" if result["updated"] else "opened", result["number"], result["repo"]))
     if not result["updated"] and not args.description and "\n" not in args.summary.strip():
-        print("Tip: use --description to explain the problem and what changes for people in plain language.")
+        print("Tip: use --description for the ELI10 section. Explain what changes and why in everyday words.")
     if result["evidence"]:
         print(result["evidence"])
     for line in result["unmarked"]:

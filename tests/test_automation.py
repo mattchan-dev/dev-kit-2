@@ -71,6 +71,7 @@ class ScheduledRunsTest(SandboxTest):
         self.assertTrue(bot["pr"], bot)
         bot_pr = gh.get_pr("org/app", bot["pr"])
         self.assertEqual(bot_pr["title"], "refresh: refresh data")
+        self.assertTrue(bot_pr["body"].startswith("## ELI10\n"))
         self.assertIn("refresh data changed 1 file.", bot_pr["body"])
         self.assertEqual(git(["show", "kit/bot-refresh:data/refresh.txt"], sb.base), "refreshed")
         out = sb.kit_run(["runner", "maintenance", "--repo", "org/app"], sb.dir, "kit-gatekeeper[bot]").stdout

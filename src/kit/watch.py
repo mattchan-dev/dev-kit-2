@@ -51,7 +51,7 @@ AGENT_PROMPT = (
     "better reason. Fix a SHOULD-FIX by default, or defer or decline it with a reason. Fix each NOTE in this PR too "
     "and answer it `fixed in <sha>`, or decline it with `won't fix: <reason>`: nothing files a note after the merge. File only a NOTE that belongs outside this PR with `kit backlog add \"<the note>\"`, "
     "commit it, and answer it `logged: <path>`. A NOTE the list marks not owed needs nothing. Fix the Owner's items. Give all your answers in one `kit answer <id> \"<answer>\" <id> \"<answer>\" ...` call, which posts one comment. Then run `kit check` and push with `kit pr --summary \"<one line>\"`. Do not run `kit pr --watch`: "
-    "when the Runner posts new results, a new session starts. If the outcome changed, update `--description` in plain language "
+    "when the Runner posts new results, a new session starts. If the outcome changed, update the ELI10 section with `--description` in plain language "
     "and keep implementation notes in `--technical-details`. Stop when every open item is fixed or answered.")
 
 

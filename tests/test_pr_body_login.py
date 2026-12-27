@@ -13,6 +13,17 @@ HABITS = ["Plan first", "Script the chore", "Formal model"]
 
 
 class DescriptionTest(unittest.TestCase):
+    def test_authored_test_notes_survive_repeated_edits_separately_from_runner_output(self):
+        notes = "Three passed. [Log](https://example.org/log)"
+        previous = "Summary\n\nOld text\n\n## Testing and evidence\n\n" + notes + "\n\nsession: test:old"
+        for output in ("First run", "Second run"):
+            previous = prcmd.build_body("Title", "Summary", "session: test:new", [], HABITS, previous,
+                                        description="New text", evidence=["## Testing and evidence", output])
+            self.assertEqual(previous.count(notes), 1)
+            self.assertEqual(previous.count("## Testing and evidence"), 1)
+            self.assertLess(previous.index(notes), previous.index("session:"))
+        self.assertNotIn("First run", previous)
+
     def test_updating_a_legacy_pr_keeps_free_form_paragraphs_once(self):
         story = "A long check delays approved changes.\n\nA separate job can merge ready PRs."
         previous = "Faster merges\n\n" + story + "\n\n## Technical details\n\nTwo jobs\n\nsession: test:old"
@@ -28,7 +39,7 @@ class DescriptionTest(unittest.TestCase):
 
     def test_agents_explain_the_outcome_on_first_and_later_pushes(self):
         for prompt in (generate.agents_section(), watch.AGENT_PROMPT):
-            for flag in ("--description", "--technical-details"):
+            for flag in ("ELI10", "--description", "--technical-details"):
                 self.assertIn(flag, prompt)
 
     def test_an_update_preserves_the_story_before_machine_details(self):
@@ -52,7 +63,7 @@ class DescriptionTest(unittest.TestCase):
 
     def test_a_single_line_needs_no_empty_headings_and_a_long_summary_keeps_its_explanation(self):
         self.assertEqual(prcmd.introduction("Title", "Short", "", None, None), "Short")
-        self.assertEqual(prcmd.introduction("Title", "Short\n\nLonger", "", None, None), "Short\n\n## What changes and why\n\nLonger")
+        self.assertEqual(prcmd.introduction("Title", "Short\n\nLonger", "", None, None), "Short\n\n## ELI10\n\nLonger")
 
     def test_reject_secret_or_conflicting_metadata_without_echoing_it(self):
         for text in ("private example", "session: other:id", "## Preflight", "<!-- kit:sign-off-link -->",

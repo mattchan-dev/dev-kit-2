@@ -449,6 +449,10 @@ def _run_capped(cmd: List[str], cap: Optional[float], cwd: Optional[str], env: O
             _stop_group(proc)
             code = OVERRUN_EXIT
         reader.join(5)
+        if reader.is_alive():
+            _stop_group(proc)
+            code = code or 1
+            chunks.append(b"\nCommand exited but output stayed open for five seconds. Check for background processes.\n")
         stop.set()
         reader.join(0.5)
     except BaseException:

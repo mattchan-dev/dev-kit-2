@@ -25,7 +25,7 @@ class GateTest(SandboxTest):
         self.assertNotIn("Tip:", opened)
         sb.kit_run(["pr", "--summary", "Find your receipts"], sb.agent, "agent")
         body = sb.fake("x").get_pr("org/app", number)["body"]
-        self.assertIn("Find your receipts\n\n## What changes and why\n\n" + description + "\n\n## Technical details\n\n" + details, body)
+        self.assertIn("Find your receipts\n\n## ELI10\n\n" + description + "\n\n## Technical details\n\n" + details, body)
         self.assertEqual(body.count(description), 1)
         path = git(["diff", "--name-only", "upstream/main..HEAD", "--", "changelog.d"], sb.agent)
         self.assertEqual(git(["show", "HEAD:" + path], sb.agent), summary)

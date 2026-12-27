@@ -14,8 +14,9 @@ from kit import changelog_cmd, checks, errors, generate, github, gitutil, marks 
 from kit.settings import Settings, load_text
 
 SESSION_ENV = [("claude", "CLAUDE_CODE_SESSION_ID"), ("codex", "CODEX_THREAD_ID"), ("antigravity", "ANTIGRAVITY_CONVERSATION_ID")]
-DESCRIPTION = "## What changes and why"
+DESCRIPTION = "## ELI10"
 TECHNICAL_DETAILS = "## Technical details"
+TEST_NOTES = "## Author test notes"
 AUTHOR_TITLE = "Agent's `kit test-drive` on %s; advisory, the Runner's evidence comment is the one that counts"
 STALE_COMMENT = (proofs.AUTHOR_EVIDENCE_MARKER + "\n### Evidence (Agent's `kit test-drive`; advisory)\n\n"
                  "Stale: the code changed since the last `kit test-drive`, so its evidence no longer describes this PR. "
@@ -160,7 +161,7 @@ def validate_prose(text: str, values: Dict[str, str]) -> None:
         raise errors.KitError("possible secret in the PR text, remove it before posting")
     lines = text.splitlines()
     for line in lines:
-        if line.strip() in (DESCRIPTION, TECHNICAL_DETAILS, proofs.TESTING_HEADING, preflight.SECTION) or line.lstrip().startswith(("session:", "<!-- kit:")):
+        if line.strip() in (DESCRIPTION, TECHNICAL_DETAILS, TEST_NOTES, proofs.TESTING_HEADING, preflight.SECTION) or line.lstrip().startswith(("session:", "<!-- kit:")):
             raise errors.KitError("leave the section headings, session line and kit markers to `kit pr`")
     if not preflight.section_span(lines + [preflight.SECTION]):
         raise errors.KitError("close the code fence in the PR text")
@@ -174,13 +175,14 @@ def introduction(title: str, summary: str, previous: str, description: Optional[
         first, rest = "", before_session
     headline, _, more = summary.strip().partition("\n")
     parts = [headline or first.strip() or title]
-    prose = ("\n" + rest + "\n").partition("\n" + proofs.TESTING_HEADING + "\n")[0]
+    authored = ("\n" + rest + "\n").replace("\n" + proofs.TESTING_HEADING + "\n", "\n" + TEST_NOTES + "\n", 1)
+    prose, _, notes = authored.partition("\n" + TEST_NOTES + "\n")
     explanation, _, details = prose.partition("\n" + TECHNICAL_DETAILS + "\n")
     if description is None:
         description = more.strip() or explanation.replace("\n" + DESCRIPTION + "\n", "\n", 1)
     if technical_details is None:
         technical_details = details
-    for heading, text in ((DESCRIPTION, description), (TECHNICAL_DETAILS, technical_details)):
+    for heading, text in ((DESCRIPTION, description), (TECHNICAL_DETAILS, technical_details), (TEST_NOTES, notes)):
         if text.strip():
             parts.extend([heading, text.strip()])
     return "\n\n".join(parts)
