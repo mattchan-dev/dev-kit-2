@@ -12,8 +12,9 @@ Asked by the Owner on Dec 26, 2026, as the follow-up to backlog ticket B-033.
 - gitutil gains two things those calls need: `run(..., lossy=True)` reads output that is not UTF-8 instead of failing, and `run_bytes` returns bytes for file names and contents.
 - The `forbid` row in kit-settings keeps one exception, gitutil itself.
 - The overview merge works on scratch files the caller just made, which another user cannot open and which are in no repo. It steps out of the block with `gitutil.as_caller`.
-- A secret scan whose git command fails now stops with an error. Before, no output read as a clean scan. A push over a remote commit the clone does not have failed that way, so it is now scanned as everything not on any remote.
-- A test reads the code's syntax tree and fails on any spelling of a direct git call outside gitutil. The forbid row matches one spelling and gives the quick message.
+- A secret scan whose git command fails now stops with an error. Before, no output read as a clean scan. A push over a remote commit the clone does not have failed that way, so all of its history is now scanned.
+- Inside `as_user`, `sudo` exits 1 when it cannot start git, which reads like "no match" from `git grep`. gitutil now tells the two apart and raises an error for the first, for every caller.
+- A test reads the code's syntax tree and fails on a direct git call outside gitutil, however its argument list or command line is built. The forbid row matches one spelling and gives the quick message.
 - One call stays as it is: the Runner user's fetch of the candidate in `runas.OtherUser`, which already runs under its own `sudo` with its own environment.
 
 Outside an `as_user` block the same git commands run with the same arguments.

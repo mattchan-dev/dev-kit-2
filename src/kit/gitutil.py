@@ -52,6 +52,16 @@ def git_argv(args: List[str], env: Optional[Dict[str, str]] = None) -> List[str]
     return ["sudo", "-n", "-u", users[-1], "-H", "--", "git"] + args
 
 
+def check_it_started(proc: subprocess.CompletedProcess) -> None:
+    """sudo exits 1 when it cannot run git, and git exits 1 for an answer such as "no match". Inside `as_user`, an exit
+    of 1 counts as git's own only when that user can run git at all; otherwise this raises."""
+    if not run_as() or proc.returncode != 1:
+        return
+    probe = subprocess.run(git_argv(["--version"]), capture_output=True, text=True, errors="replace")
+    if probe.returncode != 0:
+        raise errors.KitError("cannot run git as %s: %s" % (run_as()[-1], probe.stderr.strip()[:300]))
+
+
 def run(args: List[str], cwd: Optional[str] = None, check: bool = True, env: Optional[Dict[str, str]] = None,
         input_text: Optional[str] = None, lossy: bool = False) -> subprocess.CompletedProcess:
     """Run git and return the finished process, its output as text. lossy reads bytes that are not UTF-8 as
@@ -63,6 +73,7 @@ def run(args: List[str], cwd: Optional[str] = None, check: bool = True, env: Opt
         full_env.update(env)
     proc = subprocess.run(git_argv(args, env), cwd=cwd, capture_output=True, text=True, env=full_env, input=input_text,
                           errors="replace" if lossy else None)
+    check_it_started(proc)
     if check and proc.returncode != 0:
         raise errors.KitError("git %s failed: %s" % (" ".join(args[:3]), (proc.stderr or proc.stdout).strip()[:500]))
     return proc
@@ -72,6 +83,7 @@ def run_bytes(args: List[str], cwd: Optional[str] = None, check: bool = False) -
     """Run git and return the finished process with its output as bytes, for paths and contents that may not be text.
     Without check the caller reads returncode."""
     proc = subprocess.run(git_argv(args), cwd=cwd, capture_output=True)
+    check_it_started(proc)
     if check and proc.returncode != 0:
         raise errors.KitError("git %s failed: %s" % (" ".join(args[:3]), proc.stderr.decode("utf-8", "replace").strip()[:500]))
     return proc

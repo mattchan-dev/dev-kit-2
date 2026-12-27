@@ -1328,6 +1328,23 @@ class GitUserPerThreadTest(unittest.TestCase):
                 with self.assertRaises(errors.KitError):
                     scan()
 
+    def test_a_sudo_that_cannot_start_git_is_never_read_as_no_match(self):
+        with tempfile.TemporaryDirectory() as folder:
+            git(["init", "-q"], folder)
+            sudo = os.path.join(folder, "sudo")
+            with mock.patch.dict(os.environ, {"PATH": folder + os.pathsep + os.environ["PATH"]}), gitutil.as_user("kit-gatekeeper"):
+                for script, starts in (('while [ "$1" != -- ]; do shift; done; shift; exec "$@"', True), ("exit 1", False)):
+                    with open(sudo, "w") as handle:
+                        handle.write("#!/bin/sh\n" + script + "\n")
+                    os.chmod(sudo, 0o755)
+                    if starts:
+                        self.assertEqual(rules.grep(folder, "no-such" + "-word", regex=False), [])
+                        continue
+                    with self.assertRaisesRegex(errors.KitError, "cannot run git as kit-gatekeeper"):
+                        rules.grep(folder, "no-such" + "-word", regex=False)
+                    with self.assertRaisesRegex(errors.KitError, "cannot run git as kit-gatekeeper"):
+                        gitutil.show("HEAD", "word", cwd=folder)
+
     def test_a_push_over_a_remote_commit_this_clone_lacks_is_still_scanned(self):
         with tempfile.TemporaryDirectory() as repo:
             git(["init", "-q"], repo)
@@ -1335,6 +1352,7 @@ class GitUserPerThreadTest(unittest.TestCase):
                 handle.write("AKIA" + "A" * 16 + "\n")
             git(["add", "word"], repo)
             git(["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "one"], repo)
+            git(["update-ref", "refs/remotes/private/x", "HEAD"], repo)
             line = "refs/heads/x %s refs/heads/x %s\n" % (gitutil.out(["rev-parse", "HEAD"], cwd=repo), "a" * 40)
             self.assertEqual(secretguard.scan_push(repo, {}, line), [("an AWS access key", "word")])
 

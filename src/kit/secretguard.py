@@ -140,21 +140,23 @@ def scan_staged(root: str, values: Dict[str, str]) -> List[Tuple[str, str]]:
 
 def scan_push(root: str, values: Dict[str, str], hook_stdin: str = "") -> List[Tuple[str, str]]:
     """The commits a push would send. With pre-push hook input, each pushed range; else everything not on any remote.
-    A remote commit this clone does not have gives no range, so that push is scanned as everything not on any remote."""
+    A remote commit this clone does not have gives no range, so all of the pushed history is scanned: another remote may
+    already hold a commit that this one does not."""
     found = set()
+    unpushed = ["--not", "--remotes"]
     ranges = []
     for line in hook_stdin.splitlines():
         parts = line.split()
         if len(parts) == 4 and set(parts[1]) != {"0"}:
-            remote_sha = parts[3]
-            ranges.append(parts[1] if set(remote_sha) == {"0"} or not gitutil.rev(remote_sha, cwd=root) else "%s..%s" % (remote_sha, parts[1]))
-    if not ranges:
-        ranges = ["HEAD"]
-    for spec in ranges:
-        args = ["log", "-p", "--no-color", "--no-ext-diff", spec]
-        if ".." not in spec:
-            args += ["--not", "--remotes"]
-        diff = gitutil.run(args, cwd=root, lossy=True).stdout
+            local_sha, remote_sha = parts[1], parts[3]
+            if set(remote_sha) == {"0"}:
+                ranges.append([local_sha] + unpushed)
+            elif gitutil.rev(remote_sha, cwd=root):
+                ranges.append(["%s..%s" % (remote_sha, local_sha)])
+            else:
+                ranges.append([local_sha])
+    for spec in ranges or [["HEAD"] + unpushed]:
+        diff = gitutil.run(["log", "-p", "--no-color", "--no-ext-diff"] + spec, cwd=root, lossy=True).stdout
         found.update(diff_findings(diff, values))
     return sorted(found)
 
