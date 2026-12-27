@@ -15,6 +15,7 @@ import fcntl
 import json
 import os
 import re
+import select
 import signal
 import stat
 import subprocess
@@ -383,14 +384,14 @@ def slot(queue: str, command: str = "", check: str = "") -> Iterator[None]:
 
 
 def _stop_group(proc: subprocess.Popen) -> None:
-    for sig, grace in ((signal.SIGTERM, 2), (signal.SIGKILL, 5)):
-        with contextlib.suppress(OSError):
-            os.killpg(proc.pid, sig)
-        try:
-            proc.wait(grace)
-            return
-        except subprocess.TimeoutExpired:
-            continue
+    with contextlib.suppress(OSError):
+        os.killpg(proc.pid, signal.SIGTERM)
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        proc.wait(2)
+    with contextlib.suppress(OSError):
+        os.killpg(proc.pid, signal.SIGKILL)
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        proc.wait(5)
 
 
 def _open_log(name: str):
@@ -417,30 +418,69 @@ class RunResult:
         self.overran = overran
 
 
+@contextlib.contextmanager
+def defer_launch_alarm() -> Iterator[None]:
+    """Deliver a deadline after Popen gives cleanup the child's process group."""
+    handler = signal.getsignal(signal.SIGALRM)
+    if not callable(handler) or threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    pending = []
+    try:
+        signal.signal(signal.SIGALRM, lambda signum, frame: pending.append(signum))
+        yield
+    finally:
+        signal.signal(signal.SIGALRM, handler)
+        if pending:
+            signal.raise_signal(signal.SIGALRM)
+
+
 def _run_capped(cmd: List[str], cap: Optional[float], cwd: Optional[str], env: Optional[Dict[str, str]], log) -> tuple:
-    proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
     chunks: List[bytes] = []
+    stop = threading.Event()
 
     def pump() -> None:
-        while True:
-            chunk = os.read(proc.stdout.fileno(), 65536)
-            if not chunk:
-                return
-            chunks.append(chunk)
-            if log is not None:
-                with contextlib.suppress(OSError):
-                    log.write(chunk)
+        with proc.stdout as output:
+            ready = select.poll()
+            ready.register(output, select.POLLIN)
+            while not stop.is_set():
+                if not ready.poll(100):
+                    continue
+                chunk = os.read(output.fileno(), 65536)
+                if not chunk:
+                    return
+                chunks.append(chunk)
+                if log is not None:
+                    with contextlib.suppress(OSError):
+                        log.write(chunk)
 
     reader = threading.Thread(target=pump, daemon=True)
-    reader.start()
     overran = False
+    proc = None
     try:
-        code = proc.wait(cap)
-    except subprocess.TimeoutExpired:
-        overran = True
-        _stop_group(proc)
-        code = OVERRUN_EXIT
-    reader.join(5)
+        with defer_launch_alarm():
+            proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+        reader.start()
+        try:
+            code = proc.wait(cap)
+        except subprocess.TimeoutExpired:
+            overran = True
+            _stop_group(proc)
+            code = OVERRUN_EXIT
+        reader.join(5)
+        if reader.is_alive():
+            _stop_group(proc)
+            code = code or 1
+            chunks.append(b"\nCommand exited but output stayed open for five seconds. Check for background processes.\n")
+        stop.set()
+        reader.join(0.5)
+    except BaseException:
+        stop.set()
+        if proc is not None:
+            _stop_group(proc)
+            if reader.ident is None:
+                proc.stdout.close()
+        raise
     return code, b"".join(chunks).decode("utf-8", "replace"), overran
 
 

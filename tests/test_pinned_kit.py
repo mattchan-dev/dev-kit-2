@@ -43,7 +43,7 @@ def kit_without_the_certified_pin_rule() -> str:
         init = os.path.join(folder, "src", "kit", "__init__.py")
         with open(init) as handle:
             text = handle.read()
-        marker = 'CAPABILITIES = ("follows-only-certified-pins",)'
+        marker = 'CAPABILITIES = ("follows-only-certified-pins", "runner merge-ready")'
         if marker not in text:
             raise AssertionError("src/kit/__init__.py no longer declares %s" % marker)
         with open(init, "w") as handle:
@@ -599,6 +599,11 @@ class ServiceRestartTest(unittest.TestCase):
 
 
 class PinnedKitJobsTest(SandboxTest):
+    def test_merge_ready_skips_an_older_pin_without_running_it(self):
+        pin(self.sb, "release-5", kit_path=kit_without_the_certified_pin_rule())
+        proc = job(self.sb, ["runner", "merge-ready"])
+        self.assertEqual(proc.stdout.strip(), "org/app: skipping merge-ready, pinned kit release-5 lacks this job")
+
     def test_every_job_runs_with_a_newly_pinned_kit_without_an_install(self):
         sb = self.sb
         pin(sb, "release-2")

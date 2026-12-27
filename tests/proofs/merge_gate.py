@@ -7,7 +7,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from verify import Drive
+from verify import Drive, GATEKEEPER
 
 from kit import tofix
 
@@ -21,14 +21,19 @@ def scenario(drive: Drive) -> bool:
     number = drive.open_pr("Add a helper")
     drive.poll()
     drive.sb.approve(number)
-    held = drive.poll()
+
+    def merge_ready():
+        result = drive.kit(["runner", "merge-ready", "--all"], actor=GATEKEEPER, log=True)
+        return json.loads(result.stdout.splitlines()[-1])
+
+    held = merge_ready()
     found = drive.gh("x").find_comment("org/app", number, tofix.MARKER)
     drive.say("== the reviewer approved with a blocker; the Owner approved", found["body"],
-              "$ kit runner poll  ->  merged: %s; waiting: %s" % (held["merged"], json.dumps(held.get("waiting"))))
+              "merged: %s, waiting: %s" % (held["merged"], json.dumps(held.get("waiting"))))
     ident = [line.split("`")[1] for line in found["body"].splitlines() if "**blocker**" in line][0]
     drive.gh("owner").edit_comment(found["id"], found["body"].replace("- [ ] `%s`" % ident, "- [x] `%s`" % ident))
-    done = drive.poll()
-    drive.say("", "== the Owner ticked `%s`" % ident, "$ kit runner poll  ->  merged: %s" % done["merged"])
+    drive.say("", "== the Owner ticked the blocker")
+    done = merge_ready()
     return number not in held["merged"] and number in done["merged"]
 
 

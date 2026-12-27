@@ -44,17 +44,25 @@ class SignOffLinkTest(unittest.TestCase):
                 return 42
 
             def get_pr(self, repo, number):
-                return {"number": number, "body": self.body}
+                return {"number": number, "body": self.body, "head_sha": "head", "base_sha": self.base}
 
             def update_pr(self, repo, number, title=None, body=None):
                 self.body = body
 
         gh = StubGitHub()
+        gh.base = "first"
         pr = {"number": 7, "body": "Summary\n"}
         runner.post_sign_off(gh, REPO, pr, {"sign_off": []}, "owner")
         self.assertTrue(gh.body.startswith(preflight.SIGN_OFF_LINK_MARKER), gh.body)
         self.assertIn("Script the chore: applied: added after the poll read the PR", gh.body)
         self.assertEqual(pr["body"], gh.body)
+        record = {"sign_off": [], "pr_head": "head", "base": "first"}
+        runner.post_sign_off(gh, REPO, pr, record, "owner", results="First result")
+        self.assertIn("First result", gh.body)
+        gh.base = "next"
+        runner.post_sign_off(gh, REPO, pr, record, "owner", results="First result")
+        self.assertNotIn("First result", gh.body)
+        self.assertIn("pending", gh.body)
 
     def test_kit_pr_keeps_the_link_on_top_and_the_summary_under_it(self):
         previous = preflight.with_sign_off_link("Add a helper\n\nsession: test:1\n", preflight.sign_off_url(REPO, 7, 42))

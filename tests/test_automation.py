@@ -60,6 +60,8 @@ class ScheduledRunsTest(SandboxTest):
         if nightly["pr"]:
             pr = gh.get_pr("org/app", nightly["pr"])
             self.assertEqual(pr["title"], "Nightly: flaky list in STATUS")
+            self.assertIn("checks that sometimes fail", pr["body"])
+            self.assertIn("session: kit:" + pr["head_sha"], pr["body"])
             self.assertEqual(preflight.check_body(pr["body"], [h for h, _ in preflight.HABITS]), [])
         release = self.gk("runner", "release-run")
         self.assertEqual(release["broken"], ["shows the about page"])
@@ -70,6 +72,8 @@ class ScheduledRunsTest(SandboxTest):
         self.assertTrue(bot["pr"], bot)
         bot_pr = gh.get_pr("org/app", bot["pr"])
         self.assertEqual(bot_pr["title"], "refresh: refresh data")
+        self.assertTrue(bot_pr["body"].startswith("## ELI10\n"))
+        self.assertIn("refresh data changed 1 file.", bot_pr["body"])
         self.assertEqual(git(["show", "kit/bot-refresh:data/refresh.txt"], sb.base), "refreshed")
         out = sb.kit_run(["runner", "maintenance", "--repo", "org/app"], sb.dir, "kit-gatekeeper[bot]").stdout
         self.assertIn("no maintenance bot due", out)
@@ -119,7 +123,7 @@ class AutoMergeTest(SandboxTest):
             handle.write(FAKE_REVIEWER)
         self.extra_settings = ('option   auto-merge  on\noption   auto-merge-min-prs  5\n'
                                'reviewer  test  run="sh %s"  session=json:session_id  trusted=yes\n' % self.tool)
-        self.extra_settings += 'feature "saves a note"  proof="true"\n'
+        self.extra_settings += 'feature "saves a note"  proof="true"\nmaintenance refresh run="echo ready > refresh.txt" every=daily\n'
         self.extra_files = {"docs/GLOSSARY.md": "# Glossary\n\n- **saves a note**: keeps what the user typed.\n"}
         super().setUp()
         seed_streak(self.sb, 4)
@@ -136,6 +140,16 @@ class AutoMergeTest(SandboxTest):
         marks = ['%s: applied: feature "saves a note"' % h if h == preflight.FEATURE_PROOF else "%s: applied" % h
                  for h, _ in preflight.HABITS if not h.startswith("Peer review")]
         return self.sb.open_pr("Change " + name, marks=marks)
+
+    def test_a_scheduled_pr_can_finish_review_and_merge_after_approval(self):
+        sb = self.sb
+        result = sb.kit_run(["runner", "maintenance", "--repo", "org/app", "--now"], sb.dir, "kit-gatekeeper[bot]")
+        number = json.loads(result.stdout.splitlines()[-1])["pr"]
+        pr = sb.fake("x").get_pr("org/app", number)
+        self.assertIn("session: kit:" + pr["head_sha"], pr["body"])
+        self.assertNotIn(number, sb.poll()["merged"])
+        sb.approve(number)
+        self.assertIn(number, sb.poll()["merged"])
 
     def test_auto_merge_turns_on_only_when_all_four_conditions_hold(self):
         sb = self.sb
@@ -360,8 +374,9 @@ class MergeGateTest(unittest.TestCase):
     """runner.merge() never auto-merges a PR that neither the Owner nor a trusted reviewer approved."""
 
     def ws(self, reviews):
-        pr = {"number": 7, "head_sha": "h" * 40, "author": "agent"}
+        pr = {"number": 7, "head_sha": "h" * 40, "author": "agent", "state": "open", "base": "main"}
         ws = mock.Mock()
+        ws.target = "main"
         ws.tip.return_value = "b" * 40
         ws.gh.get_pr.return_value = pr
         ws.gh.reviews.return_value = []
@@ -370,7 +385,7 @@ class MergeGateTest(unittest.TestCase):
 
     def merge(self, reviews):
         settings = load_text("role owner github=owner\nrole agent github=agent\n")
-        record = {"ok": True, "sign_off": [], "tree": "t" * 40, "base": "b" * 40}
+        record = {"ok": True, "sign_off": [], "tree": "t" * 40, "base": "b" * 40, "pr_head": "h" * 40}
         return runner.merge(self.ws(reviews), 7, settings, record, {"on": True})
 
     def test_auto_merge_without_a_counting_review_is_refused(self):

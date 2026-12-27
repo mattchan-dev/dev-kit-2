@@ -110,6 +110,40 @@ class TrustTest(unittest.TestCase):
     def record_for(self, r, version="2.0.1"):
         return {"claude": {"ok": True, "version": version, "command": review.command_hash(r)}}
 
+    def test_retry_names_the_missing_reviewer_and_repository(self):
+        settings = load_text(self.ROW + 'reviewer codex run="codex exec" trusted=no\n')
+        finished = dict(tool="claude", head="head", base="base", finished=True, verdict="approve")
+        pr = dict(head_sha="head", number=7, repo="org/app")
+        message = review.unfinished_review([finished], pr, {"base": "base"}, settings)
+        self.assertIn("--test codex --repo org/app", message)
+        self.assertNotIn("--test claude", message)
+        self.assertIn("--pr 7 --again --repo org/app", message)
+
+    def test_a_tested_fresh_advisory_verdict_finishes_review_but_never_approves(self):
+        settings = load_text(self.ROW.replace("trusted=yes", "trusted=no"))
+        tool = review.reviewers(settings)[0]
+        pr = {"number": 1, "head_sha": "head", "body": "session: claude:author"}
+        record = {"base": "base"}
+
+        def run(command, prompt, folder, timeout):
+            if command == "claude --version":
+                return 0, "2.0.1"
+            return 0, '{"session_id":"fresh","result":"## Implementation review\\n## Design review\\nVERDICT: changes"}'
+
+        tested = self.record_for(tool)
+        result = review.run_review(tool, pr, "/", run, tested, base="base")
+        self.assertFalse(result["counts"])
+        self.assertEqual(review.unfinished_review([result], pr, record, settings), "")
+        for invalid in (dict(result, head="old"), dict(result, base="old"), dict(result, verdict=""),
+                        review.run_review(tool, pr, "/", run, {}, base="base"),
+                        review.run_review(tool, pr, "/", run, self.record_for(tool, "1.0"), base="base"),
+                        review.run_review(tool, pr, "/", run, tested, isolated=False, base="base"),
+                        review.run_review(tool, dict(pr, body="session: claude:fresh"), "/", run, tested, base="base"),
+                        review.failed_review(tool, pr, "base", "timeout")):
+            self.assertIn("no finished", review.unfinished_review([invalid], pr, record, settings))
+        self.assertEqual(review.unfinished_review([], pr, dict(record, review_skipped="lab"), settings), "")
+        self.assertEqual(review.unfinished_review([], pr, record, load_text("")), "")
+
     def test_trust_is_bound_to_the_tested_command_and_version(self):
         r = row(self.ROW)
         self.assertEqual(review.is_trusted(r, self.record_for(r), "2.0.1"), (True, ""))

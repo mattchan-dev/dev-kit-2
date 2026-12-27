@@ -276,7 +276,7 @@ class ReviewTest(ReviewBase):
         result = sb.poll()
         self.assertNotIn(number, result["merged"])
         self.assertIn("rejected: this is the author's own session", self.review_comment(number))
-        self.assertIn("no approving review", json.dumps(result.get("waiting")))
+        self.assertIn("no finished peer review", json.dumps(result.get("waiting")))
 
     def test_skip_agreement_is_a_note_and_the_owner_still_clears_the_line(self):
         sb = self.sb

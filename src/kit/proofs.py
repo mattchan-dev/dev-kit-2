@@ -45,10 +45,15 @@ import tempfile
 import time
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
-from kit import errors, gitutil, preflight, secretguard
+from kit import errors, github, gitutil, preflight, secretguard
 from kit.settings import Row, Settings, parse_rows
 
 EVIDENCE_DIR = ".kit/evidence"
+STATUS_MARKER = "<!-- kit:status -->"
+EVIDENCE_MARKER = "<!-- kit:evidence -->"
+TESTING_HEADING = "## Testing and evidence"
+RUNNER_RESULTS = "<!-- kit:runner-results -->"
+AUTHOR_RESULT = "<!-- kit:author-result -->"
 PROOF_KINDS = ("feature", "property", "model")
 IMAGE = (".png", ".jpg", ".jpeg", ".gif")
 VIDEO = (".mp4", ".mov", ".webm")
@@ -565,16 +570,80 @@ def save_summary(evidence_root: str, results: List[Dict[str, Any]], head: str = 
     return path
 
 
-def body_section(summary: Optional[Dict[str, Any]], fresh: bool) -> List[str]:
-    """The PR body's evidence lines from the author's own `kit test-drive` (advisory; the runner's comment decides)."""
-    if not summary:
-        return []
-    lines = ["## Evidence (author's `kit test-drive`; the Runner's evidence comment is the one that counts)", ""]
+def body_section(summary: Optional[Dict[str, Any]], fresh: bool, comment_url: str = "") -> List[str]:
+    """Show the author's results only when readers can inspect the published proof."""
+    lines = [TESTING_HEADING, "", "Runner results pending. " + RUNNER_RESULTS, ""]
+    if not summary or not summary.get("results"):
+        return lines + ["No author test results were supplied.", ""]
     if not fresh:
         return lines + ["Stale: it ran on another commit or with uncommitted changes. Run `kit test-drive` again.", ""]
+    if not comment_url:
+        return lines + ["The author's evidence is unavailable.", ""]
+    lines.extend(["[View the author's test output and files](%s)" % comment_url, ""])
     for line in verdict_lines(summary.get("results") or []):
         lines.append("- " + line if not line.startswith("  ") else "  " + line.strip())
     return lines + [""]
+
+
+def fence_after(line: str, fence: str) -> str:
+    """A closing fence must match the opener and be at least as long."""
+    if fence:
+        return "" if re.fullmatch(re.escape(fence[0]) + "{%d,}" % len(fence), line.strip()) else fence
+    opening = re.match(r"(`{3,}|~{3,})", line.lstrip())
+    return opening.group() if opening else ""
+
+
+def handwritten_evidence(previous: str) -> List[str]:
+    """Keep author additions under the testing heading, separate from refreshed result lines."""
+    after_session = previous.replace("\r\n", "\n").partition("\nsession:")[2]
+    section = after_session.partition("\n" + TESTING_HEADING + "\n")[2]
+    notes = []
+    fence = ""
+    for line in section.splitlines():
+        if not fence:
+            if line.startswith("## "):
+                break
+            if line.rstrip().endswith((RUNNER_RESULTS, AUTHOR_RESULT)) or line.startswith(RUNNER_RESULTS):
+                continue
+        fence = fence_after(line, fence)
+        notes.append(line)
+    return "\n".join(notes).strip().splitlines()
+
+
+def result_stamp(record: Dict[str, Any]) -> str:
+    return "<!-- kit:result %s %s -->" % (record["base"], record["pr_head"])
+
+
+def runner_results(repo: str, gatekeeper: str, number: int, record: Dict[str, Any], comments: List[Dict[str, Any]]) -> str:
+    """Use the latest Gatekeeper comments only when they describe this exact head and base."""
+    links = []
+    for marker, label in ((STATUS_MARKER, "Full check results"), (EVIDENCE_MARKER, "Runner proof and files")):
+        if marker == EVIDENCE_MARKER and "proofs" in record and not record["proofs"]:
+            continue
+        comment = next((c for c in reversed(comments) if github.same_login(c["author"], gatekeeper)
+                        and github.starts_with_marker(c["body"], marker)), None)
+        if comment and not comment.get("tampered") and comment["body"].rstrip().endswith(result_stamp(record)):
+            links.append("[%s](%s)" % (label, preflight.comment_url(repo, number, comment["id"])))
+    return " · ".join(links)
+
+
+def with_runner_results(body: str, results: str) -> str:
+    """Replace only the Runner's line. Older and automated PRs may have no testing section yet."""
+    line = results + " " + RUNNER_RESULTS
+    lines = body.splitlines()
+    for index, existing in enumerate(lines):
+        if existing.endswith(RUNNER_RESULTS) or existing.startswith(RUNNER_RESULTS):
+            lines[index] = line
+            break
+    else:
+        if TESTING_HEADING in lines:
+            start = lines.index(TESTING_HEADING) + 1
+            lines[start:start] = ["", line]
+        else:
+            span = preflight.section_span(lines)
+            start = span[0] if span else len(lines)
+            lines[start:start] = [TESTING_HEADING, "", line, ""]
+    return "\n".join(lines) + "\n"
 
 
 DOC_ONLY = ("docs/", "changelog.d/")

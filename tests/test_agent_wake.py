@@ -17,7 +17,7 @@ from unittest import mock
 from harness import git
 from test_doors_review import ReviewBase
 
-from kit import commands, errors, preflight, review, runner, tofix, watch
+from kit import commands, errors, preflight, proofs, review, runner, tofix, watch
 from kit.settings import Row
 
 AGENT, GATEKEEPER = "agent", "kit-gatekeeper"
@@ -423,6 +423,22 @@ class CommandAndScheduleTest(unittest.TestCase):
 
 
 class EvidenceTest(unittest.TestCase):
+    def test_only_current_untampered_runner_comments_are_linked(self):
+        record = {"base": "base", "pr_head": "tip", "proofs": [{}]}
+        def result(marker, ident):
+            return {"author": "runner[bot]", "id": ident, "body": marker + "\ntext\n" + proofs.result_stamp(record)}
+
+        check, proof = result(runner.STATUS_MARKER, 13), result(runner.EVIDENCE_MARKER, 14)
+        comments = [check, proof, dict(proof, id=15, author="someone")]
+        shown = proofs.runner_results("org/app", "runner", 3, record, comments)
+        self.assertIn("/pull/3#issuecomment-13", shown)
+        self.assertIn("/pull/3#issuecomment-14", shown)
+        self.assertNotIn("issuecomment-15", shown)
+        for other in (dict(record, base="later"), dict(record, pr_head="other")):
+            self.assertNotIn("issuecomment", proofs.runner_results("org/app", "runner", 3, other, comments))
+        self.assertNotIn("issuecomment", proofs.runner_results("org/app", "runner", 3, record, [dict(check, tampered=True)]))
+        self.assertNotIn("issuecomment-14", proofs.runner_results("org/app", "runner", 3, dict(record, proofs=[]), comments))
+
     def test_a_later_check_with_no_proofs_replaces_the_old_evidence(self):
         class Gh:
             login = "kit-gatekeeper[bot]"
@@ -440,15 +456,16 @@ class EvidenceTest(unittest.TestCase):
         status.start()
         self.addCleanup(status.stop)
         gh = Gh()
-        runner.post_comments(gh, "org/app", {"number": 3, "head_sha": "n" * 40}, {"ok": True, "results": [], "proofs": []}, ws=object())
+        record = {"ok": True, "base": "base", "pr_head": "n" * 40, "results": [], "proofs": []}
+        runner.post_comments(gh, "org/app", {"number": 3, "head_sha": "n" * 40}, record, ws=object())
         self.assertIn("No feature proofs ran on head `nnnnnnnnnn`", gh.boxes[runner.EVIDENCE_MARKER])
         gh = Gh()
         del gh.boxes[runner.EVIDENCE_MARKER]
-        runner.post_comments(gh, "org/app", {"number": 3, "head_sha": "n" * 40}, {"ok": True, "results": [], "proofs": []}, ws=object())
+        runner.post_comments(gh, "org/app", {"number": 3, "head_sha": "n" * 40}, record, ws=object())
         self.assertNotIn(runner.EVIDENCE_MARKER, gh.boxes, "no evidence comment is made when there never was one")
         gh = Gh()
         with mock.patch.object(runner, "render_evidence", return_value="new proof"):
-            runner.post_comments(gh, "org/app", {"number": 3, "head_sha": "n" * 40}, {"ok": True, "results": [], "proofs": [{"name": "p"}]})
+            runner.post_comments(gh, "org/app", {"number": 3, "head_sha": "n" * 40}, dict(record, proofs=[{"name": "p"}]))
         self.assertIn("old proof", gh.boxes[runner.EVIDENCE_MARKER], "no workspace is not the same as no proofs")
 
 
@@ -513,8 +530,8 @@ class RetestTest(unittest.TestCase):
         self.assertTrue(review.is_trusted(row, review.load_tested(folder), "2.2.0")[0])
         untrusted = Row("reviewer", ["claude"], dict(row.opts, trusted="no"), 1, "kit-settings")
         version[0] = "2.3.0"
-        self.assertEqual(runner.retest_if_new_version(ws, untrusted, run, folder, review.load_tested(folder)), "",
-                         "only rows the Owner trusts are re-tested")
+        self.assertIn("it passed", runner.retest_if_new_version(ws, untrusted, run, folder, review.load_tested(folder)))
+        self.assertFalse(review.is_trusted(untrusted, review.load_tested(folder), version[0])[0])
 
 
 class AgreementSandboxTest(ReviewBase):

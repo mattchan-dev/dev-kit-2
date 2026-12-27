@@ -192,10 +192,15 @@ def spare_reason(head: str, tidy_head: str, round_number: int, limit: int, by_ag
 def render(items: List[Dict[str, Any]], ticks: Dict[str, bool], head: str, round_number: int, limit: int, stopped: bool) -> str:
     owed = open_for_agent(items, ticks)
     lines = [MARKER, "### To fix", "",
-             "Round %d of %d, %s. Agent: fix each item and push, or answer it with `kit answer <id> \"won't fix: reason\"`. "
-             "Owner: tick an item to accept or override it." % (round_number, limit, HEAD_LINE % head[:10]), ""]
+             "Round %d of %d, %s. Owner: tick an item to accept or override it." % (round_number, limit, HEAD_LINE % head[:10]), ""]
     if stopped:
-        lines += ["**Round limit reached (%d):** the loop stops here; the sign-off box asks the Owner." % limit, ""]
+        remaining = "1 item still needs" if len(owed) == 1 else "%d items still need" % len(owed)
+        lines += ["**Round limit reached (%d). %s a decision.** Automatic follow-up has stopped. "
+                  "The Owner decides whether to continue. A new push starts another check and review." % (limit, remaining), ""]
+    elif owed:
+        lines += ["Agent: check related cases and test the fixes together before one push. "
+                  "Keep fixes within this PR’s scope. Explain unrelated requests with `kit answer` "
+                  "and leave that work out of this PR.", ""]
     if not items:
         lines.append("Nothing to fix.")
     for item in items:
