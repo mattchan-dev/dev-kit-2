@@ -98,7 +98,7 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.8
 
 - `kit/scheduled.py`: nightly run (it prints the hotspots report), release run, maintenance bots; each opens a PR or a report and merges nothing (release 4).
 
-- `kit/secretguard.py` blocks and scrubs secrets. Scans check filenames separately and read changes one line at a time from the original Git history, even when local settings would hide text. A failed Git command stops the scan.
+- `kit/secretguard.py`: blocks and scrubs secrets. Scans check filenames separately and read changes one line at a time from the original Git history, even when local settings would hide text. A failed Git command stops the scan.
 
 - `kit/settings.py`: parses `kit-settings`/`kit-todo`.
 
