@@ -114,8 +114,6 @@ def diff_findings(diff: str, values: Dict[str, str]) -> List[Tuple[str, str]]:
                 found.add((what, current))
         elif not addition and line.startswith("+++ "):
             current = line[6:] if line.startswith("+++ b/") else line[4:]
-            if current != "/dev/null" and is_secret_file(current):
-                found.add(("a secret file name", current))
     return sorted(found)
 
 
@@ -140,16 +138,25 @@ def tree_findings(root: str, values: Dict[str, str]) -> List[Tuple[str, str]]:
     return sorted(found)
 
 
+def scan_changes(root: str, command: List[str], revisions: List[str], values: Dict[str, str]) -> List[Tuple[str, str]]:
+    """Read names separately because binary files, empty files and renames can have no patch headers."""
+    args = command + ["--no-color", "--no-ext-diff", "--no-renames"]
+    paths = read_diff(root, args + ["--name-only", "-z", "--diff-filter=d"] + revisions)
+    found = {("a secret file name", path) for path in paths.split("\0") if path and is_secret_file(path)}
+    found.update(diff_findings(read_diff(root, args + ["-p"] + revisions), values))
+    return sorted(found)
+
+
 def scan_range(root: str, base: str, head: str = "HEAD", values: Optional[Dict[str, str]] = None) -> List[Tuple[str, str]]:
-    return diff_findings(read_diff(root, ["diff", "--no-color", "--no-ext-diff", base, head]), values or {})
+    return scan_changes(root, ["diff"], [base, head], values or {})
 
 
 def scan_staged(root: str, values: Dict[str, str]) -> List[Tuple[str, str]]:
-    return diff_findings(read_diff(root, ["diff", "--cached", "--no-color", "--no-ext-diff"]), values)
+    return scan_changes(root, ["diff", "--cached"], [], values)
 
 
 def scan_working(root: str, values: Dict[str, str]) -> List[Tuple[str, str]]:
-    return diff_findings(read_diff(root, ["diff", "--no-color", "--no-ext-diff", "HEAD"]), values)
+    return scan_changes(root, ["diff"], ["HEAD"], values)
 
 
 def scan_push(root: str, values: Dict[str, str], hook_stdin: str = "") -> List[Tuple[str, str]]:
@@ -179,7 +186,7 @@ def scan_push(root: str, values: Dict[str, str], hook_stdin: str = "") -> List[T
     if not hook_stdin:
         ranges = [["HEAD"] + unpushed]
     for spec in ranges:
-        found.update(diff_findings(read_diff(root, ["log", "--root", "-p", "-c", "--format=", "--no-color", "--no-ext-diff"] + spec), values))
+        found.update(scan_changes(root, ["log", "--root", "-c", "--format="], spec, values))
     return sorted(found)
 
 

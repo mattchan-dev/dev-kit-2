@@ -1298,7 +1298,7 @@ class GitUserPerThreadTest(unittest.TestCase):
             secretguard.scan_staged("/repo", {})
             secretguard.scan_push("/repo", {})
             rules.grep("/repo", "word", regex=False)
-        self.assertEqual([argv[7] for argv in ran], ["ls-files", "diff", "diff", "log", "grep"])
+        self.assertEqual([argv[7] for argv in ran], ["ls-files", "diff", "diff", "diff", "diff", "log", "log", "grep"])
         self.assertEqual({tuple(argv[:7]) for argv in ran}, {("sudo", "-n", "-u", "kit-gatekeeper", "-H", "--", "git")})
 
     def test_a_diff_that_is_not_utf8_is_read_and_bytes_stay_bytes(self):
@@ -1415,6 +1415,34 @@ class GitUserPerThreadTest(unittest.TestCase):
             found = secretguard.scan_staged(repo, {"SECOND": "second-value"})
             self.assertEqual(found, [("an AWS access key", "word"), ("the value of SECOND", "word")])
             self.assertNotIn(key, secretguard.report(found))
+
+    def test_names_are_scanned_even_without_patch_headers_and_after_removal(self):
+        with tempfile.TemporaryDirectory() as repo:
+            git(["init", "-q"], repo)
+            with open(os.path.join(repo, "ordinary"), "w") as handle:
+                handle.write("sample\n")
+            git(["add", "ordinary"], repo)
+            git(["commit", "-qm", "base"], repo)
+            base = git(["rev-parse", "HEAD"], repo)
+            git(["mv", "ordinary", "renamed.key"], repo)
+            with open(os.path.join(repo, "binary.p12"), "wb") as handle:
+                handle.write(b"\x00sample")
+            empty = "empty\nfile.pem"
+            open(os.path.join(repo, empty), "wb").close()
+            git(["add", "-f", "binary.p12", empty], repo)
+            names = ["binary.p12", empty, "renamed.key"]
+            expected = [("a secret file name", path) for path in names]
+            self.assertEqual(secretguard.scan_staged(repo, {}), expected)
+            self.assertEqual(secretguard.scan_working(repo, {}), expected)
+            git(["commit", "-qm", "add and rename"], repo)
+            self.assertEqual(secretguard.scan_range(repo, base), expected)
+            git(["rm"] + names, repo)
+            self.assertEqual(secretguard.scan_staged(repo, {}), [])
+            git(["commit", "-qm", "remove"], repo)
+            head = git(["rev-parse", "HEAD"], repo)
+            for remote in (base, "a" * 40, "0" * 40):
+                line = "HEAD %s refs/heads/x %s\n" % (head, remote)
+                self.assertEqual(secretguard.scan_push(repo, {}, line), expected)
 
     def test_a_merge_does_not_reintroduce_a_secret_already_on_the_destination(self):
         with tempfile.TemporaryDirectory() as repo:
