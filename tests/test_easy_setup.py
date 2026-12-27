@@ -1405,6 +1405,27 @@ class GitUserPerThreadTest(unittest.TestCase):
                 scan()
             self.assertNotIn(key, str(caught.exception))
 
+    def test_a_secret_added_only_in_a_merge_is_scanned_even_if_removed_before_push(self):
+        with tempfile.TemporaryDirectory() as repo:
+            git(["init", "-q"], repo)
+            git(["commit", "--allow-empty", "-qm", "base"], repo)
+            git(["branch", "side"], repo)
+            git(["commit", "--allow-empty", "-qm", "first parent"], repo)
+            first = git(["rev-parse", "HEAD"], repo)
+            git(["checkout", "-q", "side"], repo)
+            git(["commit", "--allow-empty", "-qm", "second parent"], repo)
+            git(["merge", "--no-commit", first], repo)
+            with open(os.path.join(repo, "word"), "w") as handle:
+                handle.write("AKIA" + "A" * 16 + "\n")
+            git(["add", "word"], repo)
+            git(["commit", "-qm", "merge"], repo)
+            git(["rm", "word"], repo)
+            git(["commit", "-qm", "remove"], repo)
+            head = git(["rev-parse", "HEAD"], repo)
+            for remote in (first, "a" * 40, "0" * 40):
+                line = "HEAD %s refs/heads/x %s\n" % (head, remote)
+                self.assertEqual(secretguard.scan_push(repo, {}, line), [("an AWS access key", "word")], remote)
+
     def test_a_push_over_a_remote_commit_this_clone_lacks_is_still_scanned(self):
         with tempfile.TemporaryDirectory() as repo:
             git(["init", "-q"], repo)

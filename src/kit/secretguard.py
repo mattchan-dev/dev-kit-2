@@ -149,7 +149,7 @@ def scan_working(root: str, values: Dict[str, str]) -> List[Tuple[str, str]]:
 
 def scan_push(root: str, values: Dict[str, str], hook_stdin: str = "") -> List[Tuple[str, str]]:
     """The commits a push would send. With pre-push hook input, each pushed range (none when it only deletes branches);
-    else everything not on any remote.
+    else everything not on any remote. Include merge patches so edits made during a merge are scanned too.
     A remote commit this clone does not have gives no range, so all of the pushed history is scanned: another remote may
     already hold a commit that this one does not."""
     found = set()
@@ -174,7 +174,7 @@ def scan_push(root: str, values: Dict[str, str], hook_stdin: str = "") -> List[T
     if not hook_stdin:
         ranges = [["HEAD"] + unpushed]
     for spec in ranges:
-        found.update(diff_findings(read_diff(root, ["log", "-p", "--no-color", "--no-ext-diff"] + spec), values))
+        found.update(diff_findings(read_diff(root, ["log", "-p", "-m", "--no-color", "--no-ext-diff"] + spec), values))
     return sorted(found)
 
 

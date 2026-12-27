@@ -75,7 +75,7 @@ def direct_git_calls(source: str):
             where = (where + "." + node.name).lstrip(".")
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             variables = variables | variables_naming_git(node)
-        if isinstance(node, ast.Call):
+        if isinstance(node, ast.Call) and not starts_a_process(called):
             called = callee(node, imported)
         if isinstance(node, (ast.List, ast.Tuple)) and node.elts and is_git_program(node.elts[0]):
             found.append((where, called, " ".join(str(e.value) for e in node.elts if isinstance(e, ast.Constant))))
@@ -110,6 +110,8 @@ class GitCallsTest(unittest.TestCase):
                        'cmd: str = "git log"\nsubprocess.run(cmd, shell=True)',
                        'def a():\n    cmd: str = "git log"\n    os.system(cmd)',
                        'if (cmd := "git log"):\n    os.system(cmd)',
+                       'subprocess.run(shlex.split("git log"))', 'cmd = "git log"\nsubprocess.Popen(list(shlex.split(cmd)))',
+                       'print(subprocess.run(shlex.split("git log")))',
                        'tool = "git"\nsubprocess.run([tool, "log"])', 'subprocess.run(["sh", "-c", "git log"])',
                        'subprocess.run(["/usr/bin/git", "log"])', 'os.system("/usr/bin/git log")', 'helper(["git", "log"])', 'subprocess.run(["sudo", "git", "log"])',
                        'subprocess.run(f"git log {ref}", shell=True)', 'from subprocess import run\nrun("git log", shell=True)',
@@ -121,6 +123,7 @@ class GitCallsTest(unittest.TestCase):
         for source in ('gitutil.run(["log"])', 'print("git log failed")', 'names = ["gitutil", "git"]', 'cmd = "git log"\nprint(cmd)',
                        'run("git log")', 'os.path.join(root, ".gitignore")', 'cmd: str\nos.system(cmd)',
                        'cmd: str = "echo ok"\nsubprocess.run(cmd, shell=True)',
+                       'print(shlex.split("git log"))', 'subprocess.run(shlex.split("echo ok"))',
                        'def a():\n    cmd = "git log"\ndef b(cmd):\n    subprocess.run(cmd)', 'cmd = "git log"\nos.getenv(cmd)'):
             self.assertEqual(direct_git_calls(source), [], source)
 
