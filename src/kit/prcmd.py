@@ -169,7 +169,7 @@ def validate_prose(text: str, values: Dict[str, str]) -> None:
             fence = "" if fence else marker
         elif not fence and line.lstrip().startswith("## "):
             raise errors.KitError("use ### for subheadings inside PR text. Kit reserves ## for independent sections")
-        if line.lstrip().startswith(("session:", "<!-- kit:")):
+        if line.lstrip().startswith("session:") or "<!-- kit:" in line:
             raise errors.KitError("leave the section headings, session line and kit markers to `kit pr`")
     if fence:
         raise errors.KitError("close the code fence in the PR text")
@@ -291,7 +291,8 @@ def run(root: str, settings: Settings, summary: str = "", title: str = "", sessi
     fresh = proofs.is_fresh(drive, lambda commit: changed_between(root, commit))
     previous = existing["body"] if existing else ""
     results = ""
-    if existing and fetched.returncode == 0 and existing["base"] == targets[0] and existing["head_sha"] == gitutil.rev("HEAD", cwd=root):
+    if (existing and fetched.returncode == 0 and existing["base"] == targets[0] and existing.get("base_sha") == base
+            and existing["head_sha"] == gitutil.rev("HEAD", cwd=root)):
         gatekeeper = watch.gatekeeper_login(main_settings(root, base))
         if gatekeeper:
             number = existing["number"]

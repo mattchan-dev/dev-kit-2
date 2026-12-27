@@ -101,7 +101,7 @@ class DescriptionTest(unittest.TestCase):
         self.assertEqual(prcmd.introduction("Title", "Short\n\nLonger", "", None, None), "Short\n\n## ELI10\n\nLonger")
 
     def test_reject_secret_or_conflicting_metadata_without_echoing_it(self):
-        for text in ("private example", "session: other:id", "## Preflight", "<!-- kit:sign-off-link -->",
+        for text in ("private example", "session: other:id", "## Preflight", "<!-- kit:sign-off-link -->", "My note " + proofs.RUNNER_RESULTS,
                      prcmd.DESCRIPTION, prcmd.TECHNICAL_DETAILS, "## Testing and evidence", "```python\nprint()"):
             with self.assertRaises(errors.KitError) as raised:
                 prcmd.validate_prose(text, {"VALUE": "private example"})

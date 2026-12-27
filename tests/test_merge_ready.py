@@ -131,6 +131,30 @@ class MergeReadyTest(SandboxTest):
 
 
 class JobRulesTest(unittest.TestCase):
+    def test_launch_alarm_restores_the_deadline_handler(self):
+        with runner.full_check_limit():
+            handler = signal.getsignal(signal.SIGALRM)
+            with queues.defer_launch_alarm():
+                pass
+            self.assertIs(signal.getsignal(signal.SIGALRM), handler)
+            with self.assertRaises(runner.CheckExpired):
+                signal.raise_signal(signal.SIGALRM)
+
+    def test_alarm_during_launch_waits_for_the_process_handle_then_stops_the_group(self):
+        launch = subprocess.Popen
+
+        def expire_inside_launch(*args, **kwargs):
+            proc = launch(*args, **kwargs)
+            signal.raise_signal(signal.SIGALRM)
+            return proc
+
+        with tempfile.TemporaryDirectory() as folder:
+            with runner.full_check_limit(), mock.patch.object(queues.subprocess, "Popen", expire_inside_launch):
+                with self.assertRaises(runner.CheckExpired):
+                    queues._run_capped(["sh", "-c", "sleep 0.2; touch late"], None, folder, None, None)
+            time.sleep(0.5)
+            self.assertFalse(os.path.exists(os.path.join(folder, "late")))
+
     def test_reader_setup_interruption_cannot_leave_a_running_command(self):
         with tempfile.TemporaryDirectory() as folder:
             with mock.patch.object(queues.threading, "Thread", side_effect=runner.CheckExpired), self.assertRaises(runner.CheckExpired):

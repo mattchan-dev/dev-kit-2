@@ -1025,7 +1025,9 @@ def post_sign_off(gh: github.GitHub, repo: str, pr: Dict[str, Any], record: Dict
     latest = gh.get_pr(repo, pr["number"])
     current = latest.get("body") or ""
     body = preflight.with_sign_off_link(current, preflight.sign_off_url(repo, pr["number"], box))
-    if results and latest["head_sha"] == record["pr_head"]:
+    if results:
+        if latest["head_sha"] != record["pr_head"] or latest.get("base_sha") != record["base"]:
+            results = "Runner results pending."
         body = proofs.with_runner_results(body, results)
     if body != current:
         gh.update_pr(repo, pr["number"], body=body)

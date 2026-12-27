@@ -418,6 +418,23 @@ class RunResult:
         self.overran = overran
 
 
+@contextlib.contextmanager
+def defer_launch_alarm() -> Iterator[None]:
+    """Deliver a deadline after Popen gives cleanup the child's process group."""
+    handler = signal.getsignal(signal.SIGALRM)
+    if not callable(handler) or threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    pending = []
+    try:
+        signal.signal(signal.SIGALRM, lambda signum, frame: pending.append(signum))
+        yield
+    finally:
+        signal.signal(signal.SIGALRM, handler)
+        if pending:
+            signal.raise_signal(signal.SIGALRM)
+
+
 def _run_capped(cmd: List[str], cap: Optional[float], cwd: Optional[str], env: Optional[Dict[str, str]], log) -> tuple:
     chunks: List[bytes] = []
     stop = threading.Event()
@@ -441,7 +458,8 @@ def _run_capped(cmd: List[str], cap: Optional[float], cwd: Optional[str], env: O
     overran = False
     proc = None
     try:
-        proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+        with defer_launch_alarm():
+            proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
         reader.start()
         try:
             code = proc.wait(cap)

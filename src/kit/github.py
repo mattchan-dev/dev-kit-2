@@ -148,6 +148,7 @@ class FakeGitHub(GitHub):
 
     def _refresh(self, state: Dict[str, Any], pr: Dict[str, Any]) -> None:
         base_path = self._repo(state, pr["repo"])["path"]
+        pr["base_sha"] = gitutil.rev("refs/heads/" + pr["base"], cwd=base_path)
         ref = "refs/pull/%d/head" % pr["number"]
         proc = gitutil.run(["fetch", "-q", "--no-tags", pr["head_repo_path"], "+refs/heads/%s:%s" % (pr["head_ref"], ref)],
                            cwd=base_path, check=False, env={"KIT_FAKE_PUSHER": "github"})
@@ -370,6 +371,7 @@ class RealGitHub(GitHub):
     def _pr(raw: Dict[str, Any]) -> Dict[str, Any]:
         return {"number": raw["number"], "title": raw["title"], "body": raw.get("body") or "", "author": raw["user"]["login"],
                 "head_sha": raw["head"]["sha"], "head_ref": raw["head"]["ref"], "base": raw["base"]["ref"],
+                "base_sha": raw["base"]["sha"],
                 "labels": [l["name"] for l in raw.get("labels", [])], "created_at": raw["created_at"], "url": raw["html_url"],
                 "state": "merged" if raw.get("merged_at") else raw["state"]}
 
