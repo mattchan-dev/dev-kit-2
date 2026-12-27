@@ -88,6 +88,30 @@ def _text(value):
     return value.decode("utf-8", "replace") if isinstance(value, bytes) else value
 
 
+def _shell_words(text):
+    """The words a shell would see: quotes and backslashes are taken off, and an operator such as `;` ends a word."""
+    words, word, quote, started, escaped = [], "", "", False, False
+    for char in text:
+        if escaped:
+            word, escaped = word + char, False
+        elif char == "\\" and quote != "'":
+            started = escaped = True
+        elif quote:
+            if char == quote:
+                quote = ""
+            else:
+                word += char
+        elif char in "'\"":
+            quote, started = char, True
+        elif char.isspace() or char in ";&|()<>":
+            if started:
+                words.append(word)
+            word, started = "", False
+        else:
+            word, started = word + char, True
+    return words + [word] if started else words
+
+
 def _argv_files(program, argv, cwd):
     try:
         words = [_text(argv)] if isinstance(argv, (str, bytes)) else [_text(w) for w in argv if _path_like(w)]
@@ -96,7 +120,7 @@ def _argv_files(program, argv, cwd):
         base = _text(cwd) if cwd is not None and _path_like(cwd) else ""
         tokens = []
         for word in words:
-            for token in [word] + word.split():
+            for token in [word] + _shell_words(word) + word.split():
                 if token not in tokens:
                     tokens.append(token)
         for token in tokens[:_argv_limit]:
@@ -110,12 +134,12 @@ def _argv_files(program, argv, cwd):
 
 
 def _python_word(word):
-    first = word.split()[0] if word.split() else ""
-    return bool(first) and (os.path.basename(first).startswith("python") or os.path.realpath(first) == os.path.realpath(sys.executable))
+    return any(first and (os.path.basename(first).startswith("python") or os.path.realpath(first) == os.path.realpath(sys.executable))
+               for first in [word] + _shell_words(word)[:1])
 
 
 def _is_python(program, argv):
-    words = _text(argv).split() if isinstance(argv, (str, bytes)) else [_text(w) for w in argv]
+    words = _shell_words(_text(argv)) if isinstance(argv, (str, bytes)) else [_text(w) for w in argv]
     if program:
         words = [_text(program)] + words[1:]
     if not words:

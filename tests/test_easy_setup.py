@@ -423,6 +423,28 @@ class ProtectTest(unittest.TestCase):
             with self.assertRaisesRegex(errors.KitError, "%s %d can make, move or delete release tags" % (actor["actor_type"], actor["actor_id"])):
                 plan(bypass=app + [actor])
 
+    def test_a_release_tags_ruleset_for_other_tags_too_never_gains_a_limit(self):
+        app = [{"actor_id": 42, "actor_type": "Integration"}]
+        main = {"id": 7, "name": "protect-main", "bypass_actors": app, "rules": setupcmd.MAIN_RULES}
+
+        def plan(include, **changes):
+            tags = dict({"id": 8, "name": "release-tags", "target": "tag", "bypass_actors": app, "rules": [{"type": "deletion"}],
+                         "conditions": covering(include, [])}, **changes)
+            return setupcmd.protect_plan(FakeRules([main, tags]), "org/app", 42, release_tags=True)
+        for include in (["refs/tags/*"], ["~ALL"], ["refs/tags/release-*", "refs/tags/v*"]):
+            with self.assertRaisesRegex(errors.KitError, "also covers other tags"):
+                plan(include)
+            with self.assertRaisesRegex(errors.KitError, "also covers other tags"):
+                plan(include, rules=setupcmd.TAG_RULES, enforcement="disabled")
+        self.assertEqual(len(plan(["refs/tags/release-*", "refs/tags/release-1"])), 1)
+
+    def test_a_double_star_is_any_parts_only_as_a_whole_part(self):
+        for pattern, covers in (("refs/heads/m**/ain", False), ("refs/heads/**/main", True), ("refs/**/main", True), ("**/main", True),
+                                ("**/heads/**/main", True), ("refs/heads/**", True), ("refs/heads/m**", True), ("refs/**", False),
+                                ("refs/heads/main/**/*", False), ("refs/heads/x**/main", False)):
+            self.assertEqual(setupcmd.ref_matches(pattern, "refs/heads/main", lambda: "trunk"), covers, pattern)
+        self.assertTrue(setupcmd.ref_matches("refs/heads/**/fix", "refs/heads/a/b/fix", lambda: "trunk"))
+
     def test_an_app_that_may_bypass_only_for_prs_is_repaired_and_reported(self):
         narrow = {"id": 7, "name": "protect-main", "rules": setupcmd.MAIN_RULES[:-1],
                   "bypass_actors": [{"actor_id": 42, "actor_type": "Integration", "bypass_mode": "pull_request"}]}

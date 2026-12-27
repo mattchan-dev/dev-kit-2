@@ -1022,16 +1022,22 @@ TAG_RULES = [{"type": "creation"}, {"type": "deletion"}, {"type": "non_fast_forw
 
 
 def ref_matches(pattern: str, ref: str, default_branch: Callable[[], str]) -> bool:
-    """Whether a ruleset's ref pattern covers ref, as GitHub reads it: `*` stays inside one path part, `**/` is any parts."""
+    """Whether a ruleset's ref pattern covers ref, as GitHub reads it: `*` stays inside one path part, and a whole part `**`
+    before another is any number of parts, none included."""
     if pattern == "~ALL":
         return True
     if pattern == "~DEFAULT_BRANCH":
         return ref == "refs/heads/" + default_branch()
-    for form in (pattern, pattern.replace("**/", "")):
-        parts, wanted = form.split("/"), ref.split("/")
-        if len(parts) == len(wanted) and all(fnmatch.fnmatchcase(w, p) for p, w in zip(parts, wanted)):
-            return True
-    return False
+    return parts_match(pattern.split("/"), ref.split("/"))
+
+
+def parts_match(patterns: List[str], parts: List[str]) -> bool:
+    """Whether the path parts fit the pattern's parts, one by one."""
+    if not patterns or not parts:
+        return not patterns and not parts
+    if patterns[0] == "**" and len(patterns) > 1:
+        return any(parts_match(patterns[1:], parts[skipped:]) for skipped in range(len(parts)))
+    return fnmatch.fnmatchcase(parts[0], patterns[0]) and parts_match(patterns[1:], parts[1:])
 
 
 def covers_all(pattern: str, wanted: str) -> bool:
@@ -1083,7 +1089,7 @@ def protect_plan(gh, repo: str, app_id: int, release_tags: bool, on_github: bool
     gains the App on its bypass list, the quick-check requirement and main itself, and is turned on when it is off. Raises when
     one cannot be read, when one leaves out main or a release tag by name, when anyone but the App and admins may make
     release tags, and, with the quick check on the Runner, when anyone but them may update main. A release-tags ruleset
-    gains each missing rule. With `option quick-check runner` (on_github False)
+    gains each missing rule, unless it covers other tags too: then it raises, because those would be limited as well. With `option quick-check runner` (on_github False)
     that requirement is left out, or taken off, because no GitHub job would ever answer it, and main gets the rule that only
     the bypass list may update it, so the Gatekeeper stays the gate. Nothing else is ever removed."""
     plan = []
@@ -1127,6 +1133,11 @@ def protect_plan(gh, repo: str, app_id: int, release_tags: bool, on_github: bool
         new_rules = list(full.get("rules") or [])
         if target == "tag":
             missing = [r for r in rules if r["type"] not in [have.get("type") for have in new_rules]]
+            wider = [p for p in covered if not p.startswith(include[0].rstrip("*"))]
+            if wider and (missing or full.get("enforcement") != "active"):
+                raise errors.KitError("%s: the ruleset %s also covers other tags (%s), and protecting release tags with it would limit "
+                                      "those too; make it cover only %s in the repo's settings on GitHub, or rename it, then run this again"
+                                      % (repo, name, ", ".join(wider), include[0]))
             if missing:
                 new_rules += missing
                 changed.append("limit %s to the bypass list" % ", ".join(r["type"] for r in missing))
