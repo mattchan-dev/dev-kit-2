@@ -40,7 +40,7 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.8
 
 - `kit/github.py`: real GitHub and a fake one for tests that sees everyone's comments like GitHub does; a kit box is the newest comment by the kit's own login whose body starts with its tag, so a comment quoting the tag is never taken for it. It also signs the Gatekeeper App's short-lived JWT (`app_jwt`, with openssl) and finds the Agent's token: `KIT_AGENT_GITHUB_TOKEN`, else the saved token file (`~/.config/kit/agent-token`), which counts only when this user owns it and nobody else can read it; a file that fails that stops the command instead of falling back to the `gh` login.
 
-- `kit/gitutil.py`: thin git wrappers; `as_user` runs every git command in a block as another user (`sudo -n -u`); `working_tree_hash` hashes the working tree through a private temporary index (the overview check and the check cache share it); `path_hashes_now` hashes paths as the folder is now, also outside git (a scratch copy).
+- `kit/gitutil.py`: thin git wrappers, the only place the kit starts git (`run`, with `lossy` for output that is not UTF-8, and `run_bytes`); `as_user` runs every git command in a block as another user (`sudo -n -u`); `working_tree_hash` hashes the working tree through a private temporary index (the overview check and the check cache share it); `path_hashes_now` hashes paths as the folder is now, also outside git (a scratch copy).
 
 - `kit/guard.py`: agent worktrees only.
 
@@ -102,7 +102,7 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.8
 
 - `kit/settings.py`: parses `kit-settings`/`kit-todo`.
 
-- `kit/setupcmd.py`: `kit setup status` (each piece on this machine, its repos and GitHub: ok, missing or unknown, with the next command), `kit setup` (first it checks that the org and the Agent's account exist and says how to make them, then the steps for a host, agent or project, each run after a yes), `kit setup features`, `kit agent setup` (token saved 600, fork, one main clone with upstream and a credential helper that reads the token file), `kit lock add-host`, `kit host join` (the host key PR from a worktree beside the Agent's main clone), `kit reviewer setup`, `kit app add-key` and `kit github protect` (rulesets only ever gain: the App on bypass, quick-check required, `main` covered; nothing changes when a ruleset or its bypass list cannot be read).
+- `kit/setupcmd.py`: `kit setup status` (each piece on this machine, its repos and GitHub: ok, missing or unknown, with the next command), `kit setup` (first it checks that the org and the Agent's account exist and says how to make them, then the steps for a host, agent or project, each run after a yes), `kit setup features`, `kit agent setup` (token saved 600, fork, one main clone with upstream and a credential helper that reads the token file), `kit lock add-host`, `kit host join` (the host key PR from a worktree beside the Agent's main clone), `kit reviewer setup`, `kit app add-key` and `kit github protect` (rulesets only ever gain: the App on bypass, quick-check required, `main` covered; nothing changes when a ruleset or its bypass list cannot be read; its checks on a ref pattern share one reading, `pattern_shape`, with `*` inside one path part, and the plan stops when GitHub does not name the default branch).
 
 - `kit/signer.py`: signs certificates.
 

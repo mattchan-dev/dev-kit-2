@@ -41,15 +41,25 @@ def git_argv(args: List[str], env: Optional[Dict[str, str]] = None) -> List[str]
 
 
 def run(args: List[str], cwd: Optional[str] = None, check: bool = True, env: Optional[Dict[str, str]] = None,
-        input_text: Optional[str] = None) -> subprocess.CompletedProcess:
+        input_text: Optional[str] = None, lossy: bool = False) -> subprocess.CompletedProcess:
+    """Run git and return the finished process, its output as text. lossy reads bytes that are not UTF-8 as
+    replacement characters, for a diff that may hold any file. Every git call in the kit goes through here or
+    run_bytes, so `as_user` covers it."""
     full_env = None
     if env:
         full_env = dict(os.environ)
         full_env.update(env)
-    proc = subprocess.run(git_argv(args, env), cwd=cwd, capture_output=True, text=True, env=full_env, input=input_text)
+    proc = subprocess.run(git_argv(args, env), cwd=cwd, capture_output=True, text=True, env=full_env, input=input_text,
+                          errors="replace" if lossy else None)
     if check and proc.returncode != 0:
         raise errors.KitError("git %s failed: %s" % (" ".join(args[:3]), (proc.stderr or proc.stdout).strip()[:500]))
     return proc
+
+
+def run_bytes(args: List[str], cwd: Optional[str] = None) -> subprocess.CompletedProcess:
+    """Run git and return the finished process with its output as bytes, for paths and contents that may not be text.
+    It never raises on a failed command; the caller reads returncode."""
+    return subprocess.run(git_argv(args), cwd=cwd, capture_output=True)
 
 
 def out(args: List[str], cwd: Optional[str] = None, env: Optional[Dict[str, str]] = None) -> str:
@@ -80,7 +90,7 @@ def show(treeish: str, path: str, cwd: Optional[str] = None) -> Optional[str]:
 
 
 def show_bytes(treeish: str, path: str, cwd: Optional[str] = None) -> Optional[bytes]:
-    proc = subprocess.run(git_argv(["show", "%s:%s" % (treeish, path)]), cwd=cwd, capture_output=True)
+    proc = run_bytes(["show", "%s:%s" % (treeish, path)], cwd=cwd)
     return proc.stdout if proc.returncode == 0 else None
 
 

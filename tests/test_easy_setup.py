@@ -23,7 +23,8 @@ import harness
 from harness import SandboxTest, git, pyz
 from test_pinned_kit import pin
 
-from kit import appcmd, checks, errors, features, github, gitutil, host as hostmod, hostsetup, installer, launcher, lockfile, setupcmd, watch
+from kit import (appcmd, checks, errors, features, github, gitutil, host as hostmod, hostsetup, installer, launcher, lockfile, overview, rules,
+                 secretguard, setupcmd, watch)
 
 
 class UpdateLauncherTest(SandboxTest):
@@ -440,6 +441,38 @@ class ProtectTest(unittest.TestCase):
                 with self.assertRaisesRegex(errors.KitError, "also covers other tags"):
                     plan(include, rules=setupcmd.TAG_RULES, bypass_actors=bypass)
         self.assertEqual(len(plan(["refs/tags/release-*", "refs/tags/release-1"])), 1)
+
+    def test_a_pattern_with_more_path_parts_is_other_tags_for_every_check(self):
+        app = [{"actor_id": 42, "actor_type": "Integration"}]
+        main = {"id": 7, "name": "protect-main", "bypass_actors": app, "rules": setupcmd.MAIN_RULES}
+
+        def plan(include, exclude=(), **changes):
+            tags = dict({"id": 8, "name": "release-tags", "target": "tag", "bypass_actors": app, "rules": setupcmd.TAG_RULES,
+                         "conditions": covering(include, exclude)}, **changes)
+            return setupcmd.protect_plan(FakeRules([main, tags]), "org/app", 42, release_tags=True)
+        nested = "refs/tags/release-old/*"
+        for changes in ({"bypass_actors": []}, {"rules": [{"type": "deletion"}]}, {"enforcement": "disabled"}):
+            with self.assertRaisesRegex(errors.KitError, "also covers other tags \\(refs/tags/release-old/\\*\\)", msg=changes):
+                plan(["refs/tags/release-*", nested], **changes)
+        self.assertEqual(plan(["refs/tags/release-*"], [nested]), [], "it takes out no release-* tag, so it may stay left out")
+        self.assertEqual(plan([nested])[0][0], "release-tags: cover refs/tags/release-*")
+        wanted = "refs/tags/release-*"
+        for pattern in (wanted, nested, "refs/tags/release-1", "refs/tags/release-1*", "refs/tags/release-[0-9]*", "refs/tags/*", "refs/tags/rel*",
+                        "refs/tags/v*", "refs/tags/**", "refs/*", "refs/**/*", "refs/*/release-1", "refs/tags/release-old/**/*", "~ALL"):
+            inside = setupcmd.only_covers(pattern, wanted, lambda: "main")
+            every = setupcmd.covers_all(pattern, wanted)
+            touches = setupcmd.may_leave_out(pattern, wanted)
+            self.assertTrue(touches or not (inside or every), "%s: a pattern inside or over release-* also touches it" % pattern)
+            self.assertEqual(inside and every, pattern == wanted, pattern)
+
+    def test_a_default_branch_github_does_not_name_stops_the_plan(self):
+        done = {"id": 7, "name": "protect-main", "bypass_actors": [{"actor_id": 42, "actor_type": "Integration"}], "rules": setupcmd.MAIN_RULES}
+        for conditions in (covering(["~ALL"], ["~DEFAULT_BRANCH"]), covering(["~DEFAULT_BRANCH"])):
+            for name in (None, ""):
+                with self.assertRaisesRegex(errors.KitError, "did not say which branch is the default", msg=(conditions, name)):
+                    setupcmd.protect_plan(FakeRules([dict(done, conditions=conditions)], name), "org/app", 42, release_tags=False)
+        with self.assertRaisesRegex(errors.KitError, "leaves out refs/heads/main"):
+            setupcmd.protect_plan(FakeRules([dict(done, conditions=covering(["~ALL"], ["~DEFAULT_BRANCH"]))]), "org/app", 42, release_tags=False)
 
     def test_a_protect_main_ruleset_for_other_branches_too_only_gains_main(self):
         app = [{"actor_id": 42, "actor_type": "Integration"}]
@@ -1252,6 +1285,33 @@ class GitUserPerThreadTest(unittest.TestCase):
             with self.assertRaises(errors.KitError):
                 gitutil.git_argv(["push"], {"GIT_CONFIG_VALUE_0": "AUTHORIZATION: basic secret"})
         self.assertEqual(gitutil.git_argv(["push"], {"GIT_X": "1"}), ["git", "push"])
+
+    def test_the_scans_the_rules_and_the_overview_merge_run_git_as_that_user_too(self):
+        ran = []
+
+        def record(argv, **kwargs):
+            ran.append(argv)
+            return subprocess.CompletedProcess(argv, 0, b"" if not kwargs.get("text") else "", b"" if not kwargs.get("text") else "")
+        with mock.patch.object(gitutil.subprocess, "run", record), gitutil.as_user("kit-gatekeeper"):
+            secretguard.tree_findings("/repo", {})
+            secretguard.scan_range("/repo", "main")
+            secretguard.scan_staged("/repo", {})
+            secretguard.scan_push("/repo", {})
+            rules.grep("/repo", "word", regex=False)
+            overview._merge_text("ours", "old", "theirs")
+        self.assertEqual([argv[7] for argv in ran], ["ls-files", "diff", "diff", "log", "grep", "merge-file"])
+        self.assertEqual({tuple(argv[:7]) for argv in ran}, {("sudo", "-n", "-u", "kit-gatekeeper", "-H", "--", "git")})
+
+    def test_a_diff_that_is_not_utf8_is_read_and_bytes_stay_bytes(self):
+        with tempfile.TemporaryDirectory() as repo:
+            git(["init", "-q"], repo)
+            with open(os.path.join(os.fsencode(repo), b"caf\xe9"), "wb") as handle:
+                handle.write(b"na\xefve\n")
+            git(["add", "-A"], repo)
+            self.assertIn("na\ufffdve", gitutil.run(["diff", "--cached"], cwd=repo, lossy=True).stdout)
+            self.assertEqual(secretguard.scan_staged(repo, {}), [])
+            self.assertIn(b"caf\xe9", gitutil.run_bytes(["ls-files", "-z"], cwd=repo).stdout)
+            self.assertEqual(gitutil.run_bytes(["no-such-command"], cwd=repo).returncode, 1)
 
 
 class AgentTokenProblemTest(unittest.TestCase):

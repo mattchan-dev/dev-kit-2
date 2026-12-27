@@ -9,7 +9,6 @@ An area is confirmed when a note for it matches the hashes at the PR head, or (P
 import difflib
 import os
 import re
-import subprocess
 import tempfile
 from typing import Dict, List, Optional, Set, Tuple
 
@@ -151,7 +150,7 @@ def _merge_text(ours: str, old: str, theirs: str) -> Tuple[str, bool]:
             paths.append(os.path.join(scratch, label))
             with open(paths[-1], "w", encoding="utf-8") as handle:
                 handle.write(text)
-        proc = subprocess.run(["git", "merge-file", "-p"] + paths, capture_output=True, text=True)
+        proc = gitutil.run(["merge-file", "-p"] + paths, check=False)
     return proc.stdout, proc.returncode == 0
 
 

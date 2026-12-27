@@ -9,8 +9,9 @@ Reused from the old kit's scan_secrets.py and scrub_report.py. Findings name wha
 import fnmatch
 import os
 import re
-import subprocess
 from typing import Dict, Iterable, List, Optional, Tuple
+
+from kit import gitutil
 
 BLOCK_PATTERNS = {
     "a private key block": r"-----BEGIN [A-Z ]*PRIVATE KEY-----",
@@ -106,7 +107,7 @@ def diff_findings(diff: str, values: Dict[str, str]) -> List[Tuple[str, str]]:
 
 
 def tree_findings(root: str, values: Dict[str, str]) -> List[Tuple[str, str]]:
-    listed = subprocess.run(["git", "ls-files", "-z"], cwd=root, capture_output=True).stdout.split(b"\0")
+    listed = gitutil.run_bytes(["ls-files", "-z"], cwd=root).stdout.split(b"\0")
     found = set()
     for raw in listed:
         if not raw:
@@ -127,14 +128,12 @@ def tree_findings(root: str, values: Dict[str, str]) -> List[Tuple[str, str]]:
 
 
 def scan_range(root: str, base: str, head: str = "HEAD", values: Optional[Dict[str, str]] = None) -> List[Tuple[str, str]]:
-    diff = subprocess.run(["git", "diff", "--no-color", "--no-ext-diff", base, head], cwd=root,
-                          capture_output=True, text=True, errors="replace").stdout
+    diff = gitutil.run(["diff", "--no-color", "--no-ext-diff", base, head], cwd=root, check=False, lossy=True).stdout
     return diff_findings(diff, values or {})
 
 
 def scan_staged(root: str, values: Dict[str, str]) -> List[Tuple[str, str]]:
-    diff = subprocess.run(["git", "diff", "--cached", "--no-color", "--no-ext-diff"], cwd=root,
-                          capture_output=True, text=True, errors="replace").stdout
+    diff = gitutil.run(["diff", "--cached", "--no-color", "--no-ext-diff"], cwd=root, check=False, lossy=True).stdout
     return diff_findings(diff, values)
 
 
@@ -150,10 +149,10 @@ def scan_push(root: str, values: Dict[str, str], hook_stdin: str = "") -> List[T
     if not ranges:
         ranges = ["HEAD"]
     for spec in ranges:
-        args = ["git", "log", "-p", "--no-color", "--no-ext-diff", spec]
+        args = ["log", "-p", "--no-color", "--no-ext-diff", spec]
         if ".." not in spec:
             args += ["--not", "--remotes"]
-        diff = subprocess.run(args, cwd=root, capture_output=True, text=True, errors="replace").stdout
+        diff = gitutil.run(args, cwd=root, check=False, lossy=True).stdout
         found.update(diff_findings(diff, values))
     return sorted(found)
 

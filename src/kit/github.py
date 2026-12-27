@@ -17,7 +17,7 @@ import urllib.parse
 import urllib.request
 from typing import Any, Dict, Iterator, List, Optional
 
-from kit import errors
+from kit import errors, gitutil
 
 APP_SUFFIX = "[bot]"
 
@@ -149,10 +149,10 @@ class FakeGitHub(GitHub):
     def _refresh(self, state: Dict[str, Any], pr: Dict[str, Any]) -> None:
         base_path = self._repo(state, pr["repo"])["path"]
         ref = "refs/pull/%d/head" % pr["number"]
-        proc = subprocess.run(["git", "fetch", "-q", "--no-tags", pr["head_repo_path"], "+refs/heads/%s:%s" % (pr["head_ref"], ref)],
-                              cwd=base_path, capture_output=True, text=True, env=dict(os.environ, KIT_FAKE_PUSHER="github"))
+        proc = gitutil.run(["fetch", "-q", "--no-tags", pr["head_repo_path"], "+refs/heads/%s:%s" % (pr["head_ref"], ref)],
+                           cwd=base_path, check=False, env={"KIT_FAKE_PUSHER": "github"})
         if proc.returncode == 0:
-            pr["head_sha"] = subprocess.run(["git", "rev-parse", ref], cwd=base_path, capture_output=True, text=True).stdout.strip()
+            pr["head_sha"] = gitutil.run(["rev-parse", ref], cwd=base_path, check=False).stdout.strip()
 
     def list_open_prs(self, repo: str) -> List[Dict[str, Any]]:
         with _locked_state(self.path) as state:
@@ -307,13 +307,10 @@ class FakeGitHub(GitHub):
             return comment_id
 
     def list_tags(self, repo: str, prefix: str) -> List[str]:
-        proc = subprocess.run(["git", "for-each-ref", "--format=%(refname:strip=2)", "refs/tags/" + prefix + "*"],
-                              cwd=self.clone_url(repo), capture_output=True, text=True, check=True)
-        return proc.stdout.split()
+        return gitutil.out(["for-each-ref", "--format=%(refname:strip=2)", "refs/tags/" + prefix + "*"], cwd=self.clone_url(repo)).split()
 
     def create_tag(self, repo: str, name: str, sha: str) -> None:
-        proc = subprocess.run(["git", "update-ref", "refs/tags/" + name, sha, "0" * 40], cwd=self.clone_url(repo),
-                              capture_output=True, text=True)
+        proc = gitutil.run(["update-ref", "refs/tags/" + name, sha, "0" * 40], cwd=self.clone_url(repo), check=False)
         if proc.returncode != 0:
             raise errors.KitError("GitHub refused to create tag %s: %s" % (name, proc.stderr.strip()))
 

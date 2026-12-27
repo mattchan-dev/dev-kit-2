@@ -1040,30 +1040,53 @@ def parts_match(patterns: List[str], parts: List[str]) -> bool:
     return fnmatch.fnmatchcase(parts[0], patterns[0]) and parts_match(patterns[1:], parts[1:])
 
 
+WILDCARD = re.compile(r"[*?\[{\\]")
+
+
+def pattern_shape(pattern: str) -> Tuple[Optional[List[str]], str, str]:
+    """A ref pattern as every check below reads it: its parent path parts (None when one of them holds a wildcard, so
+    nothing is known about where it reaches), the last part's text before its first wildcard, and the rest of that part.
+    `*` stays inside one path part, as in ref_matches, so two patterns can share a ref only when their parents are the same."""
+    parts = pattern.split("/")
+    parents = None if any(WILDCARD.search(part) for part in parts[:-1]) else parts[:-1]
+    fixed = WILDCARD.split(parts[-1])[0]
+    return parents, fixed, parts[-1][len(fixed):]
+
+
 def covers_all(pattern: str, wanted: str) -> bool:
-    """Whether an included ref pattern surely covers every ref that wanted, a pattern ending in `*`, does: one plain start
-    and a `*`. Any other pattern counts as one that may not, which only adds wanted next to it."""
+    """Whether an included ref pattern surely covers every ref that wanted, a pattern ending in `*`, does: the same parents,
+    a plain start that wanted's start begins with, and one `*`. Any other pattern counts as one that may not, which only
+    adds wanted next to it."""
     if pattern == "~ALL":
         return True
-    start = pattern[:-1]
-    return (pattern.endswith("*") and not re.search(r"[*?\[{\\]", start) and pattern.count("/") == wanted.count("/")
-            and wanted[:-1].startswith(start))
+    parents, fixed, rest = pattern_shape(pattern)
+    wanted_parents, start, _ = pattern_shape(wanted)
+    return parents == wanted_parents and rest == "*" and start.startswith(fixed)
 
 
 def only_covers(pattern: str, wanted: str, default_branch: Callable[[], str]) -> bool:
-    """Whether an included ref pattern covers nothing but what wanted does: one ref, or every ref with the text before its `*`."""
+    """Whether an included ref pattern covers nothing but what wanted does: that one ref, or, for a wanted ending in `*`,
+    the same parents and a last part that begins with wanted's start. A pattern with more path parts, such as
+    refs/tags/release-old/*, reaches tags that refs/tags/release-* does not, so it is not inside."""
     if pattern == "~DEFAULT_BRANCH":
         return ref_matches(pattern, wanted, default_branch)
-    return pattern == wanted or (wanted.endswith("*") and pattern.startswith(wanted[:-1]))
+    parents, fixed, _ = pattern_shape(pattern)
+    wanted_parents, start, rest = pattern_shape(wanted)
+    if rest != "*":
+        return pattern == wanted
+    return parents == wanted_parents and fixed.startswith(start)
 
 
 def may_leave_out(pattern: str, wanted: str) -> bool:
-    """Whether an excluded ref pattern could take out any ref that wanted, a pattern ending in `*`, covers. It compares the
-    text before the first wildcard, so an unusual pattern counts as one that could."""
+    """Whether an excluded ref pattern could take out any ref that wanted, a pattern ending in `*`, covers: the same
+    parents, and a last part whose plain start fits wanted's. A wildcard in a parent part counts as one that could."""
     if pattern == "~ALL":
         return True
-    fixed, start = re.split(r"[*?\[{\\]", pattern)[0], wanted.rstrip("*")
-    return fixed.startswith(start) or (fixed != pattern and start.startswith(fixed))
+    parents, fixed, rest = pattern_shape(pattern)
+    wanted_parents, start, _ = pattern_shape(wanted)
+    if parents is None:
+        return True
+    return parents == wanted_parents and (fixed.startswith(start) or (bool(rest) and start.startswith(fixed)))
 
 
 def named_ruleset(gh, repo: str, name: str, target: str) -> Optional[Dict]:
@@ -1109,7 +1132,11 @@ def protect_plan(gh, repo: str, app_id: int, release_tags: bool, on_github: bool
     plan = []
 
     def default_branch() -> str:
-        return str((gh._call("GET", "/repos/%s" % repo) or {}).get("default_branch"))
+        name = (gh._call("GET", "/repos/%s" % repo) or {}).get("default_branch")
+        if not isinstance(name, str) or not name:
+            raise errors.KitError("%s: GitHub did not say which branch is the default, so a ruleset that names ~DEFAULT_BRANCH "
+                                  "cannot be judged; run this again" % repo)
+        return name
 
     wanted = [("protect-main", "branch", ["refs/heads/main"], MAIN_RULES if on_github else MAIN_RULES[:-1])]
     if release_tags:
