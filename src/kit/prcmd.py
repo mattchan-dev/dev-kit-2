@@ -171,12 +171,13 @@ def introduction(title: str, summary: str, previous: str, description: Optional[
     before_session = re.split(r"^session:|^## Preflight$", previous.replace("\r\n", "\n"), maxsplit=1, flags=re.M)[0].strip()
     first, _, rest = before_session.partition("\n")
     if first.startswith(("- ", "#", "<!--")):
-        first = ""
+        first, rest = "", before_session
     headline, _, more = summary.strip().partition("\n")
     parts = [headline or first.strip() or title]
-    explanation, _, details = ("\n" + rest + "\n").partition("\n" + TECHNICAL_DETAILS + "\n")
+    prose = ("\n" + rest + "\n").partition("\n" + proofs.TESTING_HEADING + "\n")[0]
+    explanation, _, details = prose.partition("\n" + TECHNICAL_DETAILS + "\n")
     if description is None:
-        description = more.strip() or explanation.partition("\n" + DESCRIPTION + "\n")[2]
+        description = more.strip() or explanation.replace("\n" + DESCRIPTION + "\n", "\n", 1)
     if technical_details is None:
         technical_details = details
     for heading, text in ((DESCRIPTION, description), (TECHNICAL_DETAILS, technical_details)):

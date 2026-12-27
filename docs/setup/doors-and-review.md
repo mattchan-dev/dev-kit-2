@@ -76,7 +76,9 @@ A review counts toward trusted approval only when:
 1. its row has `trusted=yes` (the Owner's call), and
 2. `kit peer-review --test <name>` passed on the Runner host for the row's current command and the tool's current version (it runs the tool as the reviewer user, reads a session id, checks `min-version`, and asks the tool to fetch an address on the host: a request that arrives fails the test, because the tool's commands are not cut off; it does not test whether they reach the internet). Change the row, and the row is advice until you test it again. When only the tool's version changes, the Runner runs the test again itself before the next review and says so in the sign-off box; if that test fails, the row stays advice until you run `kit peer-review --test <name>` again by hand (the Runner does not retry), and
 3. its session is not the author's: the `session: <tool>:<id>` line `kit pr` writes in the PR body. A PR with no session line gets advice only, and the review says to add the line, and
-4. the tool ran as the separate reviewer user. With `runner mode=same-user` (development only) reviews are always advice.
+4. the tool ran as the separate reviewer user.
+
+**Before upgrading a development Runner using `runner mode=same-user`**, check whether the project has reviewer rows. In this mode reviews are advisory and cannot satisfy the isolation requirement. If a PR requires review, merging stays blocked even after a successful reviewer test and retry. Switch to a separate reviewer account, test the tool on that Runner and request a fresh review. Existing review exemptions still apply.
 
 The reviewer reads the full PR in `diff.patch`, the rules in `rules.md`, the Runner and author evidence in `evidence.md` and `author-evidence.md`, the PR description in `pr.md` and previous findings and answers in `history.md`. It has no access to the repo.
 

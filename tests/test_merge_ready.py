@@ -131,6 +131,15 @@ class MergeReadyTest(SandboxTest):
 
 
 class JobRulesTest(unittest.TestCase):
+    def test_deadline_stops_the_group_even_after_its_leader_exits(self):
+        with tempfile.TemporaryDirectory() as folder:
+            marker = os.path.join(folder, "late")
+            script = "import subprocess; subprocess.Popen(['sh', '-c', 'sleep 1.5; touch late'])"
+            with mock.patch.object(runner, "FULL_CHECK_SECONDS", 1), self.assertRaises(runner.CheckExpired), runner.full_check_limit():
+                queues._run_capped([sys.executable, "-c", script], None, folder, None, None)
+            time.sleep(0.8)
+            self.assertFalse(os.path.exists(marker))
+
     def test_timeout_returns_while_a_detached_child_still_holds_stdout(self):
         script = ("import subprocess, time; "
                   "subprocess.Popen(['sleep', '9'], start_new_session=True); time.sleep(15)")

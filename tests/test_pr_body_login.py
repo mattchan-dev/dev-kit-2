@@ -13,6 +13,14 @@ HABITS = ["Plan first", "Script the chore", "Formal model"]
 
 
 class DescriptionTest(unittest.TestCase):
+    def test_updating_a_legacy_pr_keeps_free_form_paragraphs_once(self):
+        story = "A long check delays approved changes.\n\nA separate job can merge ready PRs."
+        previous = "Faster merges\n\n" + story + "\n\n## Technical details\n\nTwo jobs\n\nsession: test:old"
+        for _ in range(2):
+            previous = prcmd.build_body("Title", "Quick merges", "session: test:new", [], HABITS, previous)
+            self.assertEqual(previous.count(story), 1)
+            self.assertEqual(previous.count("Two jobs"), 1)
+
     def test_agents_can_publish_their_own_pr_but_cannot_approve_it(self):
         rules = generate.agents_section()
         self.assertIn("open or update the PR without asking for permission", rules)

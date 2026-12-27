@@ -439,25 +439,22 @@ def _run_capped(cmd: List[str], cap: Optional[float], cwd: Optional[str], env: O
                         log.write(chunk)
 
     reader = threading.Thread(target=pump, daemon=True)
-    reader.start()
     overran = False
     try:
-        code = proc.wait(cap)
-    except subprocess.TimeoutExpired:
-        overran = True
-        _stop_group(proc)
-        code = OVERRUN_EXIT
+        reader.start()
+        try:
+            code = proc.wait(cap)
+        except subprocess.TimeoutExpired:
+            overran = True
+            _stop_group(proc)
+            code = OVERRUN_EXIT
+        reader.join(5)
+        stop.set()
+        reader.join(0.5)
     except BaseException:
         stop.set()
         _stop_group(proc)
         raise
-    finally:
-        try:
-            if not stop.is_set():
-                reader.join(5)
-        finally:
-            stop.set()
-            reader.join(0.5)
     return code, b"".join(chunks).decode("utf-8", "replace"), overran
 
 
