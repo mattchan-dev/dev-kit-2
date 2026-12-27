@@ -64,7 +64,7 @@ class MergeReadyTest(SandboxTest):
         sb.poll()
         sb.approve(number)
         self.assertTrue(merge_job(sb, "other")["standby"])
-        with mock.patch.dict(os.environ, sb.env(GATEKEEPER)):
+        with mock.patch.dict(os.environ, sb.env(GATEKEEPER), clear=True):
             ws = runner.Workspace(REPO, sb.fake(GATEKEEPER), host.load())
             with runner.pr_lock(ws, number) as mine:
                 self.assertTrue(mine)
@@ -85,7 +85,7 @@ class MergeReadyTest(SandboxTest):
         sb.poll()
         for number in numbers:
             sb.approve(number)
-        with mock.patch.dict(os.environ, sb.env(GATEKEEPER)):
+        with mock.patch.dict(os.environ, sb.env(GATEKEEPER), clear=True):
             ws = runner.Workspace(REPO, sb.fake(GATEKEEPER), host.load())
             with runner.pr_lock(ws, numbers[0]):
                 manual = sb.kit_run(["merge", "--repo", REPO, "--pr", str(numbers[0])], sb.dir, GATEKEEPER, check=False)
@@ -102,7 +102,7 @@ class MergeReadyTest(SandboxTest):
         sb.commit({"tests/run.sh": "sleep 20\n"}, "Slow check")
         number = sb.open_pr("Slow check")
         sb.approve(number)
-        with mock.patch.dict(os.environ, sb.env(GATEKEEPER)), mock.patch.object(runner, "FULL_CHECK_SECONDS", 1):
+        with mock.patch.dict(os.environ, sb.env(GATEKEEPER), clear=True), mock.patch.object(runner, "FULL_CHECK_SECONDS", 1):
             ws = runner.Workspace(REPO, sb.fake(GATEKEEPER), host.load())
             ws.fetch()
             pr = ws.gh.get_pr(REPO, number)
@@ -181,6 +181,6 @@ class CompetingMergersTest(SandboxTest):
             output, errors = poll.communicate(timeout=45)
         self.assertEqual(poll.returncode, 0, output + errors)
         self.assertEqual(merged + json.loads(output.splitlines()[-1])["merged"], [number])
-        with mock.patch.dict(os.environ, sb.env(GATEKEEPER)):
+        with mock.patch.dict(os.environ, sb.env(GATEKEEPER), clear=True):
             ws = runner.Workspace(REPO, sb.fake(GATEKEEPER), host.load())
             self.assertEqual([(p["feature"], p["pr"]) for p in ws.proof_history()], [("greeting", number)])
