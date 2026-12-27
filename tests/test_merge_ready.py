@@ -112,13 +112,30 @@ class MergeReadyTest(SandboxTest):
             self.assertEqual(polled["checked"], [{"pr": numbers[0], "ok": True}])
             self.assertEqual(polled["merged"], [numbers[0]])
 
+
+class CheckDeadlineTest(SandboxTest):
+    extra_settings = 'feature "greeting" proof="python3 app/main.py" required=yes\n'
+    extra_files = {"docs/GLOSSARY.md": "Greeting: the app says hello.\n"}
+
     def test_timeout_fails_the_pr_without_a_certificate_and_releases_the_slot(self):
+        self.assert_timeout({"tests/run.sh": "sleep 20\n"})
+
+    def test_timeout_stops_a_hanging_feature_proof(self):
+        marker = os.path.join(self.sb.dir, "proof.pid")
+        script = f"import os, time\nwith open({marker!r}, 'w') as f: f.write(str(os.getpid()))\ntime.sleep(30)\n"
+        self.assert_timeout({"app/main.py": script})
+        with open(marker) as handle:
+            pid = int(handle.read())
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
+
+    def assert_timeout(self, changes):
         sb = self.sb
         sb.branch("hang")
-        sb.commit({"tests/run.sh": "sleep 20\n"}, "Slow check")
+        sb.commit(changes, "Slow check")
         number = sb.open_pr("Slow check")
         sb.approve(number)
-        with mock.patch.dict(os.environ, sb.env(GATEKEEPER), clear=True), mock.patch.object(runner, "FULL_CHECK_SECONDS", 1):
+        with mock.patch.dict(os.environ, sb.env(GATEKEEPER), clear=True), mock.patch.object(runner, "FULL_CHECK_SECONDS", 3):
             ws = runner.Workspace(REPO, sb.fake(GATEKEEPER), host.load())
             ws.fetch()
             pr = ws.gh.get_pr(REPO, number)

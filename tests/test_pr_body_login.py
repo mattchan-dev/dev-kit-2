@@ -35,13 +35,13 @@ class DescriptionTest(unittest.TestCase):
             self.assertEqual(previous.count(proofs.RUNNER_RESULTS), 1)
         self.assertNotIn("First run", previous)
 
-    def test_issue_number_stays_in_summary_when_replacing_description(self):
-        summary = "#123 Fix receipt downloads"
-        body = prcmd.build_body("Title", summary, "session: test:new", [], HABITS, "", description="Old")
-        for description in (None, "New"):
-            body = prcmd.build_body("Title", "", "session: test:new", [], HABITS, body, description=description)
-            self.assertEqual(body.splitlines()[0], summary)
-            self.assertEqual(body.count(summary), 1)
+    def test_summary_position_survives_replacing_description(self):
+        for summary in ("#123 Fix receipt downloads", "- Fix receipts", "# Fix receipts", "### Fix receipts"):
+            body = prcmd.build_body("Title", summary, "session: test:new", [], HABITS, "", description="Old")
+            for description in (None, "New"):
+                body = prcmd.build_body("Title", "", "session: test:new", [], HABITS, body, description=description)
+                self.assertEqual(body.splitlines()[0], summary)
+                self.assertEqual(body.count(summary), 1)
 
     def test_subheadings_in_an_authored_field_use_level_three(self):
         with self.assertRaisesRegex(errors.KitError, "###"):

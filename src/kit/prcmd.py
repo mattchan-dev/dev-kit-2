@@ -176,8 +176,7 @@ def validate_prose(text: str, values: Dict[str, str]) -> None:
 def introduction(title: str, summary: str, previous: str, description: Optional[str], technical_details: Optional[str]) -> str:
     """Keep each authored section on updates unless its flag replaces or clears it."""
     lines = previous.strip().splitlines()
-    heading = lines and re.match(r"^#{1,6}(?:\s|$)", lines[0])
-    first = lines.pop(0) if lines and not heading and not lines[0].startswith(("- ", "<!--", "session:")) else ""
+    first = lines.pop(0) if lines and not lines[0].startswith(("## ", "<!-- kit:", "session:")) else ""
     headline, _, more = summary.strip().partition("\n")
     parts = [headline or first.strip() or title]
     sections: List[Tuple[str, List[str]]] = [(DESCRIPTION, [])]
