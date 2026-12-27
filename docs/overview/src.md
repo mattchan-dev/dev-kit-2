@@ -40,7 +40,7 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.8
 
 - `kit/github.py`: real GitHub and a fake one for tests that sees everyone's comments like GitHub does; a kit box is the newest comment by the kit's own login whose body starts with its tag, so a comment quoting the tag is never taken for it. It also signs the Gatekeeper App's short-lived JWT (`app_jwt`, with openssl) and finds the Agent's token: `KIT_AGENT_GITHUB_TOKEN`, else the saved token file (`~/.config/kit/agent-token`), which counts only when this user owns it and nobody else can read it; a file that fails that stops the command instead of falling back to the `gh` login.
 
-- `kit/gitutil.py`: thin git wrappers, the only place the kit starts git apart from the Runner user's own fetch in `kit/runas.py` (`run`, and `run_bytes`, whose `private` keeps git's output out of the error); `as_user` runs every git command in a block as another user (`sudo -n -u`), and `as_caller` steps out of it for a git command on the caller's own scratch files; inside `as_user` an exit of 1 with a message is an error, since that is how `sudo` reports that it did not run git; `working_tree_hash` hashes the working tree through a private temporary index (the overview check and the check cache share it); `path_hashes_now` hashes paths as the folder is now, also outside git (a scratch copy).
+- `kit/gitutil.py`: thin git wrappers, the only place the kit starts git apart from the Runner user's own fetch in `kit/runas.py` (`run`, `run_bytes` with optional private errors, and `private_lines` for streaming a patch without quoting its contents on failure); `as_user` runs every git command in a block as another user (`sudo -n -u`), and `as_caller` steps out of it for a git command on the caller's own scratch files; inside `as_user` an exit of 1 with a message is an error, since that is how `sudo` reports that it did not run git; `working_tree_hash` hashes the working tree through a private temporary index (the overview check and the check cache share it); `path_hashes_now` hashes paths as the folder is now, also outside git (a scratch copy).
 
 - `kit/guard.py`: agent worktrees only.
 
@@ -98,7 +98,7 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.8
 
 - `kit/scheduled.py`: nightly run (it prints the hotspots report), release run, maintenance bots; each opens a PR or a report and merges nothing (release 4).
 
-- `kit/secretguard.py`: block and scrub secrets.
+- `kit/secretguard.py` blocks and scrubs secrets. Scans check filenames separately and read changes one line at a time from the original Git history, even when local settings would hide text. A failed Git command stops the scan.
 
 - `kit/settings.py`: parses `kit-settings`/`kit-todo`.
 

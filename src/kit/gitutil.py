@@ -5,7 +5,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
-from typing import Dict, List, Optional
+from typing import Dict, Iterator, List, Optional
 
 from kit import errors
 
@@ -63,7 +63,7 @@ def check_it_started(args: List[str], proc: subprocess.CompletedProcess) -> None
 def run(args: List[str], cwd: Optional[str] = None, check: bool = True, env: Optional[Dict[str, str]] = None,
         input_text: Optional[str] = None) -> subprocess.CompletedProcess:
     """Run git and return the finished process, its output as text. Every git call in the kit goes through here or
-    run_bytes, so `as_user` covers it; only runas.OtherUser fetches as the Runner user under its own sudo."""
+    the byte and streaming helpers, so `as_user` covers it. Only runas.OtherUser fetches under its own sudo."""
     full_env = None
     if env:
         full_env = dict(os.environ)
@@ -87,6 +87,20 @@ def run_bytes(args: List[str], cwd: Optional[str] = None, private: bool = False,
                               "see why" % (args[0], proc.returncode))
     check_it_started(args, proc)
     return proc
+
+
+def private_lines(args: List[str], cwd: str) -> Iterator[str]:
+    """Read a patch one line at a time. A partial result is never success, and neither stream goes in an error."""
+    with subprocess.Popen(git_argv(args), cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
+        try:
+            for raw in proc.stdout:
+                yield raw.rstrip(b"\n").decode("utf-8", "replace")
+            status = proc.wait()
+            if status:
+                raise errors.KitError("git failed (exit %d) while reading changes. Its output may contain a secret." % status)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
 
 
 def out(args: List[str], cwd: Optional[str] = None, env: Optional[Dict[str, str]] = None) -> str:

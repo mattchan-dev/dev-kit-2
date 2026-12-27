@@ -1292,13 +1292,23 @@ class GitUserPerThreadTest(unittest.TestCase):
         def record(argv, **kwargs):
             ran.append(argv)
             return subprocess.CompletedProcess(argv, 0, b"" if not kwargs.get("text") else "", b"" if not kwargs.get("text") else "")
-        with mock.patch.object(gitutil.subprocess, "run", record), gitutil.as_user("kit-gatekeeper"):
+        def stream(argv, **kwargs):
+            ran.append(argv)
+            process = mock.MagicMock()
+            process.__enter__.return_value = process
+            process.stdout = io.BytesIO()
+            process.wait.return_value = 0
+            return process
+
+        with mock.patch.object(gitutil.subprocess, "run", record), mock.patch.object(gitutil.subprocess, "Popen", stream), \
+                gitutil.as_user("kit-gatekeeper"):
             secretguard.tree_findings("/repo", {})
             secretguard.scan_range("/repo", "main")
             secretguard.scan_staged("/repo", {})
             secretguard.scan_push("/repo", {})
             rules.grep("/repo", "word", regex=False)
-        self.assertEqual([argv[7] for argv in ran], ["ls-files", "diff", "diff", "diff", "diff", "log", "log", "grep"])
+        self.assertEqual([argv[7] for argv in ran], ["ls-files"] + ["--no-replace-objects"] * 6 + ["grep"])
+        self.assertEqual([argv[8] for argv in ran[1:-1]], ["diff"] * 4 + ["log"] * 2)
         self.assertEqual({tuple(argv[:7]) for argv in ran}, {("sudo", "-n", "-u", "kit-gatekeeper", "-H", "--", "git")})
 
     def test_a_diff_that_is_not_utf8_is_read_and_bytes_stay_bytes(self):
@@ -1415,6 +1425,38 @@ class GitUserPerThreadTest(unittest.TestCase):
             found = secretguard.scan_staged(repo, {"SECOND": "second-value"})
             self.assertEqual(found, [("an AWS access key", "word"), ("the value of SECOND", "word")])
             self.assertNotIn(key, secretguard.report(found))
+
+    def test_a_partial_patch_that_exits_late_fails_without_showing_its_output(self):
+        with tempfile.TemporaryDirectory() as folder:
+            helper = os.path.join(folder, "git")
+            with open(helper, "w") as handle:
+                handle.write("#!/bin/sh\necho private-output\necho private-error >&2\nexit 7\n")
+            os.chmod(helper, 0o755)
+            with mock.patch.dict(os.environ, {"PATH": folder + os.pathsep + os.environ["PATH"]}):
+                lines = gitutil.private_lines(["diff"], folder)
+                self.assertEqual(next(lines), "private-output")
+                with self.assertRaisesRegex(errors.KitError, "exit 7") as caught:
+                    next(lines)
+                self.assertNotIn("private-", str(caught.exception))
+
+    def test_push_reads_original_commits_despite_a_local_replacement(self):
+        with tempfile.TemporaryDirectory() as repo:
+            git(["init", "-q"], repo)
+            git(["commit", "--allow-empty", "-qm", "base"], repo)
+            base = git(["rev-parse", "HEAD"], repo)
+            with open(os.path.join(repo, "word"), "w") as handle:
+                handle.write("synthetic test value\n")
+            git(["add", "word"], repo)
+            git(["commit", "-qm", "add sample"], repo)
+            original = git(["rev-parse", "HEAD"], repo)
+            git(["rm", "word"], repo)
+            git(["commit", "-qm", "remove sample"], repo)
+            head = git(["rev-parse", "HEAD"], repo)
+            git(["replace", original, base], repo)
+            self.assertNotIn("synthetic test value", git(["log", "-p", base + ".." + head], repo))
+            line = "HEAD %s refs/heads/x %s\n" % (head, base)
+            self.assertEqual(secretguard.scan_push(repo, {"TEST": "synthetic test value"}, line),
+                             [("the value of TEST", "word")])
 
     def test_git_display_settings_cannot_hide_text_even_if_removed_before_push(self):
         for attribute in ("diff=preview", "-diff"):

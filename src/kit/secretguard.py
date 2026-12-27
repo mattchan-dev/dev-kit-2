@@ -100,11 +100,11 @@ def read_diff(root: str, args: List[str]) -> str:
     return gitutil.run_bytes(args, cwd=root, private=True).stdout.decode("utf-8", "replace")
 
 
-def diff_findings(diff: str, values: Dict[str, str]) -> List[Tuple[str, str]]:
+def diff_findings(lines: Iterable[str], values: Dict[str, str]) -> List[Tuple[str, str]]:
     """A combined hunk has one prefix column per parent. Only a plus in every column is new to the merge."""
     found, current = set(), "?"
     addition = ""
-    for line in diff.split("\n"):
+    for line in lines:
         if line.startswith("diff --"):
             addition, current = "", "?"
         elif line.startswith("@@"):
@@ -140,10 +140,10 @@ def tree_findings(root: str, values: Dict[str, str]) -> List[Tuple[str, str]]:
 
 def scan_changes(root: str, command: List[str], revisions: List[str], values: Dict[str, str]) -> List[Tuple[str, str]]:
     """Read names separately because binary files, empty files and renames can have no patch headers."""
-    args = command + ["--no-color", "--no-ext-diff", "--no-textconv", "--no-renames"]
+    args = ["--no-replace-objects"] + command + ["--no-color", "--no-ext-diff", "--no-textconv", "--no-renames"]
     paths = read_diff(root, args + ["--name-only", "-z", "--diff-filter=d"] + revisions)
     found = {("a secret file name", path) for path in paths.split("\0") if path and is_secret_file(path)}
-    found.update(diff_findings(read_diff(root, args + ["-p", "--text"] + revisions), values))
+    found.update(diff_findings(gitutil.private_lines(args + ["-p", "--text"] + revisions, cwd=root), values))
     return sorted(found)
 
 
