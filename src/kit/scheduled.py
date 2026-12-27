@@ -96,7 +96,9 @@ def nightly(ws: Workspace, settings: Settings, runner_user: Optional[str]) -> Di
         wanted = automation.replace_section(status_text, "Flaky checks", automation.flaky_lines(flaky_report(settings, history)))
         if wanted != status_text:
             out["pr"] = gatekeeper_pr(ws, "kit/nightly-numbers", "Nightly: flaky list in STATUS",
-                                      "Machine numbers from the nightly run of %s." % candidate.commit[:12], {"docs/STATUS.md": wanted})
+                                      "Updates the list of checks that sometimes fail and then pass on retry. "
+                                      "Use it to spot unreliable tests when investigating a failure.\n\n"
+                                      "Only `docs/STATUS.md` changes, using nightly results for `%s`." % candidate.commit[:12], {"docs/STATUS.md": wanted})
     out["guide_line"] = guide_suggestions(ws, settings)
     out["line"] = "nightly %s: %s%s; %s" % (candidate.commit[:10], "ok" if out["ok"] else "FAILED (issue #%s)" % out["report"],
                                             ", PR #%s" % out["pr"] if out["pr"] else "", hotspots_line)
@@ -216,6 +218,9 @@ def run_bot(ws: Workspace, row, runner_user: Optional[str]) -> Dict[str, Any]:
     branch = "kit/bot-%s" % row.name
     with ws.worktree("bot-" + row.name, candidate.commit) as wt:
         gitutil.run(["apply", "--index", "--binary", "-"], cwd=wt, input_text=patch)
+        count = len(gitutil.out(["diff", "--cached", "--name-only"], cwd=wt).splitlines())
         number = commit_and_open(ws, wt, branch, "%s: %s" % (row.name, row.opts.get("title", "routine update")),
-                                 "Maintenance bot `%s` (`%s`)." % (row.name, row.opts["run"]))
+                                 "The scheduled task to %s changed %d file%s. Review the generated changes before they reach "
+                                 "the project.\n\n## Technical details\n\nThe `%s` bot ran `%s`." %
+                                 (row.opts.get("title", "run " + row.name), count, "" if count == 1 else "s", row.name, row.opts["run"]))
     return {"bot": row.name, "pr": number, "line": "%s: PR #%s" % (row.name, number)}

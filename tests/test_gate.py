@@ -12,6 +12,24 @@ from kit import preflight
 
 
 class GateTest(SandboxTest):
+    def test_kit_pr_keeps_the_description_on_github_and_the_changelog_short(self):
+        sb = self.sb
+        sb.branch("receipts")
+        sb.commit({"app/about.txt": "Receipts\n"}, "About")
+        summary = "Download receipts"
+        description = "Customers can now get receipts without calling support."
+        details = "Reuses the payment API."
+        args = ["pr", "--summary", summary, "--description", description, "--technical-details", details]
+        opened = sb.kit_run(args, sb.agent, "agent").stdout
+        number = int(opened.split("PR #")[1].split()[0])
+        self.assertNotIn("Tip:", opened)
+        sb.kit_run(["pr", "--summary", "Find your receipts"], sb.agent, "agent")
+        body = sb.fake("x").get_pr("org/app", number)["body"]
+        self.assertIn("Find your receipts\n\n## What changes and why\n\n" + description + "\n\n## Technical details\n\n" + details, body)
+        self.assertEqual(body.count(description), 1)
+        path = git(["diff", "--name-only", "upstream/main..HEAD", "--", "changelog.d"], sb.agent)
+        self.assertEqual(git(["show", "HEAD:" + path], sb.agent), summary)
+
     def test_planted_violation_turns_the_pr_red(self):
         sb = self.sb
         sb.branch("debug-log")
@@ -58,6 +76,7 @@ class GateTest(SandboxTest):
         sb.commit({"app/main.py": "print('hi')\n"}, "Shorter greeting")
         sb.commit({"app/main.py": "print('hi!')\n"}, "Louder greeting")
         out = sb.kit_run(["pr", "--session", "test:session-1"], sb.agent, "agent").stdout
+        self.assertIn("--description", out)
         number = int(out.split("PR #")[1].split()[0])
         self.assertEqual(sb.fake("x").get_pr("org/app", number)["title"], "Shorter greeting")
 
@@ -302,6 +321,7 @@ class UpgradeTest(unittest.TestCase):
             body = sb.fake("x").get_pr("org/app", number)["body"]
             self.assertEqual(preflight.check_body(body, [h for h, _ in preflight.HABITS]), [])
             self.assertIn("Plan and design first: applied", body)
+            self.assertIn("the Runner will use release-1", body)
             self.assertIn("Clean up old patterns: skipped: kit version change made by `kit upgrade`", body)
             self.assertIn("Script the chore: applied", body)
             with open(pyz("release-1") + ".sha256") as handle:

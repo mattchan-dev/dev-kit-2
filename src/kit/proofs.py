@@ -49,6 +49,8 @@ from kit import errors, gitutil, preflight, secretguard
 from kit.settings import Row, Settings, parse_rows
 
 EVIDENCE_DIR = ".kit/evidence"
+TESTING_HEADING = "## Testing and evidence"
+RUNNER_RESULTS = "<!-- kit:runner-results -->"
 PROOF_KINDS = ("feature", "property", "model")
 IMAGE = (".png", ".jpg", ".jpeg", ".gif")
 VIDEO = (".mp4", ".mov", ".webm")
@@ -565,16 +567,38 @@ def save_summary(evidence_root: str, results: List[Dict[str, Any]], head: str = 
     return path
 
 
-def body_section(summary: Optional[Dict[str, Any]], fresh: bool) -> List[str]:
-    """The PR body's evidence lines from the author's own `kit test-drive` (advisory; the runner's comment decides)."""
-    if not summary:
-        return []
-    lines = ["## Evidence (author's `kit test-drive`; the Runner's evidence comment is the one that counts)", ""]
+def body_section(summary: Optional[Dict[str, Any]], fresh: bool, comment_url: str = "") -> List[str]:
+    """Show the author's results only when readers can inspect the published proof."""
+    lines = [TESTING_HEADING, "", RUNNER_RESULTS + "Runner results pending.", ""]
+    if not summary or not summary.get("results"):
+        return lines + ["No author test results were supplied.", ""]
     if not fresh:
         return lines + ["Stale: it ran on another commit or with uncommitted changes. Run `kit test-drive` again.", ""]
+    if not comment_url:
+        return lines + ["The author's evidence is unavailable.", ""]
+    lines.extend(["[View the author's test output and files](%s)" % comment_url, ""])
     for line in verdict_lines(summary.get("results") or []):
         lines.append("- " + line if not line.startswith("  ") else "  " + line.strip())
     return lines + [""]
+
+
+def with_runner_results(body: str, results: str) -> str:
+    """Replace only the Runner's line. Older and automated PRs may have no testing section yet."""
+    line = RUNNER_RESULTS + results
+    lines = body.splitlines()
+    for index, existing in enumerate(lines):
+        if existing.startswith(RUNNER_RESULTS):
+            lines[index] = line
+            break
+    else:
+        if TESTING_HEADING in lines:
+            start = lines.index(TESTING_HEADING) + 1
+            lines[start:start] = ["", line]
+        else:
+            span = preflight.section_span(lines)
+            start = span[0] if span else len(lines)
+            lines[start:start] = [TESTING_HEADING, "", line, ""]
+    return "\n".join(lines) + "\n"
 
 
 DOC_ONLY = ("docs/", "changelog.d/")

@@ -45,8 +45,11 @@ LINE = re.compile(r"^\s*[-*]\s*(?:\[[ xX]\]\s*|[\u2705\u2b1c\u2796]\ufe0f?\s*)?(
 CHECKBOX = re.compile(r"^\s*[-*]\s*\[(?P<mark>[ xX])\]\s*(?P<text>.+?)\s*$")
 
 
-def sign_off_url(repo: str, number: int, comment_id: int) -> str:
+def comment_url(repo: str, number: int, comment_id: int) -> str:
     return "https://github.com/%s/pull/%d#issuecomment-%d" % (repo, number, comment_id)
+
+
+sign_off_url = comment_url
 
 
 def split_sign_off_link(body: str) -> Tuple[str, str]:

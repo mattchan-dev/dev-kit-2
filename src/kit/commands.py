@@ -111,8 +111,11 @@ def cmd_merge(args) -> int:
     host = hostmod.load()
     gh = github.for_role("gatekeeper", host.github())
     ws = runner.Workspace(args.repo, gh, host, target=args.into)
-    ws.fetch()
-    commit = runner.merge(ws, args.pr, ws.settings_at(ws.tip()))
+    with runner.pr_lock(ws, args.pr) as mine:
+        if not mine:
+            raise errors.KitError("PR #%d is already being checked or merged" % args.pr)
+        with ws.git_lock():
+            commit = runner.merge(ws, args.pr)
     print("merged PR #%d as %s (the certified tree)" % (args.pr, commit[:12]))
     return 0
 
@@ -279,8 +282,10 @@ def cmd_host_switch(args) -> int:
 
 
 @command("pr", "Open or update the PR for this branch and do the per-PR chores (changelog entry, session line, preflight list)",
-         "kit pr --summary \"Add sign-in with email\"",
+         'kit pr --summary "Sign in with email" --description "People without a work account can now sign in with a link sent to their inbox."',
          [opt("--summary", default="", help="one line for users; becomes the changelog entry"), opt("--title", default=""),
+          opt("--description", help="in plain language, what was the problem, who benefits, and what changes for them?"),
+          opt("--technical-details", help="optional implementation notes for reviewers (pass an empty string to remove)"),
           opt("--session", default="", help="tool:id of the session that wrote this (detected for Claude and Codex)"),
           opt("--mark", action="append", default=[], help='a preflight mark, e.g. "Design first: applied" (repeatable)'),
           opt("--watch", action="store_true", help="then wait for the Runner's results on this commit and print the To fix list (exit 0 nothing open, 3 items open, 4 the round limit stopped the loop)"),
@@ -292,8 +297,10 @@ def cmd_host_switch(args) -> int:
 def cmd_pr(args) -> int:
     root = repo_root()
     result = prcmd.run(root, settings_here(root), args.summary, args.title, args.session, push=not args.no_push, marks=args.mark,
-                         features=args.feature)
+                       features=args.feature, description=args.description, technical_details=args.technical_details)
     print("%s PR #%d in %s" % ("updated" if result["updated"] else "opened", result["number"], result["repo"]))
+    if not result["updated"] and not args.description and "\n" not in args.summary.strip():
+        print("Tip: use --description to explain the problem and what changes for people in plain language.")
     if result["evidence"]:
         print(result["evidence"])
     for line in result["unmarked"]:
@@ -553,6 +560,8 @@ def cmd_upgrade(args) -> int:
     print("%s on branch %s" % (summary, branch))
     if not args.no_pr:
         result = prcmd.run(root, settings_here(root), args.summary or summary, summary, marks=args.mark,
+                           description="After this merges, contributors and the Runner will use %s for this project's checks. "
+                                       "The change updates the checking tool and its version record. Application code stays the same." % version,
                            kit_made=upgrademod.PREFLIGHT_REASON, kit_made_paths=upgrademod.PREFLIGHT_PATHS)
         print("opened PR #%d" % result["number"])
     return 0

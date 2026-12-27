@@ -10,7 +10,7 @@ Review loop: the Runner keeps one To fix comment per PR with failed checks, revi
 
 How the agent is woken: `kit pr --watch` waits for the Runner's results on the agent's commit. `kit watch` starts a new agent session when the list gets new items (a new push or a new Owner comment) and no session is on it, and `kit watch install` runs it every 2 minutes on the agent's always-on machine. A claim comment on the PR keeps a second host off it.
 
-What holds the merge: the Owner's items, until the Owner ticks them. A trusted reviewer's blocker, until it is fixed, the Owner ticks it, or that reviewer accepts the agent's defer or won't-fix answer. Notes are fixed in the PR too: after a review with only notes the agent pushes once more to fix them, and notes on that push are not owed. The loop ends there unless that review finds a blocker or a should-fix, which are followed up as usual. Nothing is filed for later by itself; the agent files a note only when it belongs outside the PR. When peer review still blocks a passing head, the Owner can override it for that head with a tick and an `owner-override: <reason>` comment.
+What holds the merge: the Owner's items, until the Owner ticks them. A trusted reviewer's blocker, until it is fixed, the Owner ticks it, or that reviewer accepts the agent's defer or won't-fix answer. Notes are fixed in the PR too: after a review with only notes the agent pushes once more to fix them, and notes on that push are not owed. The loop ends there unless that review finds a blocker or a should-fix, which are followed up as usual. Nothing is filed for later by itself; the agent files a note only when it belongs outside the PR. Where review is required, a tested reviewer must finish in a fresh session. The Owner can override a completed review for that head with a tick and an `owner-override: <reason>` comment.
 
 `kit check` on an agent's machine reuses a check's pass on exactly the same code; `kit check --no-cache` or `cache=no` on a check row runs it fresh, and the Runner always runs every check.
 
@@ -27,6 +27,20 @@ Set up:
 - Scheduled runs, stats and auto-merge: [docs/setup/automation.md](docs/setup/automation.md).
 
 Where things stand: [docs/STATUS.md](docs/STATUS.md).
+
+## Writing a pull request
+
+Write for someone who knows the product and has never opened the code. Start with what changes for them. Explain the problem in a few sentences, who it affects and what they need to do. A concrete example often helps. Save implementation details for reviewers who need them.
+
+```sh
+kit pr --summary "Download receipts from your order history" \
+  --description "Customers used to contact support for a receipt. They can now open a past order and select Download receipt, including for orders placed before this change." \
+  --technical-details "The download uses the existing receipt service and checks that the order belongs to the signed-in customer."
+```
+
+The summary goes in the changelog. The explanation and optional technical details appear on the PR before the checks. Later pushes keep both sections. Pass either flag again to revise that section, or use `--technical-details ""` to remove outdated details.
+
+Use plain language. If an image would make the change easier to understand, consider including one. Text alone is usually enough. Under **Testing and evidence**, readers can open the author's published proof and the Runner's check results. If the Runner ran feature proofs, it links those too. Show the actual output or link to it for any other testing you mention.
 
 ## Dashboard
 
@@ -53,12 +67,12 @@ The code layout (src, tests, scripts and how kit.pyz is built) is in `docs/overv
 ```mermaid
 flowchart TD
     agent[Agent: kit pr] --> build[Runner: build the merge]
-    build --> check[Runner: full check and review]
+    build --> check[Runner: full check, certificate and review]
     check --> tofix[To fix list]
     tofix -- items open --> agent
     tofix -- round limit reached --> owner
     tofix -- nothing open --> owner[Owner: ticks and approval]
-    owner --> merge[Gatekeeper: sign and merge to main]
+    owner --> merge[Poll or merge-ready: verify the gate and merge]
 ```
 
 A release is its own small path, after the merge:
@@ -75,9 +89,9 @@ On a Runner host the kit runs like this:
 
 ```mermaid
 flowchart LR
-    pyz[kit.pyz + kit.lock in each project] -->|certified pin, checksum-checked| pinned[pinned kit: poll, nightly, release run, maintenance, dashboard]
+    pyz[kit.pyz + kit.lock in each project] -->|certified pin, checksum-checked| pinned[pinned kit: poll, merge-ready, nightly, release run, maintenance, dashboard]
     pyz -.->|sudo kit host update-launcher: copy from the poll's clone| launcher[launcher: sweep, audit]
     launcher -->|hands over| pinned
 ```
 
-On a Runner host, `/usr/local/lib/kit/kit.pyz` is a launcher. The poll, nightly, release run, maintenance and dashboard hand over to the kit each project's `kit.lock` pins on the newest commit the gate let through, so a new release needs no install there. A kit from before that rule is not handed over to. The sweep and the audit run the launcher itself, and `kit host check` says when to update it ([docs/setup/automation.md](docs/setup/automation.md)).
+On a Runner host, `/usr/local/lib/kit/kit.pyz` is a launcher. The poll, merge-ready, nightly, release run, maintenance and dashboard hand over to the kit each project's `kit.lock` pins on the newest commit the gate let through, so a new release needs no install there. A kit from before that rule is not handed over to. The sweep and the audit run the launcher itself, and `kit host check` says when to update it ([docs/setup/automation.md](docs/setup/automation.md)).

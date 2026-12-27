@@ -383,14 +383,14 @@ def slot(queue: str, command: str = "", check: str = "") -> Iterator[None]:
 
 
 def _stop_group(proc: subprocess.Popen) -> None:
-    for sig, grace in ((signal.SIGTERM, 2), (signal.SIGKILL, 5)):
-        with contextlib.suppress(OSError):
-            os.killpg(proc.pid, sig)
-        try:
-            proc.wait(grace)
-            return
-        except subprocess.TimeoutExpired:
-            continue
+    with contextlib.suppress(OSError):
+        os.killpg(proc.pid, signal.SIGTERM)
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        proc.wait(2)
+    with contextlib.suppress(OSError):
+        os.killpg(proc.pid, signal.SIGKILL)
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        proc.wait(5)
 
 
 def _open_log(name: str):
@@ -440,7 +440,12 @@ def _run_capped(cmd: List[str], cap: Optional[float], cwd: Optional[str], env: O
         overran = True
         _stop_group(proc)
         code = OVERRUN_EXIT
-    reader.join(5)
+    except BaseException:
+        _stop_group(proc)
+        raise
+    finally:
+        reader.join(5)
+        proc.stdout.close()
     return code, b"".join(chunks).decode("utf-8", "replace"), overran
 
 

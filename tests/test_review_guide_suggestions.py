@@ -162,6 +162,7 @@ class SuggestionsSandboxTest(SandboxTest):
                                'option  review-guide  docs/REVIEW.md\n' % self.tool)
         self.extra_files = {"docs/REVIEW.md": GUIDE}
         super().setUp()
+        self.sb.kit_run(["peer-review", "--test", "claude", "--repo", "org/app"], self.sb.dir, "kit-gatekeeper[bot]")
 
     def tearDown(self):
         for suffix in ("", ".lessons", ".guide", ".rejected", ".fail", ".reword"):

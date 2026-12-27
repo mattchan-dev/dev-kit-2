@@ -124,6 +124,20 @@ class HotspotsCountModelRowsTest(unittest.TestCase):
 
 
 class LifecycleModelTest(unittest.TestCase):
+    def test_both_mergers_wait_for_review_and_recheck_the_pair_under_the_lock(self):
+        def step(state, name):
+            return dict(pr_lifecycle.steps(state, False))[name]
+        approved = step(pr_lifecycle.START, "Owner approves")
+        pending = step(approved, "poll: pass saved before review")
+        ready = step(pending, "poll: review finishes")
+        for job in ("poll", "merge-ready"):
+            self.assertEqual(step(step(pending, job + ": lock"), job + ": release"), pending)
+            locked = step(ready, job + ": lock")
+            self.assertFalse(any(name.endswith(": lock") for name, _ in pr_lifecycle.steps(locked, False)))
+            self.assertTrue(step(locked, job + ": merge").merged)
+            for movement in ("push", "main moves"):
+                self.assertFalse(step(step(locked, movement), job + ": release").merged)
+
     def test_every_invariant_holds_on_the_kit_as_it_is(self):
         with small():
             result = pr_lifecycle.explore()

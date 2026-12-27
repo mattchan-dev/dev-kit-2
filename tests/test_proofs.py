@@ -53,6 +53,12 @@ class ProofGateTest(SandboxTest):
         status = comment(sb, number, "<!-- kit:status -->")
         self.assertIn("FAIL **proofs**", status)
         evidence = comment(sb, number, "<!-- kit:evidence -->")
+        gh = sb.fake("agent")
+        body = gh.get_pr("org/app", number)["body"]
+        for marker in ("<!-- kit:status -->", "<!-- kit:evidence -->"):
+            ident = gh.find_comment("org/app", number, marker)["id"]
+            self.assertIn("https://github.com/org/app/pull/%d#issuecomment-%d" % (number, ident), body)
+        self.assertNotIn("results pending", body)
         self.assertIn("**greets the user** (required): **FAILS**", evidence)
         self.assertIn("app said: helo", evidence)
         self.assertIn("```mermaid", evidence)
@@ -108,7 +114,8 @@ class AgentSideTest(SandboxTest):
         self.assertEqual(git(["status", "--porcelain"], sb.agent), "", "evidence is git-ignored")
         number = sb.open_pr("About page")
         body = sb.fake("agent").get_pr("org/app", number)["body"]
-        self.assertIn("## Evidence (author's `kit test-drive`", body)
+        self.assertIn("## Testing and evidence", body)
+        self.assertIn("[View the author's test output and files]", body)
         self.assertIn('feature "greets the user": works', body)
         one = sb.kit_run(["test-drive", "--feature", "greets the user"], sb.agent, "agent")
         self.assertNotIn("about page", one.stdout)

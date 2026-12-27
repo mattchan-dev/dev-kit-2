@@ -20,10 +20,12 @@ REF = "refs/kit/hosts"
 
 def load(git_dir: str, env: Optional[Dict[str, str]] = None) -> Tuple[Dict[str, Any], Optional[str]]:
     """(registry, commit it was read from). Fetches the remote ref first."""
-    gitutil.run(["fetch", "-q", "--no-tags", "origin", "+%s:%s" % (REF, REF)], cwd=git_dir, env=env, check=False)
+    fetched = gitutil.run(["fetch", "-q", "--no-tags", "origin", "+%s:%s" % (REF, REF)], cwd=git_dir, env=env, check=False)
     commit = gitutil.rev(REF, cwd=git_dir)
     if not commit:
         return {"active": None, "state": "none", "hosts": {}, "epoch": 0}, None
+    if fetched.returncode:
+        raise errors.KitError("cannot refresh the Runner host registry. Refusing to use a cached active host")
     data = json.loads(gitutil.show(REF, "hosts.json", cwd=git_dir) or "{}")
     data.setdefault("hosts", {})
     return data, commit

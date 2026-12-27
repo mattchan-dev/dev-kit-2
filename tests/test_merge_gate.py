@@ -44,6 +44,23 @@ class MergeBlockersTest(unittest.TestCase):
 
 
 class MergeGateSandboxTest(ReviewBase):
+    def test_an_untested_review_blocks_all_three_merge_paths_until_a_fresh_tested_verdict(self):
+        sb = self.sb
+        number = self.pr({"app/util.py": "X = 1\n"}, "Wait for a real review")
+        sb.approve(number)
+        self.assertIn("no finished peer review", sb.poll()["waiting"][0]["why"])
+        actor = "kit-gatekeeper[bot]"
+        command = ["runner", "merge-ready", "--repo", "org/app"]
+        self.assertIn("no finished peer review", sb.kit_run(command, sb.dir, actor).stdout)
+        manual = sb.kit_run(["merge", "--repo", "org/app", "--pr", str(number)], sb.dir, actor, check=False)
+        self.assertNotEqual(manual.returncode, 0)
+        self.assertIn("no finished peer review", manual.stderr)
+        self.trust_tools("test")
+        self.assertIn("no finished peer review", sb.kit_run(command, sb.dir, actor).stdout)
+        sb.kit_run(["peer-review", "--repo", "org/app", "--pr", str(number), "--again"], sb.dir, actor)
+        ready = json.loads(sb.kit_run(command, sb.dir, actor).stdout.splitlines()[-1])
+        self.assertEqual(ready["merged"], [number])
+
     def to_fix(self, number):
         return self.sb.fake("x").find_comment("org/app", number, tofix.MARKER)
 

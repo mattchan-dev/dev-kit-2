@@ -60,6 +60,7 @@ class ScheduledRunsTest(SandboxTest):
         if nightly["pr"]:
             pr = gh.get_pr("org/app", nightly["pr"])
             self.assertEqual(pr["title"], "Nightly: flaky list in STATUS")
+            self.assertIn("checks that sometimes fail", pr["body"])
             self.assertEqual(preflight.check_body(pr["body"], [h for h, _ in preflight.HABITS]), [])
         release = self.gk("runner", "release-run")
         self.assertEqual(release["broken"], ["shows the about page"])
@@ -70,6 +71,7 @@ class ScheduledRunsTest(SandboxTest):
         self.assertTrue(bot["pr"], bot)
         bot_pr = gh.get_pr("org/app", bot["pr"])
         self.assertEqual(bot_pr["title"], "refresh: refresh data")
+        self.assertIn("refresh data changed 1 file.", bot_pr["body"])
         self.assertEqual(git(["show", "kit/bot-refresh:data/refresh.txt"], sb.base), "refreshed")
         out = sb.kit_run(["runner", "maintenance", "--repo", "org/app"], sb.dir, "kit-gatekeeper[bot]").stdout
         self.assertIn("no maintenance bot due", out)
@@ -360,8 +362,9 @@ class MergeGateTest(unittest.TestCase):
     """runner.merge() never auto-merges a PR that neither the Owner nor a trusted reviewer approved."""
 
     def ws(self, reviews):
-        pr = {"number": 7, "head_sha": "h" * 40, "author": "agent"}
+        pr = {"number": 7, "head_sha": "h" * 40, "author": "agent", "state": "open", "base": "main"}
         ws = mock.Mock()
+        ws.target = "main"
         ws.tip.return_value = "b" * 40
         ws.gh.get_pr.return_value = pr
         ws.gh.reviews.return_value = []
@@ -370,7 +373,7 @@ class MergeGateTest(unittest.TestCase):
 
     def merge(self, reviews):
         settings = load_text("role owner github=owner\nrole agent github=agent\n")
-        record = {"ok": True, "sign_off": [], "tree": "t" * 40, "base": "b" * 40}
+        record = {"ok": True, "sign_off": [], "tree": "t" * 40, "base": "b" * 40, "pr_head": "h" * 40}
         return runner.merge(self.ws(reviews), 7, settings, record, {"on": True})
 
     def test_auto_merge_without_a_counting_review_is_refused(self):

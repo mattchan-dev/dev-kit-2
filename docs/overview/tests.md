@@ -10,7 +10,7 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 
 - `layout_cases.py`: the ported iOS layout cases used by `test_layout.py`.
 
-- `models/pr_lifecycle.py`: the `runner pr lifecycle` model row: an explicit-state check of the Runner's PR lifecycle over every order of poll, push, approve, tick, answer, merge and main moving on, with the kit's own merge gate and To fix list, and notes owed for one tidy-up round at most (`tidy-once`); prints the shortest trace that breaks an invariant (`--old-carry` shows the Dec 18 bug).
+- `models/pr_lifecycle.py`: the `runner pr lifecycle` model row: an explicit-state check of the Runner's PR lifecycle over every order of poll, push, review completion, approve, tick, answer, both mergers taking the PR lock and main moving on, with the kit's own merge gate and To fix list, and notes owed for one tidy-up round at most (`tidy-once`); prints the shortest trace that breaks an invariant (`--old-carry` shows the Dec 18 bug).
 
 - `old_repo.py`: a made-up iOS repo on dev-kit 1.x, for the install tests and proof.
 
@@ -32,7 +32,7 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 
 - `proofs/install_migrates.py`: the `install migrates` feature proof: `kit install --dry-run`, then `kit install`, on `old_repo.py`; every hand-written line, ticket and link survives and the installed quick check passes.
 
-- `proofs/merge_gate.py`: the `merge gate` feature proof: a trusted reviewer raises a blocker, the Owner approves and the Runner still holds the merge until the Owner ticks it. Runs on the verify driver.
+- `proofs/merge_gate.py`: the `merge gate` feature proof: a trusted reviewer raises a blocker, the Owner approves and the merge-ready job still holds the merge until the Owner ticks it. Runs on the verify driver.
 
 - `proofs/model_row.py`: the `model rows` feature proof, on the verify driver: a project with an order status and a `model` row; the hotspots report names the row and the Runner writes Formal model applied.
 
@@ -54,7 +54,7 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 
 - `proofs/review_items_survive.py`: the `review items survive a failed check` feature proof, on the verify driver: a reviewer raises two items, the next push breaks the tests, and the To fix list keeps both beside the failed check.
 
-- `proofs/review_loop.py`: the `review loop` feature proof: a reviewer blocker and an Owner comment reach the agent (a stranger's comment is ignored), the agent answers with `kit answer`, `kit pr --watch` wakes, and the round limit stops the loop; the answer comment and the PR body link to the sign-off box.
+- `proofs/review_loop.py`: the `review loop` feature proof: a reviewer blocker and an Owner comment reach the agent (a stranger's comment is ignored), the agent answers with `kit answer`, `kit pr --watch` wakes, and the round limit stops the loop; the answer comment and the PR body link to the sign-off box. The second review sees the full PR and the new test separately.
 
 - `proofs/reviewer_agreement.py`: the `reviewer agreement` feature proof: a declined blocker accepted on a re-review of the same head merges with the Owner's approval; a changes verdict with nothing to answer merges after the Owner's override tick and reason.
 
@@ -82,7 +82,7 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 
 - `test_app.py`: the App manifest flow against a fake GitHub, and finding the install afterwards with a real RSA key made at run time.
 
-- `test_author_evidence.py`: `kit pr` publishes the author's test-drive evidence (ref on the fork, one comment, text excerpts, stale and failed-push cases, unsafe files kept out).
+- `test_author_evidence.py`: `kit pr` publishes the author's test-drive evidence (ref on the fork, one comment, links to the actual output, text excerpts, stale and failed-push cases, unsafe files kept out).
 
 - `test_automation.py`: release 4's "done when" (scheduled runs merge nothing; auto-merge conditions, opt-in, outsider door lines ignored, the merge gate) and the repo view, plus the state.json lock (no lost updates).
 
@@ -128,6 +128,8 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 
 - `test_merge_gate.py`: the To fix merge gate (Owner items, trusted blockers, the Owner's tick override, an Owner comment after approval still holds the merge).
 
+- `test_merge_ready.py`: covers concurrent checks, stale passes, busy PRs, inactive hosts, the full check timeout and both job schedules.
+
 - `test_model_rows.py`: the `model` row kind, the Formal model mark it earns, model rows in the hotspots report, and the lifecycle model holding, with each invariant breaking when the kit helper or model rule it rests on is dropped.
 
 - `test_new_feature_proof.py`: the Runner judges the author's posted proof of a feature row new in the PR without running it: the author-summary line, each way a run does not count, the Feature proof mark and its skip reason, the reviewer prompt, and a sandbox PR adding a row (fresh run applied, stale run skipped).
@@ -142,7 +144,7 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 
 - `test_pinned_kit.py`: the scheduled jobs (but the sweep and the audit) and the dashboard service run with the kit main pins, up or down, with no install; a checksum mismatch refuses (the dashboard keeps serving its own kit); the dashboard exits 75 on a new pin and its service restarts on any exit; several repos where some hand over and some fail; the install line run for real (fresh folder, checksum before and after; generated kit.lock values never run as shell); a kit without the certified-pin rule (built from this checkout with the capability taken out, so no git history is needed) is never handed over to; the pin watcher survives an error; every command's line (and every kind of option) rebuilt from its parsed args parses back the same; the sweep and the audit never follow a pin; a changed cached judge is written again, and many writers at once never leave a partial one.
 
-- `test_pr_body_login.py`: the PR body shows plain marks the preflight check still reads, and the Agent's login comes from its own token.
+- `test_pr_body_login.py`: covers the order and preservation of PR explanations, optional technical details, reserved lines, preflight marks and the Agent's login. The fake GitHub tests in `test_gate.py` and the PR evidence proof check the posted description.
 
 - `test_proof_safety.py`: release 2 review fixes: multi-line secrets scrubbed whole, safe evidence files only, capped proof history, a failed evidence push keeps the verdict.
 
@@ -158,7 +160,7 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 
 - `test_review_hardening.py`: release 3's unit cases (yes rules, verdict parser, trust, the live test's network probe, process-group timeout, both-way host check, Agent token, /tmp drop folders, launchd log path).
 
-- `test_review_loop.py`: the review loop (findings, Owner comments only, answers, ticks, `kit pr --watch` reading only the Gatekeeper's list, the scheduled watcher, the round limit).
+- `test_review_loop.py`: the review loop (first and follow-up reviews, fallback to the full PR, findings, Owner comments only, answers, ticks, `kit pr --watch` reading only the Gatekeeper's list, the scheduled watcher, the round limit).
 
 - `test_rules.py`: small rule cases.
 

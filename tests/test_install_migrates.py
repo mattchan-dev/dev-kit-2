@@ -688,6 +688,7 @@ class OwnerActionsRuleTest(Repo):
             root = self.repo(files)
             self.installed(root)
             self.assertIn(self.RULE, self.text(root, "CLAUDE.md"), files)
+            self.assertIn("open or update the PR without asking for permission", self.text(root, "AGENTS.md"), files)
             self.assertEqual("Keep me." in self.text(root, "AGENTS.md"), "README.md" not in files)
 
     def test_a_separate_claude_file_that_never_names_agents_md_is_noted(self):

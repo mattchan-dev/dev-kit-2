@@ -2,7 +2,15 @@
 
 ## Scheduled runs
 
-`kit host setup` installs these jobs on the Runner host (launchd on macOS, systemd timers on Linux), run as the gatekeeper user. Each opens a PR or posts a report (a GitHub issue). None merges anything: their PRs go through the same gate and the Owner's yes.
+`kit host setup` installs these jobs on the Runner host (launchd on macOS, systemd timers on Linux), run as the gatekeeper user. The poll checks PRs and merges eligible ones. A second job, `kit runner merge-ready --all`, looks for approvals every two minutes while the poll is busy. Both jobs use the same merge gate.
+
+### When an approved PR can merge
+
+The active host looks for a saved pass for the PR number, current target tip and current head. It skips a busy PR and never starts checks, proofs or reviews in the merge job. The Gatekeeper verifies the certificate, approval, review, To fix list, sign-off and secrets before pushing. A moved target needs another poll and another check. Aim for about three minutes from approval when all gates are clear. A blocked review, a busy PR or slow network can take longer.
+
+A PR full check has one hour once it gets a heavy slot, shared by its check rows, retries and proofs. On expiry the Runner stops the command group and posts a failed check without signing a certificate. Waiting for a slot and the reviewer's own timeout are separate.
+
+Before upgrading a repo with a Codex reviewer, verify `kit peer-review --test codex --repo <org>/<repo>` on its active Runner as the Gatekeeper. After all repos are pinned, the Owner updates the launcher, previews `kit host setup` and applies it once per host with `sudo kit host setup --apply` to install the new job. Updating a launcher alone leaves the existing schedule in place. An older pin without this command gets a skip message. To run just one repo use `kit runner merge-ready --repo <org>/<repo>`.
 
 Which kit runs them:
 
@@ -15,6 +23,7 @@ Which kit runs them:
 
 | Run | Command | When | Output |
 |---|---|---|---|
+| Merge approved PRs | `kit runner merge-ready --all` | every 120 seconds | Eligible certified PRs merge independently of checks in other repos. |
 | Nightly | `kit runner nightly --all` | daily | Full check and test-drive on `main`, rules over every file, required docs present. There is no PR, so no preflight list to check. A failure becomes an issue "kit nightly: <date> failed on main". The flaky list for `docs/STATUS.md` arrives as the PR "Nightly: flaky list in STATUS" (branch `kit/nightly-numbers`). |
 | Release run | `kit runner release-run --repo <org>/<repo>` | before a release, on request | Every feature proof and the verify driver on `main`, as a user would go through the app. The issue "kit release run <date>: <commit>" lists each feature, works or fails, with the command that reproduces a failure. Agents take one failure each and open a fix PR with `kit pr`. |
 | Maintenance bots | `kit runner maintenance --all` | daily (a bot runs at most once per its `every=daily` or `every=weekly`) | Each due `maintenance` row runs as the runner user on a copy of `main`. If it changed files, the Gatekeeper opens a PR on branch `kit/bot-<name>` with exactly that change (checked for secrets first). A bot that fails, or runs past its `timeout=` (seconds, default 3600; the bot and everything it started are stopped), gets an issue. |

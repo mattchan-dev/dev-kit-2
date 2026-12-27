@@ -67,6 +67,8 @@ class AuthorEvidenceTest(SandboxTest):
         self.assertNotIn("report line 5\n", body)
         self.assertIn('{"status": "ok", "rows": 3}', body)
         pr_body = sb.fake("agent").get_pr("org/app", number)["body"]
+        self.assertIn("[View the author's test output and files](https://github.com/org/app/pull/%d#issuecomment-%d)" %
+                      (number, comments[0]["id"]), pr_body)
         self.assertIn("evidence [%s](https://github.com/agent/app/tree/%s)" % (commit[:7], commit), pr_body)
 
     def test_unsafe_files_never_reach_the_ref_and_a_token_in_a_log_is_scrubbed(self):
@@ -116,6 +118,8 @@ class AuthorEvidenceTest(SandboxTest):
         self.assertEqual(self.author_comments(number), [])
         body = sb.fake("agent").get_pr("org/app", number)["body"]
         self.assertIn("Evidence not published:", body)
+        self.assertNotIn("View the author's test output", body)
+        self.assertNotIn('feature "greets the user": works', body)
         self.assertIn("`kit pr` still opened the PR", body)
 
     def test_test_drive_empties_each_proof_folder_and_only_named_proof_folders_are_published(self):
@@ -133,6 +137,16 @@ class AuthorEvidenceTest(SandboxTest):
 
 
 class RenderTextEvidenceTest(unittest.TestCase):
+    def test_refreshing_links_keeps_the_description_and_author_output(self):
+        for original in ("Summary\n\n## Preflight\n", "Summary\n\n## Testing and evidence\n\nAuthor output\n"):
+            first = proofs.with_runner_results(original, "Old check")
+            updated = proofs.with_runner_results(first, "New check")
+            self.assertEqual(updated.count(proofs.TESTING_HEADING), 1)
+            self.assertNotIn("Old check", updated)
+            self.assertEqual(updated, proofs.with_runner_results(updated, "New check"))
+            self.assertIn(original.strip().splitlines()[-1], updated)
+            self.assertTrue(updated.startswith("Summary"))
+
     def render(self, text):
         files = [{"path": "f/out.log", "size": len(text)}]
         results = [{"feature": "f", "ok": True, "required": False, "evidence_dir": "f", "command": "kit report"}]

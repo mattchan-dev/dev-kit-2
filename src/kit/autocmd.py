@@ -79,6 +79,14 @@ def cmd_maintenance(args) -> int:
     return each_repo(args, work, "runner maintenance")
 
 
+@command("runner merge-ready", "Merge eligible PRs using saved passes without starting checks or reviews",
+         "kit runner merge-ready --all", [opt("--repo"), opt("--all", action="store_true")], runnable_example=False)
+def cmd_merge_ready(args) -> int:
+    def work(ws: runner.Workspace, _settings: Settings, _runner_user: Optional[str]) -> None:
+        print(json.dumps(runner.merge_ready(ws), sort_keys=True))
+    return each_repo(args, work, "runner merge-ready")
+
+
 @command("runner sweep", "Auto-revert sweep: every commit on main needs a pass certificate; others get a revert PR",
          "kit runner sweep --repo my-org/my-app", [opt("--repo"), opt("--all", action="store_true")], runnable_example=False)
 def cmd_runner_sweep(args) -> int:
@@ -90,7 +98,7 @@ def cmd_runner_sweep(args) -> int:
         return None if active in (None, ws.host.name()) else "standby host; the active host (%s) sweeps" % active
 
     def work(ws: runner.Workspace, settings: Settings, _runner_user: Optional[str]) -> None:
-        actions = ws.update_state(lambda state: runner.auto_revert(ws, settings, state))
+        actions = runner.sweep(ws, settings)
         print("%s: %s" % (ws.repo, "; ".join(actions) or "every commit has a pass certificate"))
     return each_repo(args, work, "runner sweep", follow_pin=False, skip_reason=standby)
 

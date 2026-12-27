@@ -9,6 +9,8 @@ runner.poll, which lists only open PRs, it never polls a merged one) and the rev
 
 Invariants, each checked against the model's own record of what happened, not against the gate's answer:
     certified     nothing merges without a passing full check (its certificate) for the current head and main tip
+    reviewed      a saved pass alone cannot merge while the review is pending
+    locked        one merger owns the PR lock and its saved head and target tip are still current
     cleared       nothing merges with an open blocker or a sign-off line still waiting
     once          nothing merges twice
     approval      a new push always needs a new approval: the merged head is the one the Owner approved last
@@ -37,7 +39,7 @@ OWNER_FILE = ("owner-file", "owner-only file changed: kit-settings")
 FINDINGS = {"none": (), "blocker": (("blocker", "handle an empty list"),), "should-fix": (("should-fix", "name the helper"),),
             "note": (("note", "say why in the docstring"),)}
 POLLS_OPEN_PRS_ONLY = True
-INVARIANTS = ["certified", "cleared", "once", "approval", "carry", "no-revert", "loop-ends", "tidy-once"]
+INVARIANTS = ["certified", "reviewed", "locked", "cleared", "once", "approval", "carry", "no-revert", "loop-ends", "tidy-once"]
 
 
 class State(NamedTuple):
@@ -52,6 +54,7 @@ class State(NamedTuple):
     merged: Tuple[Tuple[int, int], ...]
     pr_state: str
     tidy: int
+    merger: Optional[Tuple[str, int, int]] = None
 
 
 START = State(0, 0, frozenset(), (), (), -1, frozenset(), frozenset(), (), "open", -1)
@@ -125,7 +128,7 @@ def sign_off_waiting(state: State, fix: Dict[str, Any], approved: bool) -> List[
 def gate(state: State, old_carry: bool) -> bool:
     """runner.merge's refusals, in its order: no passing check for this head and tip, no Owner approval of this head,
     a blocking To fix item, a sign-off line still waiting."""
-    if verdict(state) is not True:
+    if verdict(state) is not True or (state.head, state.main) not in dict(state.reviews):
         return False
     approved = runner.owner_approved(GitHub(state), REPO, pr_of(state), OWNER)
     if not approved:
@@ -162,16 +165,28 @@ def steps(state: State, old_carry: bool) -> Iterator[Tuple[str, State]]:
         yield "auto-revert", state._replace(pr_state="open", main=state.main + 1)
     if state.pr_state == "merged" and POLLS_OPEN_PRS_ONLY:
         return
-    if verdict(state) is None:
+    if state.merger:
+        job, head, main = state.merger
+        if (head, main) == (state.head, state.main) and gate(state, old_carry):
+            yield job + ": merge", state._replace(merger=None, merged=state.merged + ((head, main),),
+                                                   pr_state="merged", main=main + 1)
+        else:
+            yield job + ": release", state._replace(merger=None)
+    elif verdict(state) is None:
         rounds = state.rounds if state.head in state.rounds else state.rounds + (state.head,)
         yield "poll: check fails", state._replace(verdicts=state.verdicts | {(state.head, state.main, False)}, rounds=rounds)
+        yield "poll: pass saved before review", state._replace(verdicts=state.verdicts | {(state.head, state.main, True)}, rounds=rounds)
         for name, findings in FINDINGS.items():
             first_tidy = state.tidy < 0 and tofix.only_notes(review_list(state.head, state.main, findings))
             yield "poll: check passes, review %s" % name, state._replace(
                 verdicts=state.verdicts | {(state.head, state.main, True)}, rounds=rounds,
                 reviews=state.reviews + (((state.head, state.main), findings),), tidy=state.head if first_tidy else state.tidy)
-    if gate(state, old_carry):
-        yield "merge", state._replace(merged=state.merged + ((state.head, state.main),), pr_state="merged", main=state.main + 1)
+    elif verdict(state) is True:
+        if (state.head, state.main) not in dict(state.reviews):
+            yield "poll: review finishes", state._replace(reviews=state.reviews + (((state.head, state.main), ()),))
+        if state.approved == state.head or gate(state, old_carry):
+            for job in ("poll", "merge-ready"):
+                yield job + ": lock", state._replace(merger=(job, state.head, state.main))
     if state.head < MAX_HEAD:
         yield "push", state._replace(head=state.head + 1)
     if state.main < MAX_MAIN:
@@ -194,6 +209,10 @@ def broken(before: State, step: str, after: State, old_carry: bool) -> List[str]
         head, main = after.merged[-1]
         if (head, main, True) not in before.verdicts:
             found.append("certified")
+        if (head, main) not in dict(before.reviews):
+            found.append("reviewed")
+        if not before.merger or before.merger[1:] != (before.head, before.main):
+            found.append("locked")
         findings = dict(before.reviews).get((head, main), ())
         blockers = [ident for (tag, _), ident in zip(findings, finding_ids((head, main), findings)) if tag == "blocker"]
         if any(ident not in before.ticks for ident in blockers) or (OWNER_FILE[1] not in before.ticks and before.approved != head):

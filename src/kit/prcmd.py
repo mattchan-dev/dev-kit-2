@@ -14,6 +14,8 @@ from kit import changelog_cmd, checks, errors, generate, github, gitutil, marks 
 from kit.settings import Settings, load_text
 
 SESSION_ENV = [("claude", "CLAUDE_CODE_SESSION_ID"), ("codex", "CODEX_THREAD_ID"), ("antigravity", "ANTIGRAVITY_CONVERSATION_ID")]
+DESCRIPTION = "## What changes and why"
+TECHNICAL_DETAILS = "## Technical details"
 AUTHOR_TITLE = "Agent's `kit test-drive` on %s; advisory, the Runner's evidence comment is the one that counts"
 STALE_COMMENT = (proofs.AUTHOR_EVIDENCE_MARKER + "\n### Evidence (Agent's `kit test-drive`; advisory)\n\n"
                  "Stale: the code changed since the last `kit test-drive`, so its evidence no longer describes this PR. "
@@ -95,8 +97,9 @@ def publish_author_evidence(root: str, gh: github.GitHub, repo: str, number: int
                                       lambda path: gitutil.show(commit, path, cwd=root), marker,
                                       AUTHOR_TITLE % str(drive.get("head", ""))[:7])
         text += proofs.author_summary_line(str(drive.get("head", "")), bool(drive.get("dirty")), commit, results) + "\n"
-        gh.upsert_comment(repo, number, marker, text)
-        return dict(got, link="[%s](%s)" % (commit[:7], github.tree_url(fork, commit)))
+        comment = gh.upsert_comment(repo, number, marker, text)
+        return dict(got, link="[%s](%s)" % (commit[:7], github.tree_url(fork, commit)),
+                    comment_url=preflight.comment_url(repo, number, comment))
     except (errors.KitError, OSError) as exc:
         return {"error": "evidence not published: %s" % secretguard.scrub(str(exc))[:300]}
 
@@ -152,10 +155,40 @@ def open_or_update(gh: github.GitHub, repo: str, head: str, base: str, title: st
     return gh.create_pr(repo, head, base, title, body), False
 
 
+def validate_prose(text: str, values: Dict[str, str]) -> None:
+    if secretguard.line_findings(text, values):
+        raise errors.KitError("possible secret in the PR text, remove it before posting")
+    lines = text.splitlines()
+    for line in lines:
+        if line.strip() in (DESCRIPTION, TECHNICAL_DETAILS, proofs.TESTING_HEADING, preflight.SECTION) or line.lstrip().startswith(("session:", "<!-- kit:")):
+            raise errors.KitError("leave the section headings, session line and kit markers to `kit pr`")
+    if not preflight.section_span(lines + [preflight.SECTION]):
+        raise errors.KitError("close the code fence in the PR text")
+
+
+def introduction(title: str, summary: str, previous: str, description: Optional[str], technical_details: Optional[str]) -> str:
+    """Keep each authored section on updates unless its flag replaces or clears it."""
+    before_session = re.split(r"^session:|^## Preflight$", previous.replace("\r\n", "\n"), maxsplit=1, flags=re.M)[0].strip()
+    first, _, rest = before_session.partition("\n")
+    if first.startswith(("- ", "#", "<!--")):
+        first = ""
+    headline, _, more = summary.strip().partition("\n")
+    parts = [headline or first.strip() or title]
+    explanation, _, details = ("\n" + rest + "\n").partition("\n" + TECHNICAL_DETAILS + "\n")
+    if description is None:
+        description = more.strip() or explanation.partition("\n" + DESCRIPTION + "\n")[2]
+    if technical_details is None:
+        technical_details = details
+    for heading, text in ((DESCRIPTION, description), (TECHNICAL_DETAILS, technical_details)):
+        if text.strip():
+            parts.extend([heading, text.strip()])
+    return "\n\n".join(parts)
+
+
 def build_body(title: str, summary: str, session: str, plans: List[str], habits: List[str], previous: str,
                extra_marks: Optional[List[str]] = None, evidence: Optional[List[str]] = None,
                kit_marks: Optional[Dict[str, Tuple[str, str]]] = None, hint_lines: Optional[List[str]] = None,
-               kit_made: str = "") -> str:
+               kit_made: str = "", description: Optional[str] = None, technical_details: Optional[str] = None) -> str:
     """The PR body. Its first line is the summary (after the Runner's sign-off link, which an update keeps); an update
     without --summary keeps the open PR's own summary line."""
     agent_marks = preflight.kit_made(habits, kit_made) if kit_made else {}
@@ -163,8 +196,8 @@ def build_body(title: str, summary: str, session: str, plans: List[str], habits:
     agent_marks.update(preflight.parse_marks("\n".join("- " + m for m in extra_marks or [])))
     decided = marksmod.decide(agent_marks, kit_marks or {})
     link, previous = preflight.split_sign_off_link(previous or "")
-    first = previous.strip().split("\n")[0].strip()
-    parts = ([link, ""] if link else []) + [summary or (first if first and not first.startswith(("session:", "- ", "#", "<!--")) else "") or title, "", session]
+    intro = introduction(title, summary, previous, description, technical_details)
+    parts = ([link, ""] if link else []) + [intro, "", session]
     if plans:
         parts += ["", "Plan: " + ", ".join("[%s](%s)" % (p, p) for p in plans)]
     if evidence:
@@ -175,7 +208,12 @@ def build_body(title: str, summary: str, session: str, plans: List[str], habits:
 
 def run(root: str, settings: Settings, summary: str = "", title: str = "", session: str = "", gh: Optional[github.GitHub] = None,
         push: bool = True, marks: Optional[List[str]] = None, kit_made: str = "",
-        kit_made_paths: Optional[List[str]] = None, features: Optional[List[str]] = None) -> Dict[str, object]:
+        kit_made_paths: Optional[List[str]] = None, features: Optional[List[str]] = None,
+        description: Optional[str] = None, technical_details: Optional[str] = None) -> Dict[str, object]:
+    values = secretguard.local_values(root)
+    for text in (summary, title, description, technical_details):
+        if text:
+            validate_prose(text, values)
     branch = gitutil.current_branch(root)
     targets = settings.targets()
     if branch in targets or branch == "HEAD":
@@ -191,7 +229,7 @@ def run(root: str, settings: Settings, summary: str = "", title: str = "", sessi
     gh = gh or github.for_role("agent")
     identity = agent_identity(gh)
     if summary and not changelog_cmd.branch_has_changelog(root, base):
-        path = changelog_cmd.changelog_add(root, summary)
+        path = changelog_cmd.changelog_add(root, summary.strip().split("\n")[0])
         commit_paths(root, [path], "Add changelog entry", identity)
     edited = set(gitutil.changed_paths(base, "HEAD", cwd=root))
     if kit_made:
@@ -215,7 +253,7 @@ def run(root: str, settings: Settings, summary: str = "", title: str = "", sessi
             raise errors.KitError("the proof of a feature this PR names does not work yet, so the PR was not updated:\n"
                                   + "\n".join(drove.lines))
         marks = list(marks or []) + [preflight.feature_mark(list(features))]
-    found = secretguard.scan_range(root, base, "HEAD", secretguard.local_values(root))
+    found = secretguard.scan_range(root, base, "HEAD", values)
     if found:
         raise errors.KitError(secretguard.report(found))
     plans = sorted(p for p in gitutil.changed_paths(base, "HEAD", cwd=root) if p.startswith("docs/plans/") and p.endswith(".md"))
@@ -235,20 +273,21 @@ def run(root: str, settings: Settings, summary: str = "", title: str = "", sessi
     found.named = list(dict.fromkeys(list(features or []) + preflight.named_features("\n".join("- " + m for m in marks or []))
                                      + preflight.named_features(previous)))
 
-    def body_for(evidence_link: str = "", note: Optional[List[str]] = None) -> str:
+    def body_for(evidence_link: str = "", comment_url: str = "", note: Optional[List[str]] = None) -> str:
         found.evidence_posted = bool(evidence_link)
         kit_marks = marksmod.compute(found)
         status, reason = kit_marks.get(marksmod.PROOF, ("", ""))
         if status == "applied" and evidence_link:
             kit_marks[marksmod.PROOF] = (status, "%s: evidence %s" % (reason, evidence_link))
         return build_body(title, summary, session_line(session), plans, habits, previous, marks,
-                          proofs.body_section(drive, fresh) + kit_lines + (note or []), kit_marks, marksmod.hints(found), kit_made)
+                          proofs.body_section(drive, fresh, comment_url) + (note or []) + kit_lines, kit_marks, marksmod.hints(found), kit_made,
+                          description, technical_details)
 
     body = body_for()
     number, updated = open_or_update(gh, repo, head, targets[0], title, body, check_habits, rename)
     evidence = publish_author_evidence(root, gh, repo, number, drive, fresh) if push else {}
     if evidence.get("link"):
-        body = body_for(evidence_link=str(evidence["link"]))
+        body = body_for(evidence_link=str(evidence["link"]), comment_url=str(evidence["comment_url"]))
         open_or_update(gh, repo, head, targets[0], title, body, check_habits)
     elif evidence.get("error"):
         error = str(evidence["error"])

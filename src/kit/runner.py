@@ -14,6 +14,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -274,7 +275,7 @@ process; keep it at module level (docs/plans/follow-certified-pin.md)."""
 FOLLOWS_ONLY_CERTIFIED_PINS = "follows-only-certified-pins"
 
 
-def follows_only_certified_pins(data: bytes) -> bool:
+def follows_only_certified_pins(data: bytes, required: Optional[str] = None) -> bool:
     """Whether a kit.pyz declares this rule in kit.CAPABILITIES (kit/__init__.py): an older kit's poll and jobs read kit.lock at the tip,
     so handing over to one would hand on to a pin that skipped the gate."""
     try:
@@ -285,7 +286,8 @@ def follows_only_certified_pins(data: bytes) -> bool:
     for node in module.body:
         if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "CAPABILITIES" for t in node.targets):
             try:
-                return FOLLOWS_ONLY_CERTIFIED_PINS in ast.literal_eval(node.value)
+                capabilities = ast.literal_eval(node.value)
+                return FOLLOWS_ONLY_CERTIFIED_PINS in capabilities and (not required or required in capabilities)
             except (ValueError, TypeError):
                 return False
     return False
@@ -364,6 +366,9 @@ def run_pinned(ws: Workspace, argv: List[str]) -> Optional[int]:
     hand-over, finds its own checksum pinned, so it never hands over again); else the exit code of argv run by the pinned
     kit. A pinned kit.pyz that fails its checksum refuses."""
     lock, data = pinned_kit(ws.git_dir, ws.pin_commit(), ws.host.state_dir(), "%s %s" % (ws.repo, ws.target))
+    if argv[:2] == ["runner", "merge-ready"] and not follows_only_certified_pins(data, "runner merge-ready"):
+        print("%s: skipping merge-ready, pinned kit %s lacks this job" % (ws.repo, lock.get("version", "?")), flush=True)
+        return 0
     judge = judge_path(lock, data, ws.host.state_dir())
     if not judge:
         return None
@@ -451,6 +456,28 @@ def run_level_as_runner(ws: Workspace, wt: str, candidate: Candidate, settings: 
     return results, proof_results, evidence
 
 
+FULL_CHECK_SECONDS = 60 * 60
+
+
+class CheckExpired(BaseException):
+    """Interrupt even a row that catches ordinary command errors."""
+
+
+@contextlib.contextmanager
+def full_check_limit():
+    """Each PR has its own process. Its rows, retries and proofs share one clock."""
+    def expire(signum, frame):
+        raise CheckExpired()
+
+    previous = signal.signal(signal.SIGALRM, expire)
+    try:
+        signal.setitimer(signal.ITIMER_REAL, FULL_CHECK_SECONDS)
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+
+
 def supervise(ws: Workspace, pr: Dict[str, Any], base: str, settings: Settings, runner_user: Optional[str]) -> Dict[str, Any]:
     """Run the full check on PR + base + generated files. Returns a verdict record; signs a certificate on a pass."""
     started = time.time()
@@ -461,12 +488,21 @@ def supervise(ws: Workspace, pr: Dict[str, Any], base: str, settings: Settings, 
         except errors.KitError as exc:
             record.update(results=[{"name": "merge", "ok": False, "lines": [str(exc)]}], seconds=time.time() - started)
             return record
-        results, proof_results, evidence = run_level_as_runner(
-            ws, wt, candidate, settings, runner_user, "full check %s#%d" % (ws.repo, pr["number"]), pr.get("body") or "",
-            "full-check", lambda drop, found: publish_evidence(ws, pr["number"], drop, found),
-            proofs.touched_features(ws.show(gitutil.out(["merge-base", base, candidate.pr_head], cwd=ws.git_dir), "kit-settings"),
-                                    ws.show(candidate.pr_head, "kit-settings"),
-                                    gitutil.changed_paths(base, candidate.pr_head, cwd=ws.git_dir)))
+        label = "full check %s#%d" % (ws.repo, pr["number"])
+        try:
+            with queues.slot("heavy", label, "full-check"), full_check_limit():
+                results, proof_results, evidence = run_level_as_runner(
+                    ws, wt, candidate, settings, runner_user, label, pr.get("body") or "",
+                    "full-check", lambda drop, found: publish_evidence(ws, pr["number"], drop, found),
+                    proofs.touched_features(ws.show(gitutil.out(["merge-base", base, candidate.pr_head], cwd=ws.git_dir), "kit-settings"),
+                                            ws.show(candidate.pr_head, "kit-settings"),
+                                            gitutil.changed_paths(base, candidate.pr_head, cwd=ws.git_dir)))
+                if checks.verdict(results):
+                    record["fix_proof"] = run_fix_proof(ws, candidate, settings, runner_user, "fix proof %s#%d" % (ws.repo, pr["number"]))
+        except CheckExpired:
+            timeout = checks.Result("full-check", False, ["Full check stopped after 60 minutes. No pass certificate was signed."])
+            record.update(results=[timeout.to_dict()], seconds=round(time.time() - started, 1))
+            return record
         record["proofs"] = proof_results
         record["evidence"] = evidence
         tree_now = gitutil.out(["rev-parse", candidate.commit + "^{tree}"], cwd=ws.git_dir)
@@ -482,7 +518,6 @@ def supervise(ws: Workspace, pr: Dict[str, Any], base: str, settings: Settings, 
                       checked_skips=[text for kind, text in preflight.sign_off_items(pr.get("body") or "", habits, [], [])
                                      if kind in ("skip", "waiver") and not text.split(": ", 2)[-1].startswith(marks.KIT)])
         if ok:
-            record["fix_proof"] = run_fix_proof(ws, candidate, settings, runner_user, "fix proof %s#%d" % (ws.repo, pr["number"]))
             lock = lockfile.parse(ws.show(base, "kit.lock"))
             data = certs.new(ws.repo, ws.target, base, pr["number"], candidate.pr_head, candidate.commit, candidate.tree,
                              VERSION, lock.get("checksum", ""), [r.name for r in results], host=ws.host.name())
@@ -603,6 +638,23 @@ def rules_text(ws: Workspace, base: str) -> str:
     return "\n".join(lines) + "\n\n# Preflight habits\n\n" + (ws.show(base, "PREFLIGHT.md") or "(none)\n")
 
 
+def changes_since_review(ws: Workspace, pr: Dict[str, Any], base: str, previous: List[Dict[str, Any]]) -> Optional[str]:
+    """None requests a full review. An empty patch means the reviewer can focus on answers."""
+    if not previous or any(r.get("base") != base or not r.get("verdict") for r in previous):
+        return None
+    before, head = previous[0]["head"], pr["head_sha"]
+    if before == head:
+        return ""
+    if gitutil.run(["merge-base", "--is-ancestor", before, head], cwd=ws.git_dir, check=False).returncode:
+        return None
+    try:
+        result = gitutil.run(["diff", "--no-ext-diff", "--no-textconv", "--no-color", before, head, "--"],
+                             cwd=ws.git_dir, check=False)
+    except UnicodeDecodeError:
+        return None
+    return result.stdout if result.returncode == 0 else None
+
+
 def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], settings: Settings,
                 tool_runner: review.ToolRunner, isolated: bool = True) -> List[Dict[str, Any]]:
     """Run every reviewer row on a PR that passed its full check (once per PR head and target tip, and again on the
@@ -634,10 +686,12 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
     packet = runas.shared_dir("kit-review-")
     try:
         diff = gitutil.run(["diff", "%s...%s" % (base, pr["head_sha"])], cwd=ws.git_dir).stdout
+        previous = done if len(done) == len(rows) else earlier_reviews(ws, pr, base)
+        changes = changes_since_review(ws, pr, base, previous) if len(previous) == len(rows) else None
         evidence = render_evidence(ws, record) if record.get("proofs") else "No feature proofs ran.\n"
         review.write_packet(packet, diff, rules_text(ws, base), evidence, pr.get("body") or "",
                             history + agent_answers(ws, pr["number"], settings.role_login("agent")), guide,
-                            author_evidence_text(ws, pr, settings))
+                            author_evidence_text(ws, pr, settings), changes)
         tested = review.load_tested(ws.host.state_dir())
         for row in rows:
             if row.name in finished:
@@ -698,9 +752,9 @@ def answers_key(pairs: List[Tuple[str, str]]) -> str:
 
 
 def retest_if_new_version(ws: Workspace, row: Any, run: review.ToolRunner, folder: str, tested: Dict[str, Any]) -> str:
-    """When a trusted tool's version changed since its passing `--test` (and its row did not), run the test again and
+    """When a tested tool's version changed since its passing `--test` (and its row did not), run the test again and
     say so; the Owner's trusted=yes is still what makes it count."""
-    if row.opts.get("trusted") != "yes" or not row.opts.get("version"):
+    if not row.opts.get("version"):
         return ""
     before = tested.get(row.name) or {}
     if not before.get("ok") or before.get("command") != review.command_hash(row):
@@ -853,6 +907,10 @@ def review_extra(pr: Dict[str, Any], record: Dict[str, Any], reviews: List[Dict[
         if done.get("retest"):
             items.append(("info", done["retest"], ""))
     if record.get("ok"):
+        pending = review.unfinished_review(reviews, pr, record, settings)
+        if pending:
+            items.append(("info", pending, ""))
+            return items
         problem = review.merge_problem(reviews, pr["head_sha"], settings, owner_files_in(record), record.get("base"),
                                        tofix.blockers_cleared(fix["items"], fix["ticks"]), bool(record.get("review_skipped")))
         if problem:
@@ -871,7 +929,7 @@ def earlier_reviews(ws: Workspace, pr: Dict[str, Any], base: str) -> List[Dict[s
     current = review_key(pr, base)
     stored = ws.load_state().get("reviews", {})
     found = [done for key, done in stored.items() if key.startswith("%d:" % pr["number"]) and key != current and done]
-    return found[-1] if found else []
+    return max(reversed(found), key=lambda batch: max(r.get("at", 0) for r in batch), default=[])
 
 
 def tidy_head(ws: Workspace, pr: Dict[str, Any]) -> str:
@@ -937,10 +995,28 @@ def sign_off_waiting(gh: github.GitHub, repo: str, pr: Dict[str, Any], record: D
     return preflight.cleared(items, ticks, approved)
 
 
+def result_stamp(record: Dict[str, Any]) -> str:
+    return "<!-- kit:result %s %s -->" % (record["base"], record["pr_head"])
+
+
+def runner_results(ws: Workspace, number: int, record: Dict[str, Any], comments: List[Dict[str, Any]]) -> str:
+    """Use the latest Gatekeeper comments only when they describe this exact head and base."""
+    links = []
+    for marker, label in ((STATUS_MARKER, "Full check results"), (EVIDENCE_MARKER, "Runner proof and files")):
+        if marker == EVIDENCE_MARKER and not record.get("proofs"):
+            continue
+        comment = next((c for c in reversed(comments) if github.same_login(c["author"], ws.gh.login)
+                        and github.starts_with_marker(c["body"], marker)), None)
+        if comment and not comment.get("tampered") and comment["body"].rstrip().endswith(result_stamp(record)):
+            links.append("[%s](%s)" % (label, preflight.comment_url(ws.repo, number, comment["id"])))
+    return " · ".join(links) or "No Runner results are available for this revision."
+
+
 def post_comments(gh: github.GitHub, repo: str, pr: Dict[str, Any], record: Dict[str, Any], ws: Optional["Workspace"] = None) -> None:
-    gh.upsert_comment(repo, pr["number"], STATUS_MARKER, render_status(record))
+    stamp = "\n" + result_stamp(record)
+    gh.upsert_comment(repo, pr["number"], STATUS_MARKER, render_status(record) + stamp)
     if ws is not None and record.get("proofs"):
-        gh.upsert_comment(repo, pr["number"], EVIDENCE_MARKER, render_evidence(ws, record))
+        gh.upsert_comment(repo, pr["number"], EVIDENCE_MARKER, render_evidence(ws, record) + stamp)
     elif not record.get("proofs") and gh.find_comment(repo, pr["number"], EVIDENCE_MARKER, gh.login):
         gh.upsert_comment(repo, pr["number"], EVIDENCE_MARKER, no_evidence(pr["head_sha"]))
 
@@ -952,7 +1028,7 @@ def no_evidence(head: str) -> str:
 
 def post_sign_off(gh: github.GitHub, repo: str, pr: Dict[str, Any], record: Dict[str, Any], owner: str,
                   reviews: Optional[List[Dict[str, Any]]] = None, extra: Optional[List[tuple]] = None, *,
-                  review_round: Optional[int] = None) -> None:
+                  review_round: Optional[int] = None, results: str = "") -> None:
     """Post or refresh the sign-off box, and start the PR body with a link to it (on the body as it is now, so an edit
     made during the check is kept). Only the Owner's own ticks are kept; any other tick is cleared again."""
     items = sign_off_items(record, reviews or [], pr.get("body") or "", extra)
@@ -962,8 +1038,11 @@ def post_sign_off(gh: github.GitHub, repo: str, pr: Dict[str, Any], record: Dict
         keep = preflight.owner_ticks(gh.comment_revisions(repo, comment["id"]), owner)
     not_ready = "" if "sign_off" in record else check_failed_early(record)
     box = gh.upsert_comment(repo, pr["number"], preflight.SIGN_OFF_MARKER, preflight.render_sign_off(items, keep, not_ready, review_round))
-    current = gh.get_pr(repo, pr["number"]).get("body") or ""
+    latest = gh.get_pr(repo, pr["number"])
+    current = latest.get("body") or ""
     body = preflight.with_sign_off_link(current, preflight.sign_off_url(repo, pr["number"], box))
+    if results and latest["head_sha"] == record["pr_head"]:
+        body = proofs.with_runner_results(body, results)
     if body != current:
         gh.update_pr(repo, pr["number"], body=body)
     pr["body"] = body
@@ -998,18 +1077,24 @@ def auto_merge_status(ws: Workspace, settings: Settings) -> Dict[str, Any]:
     return automation.auto_merge_status(settings, ws.load_state(), audit, slips, automation.todo_count(ws.show(ws.tip(), "kit-todo")))
 
 
-def merge(ws: Workspace, number: int, settings: Settings, record: Optional[Dict[str, Any]] = None,
+def merge(ws: Workspace, number: int, settings: Optional[Settings] = None, record: Optional[Dict[str, Any]] = None,
           auto: Optional[Dict[str, Any]] = None) -> str:
     """kit merge: put exactly the certified tree on the target, as a fast-forward push. Raises KitError when it refuses."""
     gh = ws.gh
     ws.fetch()
     pr = gh.get_pr(ws.repo, number)
     base = ws.tip()
+    if settings is None:
+        settings = ws.settings_at(base)
     owner = settings.role_login("owner")
+    if pr["state"] != "open" or pr["base"] != ws.target or pr["author"] not in allowed_authors(settings, gh):
+        raise errors.KitError("PR #%d is no longer open from an allowed author on %s" % (number, ws.target))
     if not owner:
         raise errors.KitError("kit-settings has no `role owner github=<login>` row; nobody can approve merges")
-    record = record or ws.load_state().get("verdicts", {}).get("%d:%s:%s" % (number, base, pr["head_sha"]))
-    if not record or not record.get("ok"):
+    record = record or ws.load_state().get("verdicts", {}).get(review_key(pr, base))
+    if record and record["base"] != base:
+        raise errors.KitError("%s moved, so the runner rebuilds PR #%d next poll" % (ws.target, number))
+    if not record or not record.get("ok") or record["pr_head"] != pr["head_sha"]:
         raise errors.KitError("PR #%d has no passing full check on the current %s (%s) and head; the runner checks it next poll"
                               % (number, ws.target, base[:10]))
     comments = pr_comments(ws, number) if record.get("review_skipped") else None
@@ -1024,6 +1109,9 @@ def merge(ws: Workspace, number: int, settings: Settings, record: Optional[Dict[
         if not review.counting(reviews, pr["head_sha"], base):
             raise errors.KitError("PR #%d has neither the Owner's approval nor an approving review from a trusted reviewer; "
                                   "auto-merge never merges an unreviewed change" % number)
+    pending = review.unfinished_review(reviews, pr, record, settings)
+    if pending:
+        raise errors.KitError("PR #%d: %s" % (number, pending))
     fix = to_fix_state(ws, pr, record, reviews, settings, comments)
     overridden = ""
     problem = review.merge_problem(reviews, pr["head_sha"], settings, owner_files_in(record), base,
@@ -1068,6 +1156,12 @@ def merge(ws: Workspace, number: int, settings: Settings, record: Optional[Dict[
         gh.add_comment(ws.repo, number, "Merged as %s with the Owner's peer review override (%s). Reason: %s. It counts against "
                        "auto-merge and shows in `kit stats`." % (commit[:10], problem, overridden))
     return commit
+
+
+def sweep(ws: Workspace, settings: Settings) -> List[str]:
+    """Use the same Git-before-state lock order as merge, including when a revert needs a worktree."""
+    with ws.git_lock():
+        return ws.update_state(lambda state: auto_revert(ws, settings, state))
 
 
 def auto_revert(ws: Workspace, settings: Settings, state: Dict[str, Any]) -> List[str]:
@@ -1236,7 +1330,7 @@ def poll(repo: str, host: hostmod.Host, gh: Optional[github.GitHub] = None, judg
         summary["standby"] = True
         ws.fetch_published_status()
         return summary
-    summary["actions"] = ws.update_state(lambda state: auto_revert(ws, settings, state))
+    summary["actions"] = sweep(ws, settings)
     try:
         summary["release_tags"] = release_tags(ws, settings, tip)
     except errors.KitError as exc:
@@ -1270,15 +1364,56 @@ def open_prs(ws: Workspace, settings: Settings) -> List[Dict[str, Any]]:
     return prs
 
 
+def active_host(ws: Workspace) -> bool:
+    with ws.git_lock():
+        registry, _ = hosts.load(ws.git_dir, env=ws.gh.git_env())
+    return hosts.may_take_jobs(registry, ws.host.name())
+
+
+def try_merge(ws: Workspace, number: int, settings: Settings, record: Dict[str, Any], summary: Dict[str, Any]) -> None:
+    """Both jobs hold the PR lock through the merge and proof recording."""
+    with ws.git_lock():
+        if not active_host(ws):
+            summary.setdefault("waiting", []).append({"pr": number, "why": "this Runner is draining or on standby"})
+            return
+        try:
+            merge(ws, number, settings, record, auto_merge_status(ws, settings))
+        except errors.KitError as exc:
+            summary.setdefault("waiting", []).append({"pr": number, "why": str(exc)})
+            return
+    ws.record_proofs(record)
+    summary["merged"].append(number)
+
+
+def merge_ready(ws: Workspace) -> Dict[str, Any]:
+    summary: Dict[str, Any] = {"repo": ws.repo, "merged": []}
+    if not active_host(ws):
+        summary["standby"] = True
+        return summary
+    base = ws.tip()
+    settings = ws.settings_at(base)
+    for pr in open_prs(ws, settings):
+        number = pr["number"]
+        with pr_lock(ws, number) as mine:
+            if not mine:
+                continue
+            if ws.tip() != base:
+                break
+            record = ws.load_state().get("verdicts", {}).get(review_key(pr, base))
+            if record and record.get("ok"):
+                try_merge(ws, number, settings, record, summary)
+                if summary["merged"]:
+                    break
+    return summary
+
+
 def check_pr(ws: Workspace, host: hostmod.Host, number: int, merge_ready: bool) -> Dict[str, Any]:
     """One PR's turn in a poll (run in its own process): full check once per head and target tip, peer review, marks,
     To fix list, sign-off box, then merge when it is ready. If another PR merged meanwhile, the target moved, so the
     merge refuses and the next poll checks it again on the new tip."""
-    gh, repo, me = ws.gh, ws.repo, host.name()
+    gh, repo = ws.gh, ws.repo
     summary: Dict[str, Any] = {"repo": repo, "pr": number, "checked": [], "merged": []}
-    with ws.git_lock():
-        registry, _ = hosts.load(ws.git_dir, env=gh.git_env())
-    if not hosts.may_take_jobs(registry, me):
+    if not active_host(ws):
         summary["left_for_next_host"] = [number]
         return summary
     with pr_lock(ws, number) as mine:
@@ -1290,7 +1425,7 @@ def check_pr(ws: Workspace, host: hostmod.Host, number: int, merge_ready: bool) 
         pr = next((p for p in open_prs(ws, settings) if p["number"] == number), None)
         if pr is None:
             return summary
-        key = "%d:%s:%s" % (number, base, pr["head_sha"])
+        key = review_key(pr, base)
         record = ws.load_state().get("verdicts", {}).get(key)
         if record is None:
             seen = time.time()
@@ -1312,20 +1447,22 @@ def check_pr(ws: Workspace, host: hostmod.Host, number: int, merge_ready: bool) 
         elif record.get("ok") and review.reviewers(settings):
             runner_fn, isolated = reviewer_setup(host, gh)
             reviews = peer_review(ws, pr, record, settings, runner_fn, isolated)
+        current = gh.get_pr(repo, number)
+        if current["head_sha"] != pr["head_sha"] or current["state"] != "open":
+            return summary
+        pr["body"] = current.get("body") or ""
+        if not record.get("review_skipped") or comments is None:
+            comments = pr_comments(ws, number)
         refresh_marks(ws, pr, record, reviews, settings)
-        fix = to_fix_state(ws, pr, record, reviews, settings, comments if record.get("review_skipped") else None)
+        fix = to_fix_state(ws, pr, record, reviews, settings, comments)
         post_to_fix(ws, pr, fix)
         post_sign_off(gh, repo, pr, record, settings.role_login("owner"), reviews,
-                      tofix.loop_sign_off(fix) + review_extra(pr, record, reviews, settings, fix), review_round=fix["round"] if review.reviewers(settings) and not record.get("review_skipped") else None)
+                      tofix.loop_sign_off(fix) + review_extra(pr, record, reviews, settings, fix),
+                      results=runner_results(ws, number, record, comments),
+                      review_round=fix["round"] if review.reviewers(settings) and not record.get("review_skipped") else None)
         summary["prs"] = [pr_view(pr, record, reviews)]
         if record.get("ok") and merge_ready:
-            try:
-                with ws.git_lock():
-                    merge(ws, number, settings, record, auto_merge_status(ws, settings))
-                ws.record_proofs(record)
-                summary["merged"].append(number)
-            except errors.KitError as exc:
-                summary["waiting"] = [{"pr": number, "why": str(exc)}]
+            try_merge(ws, number, settings, record, summary)
     return summary
 
 

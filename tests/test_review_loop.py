@@ -6,10 +6,12 @@ import shutil
 import tempfile
 import time
 import unittest
+from types import SimpleNamespace
 
+from harness import git
 from test_doors_review import ReviewBase
 
-from kit import preflight, review, tofix, watch
+from kit import preflight, review, runner, tofix, watch
 
 
 def read_text(path: str) -> str:
@@ -26,6 +28,53 @@ def record(results=None):
 
 
 class FindingsTest(unittest.TestCase):
+    def test_first_pass_groups_related_fixes_and_follow_up_keeps_the_full_pr_in_scope(self):
+        pr = {"number": 1, "title": "t"}
+        first, later = review.prompt(pr), review.prompt(pr, follow_up=True)
+        self.assertIn("whole PR", first)
+        self.assertNotIn("changes.patch", first)
+        self.assertIn("changes.patch", later)
+        self.assertIn("blocker anywhere", later)
+        for text in (first, later):
+            self.assertIn("same cause and fix", text)
+            self.assertIn("concrete failure", text)
+            self.assertIn("regressions it introduces", text)
+            self.assertIn("Leave unrelated work out of the fix list and verdict", text)
+            self.assertIn("without a tag", text)
+            self.assertIn("diff.patch", text)
+            self.assertIn("history.md", text)
+
+    def test_the_extra_patch_is_scrubbed_and_an_answer_alone_has_no_code_changes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "changes.patch")
+            review.write_packet(folder, "full", "", "", "")
+            self.assertFalse(os.path.exists(path))
+            sample = "AKIA" + "A" * 16
+            review.write_packet(folder, "full", "", "", "", changes="+" + sample)
+            self.assertNotIn(sample, read_text(path))
+            self.assertEqual(read_text(os.path.join(folder, "diff.patch")), "full")
+            review.write_packet(folder, "full", "", "", "", changes="")
+            self.assertIn("No code changes", read_text(path))
+
+    def test_only_a_completed_review_on_the_same_target_and_history_can_narrow_the_focus(self):
+        with tempfile.TemporaryDirectory() as repo:
+            workspace = SimpleNamespace(git_dir=repo)
+            git(["init", "-q"], repo)
+            git(["commit", "--allow-empty", "-qm", "first"], repo)
+            first = git(["rev-parse", "HEAD"], repo)
+            prior = {"head": first, "base": "main", "verdict": "changes", "at": 20}
+            older = dict(prior, at=10, head="z")
+            workspace.load_state = lambda: {"reviews": {"1:main:a": [prior], "1:main:z": [older], "2:main:b": [dict(older, at=30)]}}
+            pr = {"number": 1, "head_sha": first}
+            self.assertEqual(runner.earlier_reviews(workspace, pr, "main"), [prior])
+            self.assertEqual(runner.changes_since_review(workspace, pr, "main", [prior]), "")
+            self.assertIsNone(runner.changes_since_review(workspace, pr, "moved", [prior]))
+            self.assertIsNone(runner.changes_since_review(workspace, pr, "main", [dict(prior, verdict="")]))
+            self.assertIsNone(runner.changes_since_review(workspace, pr, "main", [dict(prior, head="a" * 40)]))
+            git(["commit", "--allow-empty", "-qm", "later"], repo)
+            later = git(["rev-parse", "HEAD"], repo)
+            self.assertIsNone(runner.changes_since_review(workspace, pr, "main", [dict(prior, head=later)]))
+
     def test_tagged_lines_become_findings_and_a_challenge_is_a_should_fix(self):
         text = "## Implementation review\nBLOCKER: x is wrong\n- **NOTE**: nice\nCHALLENGE: No comments: one was added\nVERDICT: changes"
         self.assertEqual(review.findings(text), [{"tag": "blocker", "text": "x is wrong"}, {"tag": "note", "text": "nice"},
@@ -96,11 +145,21 @@ class CollectTest(unittest.TestCase):
     def test_render_names_the_head_and_the_open_count_and_stops_at_the_limit(self):
         items = [{"id": "aaaaaaaa", "tag": "blocker", "raised": "reviewer x", "text": "t", "answer": ""}]
         text = tofix.render(items, {}, "h" * 40, 2, 3, False)
+        self.assertIn("check related cases", text)
+        self.assertIn("leave that work out of this PR", text)
+        self.assertNotIn("check related cases", tofix.render(items, {}, "h" * 40, 3, 3, True))
         self.assertTrue(tofix.is_for_head(text, "h" * 40))
         self.assertEqual(tofix.open_count(text), 1)
         stopped = tofix.render(items, {}, "h" * 40, 3, 3, True)
         self.assertEqual(tofix.open_count(stopped), 0)
         self.assertIn("Round limit reached", stopped)
+        self.assertIn("1 item still needs a decision", stopped)
+        self.assertIn("The Owner decides whether to continue", stopped)
+        items += [dict(items[0], id="bbbbbbbb"), dict(items[0], id="cccccccc", answer="fixed"),
+                  dict(items[0], id="dddddddd", tag="note", spare=tofix.SPARE_LIMIT), dict(items[0], id="eeeeeeee")]
+        later = tofix.render(items, {"eeeeeeee": True}, "h" * 40, 4, 3, True)
+        self.assertIn("2 items still need a decision", later)
+        self.assertEqual(tofix.open_count(later), 0)
         self.assertEqual(tofix.loop_sign_off({"stopped": True, "limit": 3, "items": items, "ticks": {}})[0][0], "loop")
 
 

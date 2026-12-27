@@ -7,9 +7,52 @@ from unittest import mock
 
 import harness  # puts src/ on the import path
 
-from kit import errors, github, preflight
+from kit import errors, generate, github, prcmd, preflight, review, watch
 
 HABITS = ["Plan first", "Script the chore", "Formal model"]
+
+
+class DescriptionTest(unittest.TestCase):
+    def test_agents_can_publish_their_own_pr_but_cannot_approve_it(self):
+        rules = generate.agents_section()
+        self.assertIn("open or update the PR without asking for permission", rules)
+        self.assertIn("do not approve or merge a PR", rules)
+
+    def test_agents_explain_the_outcome_on_first_and_later_pushes(self):
+        for prompt in (generate.agents_section(), watch.AGENT_PROMPT):
+            for flag in ("--description", "--technical-details"):
+                self.assertIn(flag, prompt)
+
+    def test_an_update_preserves_the_story_before_machine_details(self):
+        previous = preflight.with_sign_off_link("Find receipts\n\nsession: test:old\n", "link")
+        explanation = "Customers used to call support.\n\nThey can now download a receipt."
+        body = prcmd.build_body("Title", "", "session: test:one", [], HABITS, previous,
+                                description=explanation, technical_details="Reuses the payment API.")
+        updated = prcmd.build_body("Title", "Download receipts", "session: test:two", [], HABITS,
+                                   body.replace("\n", "\r\n"), evidence=["Evidence"])
+        self.assertEqual(updated.splitlines()[2], "Download receipts")
+        self.assertTrue(updated.startswith(preflight.SIGN_OFF_LINK_MARKER))
+        fields = [prcmd.DESCRIPTION, explanation, prcmd.TECHNICAL_DETAILS, "Reuses the payment API.", "session:", "Evidence", preflight.SECTION]
+        self.assertEqual([updated.count(field) for field in fields], [1] * len(fields))
+        self.assertEqual([updated.index(field) for field in fields], sorted(updated.index(field) for field in fields))
+        self.assertEqual(review.author_session(updated), ("test", "two"))
+        replaced = prcmd.build_body("Title", "", "session: test:three", [], HABITS, updated,
+                                    description="Receipts arrive by email.", technical_details="")
+        self.assertNotIn(explanation, replaced)
+        self.assertNotIn(prcmd.TECHNICAL_DETAILS, replaced)
+        self.assertIn("Receipts arrive by email.", replaced)
+
+    def test_a_single_line_needs_no_empty_headings_and_a_long_summary_keeps_its_explanation(self):
+        self.assertEqual(prcmd.introduction("Title", "Short", "", None, None), "Short")
+        self.assertEqual(prcmd.introduction("Title", "Short\n\nLonger", "", None, None), "Short\n\n## What changes and why\n\nLonger")
+
+    def test_reject_secret_or_conflicting_metadata_without_echoing_it(self):
+        for text in ("private example", "session: other:id", "## Preflight", "<!-- kit:sign-off-link -->",
+                     prcmd.DESCRIPTION, prcmd.TECHNICAL_DETAILS, "## Testing and evidence", "```python\nprint()"):
+            with self.assertRaises(errors.KitError) as raised:
+                prcmd.validate_prose(text, {"VALUE": "private example"})
+            self.assertNotIn(text, str(raised.exception))
+        prcmd.validate_prose("A small example\n\n```\nhello\n```", {})
 
 
 class CheckboxBodyTest(unittest.TestCase):
