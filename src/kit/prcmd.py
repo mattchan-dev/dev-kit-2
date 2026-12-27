@@ -164,10 +164,8 @@ def validate_prose(text: str, values: Dict[str, str]) -> None:
     lines = text.splitlines()
     fence = ""
     for line in lines:
-        marker = line.lstrip()[:3]
-        if marker in ("```", "~~~") and fence in ("", marker):
-            fence = "" if fence else marker
-        elif not fence and line.lstrip().startswith("## "):
+        fence = proofs.fence_after(line, fence)
+        if not fence and line.lstrip().startswith("## "):
             raise errors.KitError("use ### for subheadings inside PR text. Kit reserves ## for independent sections")
         if line.lstrip().startswith("session:") or "<!-- kit:" in line:
             raise errors.KitError("leave the section headings, session line and kit markers to `kit pr`")
@@ -178,16 +176,15 @@ def validate_prose(text: str, values: Dict[str, str]) -> None:
 def introduction(title: str, summary: str, previous: str, description: Optional[str], technical_details: Optional[str]) -> str:
     """Keep each authored section on updates unless its flag replaces or clears it."""
     lines = previous.strip().splitlines()
-    first = lines.pop(0) if lines and not lines[0].startswith(("- ", "#", "<!--", "session:")) else ""
+    heading = lines and re.match(r"^#{1,6}(?:\s|$)", lines[0])
+    first = lines.pop(0) if lines and not heading and not lines[0].startswith(("- ", "<!--", "session:")) else ""
     headline, _, more = summary.strip().partition("\n")
     parts = [headline or first.strip() or title]
     sections: List[Tuple[str, List[str]]] = [(DESCRIPTION, [])]
     fence = ""
     for line in lines:
-        marker = line.lstrip()[:3]
-        if marker in ("```", "~~~") and fence in ("", marker):
-            fence = "" if fence else marker
-        elif not fence:
+        fence = proofs.fence_after(line, fence)
+        if not fence:
             if line.startswith("session:") or line == preflight.SECTION:
                 break
             if line.startswith(proofs.RUNNER_RESULTS) or line.endswith(proofs.RUNNER_RESULTS):

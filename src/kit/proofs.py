@@ -585,13 +585,29 @@ def body_section(summary: Optional[Dict[str, Any]], fresh: bool, comment_url: st
     return lines + [""]
 
 
+def fence_after(line: str, fence: str) -> str:
+    """A closing fence must match the opener and be at least as long."""
+    if fence:
+        return "" if re.fullmatch(re.escape(fence[0]) + "{%d,}" % len(fence), line.strip()) else fence
+    opening = re.match(r"(`{3,}|~{3,})", line.lstrip())
+    return opening.group() if opening else ""
+
+
 def handwritten_evidence(previous: str) -> List[str]:
     """Keep author additions under the testing heading, separate from refreshed result lines."""
     after_session = previous.replace("\r\n", "\n").partition("\nsession:")[2]
-    section = after_session.partition("\n" + TESTING_HEADING + "\n")[2].partition("\n## ")[0]
-    notes = "\n".join(line for line in section.splitlines()
-                      if not line.rstrip().endswith((RUNNER_RESULTS, AUTHOR_RESULT)) and not line.startswith(RUNNER_RESULTS))
-    return notes.strip().splitlines()
+    section = after_session.partition("\n" + TESTING_HEADING + "\n")[2]
+    notes = []
+    fence = ""
+    for line in section.splitlines():
+        if not fence:
+            if line.startswith("## "):
+                break
+            if line.rstrip().endswith((RUNNER_RESULTS, AUTHOR_RESULT)) or line.startswith(RUNNER_RESULTS):
+                continue
+        fence = fence_after(line, fence)
+        notes.append(line)
+    return "\n".join(notes).strip().splitlines()
 
 
 def result_stamp(record: Dict[str, Any]) -> str:

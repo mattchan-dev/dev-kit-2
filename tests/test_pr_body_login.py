@@ -13,20 +13,35 @@ HABITS = ["Plan first", "Script the chore", "Formal model"]
 
 
 class DescriptionTest(unittest.TestCase):
+    def test_fence_needs_matching_close(self):
+        fence = proofs.fence_after("~~~~md", "")
+        self.assertEqual(fence, "~~~~")
+        for line in ("~~~", "```", "~~~~text"):
+            self.assertEqual(proofs.fence_after(line, fence), fence)
+        self.assertEqual(proofs.fence_after("~~~~~", fence), "")
+
     def test_handwritten_evidence_link_in_generated_body_survives_multiple_refreshes(self):
         def update(previous):
             return prcmd.build_body("Title", "", "session: test:new", [], HABITS, previous,
                                     evidence=proofs.body_section(None, False))
 
-        link = "[Manual check](https://example.org/result)"
+        link = "[Manual check](https://example.org/result)\n\n```md\n## Output\nOK\n```"
         previous = update("").replace("## Preflight", link + "\n\n## Preflight")
-        self.assertEqual(proofs.handwritten_evidence(previous), [link])
+        self.assertEqual(proofs.handwritten_evidence(previous), link.splitlines())
         for result in ("First run", "Second run"):
             previous = proofs.with_runner_results(update(previous), result)
             self.assertEqual(previous.count(link), 1)
             self.assertEqual(previous.count("No author test results"), 1)
             self.assertEqual(previous.count(proofs.RUNNER_RESULTS), 1)
         self.assertNotIn("First run", previous)
+
+    def test_issue_number_stays_in_summary_when_replacing_description(self):
+        summary = "#123 Fix receipt downloads"
+        body = prcmd.build_body("Title", summary, "session: test:new", [], HABITS, "", description="Old")
+        for description in (None, "New"):
+            body = prcmd.build_body("Title", "", "session: test:new", [], HABITS, body, description=description)
+            self.assertEqual(body.splitlines()[0], summary)
+            self.assertEqual(body.count(summary), 1)
 
     def test_subheadings_in_an_authored_field_use_level_three(self):
         with self.assertRaisesRegex(errors.KitError, "###"):
