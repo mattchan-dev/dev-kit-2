@@ -15,12 +15,42 @@ STARTERS = ("subprocess", "os")
 RUNNER_USERS_OWN_FETCH = ("OtherUser.prepare", "self._sudo", "git -c safe.directory=*")
 
 
-GIT_WORD = re.compile(r"""(?:^|[\s/;&|(`'"])git(?:$|[\s;&|)`'"])""")
+GIT_WORD = re.compile(r"""(?:^|[;&|(`\n])\s*(?:(?:\w+=\S+|env|exec|command|sudo(?:\s+-\S+(?:\s+\w+)?)*?)\s+)*"""
+                      r"""['"]?(?:[^\s;&|()]+/)?git(?:$|[\s;&|)`'"])""")
 
 
 def mentions_git(node: ast.AST) -> bool:
-    """Whether a constant holds the word git, as a program or anywhere in a shell command line."""
     return isinstance(node, ast.Constant) and isinstance(node.value, str) and bool(GIT_WORD.search(node.value))
+
+
+def command_words(node: ast.AST):
+    """Look at the executable, including the command passed to a shell or launcher, and ignore data arguments."""
+    if isinstance(node, (ast.List, ast.Tuple)) and node.elts:
+        first, *args = node.elts
+        program = str(first.value).rsplit("/", 1)[-1] if isinstance(first, ast.Constant) else ""
+        if program in ("sh", "bash", "zsh", "dash"):
+            for index, arg in enumerate(args[:-1]):
+                if isinstance(arg, ast.Constant) and str(arg.value).startswith("-") and str(arg.value).endswith("c"):
+                    yield from command_words(args[index + 1])
+                    return
+        if program in ("sudo", "env", "exec", "command"):
+            while args and isinstance(args[0], ast.Constant):
+                word = str(args[0].value)
+                if word.startswith("-"):
+                    args = args[2:] if word in ("-u", "-g", "-C", "-h") else args[1:]
+                elif "=" in word:
+                    args = args[1:]
+                else:
+                    break
+            if args:
+                yield from command_words(ast.List(elts=args))
+            return
+        yield first
+    elif isinstance(node, (ast.Constant, ast.Name)):
+        yield node
+    else:
+        for child in ast.iter_child_nodes(node):
+            yield from command_words(child)
 
 
 def is_git_program(node: ast.AST) -> bool:
@@ -58,11 +88,20 @@ def variables_naming_git(scope: ast.AST):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
             continue
         if isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) and node.value is not None:
-            if any(mentions_git(part) for part in ast.walk(node.value)):
+            if any(mentions_git(part) for part in command_words(node.value)):
                 targets = node.targets if isinstance(node, ast.Assign) else [node.target]
                 found.update(target.id for target in targets if isinstance(target, ast.Name))
         waiting.extend(ast.iter_child_nodes(node))
     return found
+
+
+def process_commands(node: ast.Call, called: str):
+    position = 1 if called.startswith("os.spawn") else 0
+    if len(node.args) > position:
+        yield node.args[position]
+    for keyword in node.keywords:
+        if keyword.arg in ("args", "executable", "path", "file", "command", "cmd"):
+            yield keyword.value
 
 
 def direct_git_calls(source: str):
@@ -76,16 +115,18 @@ def direct_git_calls(source: str):
             where = (where + "." + node.name).lstrip(".")
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             variables = variables | variables_naming_git(node)
-        if isinstance(node, ast.Call) and not starts_a_process(called):
+        if isinstance(node, ast.Call):
             called = callee(node, imported)
-        if isinstance(node, (ast.List, ast.Tuple)) and node.elts and is_git_program(node.elts[0]):
+            if starts_a_process(called):
+                for command in process_commands(node, called):
+                    for word in command_words(command):
+                        if mentions_git(word):
+                            found.append((where, called, word.value))
+                        elif isinstance(word, ast.Name) and word.id in variables:
+                            found.append((where, called, word.id))
+        if isinstance(node, (ast.List, ast.Tuple)) and node.elts and is_git_program(node.elts[0]) and not starts_a_process(called):
             found.append((where, called, " ".join(str(e.value) for e in node.elts if isinstance(e, ast.Constant))))
             return
-        if starts_a_process(called):
-            if mentions_git(node):
-                found.append((where, called, node.value))
-            elif isinstance(node, ast.Name) and node.id in variables:
-                found.append((where, called, node.id))
         for child in ast.iter_child_nodes(node):
             visit(child, where, called, variables)
 
@@ -141,6 +182,18 @@ class GitCallsTest(unittest.TestCase):
                        'print(shlex.split("git log"))', 'subprocess.run(shlex.split("echo ok"))',
                        'def a():\n    cmd = "git log"\ndef b(cmd):\n    subprocess.run(cmd)', 'cmd = "git log"\nos.getenv(cmd)'):
             self.assertEqual(direct_git_calls(source), [], source)
+
+    def test_only_commands_and_not_data_arguments_count(self):
+        for source in ('subprocess.run(["echo", "git"])', 'subprocess.run(["printf", "git log"])',
+                       'message = "git"\nsubprocess.run(["echo", message])', 'subprocess.run(["echo"], cwd="git")',
+                       'cmd = ["echo", "git"]\nsubprocess.Popen(cmd)', 'os.system("echo git")',
+                       'subprocess.run(["sh", "-c", "echo git"])', 'subprocess.run(["sudo", "echo", "git"])'):
+            self.assertEqual(direct_git_calls(source), [], source)
+        for source in ('subprocess.run(args=["git", "status"])', 'subprocess.run(["echo"], executable="git")',
+                       'subprocess.run(["sudo", "-u", "runner", "git", "log"])', 'subprocess.run(["env", "X=1", "git"])',
+                       'os.system("sudo -u runner git status")', 'subprocess.run(["echo", subprocess.check_output(["git", "status"])])',
+                       'os.spawnvp(0, "git", args)', 'subprocess.run(["sh", "-c", "echo ok && git status"])'):
+            self.assertTrue(direct_git_calls(source), source)
 
     def test_another_git_call_beside_the_runner_users_fetch_is_not_excused(self):
         fetch = "        self._sudo(env + ['git', '-c', 'safe.directory=*'] + args)\n"

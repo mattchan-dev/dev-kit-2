@@ -204,7 +204,8 @@ def scan_working(root: str, values: Dict[str, str]) -> List[Tuple[str, str]]:
 
 def scan_push(root: str, values: Dict[str, str], hook_stdin: str = "") -> List[Tuple[str, str]]:
     """The commits a push would send. With pre-push hook input, each pushed range (none when it only deletes branches);
-    else everything not on any remote. Include merge patches so edits made during a merge are scanned too.
+    else everything not on any remote. Require each pushed tip to resolve to a commit, including annotated tags.
+    Include merge patches so edits made during a merge are scanned too.
     A remote commit this clone does not have gives no range, so all of the pushed history is scanned: another remote may
     already hold a commit that this one does not."""
     found = set()
@@ -220,12 +221,13 @@ def scan_push(root: str, values: Dict[str, str], hook_stdin: str = "") -> List[T
         local_sha, remote_sha = pushed.group("local"), pushed.group("remote")
         if set(local_sha) == {"0"}:
             continue
+        commit = local_sha + "^{commit}"
         if set(remote_sha) == {"0"}:
-            ranges.append([local_sha] + unpushed)
+            ranges.append([commit] + unpushed)
         elif gitutil.rev(remote_sha, cwd=root, private=True):
-            ranges.append(["%s..%s" % (remote_sha, local_sha)])
+            ranges.append(["%s..%s" % (remote_sha, commit)])
         else:
-            ranges.append([local_sha])
+            ranges.append([commit])
     if not hook_stdin:
         ranges = [["HEAD"] + unpushed]
     for spec in ranges:

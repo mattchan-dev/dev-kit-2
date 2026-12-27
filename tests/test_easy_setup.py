@@ -1382,6 +1382,30 @@ class GitUserPerThreadTest(unittest.TestCase):
                 with self.assertRaisesRegex(errors.KitError, "Nothing was scanned"):
                     secretguard.scan_push(repo, {}, line)
 
+    def test_push_requires_a_commit_even_when_pushing_a_tag(self):
+        with tempfile.TemporaryDirectory() as repo:
+            git(["init", "-q"], repo)
+            git(["commit", "--allow-empty", "-qm", "base"], repo)
+            base = git(["rev-parse", "HEAD"], repo)
+            with open(os.path.join(repo, "word"), "w") as handle:
+                handle.write("synthetic test value\n")
+            git(["add", "word"], repo)
+            git(["commit", "-qm", "sample"], repo)
+            for kind, target in (("blob", "HEAD:word"), ("tree", "HEAD^{tree}"), ("commit", "HEAD")):
+                git(["tag", kind, target], repo)
+                git(["tag", "-a", "-m", "sample", "annotated-" + kind, target], repo)
+                for tag in (kind, "annotated-" + kind):
+                    tip = git(["rev-parse", "refs/tags/" + tag], repo)
+                    for remote in ("0" * 40, base, "a" * 40):
+                        line = "refs/tags/%s %s refs/tags/%s %s\n" % (tag, tip, tag, remote)
+                        with self.subTest(tag=tag, remote=remote):
+                            if kind == "commit":
+                                self.assertEqual(secretguard.scan_push(repo, {"TEST": "synthetic test value"}, line),
+                                                 [("the value of TEST", "word")])
+                            else:
+                                with self.assertRaisesRegex(errors.KitError, "git log failed"):
+                                    secretguard.scan_push(repo, {}, line)
+
     def test_a_bad_push_record_reports_only_its_number(self):
         deletion = "(delete) %s refs/heads/x %s\n" % ("0" * 40, "a" * 40)
         with self.assertRaises(errors.KitError) as caught:
