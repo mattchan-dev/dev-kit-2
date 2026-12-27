@@ -1372,6 +1372,24 @@ class GitUserPerThreadTest(unittest.TestCase):
                 with self.assertRaisesRegex(errors.KitError, "Nothing was scanned"):
                     secretguard.scan_push(repo, {}, line)
 
+    def test_a_bad_push_record_reports_only_its_number(self):
+        deletion = "(delete) %s refs/heads/x %s\n" % ("0" * 40, "a" * 40)
+        with self.assertRaises(errors.KitError) as caught:
+            secretguard.scan_push("/repo", {}, deletion + "refs/heads/private-value malformed\n")
+        self.assertEqual(str(caught.exception), "cannot read pre-push record 2. Nothing was scanned")
+
+    def test_a_refused_remote_probe_stops_before_log_without_disclosing_output(self):
+        key = "AKIA" + "A" * 16
+        remote = "b" * 40
+        line = "HEAD %s refs/heads/x %s\n" % ("a" * 40, remote)
+        refused = subprocess.CompletedProcess([], 1, b"", b"sudo: " + key.encode())
+        with mock.patch.object(gitutil.subprocess, "run", return_value=refused) as run, gitutil.as_user("kit-gatekeeper"):
+            with self.assertRaisesRegex(errors.KitError, "git rev-parse failed") as caught:
+                secretguard.scan_push("/repo", {}, line)
+            self.assertNotIn(key, str(caught.exception))
+            run.assert_called_once_with(gitutil.git_argv(["rev-parse", "--verify", "--quiet", remote + "^{object}"]),
+                                        cwd="/repo", capture_output=True)
+
     def test_a_failed_scan_never_quotes_the_diff(self):
         key = "AKIA" + "A" * 16
         for code, user in ((2, contextlib.nullcontext()), (1, gitutil.as_user("kit-gatekeeper"))):
@@ -1381,7 +1399,8 @@ class GitUserPerThreadTest(unittest.TestCase):
 
     def check_errors_leave_out(self, key, wanted):
         for scan in (lambda: secretguard.tree_findings("/repo", {}), lambda: secretguard.scan_range("/repo", "main"), lambda: secretguard.scan_staged("/repo", {}),
-                     lambda: secretguard.scan_working("/repo", {}), lambda: secretguard.scan_push("/repo", {})):
+                     lambda: secretguard.scan_working("/repo", {}), lambda: secretguard.scan_push("/repo", {}),
+                     lambda: secretguard.scan_push("/repo", {}, "HEAD %s refs/heads/x %s\n" % ("a" * 40, "b" * 40))):
             with self.assertRaisesRegex(errors.KitError, wanted) as caught:
                 scan()
             self.assertNotIn(key, str(caught.exception))
@@ -1394,8 +1413,10 @@ class GitUserPerThreadTest(unittest.TestCase):
             git(["add", "word"], repo)
             git(["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "one"], repo)
             git(["update-ref", "refs/remotes/private/x", "HEAD"], repo)
-            line = "refs/heads/x %s refs/heads/x %s\n" % (gitutil.out(["rev-parse", "HEAD"], cwd=repo), "a" * 40)
-            self.assertEqual(secretguard.scan_push(repo, {}, line), [("an AWS access key", "word")])
+            head = gitutil.out(["rev-parse", "HEAD"], cwd=repo)
+            update = "refs/heads/x %s refs/heads/x " % head
+            self.assertEqual(secretguard.scan_push(repo, {}, update + "a" * 40 + "\n"), [("an AWS access key", "word")])
+            self.assertEqual(secretguard.scan_push(repo, {}, update + head + "\n"), [])
 
 
 class AgentTokenProblemTest(unittest.TestCase):

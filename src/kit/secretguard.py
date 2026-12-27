@@ -156,16 +156,18 @@ def scan_push(root: str, values: Dict[str, str], hook_stdin: str = "") -> List[T
     unpushed = ["--not", "--remotes"]
     ranges = []
     lines = hook_stdin.split("\n")
-    for line in lines[:-1] if lines[-1] == "" else lines:
+    if lines[-1] == "":
+        lines.pop()
+    for record_number, line in enumerate(lines, start=1):
         pushed = PUSHED_REF.fullmatch(line)
         if not pushed:
-            raise errors.KitError("cannot read what git says this push sends: %r. Nothing was scanned" % line[:200])
+            raise errors.KitError("cannot read pre-push record %d. Nothing was scanned" % record_number)
         local_sha, remote_sha = pushed.group("local"), pushed.group("remote")
         if set(local_sha) == {"0"}:
             continue
         if set(remote_sha) == {"0"}:
             ranges.append([local_sha] + unpushed)
-        elif gitutil.rev(remote_sha, cwd=root):
+        elif gitutil.rev(remote_sha, cwd=root, private=True):
             ranges.append(["%s..%s" % (remote_sha, local_sha)])
         else:
             ranges.append([local_sha])

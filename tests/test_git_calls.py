@@ -56,8 +56,10 @@ def variables_naming_git(scope: ast.AST):
         node = waiting.pop()
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
             continue
-        if isinstance(node, ast.Assign) and any(mentions_git(part) for part in ast.walk(node.value)):
-            found.update(target.id for target in node.targets if isinstance(target, ast.Name))
+        if isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) and node.value is not None:
+            if any(mentions_git(part) for part in ast.walk(node.value)):
+                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                found.update(target.id for target in targets if isinstance(target, ast.Name))
         waiting.extend(ast.iter_child_nodes(node))
     return found
 
@@ -105,6 +107,9 @@ class GitCallsTest(unittest.TestCase):
         for source in ('import subprocess\nsubprocess.run(["git", "log"])', 'args = ["git", "log"]\nsubprocess.run(args)',
                        'subprocess.Popen(("git", "log"))', 'subprocess.run(env + ["git"] + args)', 'os.system("git log")',
                        'subprocess.run("git log", shell=True)', 'cmd = "git log"\nsubprocess.run(cmd, shell=True)',
+                       'cmd: str = "git log"\nsubprocess.run(cmd, shell=True)',
+                       'def a():\n    cmd: str = "git log"\n    os.system(cmd)',
+                       'if (cmd := "git log"):\n    os.system(cmd)',
                        'tool = "git"\nsubprocess.run([tool, "log"])', 'subprocess.run(["sh", "-c", "git log"])',
                        'subprocess.run(["/usr/bin/git", "log"])', 'os.system("/usr/bin/git log")', 'helper(["git", "log"])', 'subprocess.run(["sudo", "git", "log"])',
                        'subprocess.run(f"git log {ref}", shell=True)', 'from subprocess import run\nrun("git log", shell=True)',
@@ -114,7 +119,8 @@ class GitCallsTest(unittest.TestCase):
                        'def a():\n    cmd = "git log"\n    subprocess.run(cmd)', 'cmd = "git log"\ndef a():\n    os.popen(cmd)'):
             self.assertTrue(direct_git_calls(source), source)
         for source in ('gitutil.run(["log"])', 'print("git log failed")', 'names = ["gitutil", "git"]', 'cmd = "git log"\nprint(cmd)',
-                       'run("git log")', 'os.path.join(root, ".gitignore")',
+                       'run("git log")', 'os.path.join(root, ".gitignore")', 'cmd: str\nos.system(cmd)',
+                       'cmd: str = "echo ok"\nsubprocess.run(cmd, shell=True)',
                        'def a():\n    cmd = "git log"\ndef b(cmd):\n    subprocess.run(cmd)', 'cmd = "git log"\nos.getenv(cmd)'):
             self.assertEqual(direct_git_calls(source), [], source)
 

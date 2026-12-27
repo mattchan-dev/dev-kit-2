@@ -75,10 +75,13 @@ def run(args: List[str], cwd: Optional[str] = None, check: bool = True, env: Opt
     return proc
 
 
-def run_bytes(args: List[str], cwd: Optional[str] = None, private: bool = False) -> subprocess.CompletedProcess:
+def run_bytes(args: List[str], cwd: Optional[str] = None, private: bool = False,
+              allow_quiet_miss: bool = False) -> subprocess.CompletedProcess:
     """Run git and return the finished process with its output as bytes, for paths and contents that may not be text.
-    The caller reads returncode, unless private: then a failure raises, with an error that quotes nothing git printed."""
+    A private failure raises without quoting either stream. A quiet probe can opt into exit 1 with no output."""
     proc = subprocess.run(git_argv(args), cwd=cwd, capture_output=True)
+    if allow_quiet_miss and proc.returncode == 1 and not proc.stdout and not proc.stderr:
+        return proc
     if private and proc.returncode != 0:
         raise errors.KitError("git %s failed (exit %d); what it printed is left out, since it may hold a secret. Run it yourself to "
                               "see why" % (args[0], proc.returncode))
@@ -97,8 +100,12 @@ def toplevel(cwd: Optional[str] = None) -> str:
     return proc.stdout.strip()
 
 
-def rev(ref: str, cwd: Optional[str] = None) -> Optional[str]:
-    proc = run(["rev-parse", "--verify", "--quiet", ref + "^{object}"], cwd=cwd, check=False)
+def rev(ref: str, cwd: Optional[str] = None, private: bool = False) -> Optional[str]:
+    args = ["rev-parse", "--verify", "--quiet", ref + "^{object}"]
+    if private:
+        proc = run_bytes(args, cwd=cwd, private=True, allow_quiet_miss=True)
+        return proc.stdout.decode("ascii").strip() or None
+    proc = run(args, cwd=cwd, check=False)
     return proc.stdout.strip() or None
 
 
