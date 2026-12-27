@@ -10,7 +10,7 @@ Review loop: the Runner keeps one To fix comment per PR with failed checks, revi
 
 How the agent is woken: `kit pr --watch` waits for the Runner's results on the agent's commit. `kit watch` starts a new agent session when the list gets new items (a new push or a new Owner comment) and no session is on it, and `kit watch install` runs it every 2 minutes on the agent's always-on machine. A claim comment on the PR keeps a second host off it.
 
-What holds the merge: the Owner's items, until the Owner ticks them. A trusted reviewer's blocker, until it is fixed, the Owner ticks it, or that reviewer accepts the agent's defer or won't-fix answer. A review with only notes ends the loop, and the notes go to the backlog. When peer review still blocks a passing head, the Owner can override it for that head with a tick and an `owner-override: <reason>` comment.
+What holds the merge: the Owner's items, until the Owner ticks them. A trusted reviewer's blocker, until it is fixed, the Owner ticks it, or that reviewer accepts the agent's defer or won't-fix answer. Notes are fixed in the PR too: after a review with only notes the agent pushes once more to fix them, and notes on that push are not owed, so the loop ends there and nothing is filed for later. When peer review still blocks a passing head, the Owner can override it for that head with a tick and an `owner-override: <reason>` comment.
 
 `kit check` on an agent's machine reuses a check's pass on exactly the same code; `kit check --no-cache` or `cache=no` on a check row runs it fresh, and the Runner always runs every check.
 

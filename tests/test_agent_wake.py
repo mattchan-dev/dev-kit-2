@@ -64,10 +64,12 @@ def pr(number, head=HEAD, author=AGENT):
 
 
 class OpenIdsTest(unittest.TestCase):
-    def test_only_unticked_unanswered_items_that_are_not_notes(self):
+    def test_only_unticked_unanswered_items_that_are_not_spare_notes(self):
         body = listing([item("aaaaaaaa"), item("bbbbbbbb", answer="won't fix: no"), item("cccccccc", tag="note"),
-                        item("dddddddd", tag="blocker"), item("eeeeeeee")], {"eeeeeeee": True})
-        self.assertEqual(tofix.open_ids(body), ["aaaaaaaa", "dddddddd"])
+                        item("dddddddd", tag="blocker"), item("eeeeeeee"),
+                        dict(item("ffffffff", tag="note"), spare=tofix.SPARE_TIDIED)], {"eeeeeeee": True})
+        self.assertEqual(tofix.open_ids(body), ["aaaaaaaa", "cccccccc", "dddddddd"])
+        self.assertEqual(tofix.open_count(body), 3)
 
     def test_words_in_an_items_own_text_never_decide_what_is_owed(self):
         tricky = dict(item("aaaaaaaa"), text="please keep the _answer: x_ part and the **note** header")
@@ -81,12 +83,14 @@ class OpenIdsTest(unittest.TestCase):
             text = "".join(rng.choice(pieces) for _ in range(rng.randint(1, 12))).strip() or "t"
             tag = rng.choice(["owner", "blocker", "should-fix", "note", "check"])
             answer = rng.choice(["", "defer: later", "won't fix: %s" % text, "fixed in abc"])
-            one = dict(item("abcdef12", tag=tag, answer=answer), text=text, trusted=True, accepted=rng.choice(["", "claude"]))
+            spare = rng.choice(["", tofix.SPARE_TIDIED, tofix.SPARE_LIMIT, tofix.SPARE_NO_AGENT]) if tag == "note" else ""
+            one = dict(item("abcdef12", tag=tag, answer=answer), text=text, trusted=True, accepted=rng.choice(["", "claude"]), spare=spare)
             ticks = {"abcdef12": rng.random() < 0.3}
             line = [l for l in listing([one], ticks).splitlines() if l.startswith("- [")][0]
             parts = tofix.parse_line(line)
-            self.assertEqual((parts["tag"], parts["answer"], parts["accepted"]), (tag, tofix.plain(answer), one["accepted"]), line)
-            owed = tag != "note" and not answer and not ticks["abcdef12"]
+            self.assertEqual((parts["tag"], parts["answer"], parts["accepted"], parts["spare"]),
+                             (tag, tofix.plain(answer), one["accepted"], spare), line)
+            owed = not spare and not answer and not ticks["abcdef12"]
             self.assertEqual(tofix.open_ids(line), ["abcdef12"] if owed else [], line)
 
 
@@ -333,7 +337,7 @@ class CommandAndScheduleTest(unittest.TestCase):
         self.assertIn("Bash(make:*)", line)
         self.assertNotIn("dangerously", line)
         self.assertIn("kit pr --summary", line)
-        self.assertIn("also fix each NOTE", line)
+        self.assertIn("Fix each NOTE in this PR too", line)
         self.assertIn("kit backlog add", line)
 
     def test_codex_uses_a_linked_worktree_and_a_scoped_permissions_profile(self):
@@ -384,12 +388,18 @@ class CommandAndScheduleTest(unittest.TestCase):
                 commands.cmd_watch_install(args)
         apply.assert_not_called()
 
-    def test_a_list_with_only_notes_wakes_nobody(self):
+    def test_a_list_with_only_spare_notes_wakes_nobody_and_owed_notes_start_a_session(self):
         folder = tempfile.mkdtemp(prefix="kit-notes-")
         self.addCleanup(shutil.rmtree, folder, True)
-        gh = FakeGh([pr(1)], {1: listing([item("aaaaaaaa", tag="note"), item("bbbbbbbb", tag="note")])})
+        spare = [dict(item(name, tag="note"), spare=tofix.SPARE_TIDIED) for name in ("aaaaaaaa", "bbbbbbbb")]
+        gh = FakeGh([pr(1)], {1: listing(spare)})
         self.assertEqual(tofix.open_count(gh.lists[1]), 0)
         self.assertEqual(watch.sweep(gh, "org/app", folder, "agent", "/", lambda job: None, gatekeeper=GATEKEEPER, me="t"), [])
+        gh = FakeGh([pr(1)], {1: listing([item("aaaaaaaa", tag="note"), item("bbbbbbbb", tag="note")])})
+        self.assertEqual(tofix.open_count(gh.lists[1]), 2)
+        started = []
+        watch.sweep(gh, "org/app", folder, "agent", "/", started.append, gatekeeper=GATEKEEPER, me="t")
+        self.assertEqual(len(started), 1, "a round with only notes is the tidy-up round: the agent fixes them")
 
     def test_linux_gets_a_systemd_user_timer_and_macos_a_launchd_agent(self):
         home = tempfile.mkdtemp(prefix="kit-home-")
@@ -443,16 +453,32 @@ class EvidenceTest(unittest.TestCase):
 
 
 class NotesTest(unittest.TestCase):
-    def test_unanswered_notes_become_backlog_tickets_and_logged_ones_do_not(self):
-        items = [item("aaaaaaaa", tag="note"), item("bbbbbbbb", tag="note", answer="logged: docs/backlog/new-x.md"), item("dddddddd", tag="note", answer="fixed in abc1234"),
-                 item("cccccccc", tag="should-fix")]
-        notes = tofix.unlogged_notes(items, 5)
-        self.assertEqual([n["id"] for n in notes], ["aaaaaaaa"])
-        files = tofix.note_backlog_files(notes, "2026-12-18")
-        (path, text), = files.items()
-        self.assertTrue(path.startswith("docs/backlog/new-note-pr5-aaaaaaaa"), path)
-        self.assertIn("status: open", text)
-        self.assertIn("Reviewer note on PR #5", text)
+    def test_a_review_has_only_notes_when_it_raised_a_note_and_nothing_else(self):
+        def done(*tags):
+            return {"tool": "r", "findings": [{"tag": tag, "text": "t"} for tag in tags]}
+        self.assertTrue(tofix.only_notes([done("note"), done("note", "note")]))
+        self.assertFalse(tofix.only_notes([done("note"), done("should-fix")]), "another row's finding makes it a mixed round")
+        self.assertFalse(tofix.only_notes([done("note", "blocker")]))
+        self.assertFalse(tofix.only_notes([done()]), "a clean review needs no tidy-up")
+        self.assertFalse(tofix.only_notes([]))
+
+    def test_notes_are_owed_until_the_tidy_up_push_the_round_limit_or_on_a_pr_the_agent_did_not_write(self):
+        self.assertEqual(tofix.spare_reason("h1", "", 1, 12), "", "owed on a mixed round before any tidy-up round")
+        self.assertEqual(tofix.spare_reason("h2", "h2", 2, 12), "", "owed on the tidy-up round itself")
+        self.assertEqual(tofix.spare_reason("h3", "h2", 3, 12), tofix.SPARE_TIDIED)
+        self.assertEqual(tofix.spare_reason("h9", "h2", 9, 12), tofix.SPARE_TIDIED, "one tidy-up round per PR")
+        self.assertEqual(tofix.spare_reason("h1", "", 12, 12), tofix.SPARE_LIMIT)
+        self.assertEqual(tofix.spare_reason("h1", "", 1, 12, by_agent=False), tofix.SPARE_NO_AGENT)
+
+    def test_collect_marks_only_notes_spare(self):
+        reviews = [{"tool": "r", "head": HEAD, "base": "b", "counts": True, "verdict": "changes",
+                    "findings": [{"tag": "note", "text": "tidy"}, {"tag": "should-fix", "text": "rename"}]}]
+        record = {"pr_head": HEAD, "base": "b", "results": []}
+        owed = tofix.collect(record, reviews, [], [], "owner", "agent")
+        self.assertEqual(sorted(i["tag"] for i in tofix.open_for_agent(owed, {})), ["note", "should-fix"])
+        spare = tofix.collect(record, reviews, [], [], "owner", "agent", spare=tofix.SPARE_TIDIED)
+        self.assertEqual([i["tag"] for i in tofix.open_for_agent(spare, {})], ["should-fix"])
+        self.assertIn("**note** (reviewer r): tidy — _not owed: the tidy-up push is done_", listing(spare))
 
 
 class SummaryTest(unittest.TestCase):
@@ -507,6 +533,15 @@ class AgreementSandboxTest(ReviewBase):
         number = self.pr({"app/util.py": "X = 1\n"}, "Add a helper")
         self.sb.poll()
         return number
+
+    def push_again(self, files, message):
+        sb = self.sb
+        sb.commit(files, message)
+        sb.kit_run(["overview", "confirm", "app", "--no-change", "test change"], sb.agent, "agent")
+        git(["add", "-A"], sb.agent)
+        git(["commit", "-qm", "confirm overview"], sb.agent)
+        sb.kit_run(["pr", "--session", "test:session-1"], sb.agent, "agent")
+        sb.poll()
 
     def answer_all(self, number, ids, text):
         for found in ids:
@@ -620,24 +655,40 @@ class AgreementSandboxTest(ReviewBase):
         said = [c["body"] for c in sb.fake("x").list_comments("org/app", number) if "peer review override" in c["body"]]
         self.assertTrue(said and "out of quota" in said[0], said)
 
-    def test_a_review_with_only_notes_ends_the_loop_and_the_notes_reach_the_backlog(self):
+    def test_notes_are_fixed_in_one_tidy_up_push_and_nothing_files_them_after_the_merge(self):
         sb = self.sb
         self.trust_tools()
         self.reviewer_says(session="fresh-12", verdict="approve", note="\\nNOTE: the helper could use a clearer name")
         number = self.pr({"app/util.py": "X = 1\n"}, "Add a helper")
         sb.poll()
         body = self.to_fix(number)
-        self.assertEqual(tofix.open_count(body), 0, "notes wake nobody")
+        self.assertEqual(tofix.open_count(body), 2, "a round with only notes still owes them: one per reviewer row")
+        self.assertNotIn("_not owed", body)
+        self.reviewer_says(session="fresh-22", verdict="approve", note="\\nNOTE: the new name could be shorter")
+        self.push_again({"app/util.py": "HELPER = 1\n"}, "Give the helper a clearer name")
+        body = self.to_fix(number)
+        self.assertIn("the new name could be shorter — _not owed: the tidy-up push is done_", body)
+        self.assertEqual(tofix.open_count(body), 0, "notes on the tidy-up push are shown and wake nobody")
+        self.assertEqual(tofix.open_ids(body), [])
         sb.approve(number)
         self.assertEqual(sb.poll().get("merged"), [number])
         out = sb.kit_run(["runner", "nightly", "--repo", "org/app"], sb.dir, "kit-gatekeeper[bot]").stdout
         result = json.loads([l for l in out.splitlines() if l.startswith("{")][-1])
-        self.assertTrue(result.get("notes_pr"), result)
-        notes_pr = sb.fake("x").get_pr("org/app", result["notes_pr"])
-        self.assertEqual(notes_pr["title"], "Backlog: reviewer notes from merged PRs")
-        files = git(["ls-tree", "-r", "--name-only", notes_pr["head_sha"], "docs/backlog"], sb.base).split()
-        self.assertEqual(len([f for f in files if "new-note-pr%d-" % number in f]), 2, "one ticket per reviewer row's note")
+        self.assertNotIn("notes_pr", result)
+        self.assertEqual([p["title"] for p in sb.fake("x").list_open_prs("org/app") if "note" in p["title"].lower()], [],
+                         "no PR files leftover notes")
 
+    def test_a_blocker_on_the_tidy_up_push_keeps_the_loop_going_and_its_notes_stay_spare(self):
+        sb = self.sb
+        self.trust_tools()
+        self.reviewer_says(session="fresh-23", verdict="approve", note="\\nNOTE: the helper could use a clearer name")
+        number = self.pr({"app/util.py": "X = 1\n"}, "Add a helper")
+        sb.poll()
+        self.reviewer_says(session="fresh-24", verdict="changes", note="\\nBLOCKER: the rename broke the import\\nNOTE: add a docstring")
+        self.push_again({"app/util.py": "HELPER = 1\n"}, "Give the helper a clearer name")
+        body = self.to_fix(number)
+        self.assertEqual(tofix.open_count(body), 2, "the blocker from each row is owed; the notes are not")
+        self.assertEqual(len([l for l in body.splitlines() if "add a docstring — _not owed: the tidy-up push is done_" in l]), 2)
 
 if __name__ == "__main__":
     unittest.main()

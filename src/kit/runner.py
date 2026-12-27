@@ -651,6 +651,8 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
             ws.update_state(lambda state: state.setdefault("reviews", {}).__setitem__(key, list(results)))
     finally:
         shutil.rmtree(packet, ignore_errors=True)
+    if tofix.only_notes(results):
+        ws.update_state(lambda state: state.setdefault("tidy", {}).setdefault(str(pr["number"]), pr["head_sha"]))
     ws.gh.upsert_comment(ws.repo, pr["number"], review.MARKER, review.render(results, pr["head_sha"]))
     return results
 
@@ -809,12 +811,14 @@ def to_fix_state(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], revi
     gh, number = ws.gh, pr["number"]
     owner = settings.role_login("owner")
     comments = doors.mark_tampered(gh, ws.repo, gh.list_comments(ws.repo, number))
-    items = tofix.collect(record, reviews, comments, gh.reviews(ws.repo, number), owner, settings.role_login("agent"),
-                          [] if record.get("review_skipped") else earlier_reviews(ws, pr, record.get("base", "")))
-    existing = gh.find_comment(ws.repo, number, tofix.MARKER, gh.login)
-    ticks = tofix.owner_ticks(gh.comment_revisions(ws.repo, existing["id"]), owner) if existing and existing["author"] == gh.login else {}
     round_number = review_round(ws, pr)
     limit = tofix.rounds_limit(settings)
+    items = tofix.collect(record, reviews, comments, gh.reviews(ws.repo, number), owner, settings.role_login("agent"),
+                          [] if record.get("review_skipped") else earlier_reviews(ws, pr, record.get("base", "")),
+                          tofix.spare_reason(pr["head_sha"], tidy_head(ws, pr), round_number, limit,
+                                             github.same_login(pr.get("author", ""), settings.role_login("agent"))))
+    existing = gh.find_comment(ws.repo, number, tofix.MARKER, gh.login)
+    ticks = tofix.owner_ticks(gh.comment_revisions(ws.repo, existing["id"]), owner) if existing and existing["author"] == gh.login else {}
     stopped = round_number >= limit and bool(tofix.open_for_agent(items, ticks))
     return {"items": items, "ticks": ticks, "round": round_number, "limit": limit, "stopped": stopped,
             "override": tofix.owner_override(comments, owner, head_seen(ws, pr)),
@@ -856,6 +860,11 @@ def earlier_reviews(ws: Workspace, pr: Dict[str, Any], base: str) -> List[Dict[s
     stored = ws.load_state().get("reviews", {})
     found = [done for key, done in stored.items() if key.startswith("%d:" % pr["number"]) and key != current and done]
     return found[-1] if found else []
+
+
+def tidy_head(ws: Workspace, pr: Dict[str, Any]) -> str:
+    """The head of this PR's tidy-up round: the first head whose finished review had only notes ("" before one)."""
+    return ws.load_state().get("tidy", {}).get(str(pr["number"]), "")
 
 
 def review_round(ws: Workspace, pr: Dict[str, Any]) -> int:
@@ -1038,9 +1047,6 @@ def merge(ws: Workspace, number: int, settings: Settings, record: Optional[Dict[
     if isinstance(gh, github.FakeGitHub):
         gh.close_pr(ws.repo, number, merged=True)
     ws.update_state(lambda state: automation.record_merge(state, pr, record, auto=not approved))
-    notes = tofix.unlogged_notes(fix["items"], number) if not github.same_login(pr.get("author", ""), gh.login) else []
-    if notes:
-        ws.update_state(lambda state: state.setdefault("review_notes", []).extend(notes))
     learned = lessons.from_merge(fix["items"], number, time.time()) if not github.same_login(pr.get("author", ""), gh.login) else []
     if learned:
         ws.update_state(lambda state: lessons.keep(state, learned))

@@ -22,11 +22,11 @@ reviewer row (its review counts) blocks until the Owner ticks it or the reviewer
 alone does not clear it. Any item the Owner ticks is overridden. Once every trusted blocker is cleared, the trusted
 reviewer's "changes" verdict no longer holds the merge either.
 
-Notes count only alongside other items: a note alone never wakes the agent or keeps the loop going (only checks,
-blockers, should-fix and Owner items are owed), so a round with only notes ends the loop. On a mixed round the agent
-session fixes the notes too (`fixed in <sha>`) and files only a note that belongs outside the PR with `kit backlog add`
-(`logged: <path>`); at merge the Runner keeps every note left unanswered, and the nightly
-run opens one Gatekeeper PR that adds them to the backlog for a later PR (`unlogged_notes`, `note_backlog_files`).
+Notes are fixed in the PR that raised them: a note is owed like any other item, so the agent fixes it (`fixed in
+<sha>`), declines it (`won't fix: <reason>`), or files one that belongs outside the PR with `kit backlog add` (`logged:
+<path>`). The first round whose review has only notes is the PR's tidy-up round: the agent fixes those notes in one more
+push, and from the next head on notes are shown but not owed (`spare`), so the loop ends there unless that review finds a
+blocker or a should-fix. Notes are not owed past the round limit either. Nothing keeps a note after the merge.
 
 Rounds: each new head the Runner checks is a round, and so is a same-head re-review after the agent's defer or won't-fix
 answers. After `option review-rounds` rounds (default 3) the loop stops: nothing wakes the agent again, no more
@@ -52,13 +52,17 @@ ITEM_LINE = re.compile(r"^\s*[-*]\s*\[(?P<mark>[ xX])\]\s*`(?P<id>[0-9a-f]{8})`"
 TAG_PART = re.compile(r"\s*\*\*(?P<tag>[a-z-]+)\*\*")
 BLOCKS_SUFFIX = " — **blocks the merge**"
 SUFFIXES = tuple((name, re.compile(start + r"(?P<value>(?:(?! — ).)*?)" + end + "$")) for name, start, end in
-                 (("rejected", r" — _rejected: ", r"_"), ("accepted", r" — _reviewer accepted \(", r"\)_"), ("answer", r" — _answer: ", r"_")))
+                 (("spare", r" — _not owed: ", r"_"), ("rejected", r" — _rejected: ", r"_"),
+                  ("accepted", r" — _reviewer accepted \(", r"\)_"), ("answer", r" — _answer: ", r"_")))
 OPEN_LINE = re.compile(r"^Open for the agent: (?P<count>\d+)", re.M)
 HEAD_LINE = "head `%s`"
 STOPPED_LINE = "Loop stopped: the Owner decides."
 TEXT_LIMIT = 400
 ADVICE = ", advice only"
 EARLIER = ", earlier head"
+SPARE_TIDIED = "the tidy-up push is done"
+SPARE_LIMIT = "round limit reached"
+SPARE_NO_AGENT = "not the Agent's PR"
 
 
 def item_id(*parts: str) -> str:
@@ -78,10 +82,11 @@ def rounds_limit(settings: Settings) -> int:
 
 def collect(record: Dict[str, Any], reviews: List[Dict[str, Any]], comments: List[Dict[str, Any]],
             pr_reviews: List[Dict[str, Any]], owner: str, agent: str,
-            earlier: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
+            earlier: Optional[List[Dict[str, Any]]] = None, spare: str = "") -> List[Dict[str, Any]]:
     """Every item for this PR as it is now, with the Agent's latest answer to each. earlier is the Runner's stored
     reviews of the last head it reviewed: while this head and target tip have none (the full check failed, so no review
-    ran), their findings stay, with the ids they had, so a failed check never drops open review items."""
+    ran), their findings stay, with the ids they had, so a failed check never drops open review items. spare is why
+    notes are no longer owed on this head (`spare_reason`), or "" while they are."""
     head, base = record.get("pr_head", ""), record.get("base")
     items: List[Dict[str, Any]] = []
 
@@ -127,6 +132,8 @@ def collect(record: Dict[str, Any], reviews: List[Dict[str, Any]], comments: Lis
                 rejected[(tool, found)] = (why, seen.get(found))
     for item in items:
         item["answer"] = answers.get(item["id"], "")
+        if spare and item["tag"] == "note":
+            item["spare"] = spare
         if item["answer"] and SETTLING.match(item["answer"]) and item["tag"] in ("blocker", "should-fix"):
             shown, mine = plain(item["answer"]), (item.get("tool", ""), item["id"])
             if mine in rejected and rejected[mine][1] == shown:
@@ -162,8 +169,24 @@ def owner_ticks(revisions: List[Dict[str, str]], owner: str) -> Dict[str, bool]:
 
 
 def open_for_agent(items: List[Dict[str, Any]], ticks: Dict[str, bool]) -> List[Dict[str, Any]]:
-    """Items the agent still owes a fix or an answer: not ticked, not a note, and not answered or the answer rejected."""
-    return [i for i in items if i["tag"] != "note" and not ticks.get(i["id"]) and (not i["answer"] or i.get("rejected"))]
+    """Items the agent still owes a fix or an answer: not ticked, not a spare note, and not answered or the answer rejected."""
+    return [i for i in items if not i.get("spare") and not ticks.get(i["id"]) and (not i["answer"] or i.get("rejected"))]
+
+
+def only_notes(reviews: List[Dict[str, Any]]) -> bool:
+    """True when these reviews of one head raised at least one note and no blocker, should-fix or challenge."""
+    tags = [finding.get("tag") for done in reviews for finding in done.get("findings") or []]
+    return "note" in tags and all(tag == "note" for tag in tags)
+
+
+def spare_reason(head: str, tidy_head: str, round_number: int, limit: int, by_agent: bool = True) -> str:
+    """Why notes are not owed on this head ("" while they are): no agent session follows a PR the Agent did not write,
+    the PR's tidy-up round was an earlier head, or the round limit is reached."""
+    if not by_agent:
+        return SPARE_NO_AGENT
+    if tidy_head and tidy_head != head:
+        return SPARE_TIDIED
+    return SPARE_LIMIT if round_number >= limit else ""
 
 
 def render(items: List[Dict[str, Any]], ticks: Dict[str, bool], head: str, round_number: int, limit: int, stopped: bool) -> str:
@@ -179,6 +202,7 @@ def render(items: List[Dict[str, Any]], ticks: Dict[str, bool], head: str, round
         note = (" — _answer: %s_" % plain(item["answer"])) if item["answer"] else ""
         note += (" — _reviewer accepted (%s)_" % plain(item["accepted"])) if item.get("accepted") else ""
         note += (" — _rejected: %s_" % plain(item["rejected"])) if item.get("rejected") else ""
+        note += (" — _not owed: %s_" % plain(item["spare"])) if item.get("spare") else ""
         note += " — **blocks the merge**" if blocks_merge(item) and not ticks.get(item["id"]) else ""
         lines.append("- [%s] `%s` **%s** (%s): %s%s" % ("x" if ticks.get(item["id"]) else " ", item["id"], item["tag"], item["raised"],
                                                        plain(item["text"]), note))
@@ -239,26 +263,6 @@ def owner_override(comments: List[Dict[str, Any]], owner: str, since: float = 0.
     return reason
 
 
-def unlogged_notes(items: List[Dict[str, Any]], number: int) -> List[Dict[str, Any]]:
-    """The reviewer notes on this list that no agent answer filed, to keep at merge."""
-    return [{"pr": number, "id": i["id"], "text": i["text"], "raised": i["raised"]} for i in items if i["tag"] == "note" and not i["answer"]]
-
-
-def note_path(note: Dict[str, Any]) -> str:
-    from kit import generate
-    return "%s/new-note-pr%d-%s-%s.md" % (generate.BACKLOG_DIR, note["pr"], note["id"], generate.slug(note["text"], 32))
-
-
-def note_backlog_files(notes: List[Dict[str, Any]], today: str) -> Dict[str, str]:
-    """One backlog ticket per kept reviewer note, in the format `kit backlog add` writes."""
-    files = {}
-    for note in notes:
-        title = " ".join(note["text"].split())[:80] or "Reviewer note"
-        files[note_path(note)] = "# %s\n\nstatus: open\nadded: %s\n\nReviewer note on PR #%d (%s, item %s): %s\n" % (
-            title, today, note["pr"], note["raised"], note["id"], note["text"])
-    return files
-
-
 def open_count(comment_body: str) -> Optional[int]:
     match = OPEN_LINE.search(comment_body or "")
     return int(match.group("count")) if match else None
@@ -273,7 +277,7 @@ def parse_line(line: str) -> Optional[Dict[str, str]]:
     rest = line[match.end():]
     tag = TAG_PART.match(rest)
     parts = {"mark": match.group("mark"), "id": match.group("id"), "tag": tag.group("tag") if tag else "",
-             "answer": "", "accepted": "", "rejected": ""}
+             "answer": "", "accepted": "", "rejected": "", "spare": ""}
     rest = rest.rstrip()
     if rest.endswith(BLOCKS_SUFFIX):
         rest = rest[:-len(BLOCKS_SUFFIX)]
@@ -311,13 +315,13 @@ def settling_pairs(items: List[Dict[str, Any]], answers: Optional[Dict[str, str]
 
 
 def open_ids(comment_body: str) -> List[str]:
-    """Ids of the items the list shows as still owed by the agent: not ticked, not a note, and not answered or the
+    """Ids of the items the list shows as still owed by the agent: not ticked, not a spare note, and not answered or the
     answer rejected (a rejected answer keeps its place on the line, so the re-review key does not move; its open id carries
     a hash of the answer and reason, so each new rejection is a new wake)."""
     found = []
     for line in (comment_body or "").splitlines():
         parts = parse_line(line)
-        if parts and parts["mark"] == " " and parts["tag"] != "note" and (not parts["answer"] or parts["rejected"]):
+        if parts and parts["mark"] == " " and not parts["spare"] and (not parts["answer"] or parts["rejected"]):
             found.append(parts["id"] + (":rejected:" + rejection_tag(parts) if parts["rejected"] else ""))
     return found
 

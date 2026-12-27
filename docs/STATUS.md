@@ -27,6 +27,8 @@ Kit release: release-11
 
 - Model rows, PR 2 (branch feat/model-rows, PR #57, main merged in; plan docs/plans/model-rows.md): the `model` row kind, Formal model applied when a model row ran and held, the hotspots report counting model rows for state machines, and `tests/models/pr_lifecycle.py`, a model check of the Runner's PR lifecycle (row "runner pr lifecycle"). Formal model skips reach the sign-off box again. Next: property rows for more of the parsers the report lists, and a model for the host handover state.
 
+- Notes fixed in the PR (plan docs/plans/notes-fixed-in-pr.md): the reviewer tags only what should change; a note is owed like any other item; the first review with only notes is the PR's tidy-up round, and notes on later heads are shown as not owed; the Runner keeps no notes at merge and the nightly run opens no notes PR. The backlog was sorted in the same PR.
+
 ## Pending (needs the Owner or real infrastructure)
 
 - Release door and publish on tag, required: the Owner adds a GitHub tag ruleset for `release-*` that lets only the kit-gatekeeper App create a release tag and blocks deleting or moving one. A tag push runs the workflow file from the tagged commit, so without the ruleset anyone who can tag a commit of their own can change the check. Optional: immutable releases in the repo settings.

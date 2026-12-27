@@ -44,7 +44,7 @@ TEXT_LIMIT = 400
 
 def from_merge(items: List[Dict[str, Any]], number: int, at: float) -> List[Dict[str, Any]]:
     """The lessons one merged PR leaves: its blocker and should-fix findings and the Owner's comments, with the
-    Agent's answer (how each ended). Notes go to the backlog instead."""
+    Agent's answer (how each ended). Notes are fixed in the PR and never kept."""
     return [{"pr": number, "id": i["id"], "tag": i["tag"], "raised": i["raised"], "text": i["text"],
              "answer": i.get("answer", ""), "at": at} for i in items if i["tag"] in LESSON_TAGS]
 

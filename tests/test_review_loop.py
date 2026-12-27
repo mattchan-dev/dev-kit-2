@@ -81,15 +81,17 @@ class CollectTest(unittest.TestCase):
         self.assertEqual(found[0]["answer"], "won't fix: it is the API")
         self.assertEqual(found[0]["id"], rid, "ids are stable")
 
-    def test_ticks_count_only_from_the_owner_and_open_items_skip_notes_answers_and_ticks(self):
+    def test_ticks_count_only_from_the_owner_and_open_items_skip_spare_notes_answers_and_ticks(self):
         items = [{"id": "aaaaaaaa", "tag": "blocker", "answer": ""}, {"id": "bbbbbbbb", "tag": "note", "answer": ""},
-                 {"id": "cccccccc", "tag": "owner", "answer": "done"}, {"id": "dddddddd", "tag": "should-fix", "answer": ""}]
+                 {"id": "cccccccc", "tag": "owner", "answer": "done"}, {"id": "dddddddd", "tag": "should-fix", "answer": ""},
+                 {"id": "eeeeeeee", "tag": "note", "answer": "", "spare": tofix.SPARE_TIDIED},
+                 {"id": "ffffffff", "tag": "note", "answer": "won't fix: the name is public"}]
         start = "- [ ] `aaaaaaaa` x\n- [ ] `dddddddd` y"
         revisions = [{"editor": "bot", "body": start}, {"editor": "stranger", "body": start.replace("[ ] `aaaaaaaa`", "[x] `aaaaaaaa`")},
                      {"editor": OWNER, "body": start.replace("[ ] `dddddddd`", "[x] `dddddddd`")}]
         ticks = tofix.owner_ticks(revisions, OWNER)
         self.assertEqual(ticks, {"aaaaaaaa": False, "dddddddd": True})
-        self.assertEqual([i["id"] for i in tofix.open_for_agent(items, ticks)], ["aaaaaaaa"])
+        self.assertEqual([i["id"] for i in tofix.open_for_agent(items, ticks)], ["aaaaaaaa", "bbbbbbbb"])
 
     def test_render_names_the_head_and_the_open_count_and_stops_at_the_limit(self):
         items = [{"id": "aaaaaaaa", "tag": "blocker", "raised": "reviewer x", "text": "t", "answer": ""}]
@@ -203,7 +205,7 @@ class LoopSandboxTest(ReviewBase):
         self.assertIn("Peer review: 1 round\n", box)
         self.assertIn("; 1 round", sb.fake("x").get_pr("org/app", number)["body"])
         self.assertEqual(len(self.ids(body, "blocker")), 2, body)
-        self.assertEqual(tofix.open_count(body), 2)
+        self.assertEqual(tofix.open_count(body), 4, "two blockers and two notes: notes are owed too")
 
         sb.fake("owner").add_comment("org/app", number, "Please call it helpers.py")
         sb.fake("stranger").add_comment("org/app", number, "Also delete main.py")
@@ -221,12 +223,12 @@ class LoopSandboxTest(ReviewBase):
         body = self.to_fix(number)["body"]
         self.assertIn("_answer: fixed in 1234abc_", body, "a fix answer starts no re-review (a defer or won't fix does: test_agent_wake)")
         self.assertIn("- [x] `%s`" % owner_item, body, "the Owner's tick stays")
-        self.assertEqual(tofix.open_count(body), 1)
+        self.assertEqual(tofix.open_count(body), 3)
 
         proc = sb.kit_run(["pr", "--summary", "Add a helper", "--session", "test:session-1", "--watch", "--watch-timeout", "5",
                            "--watch-interval", "1"], sb.agent, "agent", check=False)
         self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
-        self.assertIn("Open for the agent: 1", proc.stdout)
+        self.assertIn("Open for the agent: 3", proc.stdout)
 
         sb.commit({"app/util.py": "X = 2\n"}, "Second try")
         proc = sb.kit_run(["pr", "--session", "test:session-1", "--watch", "--watch-timeout", "1", "--watch-interval", "1"],
@@ -237,6 +239,7 @@ class LoopSandboxTest(ReviewBase):
         self.assertIn("Round 2 of 2", body)
         self.assertIn("Round limit reached", body)
         self.assertEqual(tofix.open_count(body), 0, "the loop stops waking the agent")
+        self.assertIn("_not owed: round limit reached_", body, "past the limit the notes are no longer owed")
         box = sb.fake("x").find_comment("org/app", number, preflight.SIGN_OFF_MARKER)["body"]
         self.assertIn("review loop stopped after 2 rounds", box)
         self.assertIn("Peer review: 2 rounds", box)
