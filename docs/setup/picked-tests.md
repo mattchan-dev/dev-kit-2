@@ -33,7 +33,10 @@ except ImportError:
 tests = []
 def walk(suite):
     for item in suite:
-        walk(item) if isinstance(item, unittest.TestSuite) else tests.append(item)
+        if isinstance(item, unittest.TestSuite):
+            walk(item)
+        else:
+            tests.append(item)
 walk(unittest.defaultTestLoader.discover("tests"))
 
 pick_file = os.environ.pop("KIT_PICK_FILE", "")

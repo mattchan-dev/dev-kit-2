@@ -13,6 +13,7 @@ _opens = set()
 _lists = set()
 _here = os.path.dirname(os.path.abspath(__file__))
 _wrappers = ("sh", "bash", "zsh", "dash", "env")
+_argv_limit = 64
 _count = [0]
 _started = [False]
 _outcome = [""]
@@ -74,8 +75,10 @@ def _audit(event, args):
         if found:
             _lists.add(found)
     elif event == "subprocess.Popen" and len(args) >= 4:
+        _argv_files(args[0], args[1], args[2])
         _check_child(args[0], args[1], args[3])
     elif event == "os.exec" and len(args) >= 3:
+        _argv_files(args[0], args[1], None)
         _check_child(args[0], args[1], args[2])
         _close()
 
@@ -83,6 +86,27 @@ def _audit(event, args):
 def _text(value):
     value = os.fspath(value)
     return value.decode("utf-8", "replace") if isinstance(value, bytes) else value
+
+
+def _argv_files(program, argv, cwd):
+    try:
+        words = [_text(argv)] if isinstance(argv, (str, bytes)) else [_text(w) for w in argv if _path_like(w)]
+        if program is not None and _path_like(program):
+            words.append(_text(program))
+        base = _text(cwd) if cwd is not None and _path_like(cwd) else ""
+        tokens = []
+        for word in words:
+            for token in [word] + word.split():
+                if token not in tokens:
+                    tokens.append(token)
+        for token in tokens[:_argv_limit]:
+            path = os.path.join(base, token) if base else token
+            if os.path.isfile(path):
+                found = _absolute(path)
+                if found:
+                    _opens.add(found)
+    except Exception:
+        pass
 
 
 def _python_word(word):

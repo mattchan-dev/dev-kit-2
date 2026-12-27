@@ -3,12 +3,14 @@ in= on the target gets no peer review, nothing from a reviewer holds it, and it 
 outside, an owner-only file or a row the PR adds for itself means the usual review."""
 import os
 import tempfile
+import types
 import unittest
+from unittest import mock
 
 from harness import git
 from test_doors_review import ReviewBase
 
-from kit import gitutil, marks, preflight, review, tofix
+from kit import gitutil, marks, preflight, review, runner, tofix
 from kit.settings import load_text
 
 ROWS = 'skip-review  in=experiments/,lab/*.md\nreviewer  t  run="true"  trusted=yes\n'
@@ -51,6 +53,13 @@ class SkipUnitTest(unittest.TestCase):
         self.assertEqual(review.review_skip(settings, ["docs/REVIEW.md"]), "")
         self.assertEqual(review.review_skip(settings, ["docs/notes.md"]), "")
 
+    def test_a_change_to_the_review_guide_is_reviewed_even_if_the_row_check_missed_it(self):
+        settings = load_text("option  review-guide  docs/REVIEW.md\nskip-review  in=docs/\n")
+        with mock.patch.object(review, "skip_scope_problem", return_value=""):
+            self.assertEqual(review.review_skip(settings, ["docs/notes.md"]), "docs/", "the row counts once its check passes")
+            self.assertEqual(review.review_skip(settings, ["docs/notes.md", "docs/REVIEW.md"]), "",
+                             "a changed guide is refused when the PR is checked, like an owner-only file")
+
     def test_moving_or_deleting_a_file_outside_the_scope_is_reviewed(self):
         with tempfile.TemporaryDirectory() as repo:
             run = lambda *args: gitutil.out(["-c", "user.name=t", "-c", "user.email=t@example.invalid"] + list(args), cwd=repo)
@@ -67,7 +76,10 @@ class SkipUnitTest(unittest.TestCase):
             run("rm", "-q", "app/old.py")
             run("commit", "-qm", "move and delete")
             changed = gitutil.changed_paths("main", "pr", cwd=repo)
+            with mock.patch.object(marks.nocomments, "find", return_value=[]):
+                mark_sees = marks.from_git(repo, "main", "pr", load_text(ROWS)).review_skipped
         self.assertEqual(changed, ["app/old.py", "docs/guide.md", "experiments/guide.md"], "both names of a rename are listed")
+        self.assertEqual(mark_sees, "", "the Peer review mark reads the same list, so a move into the scope is not marked as skipped")
         settings = load_text(ROWS)
         self.assertEqual(review.review_skip(settings, ["docs/guide.md", "experiments/guide.md"]), "", "a move into the scope")
         self.assertEqual(review.review_skip(settings, ["app/old.py", "experiments/a.md"]), "", "a deletion outside the scope")
@@ -87,6 +99,11 @@ class SkipUnitTest(unittest.TestCase):
         self.assertEqual(state, preflight.NOT_USED)
         self.assertIn("skip-review experiments/", why)
 
+    def test_with_no_reviewer_rows_the_mark_says_so_even_under_a_skip_row(self):
+        found = marks.Evidence()
+        found.reviewer_rows, found.review_skipped = 0, "experiments/"
+        self.assertEqual(marks.review_verdict(found), ("skipped", marks.KIT + "main's kit-settings has no reviewer rows"))
+
     def test_the_comment_says_why_no_review_ran(self):
         text = review.render_skipped("experiments/")
         self.assertTrue(text.startswith(review.MARKER))
@@ -105,6 +122,16 @@ class RequestUnitTest(unittest.TestCase):
         self.assertFalse(ask(tampered=True))
         self.assertFalse(ask(body="please request-review"))
         self.assertFalse(tofix.review_requested([{"author": "owner", "body": "request-review"}], ""))
+
+    def test_the_request_is_read_from_comments_the_caller_already_has(self):
+        settings = load_text("role  owner  github=owner\n" + ROWS)
+        ws = types.SimpleNamespace(gh=None, repo="org/app")
+        record = {"ok": True, "review_skipped": "experiments/"}
+        asked = [{"author": "owner", "body": "request-review"}]
+        self.assertEqual(runner.with_review_request(ws, {"number": 1}, record, settings, asked), {"ok": True, "review_skipped": ""},
+                         "the record carries nothing but the cleared scope")
+        self.assertIs(runner.with_review_request(ws, {"number": 1}, record, settings, []), record)
+        self.assertEqual(record["review_skipped"], "experiments/", "the stored record keeps the scope")
 
 
 class SkipSandboxTest(ReviewBase):

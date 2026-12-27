@@ -51,7 +51,7 @@ One GitHub issue, opened by the Gatekeeper, titled "Review guide suggestions". I
 tests/test_review_guide_suggestions.py:
 - findings are kept at merge with their outcome, and notes stay out (they go to the backlog);
 - no suggestion run without a guide, without a reviewer row, before the monthly mark, or below 5 lessons from 3 PRs; at most 3 suggestions a run;
-- one issue holds all open suggestions and a later run updates it; only the Owner's tick counts; ticked items go to one Gatekeeper PR, the only thing that edits the guide, which gets the point but not its PR references; rejected items are not offered again;
+- one issue holds all open suggestions and a later run updates it; only the Owner's tick counts, and only the Owner's own unedited `reject: <id>` comment drops a point; ticked items go to one Gatekeeper PR, the only thing that edits the guide, which gets the point but not its PR references; rejected items are not offered again;
 - the packet scrubs secrets and the prompt treats it as data.
 
 Also updated: docs/setup/doors-and-review.md, the kit-settings template, docs/GLOSSARY.md, a release note. docs/HOW_IT_WORKS.md stays a short overview for non-technical readers: at most a few words there.

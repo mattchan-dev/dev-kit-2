@@ -58,6 +58,8 @@ model  "runner pr lifecycle"  run="python3 tests/models/pr_lifecycle.py"  covers
 # rules (every rule names its scope; errors say what to do instead)
 no-skip  in=scripts/,src/,tests/  except=src/kit/rules.py,tests/test_rules.py
 forbid  'startswith("KIT_")'  in=tests/  except=tests/proofs/  msg="build a child environment with trace_env.outer_env, which keeps the picked-tests trace variables"
+forbid  'startswith(("KIT_"'  in=tests/  except=tests/proofs/  msg="build a child environment with trace_env.outer_env, which keeps the picked-tests trace variables"
+forbid  'subprocess.run(["git"'  in=src/  except=src/kit/gitutil.py,src/kit/checks.py,src/kit/dashboard.py,src/kit/github.py,src/kit/overview.py,src/kit/runas.py,src/kit/secretguard.py  msg="run git through kit.gitutil, so the read-as-gatekeeper guard (gitutil.as_user) covers the call"
 # forbid   "console.log"   in=server/  except=server/logger.js  msg="use the logger; logs are scrubbed"
 # restrict "payments.charge("  in=server/billing.js
 # also-update docs/API.md  when=server/api/

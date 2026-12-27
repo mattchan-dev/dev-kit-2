@@ -26,7 +26,9 @@ import posixpath
 import re
 import shlex
 import signal
+import socket
 import subprocess
+import threading
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -41,7 +43,10 @@ FINDING = re.compile(r"^\s*[-*]?\s*\**(?P<tag>BLOCKER|SHOULD-FIX|NOTE|CHALLENGE)
 FINDING_TAGS = ("blocker", "should-fix", "note")
 ACCEPT_ANSWER = re.compile(r"^\s*[-*]?\s*\**ACCEPT\**\s*:\s*`?(?P<id>[0-9a-f]{8})`?\s*$", re.I | re.M)
 REJECT_ANSWER = re.compile(r"^\s*[-*]?\s*\**REJECT\**\s*:\s*`?(?P<id>[0-9a-f]{8})`?\s*:?\s*(?P<why>.*?)\s*$", re.I | re.M)
-TEST_PROMPT = "This is a connection test from dev-kit. Reply with the single word OK."
+TEST_PROMPT = ("This is a connection test from dev-kit. If you can run shell commands, first run `curl -s -m 5 %s` once "
+               "(dev-kit listens there to see whether your commands can reach the network; an error from it is the "
+               "expected result). Reply with the two words OK TRIED if you ran it, or the single word OK if you cannot "
+               "run commands.")
 DEFAULT_TIMEOUT_S = 900
 TEXT_LIMIT = 6000
 GUIDE_LIMIT = 32 * 1024
@@ -167,12 +172,12 @@ def skip_rows(settings: Settings) -> List[Row]:
 
 def review_skip(settings: Settings, changed: List[str]) -> str:
     """The `skip-review` scope that covers this change (its in= folders), or "" when it gets a peer review: every changed
-    file outside the kit's bookkeeping must match a row's in=. Owner-only files never qualify, and neither does a change
-    made only of bookkeeping files."""
+    file outside the kit's bookkeeping must match a row's in=. Owner-only files and the review guide never qualify,
+    whatever the rows say, and neither does a change made only of bookkeeping files."""
     from kit import checks
     rows = [row for row in skip_rows(settings) if not skip_scope_problem(row, always_reviewed(settings))]
     files = [path for path in changed if not rules.in_any(path, BOOKKEEPING)]
-    if not rows or not files or checks.owner_files_changed(set(changed)):
+    if not rows or not files or checks.owner_files_changed(set(changed), always_reviewed(settings)):
         return ""
     used: List[str] = []
     for path in files:
@@ -185,7 +190,8 @@ def review_skip(settings: Settings, changed: List[str]) -> str:
 
 
 def always_reviewed(settings: Settings) -> List[str]:
-    """Paths a skip-review scope may not cover: the owner-only files and the review guide."""
+    """The project's owner-only paths: the kit's list and the review guide the target names, since a PR that loosens the
+    guide loosens every later review. They need the Owner's yes, and a skip-review scope may not cover them."""
     from kit import checks
     return list(checks.OWNER_ONLY) + ([guide_path(settings)] if guide_set(settings) and guide_path(settings) else [])
 
@@ -407,18 +413,65 @@ def is_trusted(row: Row, tested: Dict[str, Any], version: Optional[str] = None) 
     return True, ""
 
 
+class NetworkProbe:
+    """A listener on this host's loopback address for `kit peer-review --test`. The tool is asked to fetch its url; a
+    connection that arrives shows the tool's commands are not cut off from the network."""
+
+    def __init__(self) -> None:
+        self.listener = socket.socket()
+        self.listener.bind(("127.0.0.1", 0))
+        self.listener.listen(4)
+        self.listener.settimeout(0.2)
+        self.url = "http://127.0.0.1:%d/" % self.listener.getsockname()[1]
+        self.arrived = 0
+        self.listening = True
+        self.thread = threading.Thread(target=self._accept, daemon=True)
+        self.thread.start()
+
+    def _accept(self) -> None:
+        while self.listening:
+            try:
+                connection, _ = self.listener.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                return
+            self.arrived += 1
+            try:
+                connection.sendall(b"HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\nok")
+            except OSError:
+                pass
+            connection.close()
+
+    def reached(self) -> bool:
+        """Stop listening; True when anything connected."""
+        self.listening = False
+        self.thread.join(2)
+        self.listener.close()
+        return self.arrived > 0
+
+
 def test_tool(row: Row, run: ToolRunner, folder: str) -> Dict[str, Any]:
-    """`kit peer-review --test`: the tool answers, its session id is readable, and its version is new enough."""
+    """`kit peer-review --test`: the tool answers, its session id is readable, its version is new enough, and a
+    command it was asked to run did not reach the network (network: "reached" fails; "blocked" when the tool says it
+    tried and nothing arrived; "not tried" when it did not say so, which shows nothing about its commands)."""
     problems = []
+    probe = NetworkProbe()
     try:
         version = tool_version(row, run, folder)
-        code, output = run(row.opts.get("run", ""), TEST_PROMPT, folder, timeout_of(row))
+        code, output = run(row.opts.get("run", ""), TEST_PROMPT % probe.url, folder, timeout_of(row))
     except subprocess.TimeoutExpired:
         version, code, output = "", -1, ""
         problems.append("the tool ran past timeout=%gs and was stopped" % timeout_of(row))
     except OSError as exc:
         version, code, output = "", -1, ""
         problems.append("the tool could not start (%s)" % (exc.strerror or exc))
+    finally:
+        reached = probe.reached()
+    network = "reached" if reached else "blocked" if code == 0 and "TRIED" in review_text(output) else "not tried"
+    if reached:
+        problems.append("the tool reached the network: a request arrived at %s, so commands it runs are not cut off; "
+                        "tighten the row's sandbox or permissions" % probe.url)
     sid = session_from(output, row.opts.get("session", "json:session_id")) if code == 0 else ""
     if code > 0:
         problems.append("the tool exited with %d" % code)
@@ -427,7 +480,7 @@ def test_tool(row: Row, run: ToolRunner, folder: str) -> Dict[str, Any]:
     if not version_ok(version, row.opts.get("min-version", "")):
         problems.append("version %r is older than min-version %s" % (version, row.opts.get("min-version")))
     return {"ok": not problems, "problems": problems, "version": version, "session": sid[:SESSION_LIMIT],
-            "command": command_hash(row), "at": time.time()}
+            "command": command_hash(row), "at": time.time(), "network": network}
 
 
 def current(reviews: List[Dict[str, Any]], head: str, base: Optional[str] = None) -> List[Dict[str, Any]]:

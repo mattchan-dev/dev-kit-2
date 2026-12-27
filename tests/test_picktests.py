@@ -632,6 +632,31 @@ class HookTest(unittest.TestCase):
         self.assertIn("O " + os.path.join(package, "read_me.py"), lines)
         self.assertNotIn("O " + os.path.join(package, "import_me.py"), lines)
 
+    def test_a_script_named_on_a_child_command_line_is_in_the_trace(self):
+        scripts = tempfile.mkdtemp(prefix="kit-scripts-")
+        self.addCleanup(shutil.rmtree, scripts, True)
+        for name in ("listed.sh", "in_a_string.sh", "relative.sh", "never_run.sh"):
+            with open(os.path.join(scripts, name), "w") as handle:
+                handle.write("true\n")
+        path = lambda name: os.path.join(scripts, name)
+        script = ("import subprocess\nenv = dict(os.environ)\n"
+                  "subprocess.run(['sh', %r], env=env, check=True)\n"
+                  "subprocess.run('sh %s', shell=True, env=env, check=True)\n"
+                  "subprocess.run(['sh', 'relative.sh'], cwd=%r, env=env, check=True)\n"
+                  "subprocess.run(['true', 'no-such-file.sh'], env=env, check=True)\n"
+                  % (path("listed.sh"), path("in_a_string.sh"), scripts))
+        self.assertEqual(self.ended(script), 0)
+        lines = []
+        for name in os.listdir(self.folder):
+            if name.endswith(".trace"):
+                with open(os.path.join(self.folder, name)) as handle:
+                    lines += handle.read().splitlines()
+        for name in ("listed.sh", "in_a_string.sh", "relative.sh"):
+            self.assertIn("O " + path(name), lines)
+        self.assertNotIn("O " + path("never_run.sh"), lines)
+        self.assertFalse([l for l in lines if l.endswith("no-such-file.sh")])
+        self.assertEqual(picktests.untraced(self.folder), set())
+
     def test_a_function_run_while_a_module_is_imported_is_marked_as_import_time(self):
         package = tempfile.mkdtemp(prefix="kit-import-time-")
         self.addCleanup(shutil.rmtree, package, True)

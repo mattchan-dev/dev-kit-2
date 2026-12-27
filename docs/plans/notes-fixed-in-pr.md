@@ -28,7 +28,7 @@ Dec 19 rule: a round with only notes ends the loop. New rule: a round with only 
 
 ## Backlog cleanup in the same PR
 
-Sorted against main on Dec 26. Five tickets that main already covers are marked done (B-008, B-010, B-011, B-012, B-020), and two that this change makes moot (B-017, B-019). Four advice tickets are removed (B-021, B-022, B-023, B-027). B-006 and B-007 are folded into B-004, and B-034 into B-035. The 19 notes in the notes PR that ask for a real change become five tickets by area; the other 20 are dropped.
+Sorted against main on Dec 26. Five tickets that main already covers are marked done (B-008, B-010, B-011, B-012, B-020), and two that this change makes moot (B-017, B-019). Four advice tickets are removed (B-021, B-022, B-023, B-027). B-006 and B-007 are folded into B-004, and B-034 into B-035. Of the 19 notes in the notes PR that ask for a real change, 18 are fixed in this PR; one needs a real Codex session on a host and is a ticket. The other 20 are dropped. The Owner then decided the three tickets left for them: B-031 is done here (the review guide is owner-only), B-033 gets its rule here and the six files that still call git directly move in the next PR, and B-026 is closed with no change.
 
 ## Also updated
 

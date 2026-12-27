@@ -1,7 +1,7 @@
 """Proof for "agent wakes on To fix": the Owner comments on a PR the Runner already checked, with no new push, and
 `kit watch` (as the schedule runs it) starts an agent session on its own, in a worktree of the PR's branch, with the PR
-and the To fix list. Running it again starts nothing; a second Owner comment starts a new session; a fresh claim by an
-agent on another host holds it back. A sandbox with a fake GitHub, a real Runner poll and a stand-in agent.
+and the To fix list. Running it again starts nothing; a second Owner comment starts a new session; a custom
+`--agent-command` gets the same session; a fresh claim by an agent on another host holds it back. A sandbox with a fake GitHub, a real Runner poll and a stand-in agent.
 Writes $KIT_EVIDENCE_DIR/agent-wakes.log."""
 import os
 import sys
@@ -54,8 +54,8 @@ def main() -> int:
             found = gh.find_comment("org/app", number, watch.CLAIM_MARKER)
             return found["body"] if found else ""
 
-        def kit_watch(label: str) -> str:
-            proc = sb.kit_run(["watch", "--agent", "codex"], sb.agent, "agent", check=False, OUT=sessions,
+        def kit_watch(label: str, how=("--agent", "codex")) -> str:
+            proc = sb.kit_run(["watch"] + list(how), sb.agent, "agent", check=False, OUT=sessions,
                               PATH=proof_path, KIT_WATCH_HOST="thinkpad")
             log.append("$ kit watch  (%s: exit %d)\n%s%s" % (label, proc.returncode, proc.stdout, proc.stderr))
             return proc.stdout
@@ -82,12 +82,21 @@ def main() -> int:
         got = wait_for(lambda: os.path.exists(os.path.join(sessions, "session-2.txt")))
         checks.append(("a second Owner comment starts a new session", "started a session" in second and got, second.strip()))
         wait_for(lambda: watch.parse_claim(claim()).get("state") == "done")
+        sb.fake("owner").add_comment("org/app", number, "Say what an empty list returns")
+        sb.poll()
+        custom = kit_watch("with the Owner's own --agent-command", ("--agent-command", FAKE_AGENT))
+        got = wait_for(lambda: os.path.exists(os.path.join(sessions, "session-3.txt")))
+        text = open(os.path.join(sessions, "session-3.txt")).read() if got else ""
+        checks.append(("a custom --agent-command starts a session with the PR and the list", "started a session" in custom
+                       and "KIT_PR=%d KIT_PR_BRANCH=helper" % number in text and "Say what an empty list returns" in text,
+                       custom.strip()))
+        wait_for(lambda: watch.parse_claim(claim()).get("state") == "done")
         sb.fake("agent").upsert_comment("org/app", number, watch.CLAIM_MARKER, watch.claim_text("working", "mac", head, []))
         sb.fake("owner").add_comment("org/app", number, "And a docstring-free name")
         sb.poll()
         held = kit_watch("while an agent on the Mac claims the PR")
         checks.append(("a fresh claim from another host holds it back", "nothing new waits" in held
-                       and not os.path.exists(os.path.join(sessions, "session-3.txt")), held.strip()))
+                       and not os.path.exists(os.path.join(sessions, "session-4.txt")), held.strip()))
     finally:
         sb.cleanup()
     report = ["%s  %s (saw %s)" % ("ok  " if ok else "FAIL", label, seen) for label, ok, seen in checks]

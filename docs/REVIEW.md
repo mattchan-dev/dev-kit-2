@@ -1,5 +1,7 @@
 # Review guide
 
+Reviewers get this file once kit-settings names it with `option review-guide docs/REVIEW.md`.
+
 Points that reviews of this project kept missing. Check the change against each one that applies.
 
 1. **Proof on this commit.** A new or changed feature has evidence from this head. When the PR adds the feature row, only the author's test-drive exists: check that it is not marked stale. "No feature proofs ran" proves nothing when the change touches a feature.
