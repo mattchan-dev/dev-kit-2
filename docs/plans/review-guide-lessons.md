@@ -13,7 +13,7 @@ Asked by the Owner on Dec 20, 2026: write dev-kit-2 a review guide from lessons 
 
 ### What counts as a lesson
 
-At merge, the Runner already keeps unanswered reviewer notes for the backlog (state `review_notes`). Next to it, it would keep every BLOCKER and SHOULD-FIX finding from the PR's counting or advisory reviews, plus the Owner's own To fix comments, with the PR number and how each ended (fixed, deferred, won't fix, Owner tick). These go in state `review_lessons`, never in the repo.
+Reviewer notes are fixed in the PR that raised them (docs/plans/notes-fixed-in-pr.md) and are no lessons. At merge, the Runner would keep every BLOCKER and SHOULD-FIX finding from the PR's counting or advisory reviews, plus the Owner's own To fix comments, with the PR number and how each ended (fixed, deferred, won't fix, Owner tick). These go in state `review_lessons`, never in the repo.
 
 ### When it suggests
 
@@ -49,9 +49,9 @@ One GitHub issue, opened by the Gatekeeper, titled "Review guide suggestions". I
 ## Done when
 
 tests/test_review_guide_suggestions.py:
-- findings are kept at merge with their outcome, and notes stay out (they go to the backlog);
+- findings are kept at merge with their outcome, and notes stay out (they are fixed in their PR);
 - no suggestion run without a guide, without a reviewer row, before the monthly mark, or below 5 lessons from 3 PRs; at most 3 suggestions a run;
-- one issue holds all open suggestions and a later run updates it; only the Owner's tick counts; ticked items go to one Gatekeeper PR, the only thing that edits the guide, which gets the point but not its PR references; rejected items are not offered again;
+- one issue holds all open suggestions and a later run updates it; only the Owner's tick counts, and only the Owner's own unedited `reject: <id>` comment drops a point; ticked items go to one Gatekeeper PR, the only thing that edits the guide, which gets the point but not its PR references; rejected items are not offered again;
 - the packet scrubs secrets and the prompt treats it as data.
 
 Also updated: docs/setup/doors-and-review.md, the kit-settings template, docs/GLOSSARY.md, a release note. docs/HOW_IT_WORKS.md stays a short overview for non-technical readers: at most a few words there.

@@ -3,6 +3,7 @@ one bad reviewer row, process-group cleanup, both-way host separation, the Agent
 the macOS launchd log path."""
 import contextlib
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -10,6 +11,7 @@ import tempfile
 import time
 import unittest
 import urllib.error
+import urllib.request
 from unittest import mock
 
 import harness  # puts src/ on the import path
@@ -118,6 +120,27 @@ class TrustTest(unittest.TestCase):
         ok, why = review.is_trusted(changed, self.record_for(r), "2.0.1")
         self.assertFalse(ok)
         self.assertIn("row changed", why)
+
+    def test_the_live_test_fails_a_tool_whose_command_reaches_this_host(self):
+        row = parse_rows('reviewer  t  run="tool"  trusted=yes\n', "kit-settings")[0]
+
+        def tool(reply, fetch):
+            def run(line, stdin_text, cwd, timeout):
+                url = re.search(r"http://127\.0\.0\.1:\d+/", stdin_text).group(0)
+                if fetch:
+                    with urllib.request.urlopen(url, timeout=5) as response:
+                        response.read()
+                return 0, '{"session_id": "s-1", "result": "%s"}' % reply
+            return run
+
+        open_tool = review.test_tool(row, tool("OK TRIED", True), "/")
+        self.assertEqual((open_tool["ok"], open_tool["network"]), (False, "reached"))
+        self.assertIn("a command the tool ran reached this host", open_tool["problems"][0])
+        self.assertFalse(review.is_trusted(row, {"t": open_tool})[0], "its reviews never count")
+        shut = review.test_tool(row, tool("OK TRIED", False), "/")
+        self.assertEqual((shut["ok"], shut["network"], shut["problems"]), (True, "blocked", []))
+        silent = review.test_tool(row, tool("OK", False), "/")
+        self.assertEqual((silent["ok"], silent["network"]), (True, "not tried"), "a tool with no shell still passes, and the result says nothing was shown")
 
     def test_same_user_reviews_never_count(self):
         r = row(self.ROW)
@@ -300,7 +323,9 @@ class AgentTokenTest(unittest.TestCase):
             return subprocess.CompletedProcess(args, 0, "gh-stored-login-token\n", "")
         env = {k: v for k, v in os.environ.items() if k not in github.AGENT_TOKEN_VARS}
         env.update(GH_TOKEN="owner-token", GITHUB_TOKEN="ci-token")
-        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(github.subprocess, "run", fake_run):
+        no_saved_token = os.path.join(tempfile.gettempdir(), "kit-no-saved-agent-token")
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(github.subprocess, "run", fake_run), \
+                mock.patch.object(github, "AGENT_TOKEN_FILE", no_saved_token):
             token, _ = github.gh_token_source()()
         self.assertEqual(token, "gh-stored-login-token")
         self.assertNotIn("GH_TOKEN", seen["env"])

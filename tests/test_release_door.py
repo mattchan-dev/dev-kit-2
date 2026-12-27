@@ -2,16 +2,23 @@
 a two-way yes never opens a one-way door; a door may not be named after a kind), and the Gatekeeper tags release-N
 only for a tag request that follows the Owner's yes and the door's `used` marker, once per yes, on a commit on main.
 The feature proof tests/proofs/release_door.py runs the whole flow in a scratch repo."""
+import contextlib
+import io
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import harness
 
-from kit import checks, doors
+from kit import checks, doors, errors, queues
 from kit.settings import load_text
+
+sys.path.insert(0, os.path.join(harness.ROOT, "scripts"))
+import release_tag
 
 NOW = 1_800_000_000.0
 MAIN = "a" * 40
@@ -47,6 +54,56 @@ class Issue:
         for decision in decisions:
             self.say("kit-gatekeeper[bot]", doors.tag_result_text(decision))
         return decisions
+
+
+IN_THE_QUEUE = """import os, sys, unittest
+sys.path.insert(0, %r)
+from kit import queues
+
+
+class QueueTest(unittest.TestCase):
+    def test_the_dashboard_sees_this_run(self):
+        running = [r for r in queues.all_meta(queues.queue_dir()) if r["state"] == "running"]
+        self.assertEqual([(r["queue"], r["check"]) for r in running], [("heavy", "release tests")])
+        self.assertEqual(os.environ["KIT_CPUS"], str(queues.cpus_per_heavy_slot()))
+""" % os.path.join(harness.ROOT, "src")
+
+
+class ReleaseTestsTest(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="kit-release-tests-")
+        self.addCleanup(shutil.rmtree, self.root, True)
+        os.mkdir(os.path.join(self.root, "tests"))
+        env = dict(os.environ, KIT_QUEUE_DIR=os.path.join(self.root, "queues"), KIT_QUEUE_LOG_DIR=os.path.join(self.root, "logs"))
+        env.pop("KIT_QUEUE_RANK", None)
+        for patch in (mock.patch.dict(os.environ, env, clear=True), mock.patch.object(release_tag, "python39", lambda: sys.executable)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def run_with(self, test_source, runner=True):
+        with open(os.path.join(self.root, "tests", "test_scratch.py"), "w") as handle:
+            handle.write(test_source)
+        if runner:
+            shutil.copy(os.path.join(harness.ROOT, "tests", "run_tests.py"), os.path.join(self.root, "tests"))
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            release_tag.run_tests(self.root)
+        return said.getvalue()
+
+    def test_the_release_tests_run_in_parallel_in_the_heavy_queue_where_the_dashboard_sees_them(self):
+        self.assertIn("Ran 1 tests", self.run_with(IN_THE_QUEUE))
+        self.assertEqual(queues.all_meta(queues.queue_dir()), [])
+
+    def test_a_tag_without_the_parallel_runner_still_runs_its_tests_in_the_queue(self):
+        self.assertIn("passed on Python 3.9", self.run_with(IN_THE_QUEUE, runner=False))
+
+    def test_a_failing_test_refuses_the_release_with_its_report(self):
+        failing = "import unittest\n\n\nclass T(unittest.TestCase):\n    def test_it(self):\n        self.fail('broken on purpose')\n"
+        for runner in (False, True):
+            with self.assertRaises(errors.KitError) as caught:
+                self.run_with(failing, runner=runner)
+            self.assertEqual(os.path.exists(os.path.join(self.root, "tests", "run_tests.py")), runner)
+            self.assertIn("broken on purpose", str(caught.exception))
 
 
 class TwoWayRenameTest(unittest.TestCase):

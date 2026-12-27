@@ -25,8 +25,8 @@ def read(path):
 
 
 def scratch_files():
-    files = {"tests/test_smoke.py": SMOKE}
-    for path in ("scripts/release_tag.py", "scripts/build_pyz.py"):
+    files = {"tests/test_smoke.py": SMOKE, ".gitignore": read(os.path.join(ROOT, ".gitignore"))}
+    for path in ("scripts/release_tag.py", "scripts/build_pyz.py", "tests/run_tests.py"):
         files[path] = read(os.path.join(ROOT, path))
     source = os.path.join(ROOT, "src", "kit")
     for name in sorted(os.listdir(source)):

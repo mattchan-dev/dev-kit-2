@@ -152,6 +152,11 @@ class LifecycleModelTest(unittest.TestCase):
         with small(), mock.patch.object(pr_lifecycle, "POLLS_OPEN_PRS_ONLY", False):
             self.assertEqual(pr_lifecycle.explore()["broken"], ["once"])
 
+    def test_notes_owed_on_every_head_break_tidy_once_right_after_the_tidy_up_round(self):
+        with small(), mock.patch.object(tofix, "spare_reason", return_value=""):
+            result = pr_lifecycle.explore()
+        self.assertEqual((result["broken"], result["trace"]), (["tidy-once"], ["poll: check passes, review note", "push"]))
+
     def test_dropping_old_reviews_never_changes_the_list(self):
         state = pr_lifecycle.START
         with small(MAX_HEAD=3):

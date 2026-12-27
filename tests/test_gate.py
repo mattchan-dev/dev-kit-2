@@ -304,6 +304,10 @@ class UpgradeTest(unittest.TestCase):
             self.assertIn("Plan and design first: applied", body)
             self.assertIn("Clean up old patterns: skipped: kit version change made by `kit upgrade`", body)
             self.assertIn("Script the chore: applied", body)
+            with open(pyz("release-1") + ".sha256") as handle:
+                self.assertIn("- kit.pyz is sha256:%s, the checksum kit.lock pins" % handle.read().split()[0], body,
+                              "a reviewer cannot hash the binary from the diff, so the body states the check")
+            self.assertIn("- kit.pyz names itself release-1, the version kit.lock pins", body)
             self.assertEqual(sb.poll(kit=pyz("release-1"))["checked"], [{"pr": number, "ok": True}])
         finally:
             sb.cleanup()

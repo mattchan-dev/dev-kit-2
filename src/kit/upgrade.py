@@ -4,10 +4,12 @@
 `<source>/<version>/kit.pyz` and `<source>/<version>/kit.pyz.sha256` (GitHub release downloads have this shape:
 https://github.com/<org>/dev-kit-2/releases/download/<version>/kit.pyz).
 """
+import io
 import os
 import re
 import urllib.request
-from typing import Optional, Tuple
+import zipfile
+from typing import List, Optional, Tuple
 
 from kit import errors, gitutil, lockfile
 
@@ -44,6 +46,39 @@ def fetch(source: str, version: str) -> bytes:
     if want and lockfile.checksum(data) != "sha256:" + want.replace("sha256:", ""):
         raise errors.KitError("release %s does not match its published checksum; refusing it" % version)
     return data
+
+
+def named_version(data: bytes) -> str:
+    """The version a kit.pyz names for itself, read from the archive without running it."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            found = re.search(r"VERSION = ['\"]([^'\"]*)", archive.read("kit/_version.py").decode())
+    except (KeyError, OSError, ValueError, zipfile.BadZipFile):
+        return ""
+    return found.group(1) if found else ""
+
+
+def release_lines(root: str) -> List[str]:
+    """PR body lines for a branch that changes the kit: a reviewer cannot hash the binary kit.pyz from the diff, so
+    `kit pr` states what it found in the two files and where the published checksum is."""
+    lock_path, pyz_path = os.path.join(root, "kit.lock"), os.path.join(root, "kit.pyz")
+    if not os.path.isfile(lock_path) or not os.path.isfile(pyz_path):
+        return []
+    with open(lock_path) as handle:
+        lock = lockfile.parse(handle.read())
+    with open(pyz_path, "rb") as handle:
+        data = handle.read()
+    have, pinned, version = lockfile.checksum(data), lock.get("checksum", ""), lock.get("version", "")
+    named = named_version(data)
+    lines = ["## Kit release (read by `kit pr` from this branch's kit.pyz and kit.lock)", "",
+             "- kit.pyz is %s, %s" % (have, "the checksum kit.lock pins" if have == pinned
+                                      else "which does NOT match kit.lock (%s)" % (pinned or "no checksum")),
+             "- kit.pyz names itself %s, %s" % (named or "nothing", "the version kit.lock pins" if named and named == version
+                                                else "which does NOT match kit.lock (%s)" % (version or "no version"))]
+    source = lock.get("source", "")
+    if re.match(r"https?://", source) and version:
+        lines.append("- published checksum to compare: %s/%s/kit.pyz.sha256" % (source.rstrip("/"), version))
+    return lines + [""]
 
 
 def latest(source: str) -> str:

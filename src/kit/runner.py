@@ -412,11 +412,12 @@ def make_bundle(ws: Workspace, candidate: Candidate) -> Tuple[str, str]:
 
 
 def run_level_as_runner(ws: Workspace, wt: str, candidate: Candidate, settings: Settings, runner_user: Optional[str], label: str,
-                        body: str, level: str, publish=None, touched: Optional[Dict[str, str]] = None
+                        body: Optional[str], level: str, publish=None, touched: Optional[Dict[str, str]] = None
                         ) -> Tuple[List[Any], List[Dict[str, Any]], Dict[str, Any]]:
     """Run a check level on a candidate as the runner user, in the heavy queue. Returns (results, proof results, evidence);
     publish(evidence folder, proof results) keeps the evidence before the folder goes. touched (a PR's touched features)
-    limits the proofs to those; None runs every one (nightly, release run)."""
+    limits the proofs to those; None runs every one (nightly, release run). body is the PR's text, None without a PR: then
+    there is no preflight list to check."""
     runner = runas.for_host(runner_user)
     drop, bundle = make_bundle(ws, candidate)
     evidence_drop = os.path.join(drop, "evidence")
@@ -476,7 +477,8 @@ def supervise(ws: Workspace, pr: Dict[str, Any], base: str, settings: Settings, 
         record.update(ok=ok, tree=candidate.tree, candidate_commit=candidate.commit, generated=candidate.generated,
                       review_skipped=review.review_skip(settings, sorted(changed)),
                       results=[r.to_dict() for r in results], seconds=round(time.time() - started, 1), habits=habits,
-                      sign_off=preflight.sign_off_items("", habits, checks.owner_files_changed(changed), todo_new),
+                      sign_off=preflight.sign_off_items("", habits, checks.owner_files_changed(changed, review.always_reviewed(settings)),
+                                                        todo_new),
                       checked_skips=[text for kind, text in preflight.sign_off_items(pr.get("body") or "", habits, [], [])
                                      if kind in ("skip", "waiver") and not text.split(": ", 2)[-1].startswith(marks.KIT)])
         if ok:
@@ -651,6 +653,8 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
             ws.update_state(lambda state: state.setdefault("reviews", {}).__setitem__(key, list(results)))
     finally:
         shutil.rmtree(packet, ignore_errors=True)
+    if tofix.only_notes(results):
+        ws.update_state(lambda state: state.setdefault("tidy", {}).setdefault(str(pr["number"]), pr["head_sha"]))
     ws.gh.upsert_comment(ws.repo, pr["number"], review.MARKER, review.render(results, pr["head_sha"]))
     return results
 
@@ -738,15 +742,22 @@ def judge_new_feature_rows(ws: Workspace, pr: Dict[str, Any], base: str, head: s
     return proofs.judge_author_proofs(new_rows, summary, changed_since)
 
 
-def with_review_request(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], settings: Settings) -> Dict[str, Any]:
+def pr_comments(ws: Workspace, number: int) -> List[Dict[str, Any]]:
+    return doors.mark_tampered(ws.gh, ws.repo, ws.gh.list_comments(ws.repo, number))
+
+
+def with_review_request(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], settings: Settings,
+                        comments: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
     """The check record as the review gate reads it: a PR that `skip-review` exempts is reviewed as usual once the Owner
-    commented `request-review` on it (tofix.review_requested). Returns a copy; the stored record keeps the scope."""
+    commented `request-review` on it (tofix.review_requested). Returns a copy; the stored record keeps the scope.
+    comments are the PR's comments when the caller already fetched them."""
     if not record.get("review_skipped"):
         return record
-    comments = doors.mark_tampered(ws.gh, ws.repo, ws.gh.list_comments(ws.repo, pr["number"]))
+    if comments is None:
+        comments = pr_comments(ws, pr["number"])
     if not tofix.review_requested(comments, settings.role_login("owner")):
         return record
-    return dict(record, review_skipped="", review_requested=record["review_skipped"])
+    return dict(record, review_skipped="")
 
 
 def refresh_marks(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], reviews: List[Dict[str, Any]], settings: Settings) -> str:
@@ -804,17 +815,22 @@ def changed_after_check(record: Dict[str, Any], body: str) -> List[Tuple[str, st
     return items
 
 
-def to_fix_state(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], reviews: List[Dict[str, Any]], settings: Settings) -> Dict[str, Any]:
-    """The To fix list as it is now: items, the Owner's ticks, the round and whether the loop has stopped."""
+def to_fix_state(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], reviews: List[Dict[str, Any]], settings: Settings,
+                 comments: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+    """The To fix list as it is now: items, the Owner's ticks, the round and whether the loop has stopped. comments are
+    the PR's comments when the caller fetched them a moment ago."""
     gh, number = ws.gh, pr["number"]
     owner = settings.role_login("owner")
-    comments = doors.mark_tampered(gh, ws.repo, gh.list_comments(ws.repo, number))
-    items = tofix.collect(record, reviews, comments, gh.reviews(ws.repo, number), owner, settings.role_login("agent"),
-                          [] if record.get("review_skipped") else earlier_reviews(ws, pr, record.get("base", "")))
-    existing = gh.find_comment(ws.repo, number, tofix.MARKER, gh.login)
-    ticks = tofix.owner_ticks(gh.comment_revisions(ws.repo, existing["id"]), owner) if existing and existing["author"] == gh.login else {}
+    if comments is None:
+        comments = pr_comments(ws, number)
     round_number = review_round(ws, pr)
     limit = tofix.rounds_limit(settings)
+    items = tofix.collect(record, reviews, comments, gh.reviews(ws.repo, number), owner, settings.role_login("agent"),
+                          [] if record.get("review_skipped") else earlier_reviews(ws, pr, record.get("base", "")),
+                          tofix.spare_reason(pr["head_sha"], tidy_head(ws, pr), round_number, limit,
+                                             github.same_login(pr.get("author", ""), settings.role_login("agent"))))
+    existing = gh.find_comment(ws.repo, number, tofix.MARKER, gh.login)
+    ticks = tofix.owner_ticks(gh.comment_revisions(ws.repo, existing["id"]), owner) if existing and existing["author"] == gh.login else {}
     stopped = round_number >= limit and bool(tofix.open_for_agent(items, ticks))
     return {"items": items, "ticks": ticks, "round": round_number, "limit": limit, "stopped": stopped,
             "override": tofix.owner_override(comments, owner, head_seen(ws, pr)),
@@ -856,6 +872,11 @@ def earlier_reviews(ws: Workspace, pr: Dict[str, Any], base: str) -> List[Dict[s
     stored = ws.load_state().get("reviews", {})
     found = [done for key, done in stored.items() if key.startswith("%d:" % pr["number"]) and key != current and done]
     return found[-1] if found else []
+
+
+def tidy_head(ws: Workspace, pr: Dict[str, Any]) -> str:
+    """The head of this PR's tidy-up round: the first head whose finished review had only notes ("" before one)."""
+    return ws.load_state().get("tidy", {}).get(str(pr["number"]), "")
 
 
 def review_round(ws: Workspace, pr: Dict[str, Any]) -> int:
@@ -991,7 +1012,8 @@ def merge(ws: Workspace, number: int, settings: Settings, record: Optional[Dict[
     if not record or not record.get("ok"):
         raise errors.KitError("PR #%d has no passing full check on the current %s (%s) and head; the runner checks it next poll"
                               % (number, ws.target, base[:10]))
-    record = with_review_request(ws, pr, record, settings)
+    comments = pr_comments(ws, number) if record.get("review_skipped") else None
+    record = with_review_request(ws, pr, record, settings, comments)
     approved = owner_approved(gh, ws.repo, pr, owner)
     reviews = reviews_for(ws, pr, base)
     if not approved:
@@ -1002,7 +1024,7 @@ def merge(ws: Workspace, number: int, settings: Settings, record: Optional[Dict[
         if not review.counting(reviews, pr["head_sha"], base):
             raise errors.KitError("PR #%d has neither the Owner's approval nor an approving review from a trusted reviewer; "
                                   "auto-merge never merges an unreviewed change" % number)
-    fix = to_fix_state(ws, pr, record, reviews, settings)
+    fix = to_fix_state(ws, pr, record, reviews, settings, comments)
     overridden = ""
     problem = review.merge_problem(reviews, pr["head_sha"], settings, owner_files_in(record), base,
                                    tofix.blockers_cleared(fix["items"], fix["ticks"]), bool(record.get("review_skipped")))
@@ -1038,9 +1060,6 @@ def merge(ws: Workspace, number: int, settings: Settings, record: Optional[Dict[
     if isinstance(gh, github.FakeGitHub):
         gh.close_pr(ws.repo, number, merged=True)
     ws.update_state(lambda state: automation.record_merge(state, pr, record, auto=not approved))
-    notes = tofix.unlogged_notes(fix["items"], number) if not github.same_login(pr.get("author", ""), gh.login) else []
-    if notes:
-        ws.update_state(lambda state: state.setdefault("review_notes", []).extend(notes))
     learned = lessons.from_merge(fix["items"], number, time.time()) if not github.same_login(pr.get("author", ""), gh.login) else []
     if learned:
         ws.update_state(lambda state: lessons.keep(state, learned))
@@ -1286,14 +1305,15 @@ def check_pr(ws: Workspace, host: hostmod.Host, number: int, merge_ready: bool) 
                 checked["needs_update"] = True
             summary["checked"].append(checked)
         reviews: List[Dict[str, Any]] = []
-        record = with_review_request(ws, pr, record, settings)
+        comments = pr_comments(ws, number) if record.get("review_skipped") else None
+        record = with_review_request(ws, pr, record, settings, comments)
         if record.get("ok") and review.reviewers(settings) and record.get("review_skipped"):
             gh.upsert_comment(repo, number, review.MARKER, review.render_skipped(record["review_skipped"]))
         elif record.get("ok") and review.reviewers(settings):
             runner_fn, isolated = reviewer_setup(host, gh)
             reviews = peer_review(ws, pr, record, settings, runner_fn, isolated)
         refresh_marks(ws, pr, record, reviews, settings)
-        fix = to_fix_state(ws, pr, record, reviews, settings)
+        fix = to_fix_state(ws, pr, record, reviews, settings, comments if record.get("review_skipped") else None)
         post_to_fix(ws, pr, fix)
         post_sign_off(gh, repo, pr, record, settings.role_login("owner"), reviews,
                       tofix.loop_sign_off(fix) + review_extra(pr, record, reviews, settings, fix), review_round=fix["round"] if review.reviewers(settings) and not record.get("review_skipped") else None)

@@ -1,6 +1,7 @@
 """Property row "to fix list": what tofix.render writes, its readers (ITEM_LINE, open_count, is_for_head, owner_ticks)
-read back. Ids come back in order with the tag, who raised each item and its text on the same line; the open count is
-what the agent owes; only the Owner's own ticks count, whoever else edits the comment and in whatever order; and when the
+read back. Ids come back in order with the tag, who raised each item and its text on the same line; the open count and
+the open ids are what the agent owes, a note that is no longer owed (after the tidy-up push, past the round limit) reads
+back with its reason; only the Owner's own ticks count, whoever else edits the comment and in whatever order; and when the
 next head's full check fails (no review runs on it), collect keeps every finding of the Runner's stored reviews of the
 last reviewed head, with the id it had, beside the failed check."""
 import random
@@ -33,7 +34,8 @@ def some_items(rng: random.Random, count: int) -> List[Dict[str, Any]]:
         raised = rng.choice(RAISED[tag])
         items.append({"id": ident, "tag": tag, "raised": raised, "text": tofix.short(words(rng, 1, 12)),
                       "trusted": tag != "owner" and tofix.ADVICE not in raised,
-                      "answer": tofix.short(words(rng, 1, 5)) if rng.random() < 0.3 else ""})
+                      "answer": tofix.short(words(rng, 1, 5)) if rng.random() < 0.3 else "",
+                      "spare": rng.choice(["", tofix.SPARE_TIDIED, tofix.SPARE_LIMIT, tofix.SPARE_NO_AGENT]) if tag == "note" else ""})
     return items
 
 
@@ -52,7 +54,9 @@ def round_trip(rng: random.Random) -> None:
     assert [tofix.ITEM_LINE.match(line).group("id") for line in lines] == [i["id"] for i in items], "ids changed in the round trip:\n%s" % text
     for line, item in zip(lines, items):
         assert "**%s** (%s): %s" % (item["tag"], item["raised"], tofix.plain(item["text"])) in line, "item changed in the round trip: %s" % line
+        assert tofix.parse_line(line)["spare"] == item["spare"], "a note's not-owed reason changed in the round trip: %s" % line
     assert tofix.open_count(text) == (0 if stopped else len(tofix.open_for_agent(items, ticks)))
+    assert tofix.open_ids(text) == [i["id"] for i in tofix.open_for_agent(items, ticks)], "the list's open ids are not what the agent owes"
     assert tofix.is_for_head(text, head) and not tofix.is_for_head(text, other)
     assert tofix.owner_ticks([{"editor": BOT, "body": text}], OWNER) == {i["id"]: False for i in items}, "the bot's own ticks counted"
 

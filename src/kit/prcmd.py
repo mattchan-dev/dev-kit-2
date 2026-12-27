@@ -10,7 +10,7 @@ import os
 import re
 from typing import Dict, List, Optional, Tuple
 
-from kit import changelog_cmd, checks, errors, generate, github, gitutil, marks as marksmod, overview, preflight, proofs, secretguard
+from kit import changelog_cmd, checks, errors, generate, github, gitutil, marks as marksmod, overview, preflight, proofs, secretguard, upgrade
 from kit.settings import Settings, load_text
 
 SESSION_ENV = [("claude", "CLAUDE_CODE_SESSION_ID"), ("codex", "CODEX_THREAD_ID"), ("antigravity", "ANTIGRAVITY_CONVERSATION_ID")]
@@ -229,6 +229,7 @@ def run(root: str, settings: Settings, summary: str = "", title: str = "", sessi
     drive = proofs.load_summary(root)
     fresh = proofs.is_fresh(drive, lambda commit: changed_between(root, commit))
     previous = existing["body"] if existing else ""
+    kit_lines = upgrade.release_lines(root) if edited & set(upgrade.PREFLIGHT_PATHS) else []
     check_habits = habits if kit_made else None
     found = preview(root, base, gh, repo)
     found.named = list(dict.fromkeys(list(features or []) + preflight.named_features("\n".join("- " + m for m in marks or []))
@@ -241,7 +242,7 @@ def run(root: str, settings: Settings, summary: str = "", title: str = "", sessi
         if status == "applied" and evidence_link:
             kit_marks[marksmod.PROOF] = (status, "%s: evidence %s" % (reason, evidence_link))
         return build_body(title, summary, session_line(session), plans, habits, previous, marks,
-                          proofs.body_section(drive, fresh) + (note or []), kit_marks, marksmod.hints(found), kit_made)
+                          proofs.body_section(drive, fresh) + kit_lines + (note or []), kit_marks, marksmod.hints(found), kit_made)
 
     body = body_for()
     number, updated = open_or_update(gh, repo, head, targets[0], title, body, check_habits, rename)

@@ -7,6 +7,11 @@ Newest first. Each PR adds a file in `changelog.d/` with `kit changelog add`; th
 - Make kit install move existing docs into the 2.0 layout instead of overwriting them
 - Let a project run the quick check only on the Runner, tell agents never to act as the Owner, and fix the last review findings on kit install
 - Upgrade the kit from release-11 to release-12
+- 18 small notes from older reviews are fixed, and changing the review guide needs the Owner's yes
+- kit github protect changes nothing when it cannot read a ruleset, and always covers main
+- Release tests run in parallel and show on the dashboard
+- Reviewer notes are fixed in the PR that raised them, with one tidy-up push, and no longer filed in the backlog by themselves
+- The nightly run no longer reports a failure for a missing PR checklist
 
 ## 2026-12-23
 

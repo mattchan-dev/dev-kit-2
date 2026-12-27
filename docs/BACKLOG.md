@@ -8,37 +8,24 @@ Generated from `docs/backlog/` (one file per ticket; add one with `kit backlog a
 | --- | --- | --- | --- |
 | [B-001](backlog/B-001-alert-when-a-runner-host-s-launcher-lags-the-pin.md) | Alert when a Runner host's launcher lags the pinned kit | open | 2026-12-18 |
 | [B-005](backlog/B-005-seed-a-new-runner-host-s-certified-pin-cache-fro.md) | seed a new Runner host's certified-pin cache from the active host | open | 2026-12-17 |
-| [B-008](backlog/B-008-add-a-verify-row-one-reusable-driver-that-runs-t.md) | Add a verify row: one reusable driver that runs the kit like a user | open | 2026-12-18 |
 | [B-009](backlog/B-009-publish-on-tag-check-an-existing-kit-pyz-sha256.md) | Publish on tag: check an existing kit.pyz.sha256 on a rerun | open | 2026-12-18 |
-| [B-010](backlog/B-010-publish-on-tag-first-live-run-is-the-first-test.md) | Publish on tag: first live run is the first test of the Actions token | open | 2026-12-18 |
-| [B-011](backlog/B-011-publish-on-tag-prove-the-ci-build-matches-the-do.md) | Publish on tag: prove the CI build matches the door's host build | open | 2026-12-18 |
-| [B-012](backlog/B-012-add-a-property-row-so-the-kit-sees-the-seeded-ra.md) | Add a property row so the kit sees the seeded random tests | open | 2026-12-18 |
 | [B-013](backlog/B-013-add-find-comment-to-the-test-fakes-and-drop-the.md) | Add find_comment to the test fakes and drop the hasattr check | open | 2026-12-18 |
 | [B-014](backlog/B-014-carry-a-reviewer-s-accept-over-when-a-later-answ.md) | Carry a reviewer's ACCEPT over when a later answer starts another review | open | 2026-12-18 |
 | [B-015](backlog/B-015-check-kit-answer-defer-commits-to-the-pr-s-branc.md) | Check kit answer defer commits to the PR's branch | open | 2026-12-18 |
 | [B-016](backlog/B-016-check-the-readme-and-how-it-works-diagrams-against-kit-watch.md) | Check the README and HOW_IT_WORKS diagrams against kit watch | open | 2026-12-18 |
-| [B-017](backlog/B-017-dedupe-kept-review-notes-by-text-across-reviewer.md) | Dedupe kept review notes by text across reviewer rows | open | 2026-12-18 |
 | [B-018](backlog/B-018-do-not-use-up-a-wake-when-the-agent-session-dies.md) | Do not use up a wake when the agent session dies at once | open | 2026-12-18 |
-| [B-019](backlog/B-019-drop-review-notes-when-the-owner-closes-the-note.md) | Drop review notes when the Owner closes the notes PR | open | 2026-12-18 |
-| [B-020](backlog/B-020-give-the-reusable-verify-driver-skip-a-real-reas.md) | Give the reusable verify driver skip a real reason | open | 2026-12-18 |
-| [B-021](backlog/B-021-keep-release-prs-small-so-review-rounds-stay-che.md) | Keep release PRs small so review rounds stay cheap | open | 2026-12-18 |
-| [B-022](backlog/B-022-keep-release-prs-to-fewer-user-visible-changes.md) | Keep release PRs to fewer user-visible changes | open | 2026-12-18 |
-| [B-023](backlog/B-023-keep-the-allowlist-and-schedule-text-tests-as-re.md) | Keep the allowlist and schedule text tests as regression pins | open | 2026-12-18 |
 | [B-024](backlog/B-024-key-the-agent-claim-comment-by-host-or-session.md) | Key the agent claim comment by host or session | open | 2026-12-18 |
 | [B-025](backlog/B-025-retry-a-failed-reviewer-tool-re-test.md) | Retry a failed reviewer tool re-test | open | 2026-12-18 |
-| [B-026](backlog/B-026-revisit-the-runner-re-testing-a-trusted-reviewer.md) | Revisit the Runner re-testing a trusted reviewer tool by itself | open | 2026-12-18 |
-| [B-027](backlog/B-027-split-the-two-way-door-change-out-of-feature-prs.md) | Split the two-way door change out of feature PRs next time | open | 2026-12-18 |
 | [B-028](backlog/B-028-use-one-clock-for-override-and-quiet-period-time.md) | Use one clock for override and quiet-period times | open | 2026-12-18 |
 | [B-029](backlog/B-029-work-out-the-to-fix-state-once-per-poll.md) | Work out the To fix state once per poll | open | 2026-12-18 |
 | [B-030](backlog/B-030-write-a-state-table-for-the-to-fix-item-lifecycl.md) | Write a state table for the To fix item lifecycle | open | 2026-12-18 |
-| [B-031](backlog/B-031-make-the-review-guide-path-owner-only.md) | Make the review guide path owner-only | open | 2026-12-19 |
 | [B-032](backlog/B-032-command-level-tests-for-kit-host-join-reviewer-s.md) | Command-level tests for kit host join, reviewer setup, app add-key and github protect | open | 2026-12-20 |
 | [B-033](backlog/B-033-forbid-subprocess-git-calls-outside-gitutil.md) | Forbid subprocess git calls outside gitutil | open | 2026-12-20 |
-| [B-034](backlog/B-034-setupcmd-public-github-client-methods-instead-of.md) | setupcmd: public GitHub client methods instead of gh._call | open | 2026-12-20 |
 | [B-035](backlog/B-035-split-setupcmd-py-rulesets-and-app-key-handling.md) | Split setupcmd.py: rulesets and App key handling in their own modules | open | 2026-12-20 |
 | [B-036](backlog/B-036-a-renamed-feature-row-is-judged-as-new-from-the.md) | A renamed feature row is judged as new from the author's proof | open | 2026-12-20 |
 | [B-037](backlog/B-037-formal-model-mark-says-no-model-row-ran-while-th.md) | Formal model mark says no model row ran while the Runner ran one | open | 2026-12-20 |
 | [B-038](backlog/B-038-model-the-skip-review-merge-path-in-the-runner-p.md) | Model the skip-review merge path in the runner pr lifecycle model | open | 2026-12-21 |
+| [B-039](backlog/B-039-watcher-s-codex-profile-check-on-a-real-host-tha.md) | Watcher's Codex profile: check on a real host that Codex honours it | open | 2026-12-27 |
 
 ## Reported problems
 
@@ -46,11 +33,18 @@ Generated from `docs/backlog/` (one file per ticket; add one with `kit backlog a
 | --- | --- | --- | --- |
 | [B-002](backlog/B-002-dashboard-open-anywhere-proof-fails-on-the-runne.md) | dashboard open anywhere proof fails on the Runner's evidence host | open | none yet |
 | [B-004](backlog/B-004-sweep-stops-for-a-repo-when-a-commit-past-the-ga.md) | sweep stops for a repo when a commit past the gate breaks kit-settings | open | none yet |
-| [B-006](backlog/B-006-the-sweep-and-the-poll-read-the-owner-and-settin.md) | the sweep and the poll read the Owner and settings from main's tip | open | none yet |
-| [B-007](backlog/B-007-the-sweep-checks-certificates-with-the-tip-s-hos.md) | The sweep checks certificates with the tip's host keys | open | none yet |
 
 ## Done
 
 | Ticket | Title | Done |
 | --- | --- | --- |
 | [B-003](backlog/B-003-jobs-and-the-dashboard-follow-only-a-certified-c.md) | Jobs and the dashboard follow only a certified commit's kit pin | 2026-12-18 |
+| [B-008](backlog/B-008-add-a-verify-row-one-reusable-driver-that-runs-t.md) | Add a verify row: one reusable driver that runs the kit like a user | 2026-12-26 |
+| [B-010](backlog/B-010-publish-on-tag-first-live-run-is-the-first-test.md) | Publish on tag: first live run is the first test of the Actions token | 2026-12-26 |
+| [B-011](backlog/B-011-publish-on-tag-prove-the-ci-build-matches-the-do.md) | Publish on tag: prove the CI build matches the door's host build | 2026-12-26 |
+| [B-012](backlog/B-012-add-a-property-row-so-the-kit-sees-the-seeded-ra.md) | Add a property row so the kit sees the seeded random tests | 2026-12-26 |
+| [B-017](backlog/B-017-dedupe-kept-review-notes-by-text-across-reviewer.md) | Dedupe kept review notes by text across reviewer rows | 2026-12-26 |
+| [B-019](backlog/B-019-drop-review-notes-when-the-owner-closes-the-note.md) | Drop review notes when the Owner closes the notes PR | 2026-12-26 |
+| [B-020](backlog/B-020-give-the-reusable-verify-driver-skip-a-real-reas.md) | Give the reusable verify driver skip a real reason | 2026-12-26 |
+| [B-026](backlog/B-026-revisit-the-runner-re-testing-a-trusted-reviewer.md) | Revisit the Runner re-testing a trusted reviewer tool by itself | 2026-12-27 |
+| [B-031](backlog/B-031-make-the-review-guide-path-owner-only.md) | Make the review guide path owner-only | 2026-12-27 |

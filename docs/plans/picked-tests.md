@@ -38,6 +38,9 @@ has to run everything; the agent's own loop does not, as long as nothing it skip
 - A test that starts a Python whose environment drops PYTHONPATH or the `KIT_TRACE_` variables is noticed and runs on
   every check. A Python started through `sudo` or with `-I`/`-E`, and programs that are not Python, are not traced at
   all, so an edit to code that only such a process runs is not picked locally; the Runner's full check still runs it.
+  A file named on the command line of a process a test starts (`sh tests/verify.sh`, also inside a `sh -c` string) is
+  tied to that test like a file it opened, so an edit to such a script picks the test; files the script itself reads
+  are still unseen.
 - A Python started through `sh`, `bash`, `zsh`, `dash` or `env` counts as a Python child for that check.
   One started by its shebang (`./script.py`) or through `os.system` is not recognised as Python, so if its environment
   drops the trace variables its code is left out silently. A `forbid` row in this repo stops tests from copying the
@@ -53,9 +56,8 @@ has to run everything; the agent's own loop does not, as long as nothing it skip
   is not traced. The kit's own `kit.pyz` holds only Python files, so this repo has no such data today.
 - A test that deliberately SIGKILLs a traced Python child leaves a marker, so it runs on every local check; this repo's
   dashboard test stops its server with SIGTERM first for that reason.
-- A test file that imports helpers from a deleted test file breaks only on the Runner: deleting a test file runs only
-  what else the edit picks.
 - Deleting a test file runs only what else the edit picks; its tests leave the map when the runner no longer has them.
+  A test file that imports helpers from the deleted file therefore breaks only on the Runner.
 - A Python file a test opens as text and never runs ties the test to every edit of that file; one it also runs (a
   build that packs the code it then runs, say) counts only as code it runs, so packing all of `src/` does not tie a
   test to every edit.

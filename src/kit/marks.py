@@ -304,10 +304,10 @@ def review_mark(e: Evidence) -> Mark:
 
 
 def review_verdict(e: Evidence) -> Mark:
-    if e.review_skipped:
-        return preflight.NOT_USED, KIT + "every changed file is under skip-review %s on main, so no peer review runs" % e.review_skipped
     if not e.reviewer_rows:
         return "skipped", KIT + "main's kit-settings has no reviewer rows"
+    if e.review_skipped:
+        return preflight.NOT_USED, KIT + "every changed file is under skip-review %s on main, so no peer review runs" % e.review_skipped
     if e.reviews is None:
         return "skipped", PENDING + "the Runner reviews this commit in a fresh session after its full check passes"
     given = [r for r in e.reviews if r.get("verdict") in ("approve", "changes")]

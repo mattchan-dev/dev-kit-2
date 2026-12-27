@@ -1,11 +1,14 @@
 """Every PR the kit opens goes through one step that refuses an incomplete preflight list."""
+import io
 import os
 import re
+import tempfile
 import unittest
+import zipfile
 
 import harness
 
-from kit import errors, prcmd, preflight
+from kit import errors, lockfile, prcmd, preflight, upgrade
 
 HABITS = [h for h, _ in preflight.HABITS]
 SRC = os.path.join(os.path.dirname(os.path.abspath(harness.__file__)), "..", "src", "kit")
@@ -62,6 +65,33 @@ class KitMadeTest(unittest.TestCase):
         body = prcmd.build_body("t", "s", "session: x", [], HABITS, "", ["Plan and design first: applied"], kit_made="bump")
         self.assertEqual(preflight.check_body(body, HABITS), [])
         self.assertEqual(preflight.parse_marks(body)[preflight.norm("Plan and design first")], ("applied", ""))
+
+    def test_the_kit_release_lines_say_when_the_files_disagree_and_where_the_published_checksum_is(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.assertEqual(upgrade.release_lines(root), [], "no kit files, no lines")
+            data = io.BytesIO()
+            with zipfile.ZipFile(data, "w") as archive:
+                archive.writestr("kit/_version.py", "VERSION = 'release-5'\n")
+            with open(os.path.join(root, "kit.pyz"), "wb") as handle:
+                handle.write(b"#!/usr/bin/env python3\n" + data.getvalue())
+            with open(os.path.join(root, "kit.pyz"), "rb") as handle:
+                digest = lockfile.checksum(handle.read())
+
+            def lines(lock):
+                with open(os.path.join(root, "kit.lock"), "w") as handle:
+                    handle.write(lockfile.render(lock))
+                return upgrade.release_lines(root)
+
+            good = lines({"version": "release-5", "checksum": digest, "source": "https://example.test/releases/download/"})
+            self.assertEqual(good[2:], ["- kit.pyz is %s, the checksum kit.lock pins" % digest,
+                                        "- kit.pyz names itself release-5, the version kit.lock pins",
+                                        "- published checksum to compare: https://example.test/releases/download/release-5/kit.pyz.sha256", ""])
+            bad = lines({"version": "release-6", "checksum": "sha256:" + "0" * 64})
+            self.assertEqual(bad[2:], ["- kit.pyz is %s, which does NOT match kit.lock (sha256:%s)" % (digest, "0" * 64),
+                                       "- kit.pyz names itself release-5, which does NOT match kit.lock (release-6)", ""])
+            with open(os.path.join(root, "kit.pyz"), "wb") as handle:
+                handle.write(b"not an archive")
+            self.assertIn("- kit.pyz names itself nothing, which does NOT match kit.lock (release-6)", upgrade.release_lines(root))
 
     def test_only_the_shared_step_opens_a_pr(self):
         callers = []

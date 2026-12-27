@@ -16,6 +16,8 @@ Invariants, each checked against the model's own record of what happened, not ag
     no-revert     auto-revert never has an uncertified merge to undo (the backstop if certified ever broke)
     loop-ends     at the round limit the Agent owes nothing (the list shows 0 open), and from every state whose check
                   passed or has not run the PR can still merge
+    tidy-once     notes are owed for one tidy-up round at most: once a review of an earlier head had only notes, no
+                  note is open for the Agent on any later head
 
 A broken invariant prints the shortest trace that breaks it (and every invariant that trace breaks) and exits 1. `--old-carry` runs the model with the To fix
 list as it was before Dec 18 (no earlier reviews), which must break `carry`. Writes $KIT_EVIDENCE_DIR/pr-lifecycle.log.
@@ -30,11 +32,12 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(
 from kit import preflight, runner, tofix
 
 OWNER, AGENT, REPO, NUMBER, TOOL = "owner", "agent", "org/app", 1, "claude"
-MAX_HEAD, MAX_MAIN, LIMIT = 2, 1, 2
+MAX_HEAD, MAX_MAIN, LIMIT = 2, 1, 3
 OWNER_FILE = ("owner-file", "owner-only file changed: kit-settings")
-FINDINGS = {"none": (), "blocker": (("blocker", "handle an empty list"),), "should-fix": (("should-fix", "name the helper"),)}
+FINDINGS = {"none": (), "blocker": (("blocker", "handle an empty list"),), "should-fix": (("should-fix", "name the helper"),),
+            "note": (("note", "say why in the docstring"),)}
 POLLS_OPEN_PRS_ONLY = True
-INVARIANTS = ["certified", "cleared", "once", "approval", "carry", "no-revert", "loop-ends"]
+INVARIANTS = ["certified", "cleared", "once", "approval", "carry", "no-revert", "loop-ends", "tidy-once"]
 
 
 class State(NamedTuple):
@@ -48,9 +51,10 @@ class State(NamedTuple):
     answers: FrozenSet[str]
     merged: Tuple[Tuple[int, int], ...]
     pr_state: str
+    tidy: int
 
 
-START = State(0, 0, frozenset(), (), (), -1, frozenset(), frozenset(), (), "open")
+START = State(0, 0, frozenset(), (), (), -1, frozenset(), frozenset(), (), "open", -1)
 
 
 def sha(kind: str, number: int) -> str:
@@ -105,10 +109,11 @@ def fix_state(state: State, old_carry: bool) -> Dict[str, Any]:
     current = stored(state).get(runner.review_key(pr, record["base"]), [])
     comments = [{"id": n, "author": AGENT, "body": "kit answer %s: won't fix: covered" % ident} for n, ident in enumerate(sorted(state.answers))]
     earlier = None if old_carry else runner.earlier_reviews(ws, pr, record["base"])
-    items = tofix.collect(record, current, comments, [], OWNER, AGENT, earlier)
-    ticks = {ident: True for ident in state.ticks}
     heads = list(state.rounds)
     round_number = heads.index(state.head) + 1 if state.head in heads else max(1, len(heads))
+    spare = tofix.spare_reason(sha("h", state.head), sha("h", state.tidy) if state.tidy >= 0 else "", round_number, LIMIT)
+    items = tofix.collect(record, current, comments, [], OWNER, AGENT, earlier, spare)
+    ticks = {ident: True for ident in state.ticks}
     stopped = round_number >= LIMIT and bool(tofix.open_for_agent(items, ticks))
     return {"items": items, "ticks": ticks, "round": round_number, "limit": LIMIT, "stopped": stopped}
 
@@ -161,9 +166,10 @@ def steps(state: State, old_carry: bool) -> Iterator[Tuple[str, State]]:
         rounds = state.rounds if state.head in state.rounds else state.rounds + (state.head,)
         yield "poll: check fails", state._replace(verdicts=state.verdicts | {(state.head, state.main, False)}, rounds=rounds)
         for name, findings in FINDINGS.items():
+            first_tidy = state.tidy < 0 and tofix.only_notes(review_list(state.head, state.main, findings))
             yield "poll: check passes, review %s" % name, state._replace(
                 verdicts=state.verdicts | {(state.head, state.main, True)}, rounds=rounds,
-                reviews=state.reviews + (((state.head, state.main), findings),))
+                reviews=state.reviews + (((state.head, state.main), findings),), tidy=state.head if first_tidy else state.tidy)
     if gate(state, old_carry):
         yield "merge", state._replace(merged=state.merged + ((state.head, state.main),), pr_state="merged", main=state.main + 1)
     if state.head < MAX_HEAD:
@@ -207,6 +213,9 @@ def broken(before: State, step: str, after: State, old_carry: bool) -> List[str]
     if after.pr_state == "open" and fix["round"] >= LIMIT and tofix.open_count(
             tofix.render(fix["items"], fix["ticks"], sha("h", after.head), fix["round"], LIMIT, fix["stopped"])):
         found.append("loop-ends")
+    if after.pr_state == "open" and 0 <= after.tidy < after.head and any(
+            item["tag"] == "note" for item in tofix.open_for_agent(fix["items"], fix["ticks"])):
+        found.append("tidy-once")
     return found
 
 

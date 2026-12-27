@@ -7,7 +7,7 @@ import unittest
 
 from harness import SandboxTest
 
-from kit import gitutil, review, runner
+from kit import gitutil, preflight, review, runner
 from kit.settings import load_text
 
 GUIDE = "# Review guide\n\n- Every motor change names its current limit.\n"
@@ -177,6 +177,8 @@ class GuideFromTargetTest(GuideSandboxBase):
         self.assertEqual(read(self.tool + ".guide"), GUIDE)
         self.assertIn("guide.md (the project's review guide)", read(self.tool + ".prompt"))
         self.assertNotIn("Review guide: not used", self.review_comment(number))
+        box = sb.fake("x").find_comment("org/app", number, preflight.SIGN_OFF_MARKER)["body"]
+        self.assertIn("owner-only file changed: docs/REVIEW.md", box, "a change to the guide needs the Owner's yes")
 
 
 class GuideMissingOnTargetTest(GuideSandboxBase):

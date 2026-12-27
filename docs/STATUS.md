@@ -3,7 +3,7 @@
 <!-- kit:compliance -->
 **Compliant**: the migration to-do list is empty.
 
-Kit release: release-11
+Kit release: release-12
 <!-- /kit:compliance -->
 
 ## Steps done
@@ -26,6 +26,8 @@ Kit release: release-11
 - Skipped habits, PR 1 (branch feat/skipped-marks; plan docs/plans/skipped-marks.md): `kit report hotspots` (also in the nightly output), the reusable verify driver `tests/verify.py` (three proofs moved onto it), property rows in `tests/props/`, To fix keeps review items when a new head's check fails, marks read only from the preflight section, Formal model never on the sign-off box.
 
 - Model rows, PR 2 (branch feat/model-rows, PR #57, main merged in; plan docs/plans/model-rows.md): the `model` row kind, Formal model applied when a model row ran and held, the hotspots report counting model rows for state machines, and `tests/models/pr_lifecycle.py`, a model check of the Runner's PR lifecycle (row "runner pr lifecycle"). Formal model skips reach the sign-off box again. Next: property rows for more of the parsers the report lists, and a model for the host handover state.
+
+- Notes fixed in the PR (plan docs/plans/notes-fixed-in-pr.md): the reviewer tags only what should change; a note is owed like any other item; the first review with only notes is the PR's tidy-up round, and notes on later heads are shown as not owed; the Runner keeps no notes at merge and the nightly run opens no notes PR. The backlog was sorted in the same PR.
 
 ## Pending (needs the Owner or real infrastructure)
 
@@ -51,7 +53,7 @@ Kit release: release-11
 
 - Plan: the Owner's dev-kit 2.0 plan (PLAN.md and APPENDIX.md, "Kit releases"); each release's "done when" is a test in `tests/`.
 - Branches: `main` = release 1. `release-2` = PR #3 to `main`. `release-3`, `release-4` stack on it in the fork `mattchantk-agent/dev-kit-2`; rebase each onto the one below after a merge (`git rebase --onto main <old base tip> release-3`).
-- Tests: Python 3.9 (`uv python install 3.9`), then `cd tests && python3.9 -m unittest discover -s .` (about a minute; no network, fake GitHub in a temp folder). CI (`kit ci`) runs the same.
+- Tests: Python 3.9 (`uv python install 3.9`), then `cd tests && python3.9 run_tests.py` (in parallel; no network, fake GitHub in a temp folder). CI (`kit ci`) runs the same.
 - Build: `python3 scripts/build_pyz.py --version <name> --out kit.pyz` prints the sha256 for `kit.lock` (reproducible byte for byte). The committed `kit.pyz` stays the released kit until the Owner bumps it.
 - Commits: small, authored by the Agent account, no co-author trailers. Push after every step.
 

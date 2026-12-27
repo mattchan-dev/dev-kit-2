@@ -82,8 +82,11 @@ class CheckFailureKeepsReviewItemsTest(unittest.TestCase):
         self.assertEqual([i["tag"] for i in found][0], "check")
         self.assertEqual([i["id"] for i in found[1:]], [i["id"] for i in before])
         self.assertEqual(found[1]["raised"], "reviewer claude" + tofix.EARLIER)
-        self.assertEqual(tofix.open_count(tofix.render(found, {}, "b" * 40, 4, 12, False)), 8,
-                         "seven review items and the check; notes are never owed")
+        self.assertEqual(tofix.open_count(tofix.render(found, {}, "b" * 40, 4, 12, False)), 11,
+                         "ten review items and the check; notes are owed until the tidy-up push")
+        spare = tofix.collect(record, [], [], [], "owner", "agent", earlier, tofix.SPARE_TIDIED)
+        self.assertEqual(tofix.open_count(tofix.render(spare, {}, "b" * 40, 4, 12, False)), 8,
+                         "after the tidy-up push the three carried notes are not owed")
 
     def test_a_reviewed_head_replaces_the_earlier_items(self):
         earlier = [stored("a" * 40, findings=[{"tag": "blocker", "text": "old"}])]

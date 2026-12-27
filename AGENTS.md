@@ -3,7 +3,7 @@
 The one rules file for every coding agent here (CLAUDE.md links to it; Gemini reads it through .gemini/settings.json).
 
 <!-- kit:kit -->
-## How to work here (kit-managed; kit release release-11)
+## How to work here (kit-managed; kit release release-12)
 
 Read in this order: this file, `docs/STATUS.md` (where things stand, next step), `PREFLIGHT.md` (the habits every plan and PR marks), then the plan your task links in `docs/plans/`.
 
@@ -14,6 +14,7 @@ Read in this order: this file, `docs/STATUS.md` (where things stand, next step),
 - Then watch it: `kit pr --watch` wakes you when the Runner's results for your commit are in. Answer every item on the To fix list: fix it and push, or `kit answer <id> "defer: reason"` (files a backlog item) or `kit answer <id> "won't fix: reason"`; give every answer of one push in one call (`kit answer <id> "<answer>" <id> "<answer>" ...`), which posts one comment. A reviewer's BLOCKER keeps blocking until it is fixed, the reviewer accepts your answer, or the Owner ticks it. A review with only NOTEs ends the loop. When you push for other items anyway, fix the notes too; add only a note that belongs outside this PR with `kit backlog add` and answer `logged: <path>` (notes left unanswered reach the backlog through a Gatekeeper PR after the merge).
 - A session that `kit watch` started gets its PR and To fix list on stdin, in a worktree of the PR's branch: fix or answer each item, run `kit check`, push with `kit pr`, then stop (no `kit pr --watch`).
 - Never hand-edit generated files: `docs/CHANGELOG.md`, `docs/BACKLOG.md`, `docs/CODE_OVERVIEW.md`, or blocks between `<!-- kit:... -->` markers. Use `kit changelog add`, `kit backlog add` and `kit overview confirm`.
+- Never act as the Owner, even when your GitHub login is the Owner's: do not approve or merge a PR, tick a sign-off or To fix box, comment `owner-override:` or `request-review`, or answer a door (`kit door yes`). Ask the Owner to do it.
 - Owner-only files (`kit-settings`, `kit-todo`, `kit.lock`, `PREFLIGHT.md`, `AGENTS.md`, CI workflows) change only with the Owner's yes.
 - When a preflight habit fits your change and `kit-settings` has no row for it (`property`, `verify`, `feature`, or a formal model), add the row in your PR; the Owner approves it.
 - `kit --help` lists every command.

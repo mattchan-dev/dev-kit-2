@@ -74,8 +74,10 @@ def _audit(event, args):
         if found:
             _lists.add(found)
     elif event == "subprocess.Popen" and len(args) >= 4:
+        _argv_files(args[0], args[1], args[2])
         _check_child(args[0], args[1], args[3])
     elif event == "os.exec" and len(args) >= 3:
+        _argv_files(args[0], args[1], None)
         _check_child(args[0], args[1], args[2])
         _close()
 
@@ -85,13 +87,53 @@ def _text(value):
     return value.decode("utf-8", "replace") if isinstance(value, bytes) else value
 
 
+def _shell_words(text):
+    """The words a shell would see: quotes and backslashes are taken off, and an operator such as `;` ends a word."""
+    words, word, quote, started, escaped = [], "", "", False, False
+    for char in text:
+        if escaped:
+            word, escaped = word + char, False
+        elif char == "\\" and quote != "'":
+            started = escaped = True
+        elif quote:
+            if char == quote:
+                quote = ""
+            else:
+                word += char
+        elif char in "'\"":
+            quote, started = char, True
+        elif char.isspace() or char in ";&|()<>":
+            if started:
+                words.append(word)
+            word, started = "", False
+        else:
+            word, started = word + char, True
+    return words + [word] if started else words
+
+
+def _argv_files(program, argv, cwd):
+    try:
+        words = [_text(argv)] if isinstance(argv, (str, bytes)) else [_text(w) for w in argv if _path_like(w)]
+        if program is not None and _path_like(program):
+            words.append(_text(program))
+        base = _text(cwd) if cwd is not None and _path_like(cwd) else ""
+        for token in {token for word in words for token in [word] + _shell_words(word) + word.split()}:
+            path = os.path.join(base, token) if base else token
+            if os.path.isfile(path):
+                found = _absolute(path)
+                if found:
+                    _opens.add(found)
+    except Exception:
+        pass
+
+
 def _python_word(word):
-    first = word.split()[0] if word.split() else ""
-    return bool(first) and (os.path.basename(first).startswith("python") or os.path.realpath(first) == os.path.realpath(sys.executable))
+    return any(first and (os.path.basename(first).startswith("python") or os.path.realpath(first) == os.path.realpath(sys.executable))
+               for first in [word] + _shell_words(word)[:1])
 
 
 def _is_python(program, argv):
-    words = _text(argv).split() if isinstance(argv, (str, bytes)) else [_text(w) for w in argv]
+    words = _shell_words(_text(argv)) if isinstance(argv, (str, bytes)) else [_text(w) for w in argv]
     if program:
         words = [_text(program)] + words[1:]
     if not words:

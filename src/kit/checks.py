@@ -418,8 +418,10 @@ def render(level: str, results: List[Result]) -> str:
     return "\n".join(lines)
 
 
-def owner_files_changed(changed: Set[str]) -> List[str]:
-    return sorted(p for p in changed if rules.in_any(p, OWNER_ONLY))
+def owner_files_changed(changed: Set[str], owner_only: Optional[List[str]] = None) -> List[str]:
+    """The changed files that need the Owner's yes: the kit's list, or owner_only when a project adds to it
+    (review.always_reviewed adds the review guide)."""
+    return sorted(p for p in changed if rules.in_any(p, OWNER_ONLY if owner_only is None else owner_only))
 
 
 def shell_command(row: Row) -> List[str]:
