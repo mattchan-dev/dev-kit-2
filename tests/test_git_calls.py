@@ -45,34 +45,48 @@ def callee(node: ast.Call, imported) -> str:
     return ""
 
 
-def variables_naming_git(tree: ast.AST):
-    return {target.id for node in ast.walk(tree) if isinstance(node, ast.Assign) and any(mentions_git(part) for part in ast.walk(node.value))
-            for target in node.targets if isinstance(target, ast.Name)}
+def starts_a_process(called: str) -> bool:
+    return called.startswith("subprocess.") or bool(re.fullmatch(r"os\.(system|popen|exec\w+|spawn\w+|posix_spawnp?)", called))
+
+
+def variables_naming_git(scope: ast.AST):
+    """The names this module or function gives a value that mentions git, leaving out the functions inside it."""
+    found, waiting = set(), list(ast.iter_child_nodes(scope))
+    while waiting:
+        node = waiting.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            continue
+        if isinstance(node, ast.Assign) and any(mentions_git(part) for part in ast.walk(node.value)):
+            found.update(target.id for target in node.targets if isinstance(target, ast.Name))
+        waiting.extend(ast.iter_child_nodes(node))
+    return found
 
 
 def direct_git_calls(source: str):
     """(where, what is called, the words known) for each git call: where is Class.function, and what is called is empty for
     a list outside a call."""
     tree = ast.parse(source)
-    imported, variables, found = imported_names(tree), variables_naming_git(tree), []
+    imported, found = imported_names(tree), []
 
-    def visit(node: ast.AST, where: str, called: str) -> None:
+    def visit(node: ast.AST, where: str, called: str, variables) -> None:
         if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
             where = (where + "." + node.name).lstrip(".")
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            variables = variables | variables_naming_git(node)
         if isinstance(node, ast.Call):
             called = callee(node, imported)
         if isinstance(node, (ast.List, ast.Tuple)) and node.elts and is_git_program(node.elts[0]):
             found.append((where, called, " ".join(str(e.value) for e in node.elts if isinstance(e, ast.Constant))))
             return
-        if called.split(".")[0] in STARTERS:
+        if starts_a_process(called):
             if mentions_git(node):
                 found.append((where, called, node.value))
             elif isinstance(node, ast.Name) and node.id in variables:
                 found.append((where, called, node.id))
         for child in ast.iter_child_nodes(node):
-            visit(child, where, called)
+            visit(child, where, called, variables)
 
-    visit(tree, "", "")
+    visit(tree, "", "", variables_naming_git(tree))
     return found
 
 
@@ -96,10 +110,12 @@ class GitCallsTest(unittest.TestCase):
                        'subprocess.run(f"git log {ref}", shell=True)', 'from subprocess import run\nrun("git log", shell=True)',
                        'from subprocess import run as start\nstart("git log", shell=True)', 'import subprocess as sp\nsp.run("git log", shell=True)',
                        'from os import system\nsystem("git log")', 'os.system("  git log")', 'os.system("git\\tlog")',
-                       'os.system("cd x && git log")', 'os.system("LANG=C git log")', 'os.system("(git log)")'):
+                       'os.system("cd x && git log")', 'os.system("LANG=C git log")', 'os.system("(git log)")',
+                       'def a():\n    cmd = "git log"\n    subprocess.run(cmd)', 'cmd = "git log"\ndef a():\n    os.popen(cmd)'):
             self.assertTrue(direct_git_calls(source), source)
         for source in ('gitutil.run(["log"])', 'print("git log failed")', 'names = ["gitutil", "git"]', 'cmd = "git log"\nprint(cmd)',
-                       'run("git log")', 'os.path.join(root, ".gitignore")'):
+                       'run("git log")', 'os.path.join(root, ".gitignore")',
+                       'def a():\n    cmd = "git log"\ndef b(cmd):\n    subprocess.run(cmd)', 'cmd = "git log"\nos.getenv(cmd)'):
             self.assertEqual(direct_git_calls(source), [], source)
 
     def test_another_git_call_beside_the_runner_users_fetch_is_not_excused(self):

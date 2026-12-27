@@ -75,16 +75,14 @@ def run(args: List[str], cwd: Optional[str] = None, check: bool = True, env: Opt
     return proc
 
 
-def run_bytes(args: List[str], cwd: Optional[str] = None, check: bool = False, private: bool = False) -> subprocess.CompletedProcess:
+def run_bytes(args: List[str], cwd: Optional[str] = None, private: bool = False) -> subprocess.CompletedProcess:
     """Run git and return the finished process with its output as bytes, for paths and contents that may not be text.
-    Without check the caller reads returncode. private checks too, and its error quotes nothing git printed."""
+    The caller reads returncode, unless private: then a failure raises, with an error that quotes nothing git printed."""
     proc = subprocess.run(git_argv(args), cwd=cwd, capture_output=True)
     if private and proc.returncode != 0:
         raise errors.KitError("git %s failed (exit %d); what it printed is left out, since it may hold a secret. Run it yourself to "
                               "see why" % (args[0], proc.returncode))
     check_it_started(args, proc)
-    if check and proc.returncode != 0:
-        raise errors.KitError("git %s failed: %s" % (" ".join(args[:3]), proc.stderr.decode("utf-8", "replace").strip()[:500]))
     return proc
 
 

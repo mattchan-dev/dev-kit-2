@@ -28,7 +28,8 @@ SECRET_FILE_NAMES = ["*.pem", "*.p8", "*.p12", "*.key", "AuthKey*", ".env", ".en
 SECRET_FILE_ALLOW = [".env.example", ".env.sample", "*.pub"]
 DEFAULT_ENV_FILES = [".env", ".env.local"]
 MIN_VALUE_LENGTH = 8
-PUSHED_REF = re.compile(r"(?P<local_ref>.+) (?P<local>[0-9a-f]{40,64}) (?P<remote_ref>[^ ]+) (?P<remote>[0-9a-f]{40,64})")
+COMMIT_ID = r"[0-9a-f]{40}(?:[0-9a-f]{24})?"
+PUSHED_REF = re.compile(r"(?P<local_ref>.+) (?P<local>%s) (?P<remote_ref>[^ ]+) (?P<remote>%s)" % (COMMIT_ID, COMMIT_ID))
 
 SCRUB_PATTERNS = [
     (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)"), "[private key]"),
@@ -114,7 +115,7 @@ def diff_findings(diff: str, values: Dict[str, str]) -> List[Tuple[str, str]]:
 
 
 def tree_findings(root: str, values: Dict[str, str]) -> List[Tuple[str, str]]:
-    listed = gitutil.run_bytes(["ls-files", "-z"], cwd=root, check=True).stdout.split(b"\0")
+    listed = gitutil.run_bytes(["ls-files", "-z"], cwd=root, private=True).stdout.split(b"\0")
     found = set()
     for raw in listed:
         if not raw:
@@ -154,7 +155,8 @@ def scan_push(root: str, values: Dict[str, str], hook_stdin: str = "") -> List[T
     found = set()
     unpushed = ["--not", "--remotes"]
     ranges = []
-    for line in filter(None, hook_stdin.split("\n")):
+    lines = hook_stdin.split("\n")
+    for line in lines[:-1] if lines[-1] == "" else lines:
         pushed = PUSHED_REF.fullmatch(line)
         if not pushed:
             raise errors.KitError("cannot read what git says this push sends: %r. Nothing was scanned" % line[:200])

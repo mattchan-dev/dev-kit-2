@@ -1367,7 +1367,8 @@ class GitUserPerThreadTest(unittest.TestCase):
                                   ("refs/heads/a\u2028b", "refs/heads/a\u2028b")):
                 self.assertEqual(secretguard.scan_push(repo, {}, "%s %s %s %s\n" % (local, sha, remote, "0" * 40)),
                                  [("an AWS access key", "word")], local)
-            for line in ("refs/heads/x %s refs/heads/x\n" % sha, "x\n", " \n"):
+            for line in ("refs/heads/x %s refs/heads/x\n" % sha, "x\n", " \n", "\n", "\n\n",
+                         "refs/heads/x %s refs/heads/x %s\n" % (sha + "0" * 8, "0" * 40), "refs/heads/x %s refs/heads/x %s\n\n" % (sha, "0" * 40)):
                 with self.assertRaisesRegex(errors.KitError, "Nothing was scanned"):
                     secretguard.scan_push(repo, {}, line)
 
@@ -1379,7 +1380,7 @@ class GitUserPerThreadTest(unittest.TestCase):
                 self.check_errors_leave_out(key, "exit %d" % code)
 
     def check_errors_leave_out(self, key, wanted):
-        for scan in (lambda: secretguard.scan_range("/repo", "main"), lambda: secretguard.scan_staged("/repo", {}),
+        for scan in (lambda: secretguard.tree_findings("/repo", {}), lambda: secretguard.scan_range("/repo", "main"), lambda: secretguard.scan_staged("/repo", {}),
                      lambda: secretguard.scan_working("/repo", {}), lambda: secretguard.scan_push("/repo", {})):
             with self.assertRaisesRegex(errors.KitError, wanted) as caught:
                 scan()
