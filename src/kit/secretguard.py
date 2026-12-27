@@ -140,7 +140,7 @@ def tree_findings(root: str, values: Dict[str, str]) -> List[Tuple[str, str]]:
 
 def scan_changes(root: str, command: List[str], revisions: List[str], values: Dict[str, str]) -> List[Tuple[str, str]]:
     """Read names separately because binary files, empty files and renames can have no patch headers."""
-    args = command + ["--no-color", "--no-ext-diff", "--no-renames"]
+    args = command + ["--no-color", "--no-ext-diff", "--no-textconv", "--no-renames"]
     paths = read_diff(root, args + ["--name-only", "-z", "--diff-filter=d"] + revisions)
     found = {("a secret file name", path) for path in paths.split("\0") if path and is_secret_file(path)}
     found.update(diff_findings(read_diff(root, args + ["-p"] + revisions), values))

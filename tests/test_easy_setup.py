@@ -1416,6 +1416,28 @@ class GitUserPerThreadTest(unittest.TestCase):
             self.assertEqual(found, [("an AWS access key", "word"), ("the value of SECOND", "word")])
             self.assertNotIn(key, secretguard.report(found))
 
+    def test_scans_read_the_original_text_even_when_a_diff_driver_hides_it(self):
+        with tempfile.TemporaryDirectory() as repo:
+            git(["init", "-q"], repo)
+            git(["config", "diff.preview.textconv", "true"], repo)
+            with open(os.path.join(repo, ".gitattributes"), "w") as handle:
+                handle.write("word diff=preview\n")
+            git(["add", ".gitattributes"], repo)
+            git(["commit", "-qm", "use a preview"], repo)
+            base = git(["rev-parse", "HEAD"], repo)
+            with open(os.path.join(repo, "word"), "w") as handle:
+                handle.write("synthetic test value\n")
+            git(["add", "word"], repo)
+            values = {"TEST": "synthetic test value"}
+            expected = [("the value of TEST", "word")]
+            self.assertNotIn("synthetic test value", git(["diff", "--cached", "--textconv"], repo))
+            self.assertEqual(secretguard.scan_staged(repo, values), expected)
+            self.assertEqual(secretguard.scan_working(repo, values), expected)
+            git(["commit", "-qm", "add sample"], repo)
+            self.assertEqual(secretguard.scan_range(repo, base, values=values), expected)
+            head = git(["rev-parse", "HEAD"], repo)
+            self.assertEqual(secretguard.scan_push(repo, values, "HEAD %s refs/heads/x %s\n" % (head, base)), expected)
+
     def test_names_are_scanned_even_without_patch_headers_and_after_removal(self):
         with tempfile.TemporaryDirectory() as repo:
             git(["init", "-q"], repo)
