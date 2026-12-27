@@ -199,6 +199,8 @@ def runner_only_item(gh, repo: str, rules: List[Dict], checks: List[str], app_id
                     "Gatekeeper's" % ", ".join(str(a) for a in apps), "run `kit setup status` on the Runner host")
     if app_id not in apps:
         return Item(area, name, "missing", "the Gatekeeper App is not on the bypass list of protect-main", apply)
+    if not any(bypasses_pushes(b) for b in ruleset["bypass_actors"] if b.get("actor_type") == "Integration" and b.get("actor_id") == app_id):
+        return Item(area, name, "missing", "the Gatekeeper App may bypass protect-main only for PRs, so its merges are refused", apply)
     return Item(area, name, "ok")
 
 
@@ -1032,6 +1034,16 @@ def ref_matches(pattern: str, ref: str, default_branch: Callable[[], str]) -> bo
     return False
 
 
+def covers_all(pattern: str, wanted: str) -> bool:
+    """Whether an included ref pattern surely covers every ref that wanted, a pattern ending in `*`, does: one plain start
+    and a `*`. Any other pattern counts as one that may not, which only adds wanted next to it."""
+    if pattern == "~ALL":
+        return True
+    start = pattern[:-1]
+    return (pattern.endswith("*") and not re.search(r"[*?\[{\\]", start) and pattern.count("/") == wanted.count("/")
+            and wanted[:-1].startswith(start))
+
+
 def may_leave_out(pattern: str, wanted: str) -> bool:
     """Whether an excluded ref pattern could take out any ref that wanted, a pattern ending in `*`, covers. It compares the
     text before the first wildcard, so an unusual pattern counts as one that could."""
@@ -1044,7 +1056,7 @@ def may_leave_out(pattern: str, wanted: str) -> bool:
 def named_ruleset(gh, repo: str, name: str, target: str) -> Optional[Dict]:
     """The repo's own ruleset with this name, whole; None when there is none. Raises when GitHub does not answer, when the
     name is taken by a ruleset for something else than target ("branch" or "tag"), by one the org sets, or by several."""
-    found = [r for r in gh._call("GET", "/repos/%s/rulesets" % repo) or [] if r.get("name") == name]
+    found = [r for r in gh._pages("/repos/%s/rulesets" % repo) if r.get("name") == name]
     if not found:
         return None
     if len(found) > 1:
@@ -1069,8 +1081,9 @@ def readable_ruleset(gh, repo: str, name: str, target: str) -> Optional[Dict]:
 def protect_plan(gh, repo: str, app_id: int, release_tags: bool, on_github: bool = True) -> List[Tuple[str, str, str, Optional[Dict]]]:
     """(what, method, path, body) for each change, from what GitHub has now: a missing ruleset is made; an existing one only
     gains the App on its bypass list, the quick-check requirement and main itself, and is turned on when it is off. Raises when
-    one cannot be read, when one leaves out main or a release tag by name, and, with the quick check on the Runner, when
-    anyone but the App and admins may update main. A release-tags ruleset gains each missing rule. With `option quick-check runner` (on_github False)
+    one cannot be read, when one leaves out main or a release tag by name, when anyone but the App and admins may make
+    release tags, and, with the quick check on the Runner, when anyone but them may update main. A release-tags ruleset
+    gains each missing rule. With `option quick-check runner` (on_github False)
     that requirement is left out, or taken off, because no GitHub job would ever answer it, and main gets the rule that only
     the bypass list may update it, so the Gatekeeper stays the gate. Nothing else is ever removed."""
     plan = []
@@ -1087,24 +1100,28 @@ def protect_plan(gh, repo: str, app_id: int, release_tags: bool, on_github: bool
             plan.append(("make ruleset %s on %s" % (name, repo), "POST", "/repos/%s/rulesets" % repo,
                          ruleset_body(app_id, name, target, include, rules)))
             continue
-        others = other_updaters(full, app_id) if target == "branch" and not on_github else []
+        others = other_updaters(full, app_id) if target == "tag" or not on_github else []
         if others:
-            raise errors.KitError("%s can update main past the Runner, which is the only check there; take them off the bypass list of "
-                                  "protect-main in the repo's settings on GitHub, then run this again" % ", ".join(others))
+            raise errors.KitError("%s can %s; take them off the bypass list of %s in the repo's settings on GitHub, then run this again"
+                                  % (", ".join(others), "make, move or delete release tags" if target == "tag" else
+                                     "update main past the Runner, which is the only check there", name))
         bypass = list(full["bypass_actors"])
         changed = []
         refs = (full.get("conditions") or {}).get("ref_name") or {}
         covered, left_out = list(refs.get("include") or []), list(refs.get("exclude") or [])
-        sample = include[0].replace("*", "any-number")
-        if any(ref_matches(p, sample, default_branch) or (target == "tag" and may_leave_out(p, include[0])) for p in left_out):
+        if any(may_leave_out(p, include[0]) if target == "tag" else ref_matches(p, include[0], default_branch) for p in left_out):
             raise errors.KitError("%s: the ruleset %s leaves out %s; take that off its excluded refs in the repo's settings on GitHub"
                                   % (repo, name, include[0]))
-        if not any(ref_matches(p, sample, default_branch) for p in covered):
+        if not any(covers_all(p, include[0]) if target == "tag" else ref_matches(p, include[0], default_branch) for p in covered):
             covered += include
             changed.append("cover %s" % include[0])
         if full.get("enforcement") != "active":
             changed.append("turn it on")
-        if not any(b.get("actor_type") == "Integration" and int(b.get("actor_id") or 0) == app_id for b in bypass):
+        ours = [b for b in bypass if b.get("actor_type") == "Integration" and int(b.get("actor_id") or 0) == app_id]
+        if ours and not any(bypasses_pushes(b) for b in ours):
+            bypass = [dict(b, bypass_mode="always") if b in ours else b for b in bypass]
+            changed.append("let the App bypass it for pushes too, not only for PRs")
+        if not ours:
             bypass.append({"actor_id": app_id, "actor_type": "Integration", "bypass_mode": "always"})
             changed.append("add the App to its bypass list")
         new_rules = list(full.get("rules") or [])
@@ -1133,6 +1150,11 @@ def protect_plan(gh, repo: str, app_id: int, release_tags: bool, on_github: bool
                          {"enforcement": "active", "conditions": {"ref_name": {"include": covered, "exclude": left_out}},
                           "bypass_actors": bypass, "rules": new_rules}))
     return plan
+
+
+def bypasses_pushes(actor: Dict) -> bool:
+    """Whether this bypass entry lets a direct push through, as the Gatekeeper's merge needs; `pull_request` does not."""
+    return actor.get("bypass_mode", "always") in ("always", "exempt")
 
 
 def other_updaters(ruleset: Dict, app_id: int) -> List[str]:

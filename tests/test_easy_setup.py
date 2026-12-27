@@ -8,6 +8,7 @@ import contextlib
 import hashlib
 import io
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -204,6 +205,9 @@ class FakeRules:
         rid = int(path.rsplit("/", 1)[1])
         return [r for r in self.rulesets if r["id"] == rid][0]
 
+    def _pages(self, path):
+        return self._call("GET", path)
+
 
 def covering(include, exclude=()):
     return {"ref_name": {"include": list(include), "exclude": list(exclude)}}
@@ -213,6 +217,7 @@ def run_protect(call):
     """kit github protect --apply on org/app, with `call` answering GitHub: (exit code, what it printed)."""
     fake = mock.Mock()
     fake._call.side_effect = call
+    fake._pages.side_effect = lambda path, fake=fake: fake._call("GET", path)
     args = argparse.Namespace(app_id="42", repo=["org/app"], release_tags=False, apply=True)
     with mock.patch.object(setupcmd, "owner_token", return_value="x"), mock.patch.object(setupcmd, "client", return_value=fake), \
             contextlib.redirect_stdout(io.StringIO()) as printed:
@@ -289,6 +294,7 @@ class ProtectTest(unittest.TestCase):
                        "/repos/org/app/contents/kit-settings?ref=main": {"content": content, "encoding": "base64"}}
             fake = mock.Mock()
             fake._call.side_effect = lambda method, path, answers=answers, hub=hub: answers[path] if path in answers else hub._call(method, path)
+            fake._pages.side_effect = lambda path, fake=fake: fake._call("GET", path)
             with mock.patch.object(setupcmd, "client", return_value=fake):
                 item, = setupcmd.github_items(["org/app"], "x", 42)
             self.assertEqual(item.state, state, (rules, bypass))
@@ -307,6 +313,7 @@ class ProtectTest(unittest.TestCase):
                 return {"content": content, "encoding": "base64"} if "/contents/" in path else hub._call(method, path) if method == "GET" else None
             fake = mock.Mock()
             fake._call.side_effect = answer
+            fake._pages.side_effect = lambda path, fake=fake: fake._call("GET", path)
             args = argparse.Namespace(app_id="42", repo=["org/app"], release_tags=False, apply=True)
             with mock.patch.object(setupcmd, "owner_token", return_value="x"), mock.patch.object(setupcmd, "client", return_value=fake), \
                     contextlib.redirect_stdout(io.StringIO()) as printed:
@@ -398,8 +405,8 @@ class ProtectTest(unittest.TestCase):
         app = [{"actor_id": 42, "actor_type": "Integration"}]
         main = {"id": 7, "name": "protect-main", "bypass_actors": app, "rules": setupcmd.MAIN_RULES}
 
-        def plan(include=("refs/tags/release-*",), exclude=(), rules=setupcmd.TAG_RULES):
-            tags = {"id": 8, "name": "release-tags", "target": "tag", "bypass_actors": app, "rules": list(rules), "conditions": covering(include, exclude)}
+        def plan(include=("refs/tags/release-*",), exclude=(), rules=setupcmd.TAG_RULES, bypass=app):
+            tags = {"id": 8, "name": "release-tags", "target": "tag", "bypass_actors": bypass, "rules": list(rules), "conditions": covering(include, exclude)}
             return setupcmd.protect_plan(FakeRules([main, tags]), "org/app", 42, release_tags=True)
         self.assertIn({"type": "creation"}, setupcmd.protect_plan(FakeRules([main]), "org/app", 42, release_tags=True)[0][3]["rules"])
         self.assertEqual(plan(), [])
@@ -407,10 +414,35 @@ class ProtectTest(unittest.TestCase):
         what, _, _, body = plan(rules=[{"type": "deletion"}, {"type": "non_fast_forward"}, {"type": "update"}])[0]
         self.assertEqual(what, "release-tags: limit creation to the bypass list")
         self.assertEqual(body["rules"][-1], {"type": "creation"})
-        self.assertEqual(plan(include=["refs/tags/release-?"])[0][0], "release-tags: cover refs/tags/release-*")
+        for include in ("refs/tags/release-?", "refs/tags/release-a*", "refs/tags/release-[0-9]*", "refs/*", "refs/tags/*-1"):
+            self.assertEqual(plan(include=[include])[0][0], "release-tags: cover refs/tags/release-*", include)
         for left_out in ("refs/tags/release-42", "refs/tags/release-4*", "refs/tags/*", "refs/tags/*-rc", "refs/tags/r[a-f]*", "refs/**/*", "~ALL"):
             with self.assertRaisesRegex(errors.KitError, "leaves out refs/tags/release-", msg=left_out):
                 plan(exclude=[left_out])
+        for actor in ({"actor_id": 9, "actor_type": "Team"}, {"actor_id": 43, "actor_type": "Integration"}):
+            with self.assertRaisesRegex(errors.KitError, "%s %d can make, move or delete release tags" % (actor["actor_type"], actor["actor_id"])):
+                plan(bypass=app + [actor])
+
+    def test_an_app_that_may_bypass_only_for_prs_is_repaired_and_reported(self):
+        narrow = {"id": 7, "name": "protect-main", "rules": setupcmd.MAIN_RULES[:-1],
+                  "bypass_actors": [{"actor_id": 42, "actor_type": "Integration", "bypass_mode": "pull_request"}]}
+        what, _, _, body = setupcmd.protect_plan(FakeRules([narrow]), "org/app", 42, release_tags=False, on_github=False)[0]
+        self.assertEqual(what, "protect-main: let the App bypass it for pushes too, not only for PRs")
+        self.assertEqual(body["bypass_actors"], [{"actor_id": 42, "actor_type": "Integration", "bypass_mode": "always"}])
+        item = setupcmd.runner_only_item(FakeRules([narrow]), "org/app", [{"type": "update", "ruleset_id": 7}], [], 42)
+        self.assertEqual(item.state, "missing")
+        self.assertIn("only for PRs", item.detail)
+
+    def test_a_ruleset_on_the_second_page_is_found(self):
+        others = [{"id": n, "name": "other-%d" % n, "target": "branch", "source_type": "Repository"} for n in range(100)]
+        listed = others + [{"id": 700, "name": "protect-main", "target": "tag", "source_type": "Repository"}]
+
+        def answer(method, path, data=None):
+            page = int(re.search(r"[?&]page=(\d+)", path).group(1))
+            return listed[(page - 1) * 100:page * 100]
+        gh = github.RealGitHub(lambda: ("x", 0.0), "owner")
+        with mock.patch.object(gh, "_call", side_effect=answer), self.assertRaisesRegex(errors.KitError, "not the repo's own branch ruleset"):
+            setupcmd.protect_plan(gh, "org/app", 42, release_tags=False)
 
     def test_status_accepts_only_the_gatekeepers_own_app(self):
         content = base64.b64encode(b"option quick-check runner\n").decode()
@@ -424,6 +456,7 @@ class ProtectTest(unittest.TestCase):
             fake = mock.Mock()
             fake._call.side_effect = lambda method, path: rules if "/rules/branches/" in path else \
                 {"content": content, "encoding": "base64"} if "/contents/" in path else hub._call(method, path)
+            fake._pages.side_effect = lambda path, fake=fake: fake._call("GET", path)
             with mock.patch.object(setupcmd, "client", return_value=fake):
                 item, = setupcmd.github_items(["org/app"], "x", app_id)
             self.assertEqual(item.state, state, (bypass, rules, app_id))
