@@ -223,7 +223,14 @@ def build_body(title: str, summary: str, session: str, plans: List[str], habits:
     parts = ([link, ""] if link else []) + [intro, "", session]
     if plans:
         parts += ["", "Plan: " + ", ".join("[%s](%s)" % (p, p) for p in plans)]
-    if evidence:
+    if evidence and evidence[0] == proofs.TESTING_HEADING:
+        parts += ["", proofs.TESTING_HEADING] + proofs.handwritten_evidence(previous)
+        for index, line in enumerate(evidence[1:], 1):
+            if line.startswith("## "):
+                parts.extend(evidence[index:])
+                break
+            parts.append(line + " " + proofs.AUTHOR_RESULT if line and not line.endswith(proofs.RUNNER_RESULTS) else line)
+    elif evidence:
         parts += [""] + evidence
     parts += ["", marksmod.section(habits, decided, hint_lines or [])]
     return "\n".join(parts) + "\n"

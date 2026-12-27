@@ -371,7 +371,7 @@ class RealGitHub(GitHub):
     def _pr(raw: Dict[str, Any]) -> Dict[str, Any]:
         return {"number": raw["number"], "title": raw["title"], "body": raw.get("body") or "", "author": raw["user"]["login"],
                 "head_sha": raw["head"]["sha"], "head_ref": raw["head"]["ref"], "base": raw["base"]["ref"],
-                "base_sha": raw["base"]["sha"],
+                "base_sha": raw["base"]["sha"], "repo": raw["base"]["repo"]["full_name"],
                 "labels": [l["name"] for l in raw.get("labels", [])], "created_at": raw["created_at"], "url": raw["html_url"],
                 "state": "merged" if raw.get("merged_at") else raw["state"]}
 

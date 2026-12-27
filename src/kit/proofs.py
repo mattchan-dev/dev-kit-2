@@ -53,6 +53,7 @@ STATUS_MARKER = "<!-- kit:status -->"
 EVIDENCE_MARKER = "<!-- kit:evidence -->"
 TESTING_HEADING = "## Testing and evidence"
 RUNNER_RESULTS = "<!-- kit:runner-results -->"
+AUTHOR_RESULT = "<!-- kit:author-result -->"
 PROOF_KINDS = ("feature", "property", "model")
 IMAGE = (".png", ".jpg", ".jpeg", ".gif")
 VIDEO = (".mp4", ".mov", ".webm")
@@ -582,6 +583,15 @@ def body_section(summary: Optional[Dict[str, Any]], fresh: bool, comment_url: st
     for line in verdict_lines(summary.get("results") or []):
         lines.append("- " + line if not line.startswith("  ") else "  " + line.strip())
     return lines + [""]
+
+
+def handwritten_evidence(previous: str) -> List[str]:
+    """Keep author additions under the testing heading, separate from refreshed result lines."""
+    after_session = previous.replace("\r\n", "\n").partition("\nsession:")[2]
+    section = after_session.partition("\n" + TESTING_HEADING + "\n")[2].partition("\n## ")[0]
+    notes = "\n".join(line for line in section.splitlines()
+                      if not line.rstrip().endswith((RUNNER_RESULTS, AUTHOR_RESULT)) and not line.startswith(RUNNER_RESULTS))
+    return notes.strip().splitlines()
 
 
 def result_stamp(record: Dict[str, Any]) -> str:

@@ -520,11 +520,15 @@ def unfinished_review(reviews: List[Dict[str, Any]], pr: Dict[str, Any], record:
         return ""
     tools = {row.name for row in rows}
     results = current(reviews, pr["head_sha"], record["base"])
-    if tools <= {r["tool"] for r in results} and any(
-            r["tool"] in tools and r.get("finished") and r.get("verdict") in ("approve", "changes") for r in results):
+    missing = tools - {r["tool"] for r in results}
+    finished = {r["tool"] for r in results if r.get("finished") and r.get("verdict") in ("approve", "changes")}
+    if not missing and tools & finished:
         return ""
-    return ("no finished peer review for this head and target tip. Check the author session and run "
-            "`kit peer-review --test %s`, then `kit peer-review --pr %d --again` on the active Runner" % (rows[0].name, pr["number"]))
+    repo = pr.get("repo") or settings.option("repo") or "<org>/<repo>"
+    commands = ["`kit peer-review --test %s --repo %s`" % (name, repo) for name in sorted(tools - finished)]
+    return ("no finished peer review for this head and target tip. Check the author session and reviewer isolation. "
+            "On the active Runner run %s, then `kit peer-review --pr %d --again --repo %s`" %
+            (", ".join(commands), pr["number"], repo))
 
 
 OWNER_ONLY_TOOLS = 1

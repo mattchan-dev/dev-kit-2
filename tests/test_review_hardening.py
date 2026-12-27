@@ -110,6 +110,15 @@ class TrustTest(unittest.TestCase):
     def record_for(self, r, version="2.0.1"):
         return {"claude": {"ok": True, "version": version, "command": review.command_hash(r)}}
 
+    def test_retry_names_the_missing_reviewer_and_repository(self):
+        settings = load_text(self.ROW + 'reviewer codex run="codex exec" trusted=no\n')
+        finished = dict(tool="claude", head="head", base="base", finished=True, verdict="approve")
+        pr = dict(head_sha="head", number=7, repo="org/app")
+        message = review.unfinished_review([finished], pr, {"base": "base"}, settings)
+        self.assertIn("--test codex --repo org/app", message)
+        self.assertNotIn("--test claude", message)
+        self.assertIn("--pr 7 --again --repo org/app", message)
+
     def test_a_tested_fresh_advisory_verdict_finishes_review_but_never_approves(self):
         settings = load_text(self.ROW.replace("trusted=yes", "trusted=no"))
         tool = review.reviewers(settings)[0]

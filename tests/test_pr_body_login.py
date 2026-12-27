@@ -13,6 +13,21 @@ HABITS = ["Plan first", "Script the chore", "Formal model"]
 
 
 class DescriptionTest(unittest.TestCase):
+    def test_handwritten_evidence_link_in_generated_body_survives_multiple_refreshes(self):
+        def update(previous):
+            return prcmd.build_body("Title", "", "session: test:new", [], HABITS, previous,
+                                    evidence=proofs.body_section(None, False))
+
+        link = "[Manual check](https://example.org/result)"
+        previous = update("").replace("## Preflight", link + "\n\n## Preflight")
+        self.assertEqual(proofs.handwritten_evidence(previous), [link])
+        for result in ("First run", "Second run"):
+            previous = proofs.with_runner_results(update(previous), result)
+            self.assertEqual(previous.count(link), 1)
+            self.assertEqual(previous.count("No author test results"), 1)
+            self.assertEqual(previous.count(proofs.RUNNER_RESULTS), 1)
+        self.assertNotIn("First run", previous)
+
     def test_subheadings_in_an_authored_field_use_level_three(self):
         with self.assertRaisesRegex(errors.KitError, "###"):
             prcmd.validate_prose("A new page\n\n## Rollout\nToday", {})
