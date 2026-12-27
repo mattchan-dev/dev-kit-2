@@ -1609,6 +1609,47 @@ class GitUserPerThreadTest(unittest.TestCase):
                 line = "HEAD %s refs/heads/x %s\n" % (head, remote)
                 self.assertEqual(secretguard.scan_push(repo, values, line), expected, remote)
 
+    def test_a_merge_addition_after_a_blank_line_survives_display_settings_and_later_removal(self):
+        with tempfile.TemporaryDirectory() as repo:
+            git(["init", "-q"], repo)
+            path = os.path.join(repo, "word")
+            with open(path, "w") as handle:
+                handle.write("a\nx\nb\n")
+            git(["add", "word"], repo)
+            git(["commit", "-qm", "base"], repo)
+            git(["branch", "side"], repo)
+            git(["commit", "--allow-empty", "-qm", "first parent"], repo)
+            first = git(["rev-parse", "HEAD"], repo)
+            git(["checkout", "-q", "side"], repo)
+            with open(path, "w") as handle:
+                handle.write("a\n\nb\n")
+            git(["commit", "-qm", "blank line", "word"], repo)
+            git(["merge", "--no-commit", first], repo)
+            with open(path, "a") as handle:
+                handle.write("synthetic test value\n")
+            git(["commit", "-qm", "merge", "--include", "word"], repo)
+            git(["rm", "word"], repo)
+            git(["commit", "-qm", "remove"], repo)
+            line = "HEAD %s refs/heads/x %s\n" % (git(["rev-parse", "HEAD"], repo), first)
+            for setting in ("true", "false"):
+                git(["config", "diff.suppressBlankEmpty", setting], repo)
+                git(["config", "diff.interHunkContext", "10"], repo)
+                self.assertEqual(secretguard.scan_push(repo, {"TEST": "synthetic test value"}, line),
+                                 [("the value of TEST", "word")])
+
+    def test_quoted_patch_paths_match_the_filename_scan(self):
+        with tempfile.TemporaryDirectory() as repo:
+            git(["init", "-q"], repo)
+            paths = ['tab\t"quoted"\\file.key', "line\nbreak.key", "word-中.key", "space here.key"]
+            for path in paths:
+                with open(os.path.join(repo, path), "w") as handle:
+                    handle.write("synthetic test value\n")
+            git(["add", "-f"] + paths, repo)
+            expected = sorted((what, path) for path in paths for what in ("a secret file name", "the value of TEST"))
+            for setting in ("true", "false"):
+                git(["config", "core.quotePath", setting], repo)
+                self.assertEqual(secretguard.scan_staged(repo, {"TEST": "synthetic test value"}), expected)
+
     def test_unexpected_merge_patch_format_stops_the_scan(self):
         with self.assertRaisesRegex(errors.KitError, "patch header"):
             secretguard.diff_findings(["@@@ -1 -1 +1 @@@"], {})

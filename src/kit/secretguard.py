@@ -7,6 +7,7 @@
 
 Reused from the old kit's scan_secrets.py and scrub_report.py. Findings name what was found and where, never the value.
 """
+import codecs
 import fnmatch
 import os
 import re
@@ -101,6 +102,15 @@ def read_diff(root: str, args: List[str]) -> str:
     return gitutil.run_bytes(args, cwd=root, private=True).stdout.decode("utf-8", "replace")
 
 
+def patch_path(header: str) -> str:
+    """Git uses C escapes for quoted paths and a tab after unquoted paths with spaces."""
+    path = header[4:].rstrip("\t")
+    if path.startswith('"') and path.endswith('"'):
+        raw, _ = codecs.escape_decode(path[1:-1].encode("utf-8"))
+        return raw.decode("utf-8", "replace")
+    return path
+
+
 def diff_findings(lines: Iterable[str], values: Dict[str, str]) -> List[Tuple[str, str]]:
     """Git can hide binary-marked content in combined patches even with --text. Read ordinary patches instead.
     A merge introduces a line only when that result line is an addition against every parent."""
@@ -123,8 +133,8 @@ def diff_findings(lines: Iterable[str], values: Dict[str, str]) -> List[Tuple[st
                 raise errors.KitError("cannot read Git patch header during secret scan")
             result_line = int(hunk.group(1))
         elif result_line is None and line.startswith("+++ "):
-            current = line[4:].rstrip("\t")
-        elif result_line is not None and line.startswith(" "):
+            current = patch_path(line)
+        elif result_line is not None and (not line or line.startswith(" ")):
             result_line += 1
         elif result_line is not None and line.startswith("+"):
             for what in line_findings(line[1:], values):
@@ -169,7 +179,7 @@ def scan_changes(root: str, command: List[str], revisions: List[str], values: Di
     args = ["--no-replace-objects"] + command + ["--no-color", "--no-ext-diff", "--no-textconv", "--no-renames"]
     revisions_only = revisions + ["--"]
     names = ["--name-only", "-z", "--diff-filter=d"]
-    patch = ["-p", "--text", "--no-prefix", "--submodule=short"]
+    patch = ["-p", "--text", "--no-prefix", "--submodule=short", "--unified=0", "--inter-hunk-context=0"]
     if command[0] == "log":
         names += ["-c", "--format="]
         patch += ["--diff-merges=separate", "--format=commit %H %P"]
