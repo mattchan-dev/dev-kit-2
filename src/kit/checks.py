@@ -192,7 +192,7 @@ def run_builtin(name: str, ctx: Context) -> Result:
         if ctx.base:
             found += secretguard.scan_range(ctx.root, ctx.base, ctx.head, values)
         if ctx.working:
-            found += secretguard.diff_findings(gitutil.run(["diff", "HEAD"], cwd=ctx.root, lossy=True).stdout, values)
+            found += secretguard.scan_working(ctx.root, values)
             found += [("a secret file name", p) for p in gitutil.working_changes(ctx.root) if secretguard.is_secret_file(p)]
         if ctx.all_files:
             found += secretguard.tree_findings(ctx.root, values)

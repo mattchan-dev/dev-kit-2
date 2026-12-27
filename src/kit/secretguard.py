@@ -12,7 +12,7 @@ import os
 import re
 from typing import Dict, Iterable, List, Optional, Tuple
 
-from kit import gitutil
+from kit import errors, gitutil
 
 BLOCK_PATTERNS = {
     "a private key block": r"-----BEGIN [A-Z ]*PRIVATE KEY-----",
@@ -28,6 +28,7 @@ SECRET_FILE_NAMES = ["*.pem", "*.p8", "*.p12", "*.key", "AuthKey*", ".env", ".en
 SECRET_FILE_ALLOW = [".env.example", ".env.sample", "*.pub"]
 DEFAULT_ENV_FILES = [".env", ".env.local"]
 MIN_VALUE_LENGTH = 8
+PUSHED_REF = re.compile(r"(?P<local_ref>.+) (?P<local>[0-9a-f]{40,64}) (?P<remote_ref>[^ ]+) (?P<remote>[0-9a-f]{40,64})")
 
 SCRUB_PATTERNS = [
     (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)"), "[private key]"),
@@ -93,10 +94,15 @@ def line_findings(text: str, values: Dict[str, str]) -> List[str]:
     return found
 
 
+def read_diff(root: str, args: List[str]) -> str:
+    """The output of a git diff or log command. Bytes that are not UTF-8 become replacement characters."""
+    return gitutil.run_bytes(args, cwd=root, private=True).stdout.decode("utf-8", "replace")
+
+
 def diff_findings(diff: str, values: Dict[str, str]) -> List[Tuple[str, str]]:
     """(what, file) for each secret on an added line of a unified diff, and each added secret file."""
     found, current = set(), "?"
-    for line in diff.splitlines():
+    for line in diff.split("\n"):
         if line.startswith("+++ "):
             current = line[6:] if line.startswith("+++ b/") else line[4:]
             if current != "/dev/null" and is_secret_file(current):
@@ -129,13 +135,15 @@ def tree_findings(root: str, values: Dict[str, str]) -> List[Tuple[str, str]]:
 
 
 def scan_range(root: str, base: str, head: str = "HEAD", values: Optional[Dict[str, str]] = None) -> List[Tuple[str, str]]:
-    diff = gitutil.run(["diff", "--no-color", "--no-ext-diff", base, head], cwd=root, lossy=True).stdout
-    return diff_findings(diff, values or {})
+    return diff_findings(read_diff(root, ["diff", "--no-color", "--no-ext-diff", base, head]), values or {})
 
 
 def scan_staged(root: str, values: Dict[str, str]) -> List[Tuple[str, str]]:
-    diff = gitutil.run(["diff", "--cached", "--no-color", "--no-ext-diff"], cwd=root, lossy=True).stdout
-    return diff_findings(diff, values)
+    return diff_findings(read_diff(root, ["diff", "--cached", "--no-color", "--no-ext-diff"]), values)
+
+
+def scan_working(root: str, values: Dict[str, str]) -> List[Tuple[str, str]]:
+    return diff_findings(read_diff(root, ["diff", "--no-color", "--no-ext-diff", "HEAD"]), values)
 
 
 def scan_push(root: str, values: Dict[str, str], hook_stdin: str = "") -> List[Tuple[str, str]]:
@@ -146,21 +154,23 @@ def scan_push(root: str, values: Dict[str, str], hook_stdin: str = "") -> List[T
     found = set()
     unpushed = ["--not", "--remotes"]
     ranges = []
-    for line in hook_stdin.splitlines():
-        parts = line.split()
-        if len(parts) == 4 and set(parts[1]) != {"0"}:
-            local_sha, remote_sha = parts[1], parts[3]
-            if set(remote_sha) == {"0"}:
-                ranges.append([local_sha] + unpushed)
-            elif gitutil.rev(remote_sha, cwd=root):
-                ranges.append(["%s..%s" % (remote_sha, local_sha)])
-            else:
-                ranges.append([local_sha])
-    if not hook_stdin.strip():
+    for line in filter(None, hook_stdin.split("\n")):
+        pushed = PUSHED_REF.fullmatch(line)
+        if not pushed:
+            raise errors.KitError("cannot read what git says this push sends: %r. Nothing was scanned" % line[:200])
+        local_sha, remote_sha = pushed.group("local"), pushed.group("remote")
+        if set(local_sha) == {"0"}:
+            continue
+        if set(remote_sha) == {"0"}:
+            ranges.append([local_sha] + unpushed)
+        elif gitutil.rev(remote_sha, cwd=root):
+            ranges.append(["%s..%s" % (remote_sha, local_sha)])
+        else:
+            ranges.append([local_sha])
+    if not hook_stdin:
         ranges = [["HEAD"] + unpushed]
     for spec in ranges:
-        diff = gitutil.run(["log", "-p", "--no-color", "--no-ext-diff"] + spec, cwd=root, lossy=True).stdout
-        found.update(diff_findings(diff, values))
+        found.update(diff_findings(read_diff(root, ["log", "-p", "--no-color", "--no-ext-diff"] + spec), values))
     return sorted(found)
 
 

@@ -9,10 +9,10 @@ Asked by the Owner on Dec 26, 2026, as the follow-up to backlog ticket B-033.
 ## What changes
 
 - The direct calls in `checks`, `dashboard`, `github` (the fake GitHub), `overview`, `runas` and `secretguard` go through gitutil. So do two calls the rule's text did not match: the rules check's `git grep` and the push scan's `git log`.
-- gitutil gains two things those calls need: `run(..., lossy=True)` reads output that is not UTF-8 instead of failing, and `run_bytes` returns bytes for file names and contents.
+- gitutil gains what those calls need: `run_bytes` returns bytes for file names and contents, and with `private` its error quotes nothing git printed.
 - The `forbid` row in kit-settings keeps one exception, gitutil itself.
 - The overview merge works on scratch files the caller just made, which another user cannot open and which are in no repo. It steps out of the block with `gitutil.as_caller`.
-- A secret scan whose git command fails now stops with an error. Before, no output read as a clean scan. A push over a remote commit the clone does not have failed that way, so all of its history is now scanned.
+- A secret scan whose git command fails now stops with an error. Before, no output read as a clean scan. A push over a remote commit the clone does not have failed that way, so all of its history is now scanned. The scan reads each line the push hook gets whatever the ref names hold, stops on one it cannot read, and sees a secret after a form feed too.
 - Inside `as_user`, `sudo` exits 1 when it does not run git, which reads like "no match" from `git grep`. `sudo` says why and git says nothing, so an exit of 1 with a message is now an error, for every caller.
 - A test reads the code's syntax tree and fails on a direct git call outside gitutil, however its argument list or command line is built. The forbid row matches one spelling and gives the quick message.
 - One call stays as it is: the Runner user's fetch of the candidate in `runas.OtherUser`, which already runs under its own `sudo` with its own environment.

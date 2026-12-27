@@ -1308,7 +1308,7 @@ class GitUserPerThreadTest(unittest.TestCase):
                 handle.write(b"na\xefve AKIA" + b"A" * 16 + b"\n")
             blob = gitutil.out(["hash-object", "-w", "word"], cwd=repo)
             git(["update-index", "--add", "--cacheinfo", "100644,%s,%s" % (blob, os.fsdecode(b"caf\xe9"))], repo)
-            self.assertIn("na\ufffdve", gitutil.run(["diff", "--cached"], cwd=repo, lossy=True).stdout)
+            self.assertIn("na\ufffdve", secretguard.read_diff(repo, ["diff", "--cached"]))
             self.assertEqual([what for what, _ in secretguard.scan_staged(repo, {})], ["an AWS access key"])
             self.assertIn(b"caf\xe9", gitutil.run_bytes(["ls-files", "-z"], cwd=repo).stdout)
             self.assertEqual(gitutil.run_bytes(["no-such-command"], cwd=repo).returncode, 1)
@@ -1355,15 +1355,35 @@ class GitUserPerThreadTest(unittest.TestCase):
             with self.assertRaises(errors.KitError):
                 secretguard.scan_push(repo, {})
 
+    def test_a_pushed_ref_is_read_whatever_its_name_holds_and_a_line_that_is_not_one_stops_the_push(self):
+        with tempfile.TemporaryDirectory() as repo:
+            git(["init", "-q"], repo)
+            with open(os.path.join(repo, "word"), "w") as handle:
+                handle.write("before\x0cAKIA" + "A" * 16 + "\n")
+            git(["add", "word"], repo)
+            git(["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "one"], repo)
+            sha = gitutil.out(["rev-parse", "HEAD"], cwd=repo)
+            for local, remote in (("refs/heads/a\u00a0b", "refs/heads/a\u00a0b"), ("HEAD@{1 day ago}", "refs/heads/x"),
+                                  ("refs/heads/a\u2028b", "refs/heads/a\u2028b")):
+                self.assertEqual(secretguard.scan_push(repo, {}, "%s %s %s %s\n" % (local, sha, remote, "0" * 40)),
+                                 [("an AWS access key", "word")], local)
+            for line in ("refs/heads/x %s refs/heads/x\n" % sha, "x\n", " \n"):
+                with self.assertRaisesRegex(errors.KitError, "Nothing was scanned"):
+                    secretguard.scan_push(repo, {}, line)
+
     def test_a_failed_scan_never_quotes_the_diff(self):
         key = "AKIA" + "A" * 16
-        failed = subprocess.CompletedProcess([], 2, "+" + key, "")
-        with mock.patch.object(gitutil.subprocess, "run", return_value=failed):
-            for scan in (lambda: secretguard.scan_range("/repo", "main"), lambda: secretguard.scan_staged("/repo", {}),
-                         lambda: secretguard.scan_push("/repo", {})):
-                with self.assertRaisesRegex(errors.KitError, "exit 2") as caught:
-                    scan()
-                self.assertNotIn(key, str(caught.exception))
+        for code, user in ((2, contextlib.nullcontext()), (1, gitutil.as_user("kit-gatekeeper"))):
+            failed = subprocess.CompletedProcess([], code, b"+" + key.encode(), b"helper: " + key.encode())
+            with mock.patch.object(gitutil.subprocess, "run", return_value=failed), user:
+                self.check_errors_leave_out(key, "exit %d" % code)
+
+    def check_errors_leave_out(self, key, wanted):
+        for scan in (lambda: secretguard.scan_range("/repo", "main"), lambda: secretguard.scan_staged("/repo", {}),
+                     lambda: secretguard.scan_working("/repo", {}), lambda: secretguard.scan_push("/repo", {})):
+            with self.assertRaisesRegex(errors.KitError, wanted) as caught:
+                scan()
+            self.assertNotIn(key, str(caught.exception))
 
     def test_a_push_over_a_remote_commit_this_clone_lacks_is_still_scanned(self):
         with tempfile.TemporaryDirectory() as repo:

@@ -61,27 +61,27 @@ def check_it_started(args: List[str], proc: subprocess.CompletedProcess) -> None
 
 
 def run(args: List[str], cwd: Optional[str] = None, check: bool = True, env: Optional[Dict[str, str]] = None,
-        input_text: Optional[str] = None, lossy: bool = False) -> subprocess.CompletedProcess:
-    """Run git and return the finished process, its output as text. lossy reads bytes that are not UTF-8 as
-    replacement characters, for a diff that may hold any file, so an error never quotes that output. Every git call in
-    the kit goes through here or run_bytes, so `as_user` covers it; only runas.OtherUser fetches as the Runner user under its own sudo."""
+        input_text: Optional[str] = None) -> subprocess.CompletedProcess:
+    """Run git and return the finished process, its output as text. Every git call in the kit goes through here or
+    run_bytes, so `as_user` covers it; only runas.OtherUser fetches as the Runner user under its own sudo."""
     full_env = None
     if env:
         full_env = dict(os.environ)
         full_env.update(env)
-    proc = subprocess.run(git_argv(args, env), cwd=cwd, capture_output=True, text=True, env=full_env, input=input_text,
-                          errors="replace" if lossy else None)
+    proc = subprocess.run(git_argv(args, env), cwd=cwd, capture_output=True, text=True, env=full_env, input=input_text)
     check_it_started(args, proc)
     if check and proc.returncode != 0:
-        said = proc.stderr or ("exit %d" % proc.returncode if lossy else proc.stdout)
-        raise errors.KitError("git %s failed: %s" % (" ".join(args[:3]), said.strip()[:500]))
+        raise errors.KitError("git %s failed: %s" % (" ".join(args[:3]), (proc.stderr or proc.stdout).strip()[:500]))
     return proc
 
 
-def run_bytes(args: List[str], cwd: Optional[str] = None, check: bool = False) -> subprocess.CompletedProcess:
+def run_bytes(args: List[str], cwd: Optional[str] = None, check: bool = False, private: bool = False) -> subprocess.CompletedProcess:
     """Run git and return the finished process with its output as bytes, for paths and contents that may not be text.
-    Without check the caller reads returncode."""
+    Without check the caller reads returncode. private checks too, and its error quotes nothing git printed."""
     proc = subprocess.run(git_argv(args), cwd=cwd, capture_output=True)
+    if private and proc.returncode != 0:
+        raise errors.KitError("git %s failed (exit %d); what it printed is left out, since it may hold a secret. Run it yourself to "
+                              "see why" % (args[0], proc.returncode))
     check_it_started(args, proc)
     if check and proc.returncode != 0:
         raise errors.KitError("git %s failed: %s" % (" ".join(args[:3]), proc.stderr.decode("utf-8", "replace").strip()[:500]))
