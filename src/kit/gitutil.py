@@ -63,8 +63,8 @@ def check_it_started(args: List[str], proc: subprocess.CompletedProcess) -> None
 def run(args: List[str], cwd: Optional[str] = None, check: bool = True, env: Optional[Dict[str, str]] = None,
         input_text: Optional[str] = None, lossy: bool = False) -> subprocess.CompletedProcess:
     """Run git and return the finished process, its output as text. lossy reads bytes that are not UTF-8 as
-    replacement characters, for a diff that may hold any file. Every git call in the kit goes through here or
-    run_bytes, so `as_user` covers it; only runas.OtherUser fetches as the Runner user under its own sudo."""
+    replacement characters, for a diff that may hold any file, so an error never quotes that output. Every git call in
+    the kit goes through here or run_bytes, so `as_user` covers it; only runas.OtherUser fetches as the Runner user under its own sudo."""
     full_env = None
     if env:
         full_env = dict(os.environ)
@@ -73,7 +73,8 @@ def run(args: List[str], cwd: Optional[str] = None, check: bool = True, env: Opt
                           errors="replace" if lossy else None)
     check_it_started(args, proc)
     if check and proc.returncode != 0:
-        raise errors.KitError("git %s failed: %s" % (" ".join(args[:3]), (proc.stderr or proc.stdout).strip()[:500]))
+        said = proc.stderr or ("exit %d" % proc.returncode if lossy else proc.stdout)
+        raise errors.KitError("git %s failed: %s" % (" ".join(args[:3]), said.strip()[:500]))
     return proc
 
 

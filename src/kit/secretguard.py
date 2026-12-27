@@ -139,7 +139,8 @@ def scan_staged(root: str, values: Dict[str, str]) -> List[Tuple[str, str]]:
 
 
 def scan_push(root: str, values: Dict[str, str], hook_stdin: str = "") -> List[Tuple[str, str]]:
-    """The commits a push would send. With pre-push hook input, each pushed range; else everything not on any remote.
+    """The commits a push would send. With pre-push hook input, each pushed range (none when it only deletes branches);
+    else everything not on any remote.
     A remote commit this clone does not have gives no range, so all of the pushed history is scanned: another remote may
     already hold a commit that this one does not."""
     found = set()
@@ -155,7 +156,9 @@ def scan_push(root: str, values: Dict[str, str], hook_stdin: str = "") -> List[T
                 ranges.append(["%s..%s" % (remote_sha, local_sha)])
             else:
                 ranges.append([local_sha])
-    for spec in ranges or [["HEAD"] + unpushed]:
+    if not hook_stdin.strip():
+        ranges = [["HEAD"] + unpushed]
+    for spec in ranges:
         diff = gitutil.run(["log", "-p", "--no-color", "--no-ext-diff"] + spec, cwd=root, lossy=True).stdout
         found.update(diff_findings(diff, values))
     return sorted(found)

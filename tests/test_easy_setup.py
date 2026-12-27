@@ -1348,6 +1348,23 @@ class GitUserPerThreadTest(unittest.TestCase):
                         with self.assertRaisesRegex(errors.KitError, "git %s as kit-gatekeeper failed: sudo" % denied):
                             call()
 
+    def test_a_push_that_only_deletes_a_branch_scans_nothing(self):
+        with tempfile.TemporaryDirectory() as repo:
+            git(["init", "-q"], repo)
+            self.assertEqual(secretguard.scan_push(repo, {}, "(delete) %s refs/heads/x %s\n" % ("0" * 40, "a" * 40)), [])
+            with self.assertRaises(errors.KitError):
+                secretguard.scan_push(repo, {})
+
+    def test_a_failed_scan_never_quotes_the_diff(self):
+        key = "AKIA" + "A" * 16
+        failed = subprocess.CompletedProcess([], 2, "+" + key, "")
+        with mock.patch.object(gitutil.subprocess, "run", return_value=failed):
+            for scan in (lambda: secretguard.scan_range("/repo", "main"), lambda: secretguard.scan_staged("/repo", {}),
+                         lambda: secretguard.scan_push("/repo", {})):
+                with self.assertRaisesRegex(errors.KitError, "exit 2") as caught:
+                    scan()
+                self.assertNotIn(key, str(caught.exception))
+
     def test_a_push_over_a_remote_commit_this_clone_lacks_is_still_scanned(self):
         with tempfile.TemporaryDirectory() as repo:
             git(["init", "-q"], repo)

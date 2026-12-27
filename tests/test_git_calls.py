@@ -4,6 +4,7 @@ the quick message for the usual spelling. A list that starts with git counts whe
 file may be what runs it. A command put together at run time from other text is out of its reach."""
 import ast
 import os
+import re
 import unittest
 
 import harness
@@ -13,9 +14,16 @@ STARTERS = ("subprocess", "os")
 RUNNER_USERS_OWN_FETCH = ("OtherUser.prepare", "self._sudo", "git -c safe.directory=*")
 
 
-def names_git(node: ast.AST) -> bool:
-    """Whether a constant is the git program or a command line that starts with it."""
-    return isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value.split(" ")[0].rsplit("/", 1)[-1] == "git"
+GIT_WORD = re.compile(r"""(?:^|[\s/;&|(`'"])git(?:$|[\s;&|)`'"])""")
+
+
+def mentions_git(node: ast.AST) -> bool:
+    """Whether a constant holds the word git, as a program or anywhere in a shell command line."""
+    return isinstance(node, ast.Constant) and isinstance(node.value, str) and bool(GIT_WORD.search(node.value))
+
+
+def is_git_program(node: ast.AST) -> bool:
+    return mentions_git(node) and node.value.split()[0].rsplit("/", 1)[-1] == "git"
 
 
 def imported_names(tree: ast.AST):
@@ -38,7 +46,7 @@ def callee(node: ast.Call, imported) -> str:
 
 
 def variables_naming_git(tree: ast.AST):
-    return {target.id for node in ast.walk(tree) if isinstance(node, ast.Assign) and any(names_git(part) for part in ast.walk(node.value))
+    return {target.id for node in ast.walk(tree) if isinstance(node, ast.Assign) and any(mentions_git(part) for part in ast.walk(node.value))
             for target in node.targets if isinstance(target, ast.Name)}
 
 
@@ -53,11 +61,11 @@ def direct_git_calls(source: str):
             where = (where + "." + node.name).lstrip(".")
         if isinstance(node, ast.Call):
             called = callee(node, imported)
-        if isinstance(node, (ast.List, ast.Tuple)) and node.elts and names_git(node.elts[0]):
+        if isinstance(node, (ast.List, ast.Tuple)) and node.elts and is_git_program(node.elts[0]):
             found.append((where, called, " ".join(str(e.value) for e in node.elts if isinstance(e, ast.Constant))))
             return
         if called.split(".")[0] in STARTERS:
-            if names_git(node):
+            if mentions_git(node):
                 found.append((where, called, node.value))
             elif isinstance(node, ast.Name) and node.id in variables:
                 found.append((where, called, node.id))
@@ -87,10 +95,11 @@ class GitCallsTest(unittest.TestCase):
                        'subprocess.run(["/usr/bin/git", "log"])', 'os.system("/usr/bin/git log")', 'helper(["git", "log"])', 'subprocess.run(["sudo", "git", "log"])',
                        'subprocess.run(f"git log {ref}", shell=True)', 'from subprocess import run\nrun("git log", shell=True)',
                        'from subprocess import run as start\nstart("git log", shell=True)', 'import subprocess as sp\nsp.run("git log", shell=True)',
-                       'from os import system\nsystem("git log")'):
+                       'from os import system\nsystem("git log")', 'os.system("  git log")', 'os.system("git\\tlog")',
+                       'os.system("cd x && git log")', 'os.system("LANG=C git log")', 'os.system("(git log)")'):
             self.assertTrue(direct_git_calls(source), source)
         for source in ('gitutil.run(["log"])', 'print("git log failed")', 'names = ["gitutil", "git"]', 'cmd = "git log"\nprint(cmd)',
-                       'run("git log")'):
+                       'run("git log")', 'os.path.join(root, ".gitignore")'):
             self.assertEqual(direct_git_calls(source), [], source)
 
     def test_another_git_call_beside_the_runner_users_fetch_is_not_excused(self):
