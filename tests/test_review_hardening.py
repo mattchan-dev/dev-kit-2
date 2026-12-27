@@ -300,7 +300,9 @@ class AgentTokenTest(unittest.TestCase):
             return subprocess.CompletedProcess(args, 0, "gh-stored-login-token\n", "")
         env = {k: v for k, v in os.environ.items() if k not in github.AGENT_TOKEN_VARS}
         env.update(GH_TOKEN="owner-token", GITHUB_TOKEN="ci-token")
-        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(github.subprocess, "run", fake_run):
+        no_saved_token = os.path.join(tempfile.gettempdir(), "kit-no-saved-agent-token")
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(github.subprocess, "run", fake_run), \
+                mock.patch.object(github, "AGENT_TOKEN_FILE", no_saved_token):
             token, _ = github.gh_token_source()()
         self.assertEqual(token, "gh-stored-login-token")
         self.assertNotIn("GH_TOKEN", seen["env"])
