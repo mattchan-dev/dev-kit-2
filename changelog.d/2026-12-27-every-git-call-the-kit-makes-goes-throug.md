@@ -1,1 +1,1 @@
-Every git call the kit makes goes through gitutil, so running git as another user covers them all; kit github protect reads tag patterns one way and stops when the default branch is unknown
+Every git call the kit makes, except the Runner user's own fetch, goes through gitutil, so running git as another user covers them; a secret scan whose git fails now stops instead of passing; kit github protect reads tag patterns one way and stops when the default branch is unknown

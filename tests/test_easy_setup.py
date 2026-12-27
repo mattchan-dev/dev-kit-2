@@ -1286,7 +1286,7 @@ class GitUserPerThreadTest(unittest.TestCase):
                 gitutil.git_argv(["push"], {"GIT_CONFIG_VALUE_0": "AUTHORIZATION: basic secret"})
         self.assertEqual(gitutil.git_argv(["push"], {"GIT_X": "1"}), ["git", "push"])
 
-    def test_the_scans_the_rules_and_the_overview_merge_run_git_as_that_user_too(self):
+    def test_the_scans_and_the_rules_run_git_as_that_user_too(self):
         ran = []
 
         def record(argv, **kwargs):
@@ -1298,21 +1298,45 @@ class GitUserPerThreadTest(unittest.TestCase):
             secretguard.scan_staged("/repo", {})
             secretguard.scan_push("/repo", {})
             rules.grep("/repo", "word", regex=False)
-            overview._merge_text("ours", "old", "theirs")
-        self.assertEqual([argv[7] for argv in ran], ["ls-files", "diff", "diff", "log", "grep", "merge-file"])
+        self.assertEqual([argv[7] for argv in ran], ["ls-files", "diff", "diff", "log", "grep"])
         self.assertEqual({tuple(argv[:7]) for argv in ran}, {("sudo", "-n", "-u", "kit-gatekeeper", "-H", "--", "git")})
 
     def test_a_diff_that_is_not_utf8_is_read_and_bytes_stay_bytes(self):
         with tempfile.TemporaryDirectory() as repo:
             git(["init", "-q"], repo)
             with open(os.path.join(repo, "word"), "wb") as handle:
-                handle.write(b"na\xefve\n")
+                handle.write(b"na\xefve AKIA" + b"A" * 16 + b"\n")
             blob = gitutil.out(["hash-object", "-w", "word"], cwd=repo)
             git(["update-index", "--add", "--cacheinfo", "100644,%s,%s" % (blob, os.fsdecode(b"caf\xe9"))], repo)
             self.assertIn("na\ufffdve", gitutil.run(["diff", "--cached"], cwd=repo, lossy=True).stdout)
-            self.assertEqual(secretguard.scan_staged(repo, {}), [])
+            self.assertEqual([what for what, _ in secretguard.scan_staged(repo, {})], ["an AWS access key"])
             self.assertIn(b"caf\xe9", gitutil.run_bytes(["ls-files", "-z"], cwd=repo).stdout)
             self.assertEqual(gitutil.run_bytes(["no-such-command"], cwd=repo).returncode, 1)
+
+    def test_the_overview_merge_reads_its_own_scratch_files_inside_as_user(self):
+        with gitutil.as_user("no-such-user"):
+            self.assertEqual(overview._merge_text("one\n2\nthree\n", "1\n2\n3\n", "1\n2\n3\nfour\n")[1], False)
+            self.assertEqual(overview._merge_text("one\n2\n3\n4\n5\n", "1\n2\n3\n4\n5\n", "1\n2\n3\n4\nfive\n"),
+                             ("one\n2\n3\n4\nfive\n", True))
+            self.assertEqual(gitutil.git_argv(["status"])[:4], ["sudo", "-n", "-u", "no-such-user"])
+
+    def test_a_scan_whose_git_fails_stops_and_never_counts_as_clean(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for scan in (lambda: secretguard.tree_findings(folder, {}), lambda: secretguard.scan_range(folder, "main"),
+                         lambda: secretguard.scan_staged(folder, {}), lambda: secretguard.scan_push(folder, {}),
+                         lambda: checks.run_builtin("secrets", checks.Context(folder, None, None))):
+                with self.assertRaises(errors.KitError):
+                    scan()
+
+    def test_a_push_over_a_remote_commit_this_clone_lacks_is_still_scanned(self):
+        with tempfile.TemporaryDirectory() as repo:
+            git(["init", "-q"], repo)
+            with open(os.path.join(repo, "word"), "w") as handle:
+                handle.write("AKIA" + "A" * 16 + "\n")
+            git(["add", "word"], repo)
+            git(["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "one"], repo)
+            line = "refs/heads/x %s refs/heads/x %s\n" % (gitutil.out(["rev-parse", "HEAD"], cwd=repo), "a" * 40)
+            self.assertEqual(secretguard.scan_push(repo, {}, line), [("an AWS access key", "word")])
 
 
 class AgentTokenProblemTest(unittest.TestCase):

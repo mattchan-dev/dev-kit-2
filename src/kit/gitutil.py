@@ -30,6 +30,18 @@ def as_user(user: str):
         run_as().pop()
 
 
+@contextlib.contextmanager
+def as_caller():
+    """Inside an `as_user` block, run git as the calling user again. Only for git commands that read the caller's own
+    scratch files and no repo: the other user cannot open those files, and there is no config of theirs to obey."""
+    users = list(run_as())
+    run_as().clear()
+    try:
+        yield
+    finally:
+        run_as().extend(users)
+
+
 def git_argv(args: List[str], env: Optional[Dict[str, str]] = None) -> List[str]:
     users = run_as()
     if not users:
@@ -56,10 +68,13 @@ def run(args: List[str], cwd: Optional[str] = None, check: bool = True, env: Opt
     return proc
 
 
-def run_bytes(args: List[str], cwd: Optional[str] = None) -> subprocess.CompletedProcess:
+def run_bytes(args: List[str], cwd: Optional[str] = None, check: bool = False) -> subprocess.CompletedProcess:
     """Run git and return the finished process with its output as bytes, for paths and contents that may not be text.
-    It never raises on a failed command; the caller reads returncode."""
-    return subprocess.run(git_argv(args), cwd=cwd, capture_output=True)
+    Without check the caller reads returncode."""
+    proc = subprocess.run(git_argv(args), cwd=cwd, capture_output=True)
+    if check and proc.returncode != 0:
+        raise errors.KitError("git %s failed: %s" % (" ".join(args[:3]), proc.stderr.decode("utf-8", "replace").strip()[:500]))
+    return proc
 
 
 def out(args: List[str], cwd: Optional[str] = None, env: Optional[Dict[str, str]] = None) -> str:

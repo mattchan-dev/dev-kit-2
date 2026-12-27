@@ -150,7 +150,8 @@ def _merge_text(ours: str, old: str, theirs: str) -> Tuple[str, bool]:
             paths.append(os.path.join(scratch, label))
             with open(paths[-1], "w", encoding="utf-8") as handle:
                 handle.write(text)
-        proc = gitutil.run(["merge-file", "-p"] + paths, check=False)
+        with gitutil.as_caller():
+            proc = gitutil.run(["merge-file", "-p"] + paths, cwd=scratch, check=False)
     return proc.stdout, proc.returncode == 0
 
 

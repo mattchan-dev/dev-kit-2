@@ -11,9 +11,12 @@ Asked by the Owner on Dec 26, 2026, as the follow-up to backlog ticket B-033.
 - The direct calls in `checks`, `dashboard`, `github` (the fake GitHub), `overview`, `runas` and `secretguard` go through gitutil. So do two calls the rule's text did not match: the rules check's `git grep` and the push scan's `git log`.
 - gitutil gains two things those calls need: `run(..., lossy=True)` reads output that is not UTF-8 instead of failing, and `run_bytes` returns bytes for file names and contents.
 - The `forbid` row in kit-settings keeps one exception, gitutil itself.
+- The overview merge works on scratch files the caller just made, which another user cannot open and which are in no repo. It steps out of the block with `gitutil.as_caller`.
+- A secret scan whose git command fails now stops with an error. Before, no output read as a clean scan. A push over a remote commit the clone does not have failed that way, so it is now scanned as everything not on any remote.
+- A test reads the code's syntax tree and fails on any spelling of a direct git call outside gitutil. The forbid row matches one spelling and gives the quick message.
 - One call stays as it is: the Runner user's fetch of the candidate in `runas.OtherUser`, which already runs under its own `sudo` with its own environment.
 
-Nothing a user sees changes. Outside an `as_user` block the same git commands run with the same arguments.
+Outside an `as_user` block the same git commands run with the same arguments.
 
 ## Also in this PR: three points left from the review of `kit github protect`
 
@@ -24,6 +27,7 @@ Nothing a user sees changes. Outside an `as_user` block the same git commands ru
 ## Done when
 
 - The rules check passes with gitutil as the only exception, and fails on a new direct call.
-- Inside `as_user`, the secret scans, the rules grep and the overview merge start git through `sudo` as that user (test).
-- A diff with bytes that are not UTF-8 is still scanned (test).
+- Inside `as_user`, the secret scans and the rules grep start git through `sudo` as that user, and the overview merge still merges (tests).
+- A secret scan whose git command fails raises an error (test).
+- A diff with bytes that are not UTF-8 is still scanned and a secret beside those bytes is found (test).
 - The protect plan refuses to change a release-tags ruleset that also names `refs/tags/release-old/*`, leaves such a pattern alone as an exclusion, and stops when the default branch is unknown (tests).

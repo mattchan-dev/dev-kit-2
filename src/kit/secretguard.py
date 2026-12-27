@@ -1,7 +1,8 @@
 """The secret guard: one set of patterns, two uses.
 
 1. Block: find secrets on added lines of a commit, a push or a candidate tree, and secret files by name. A push
-   or merge that contains one is a hard block; nobody can approve past it. If one leaks, rotate the key.
+   or merge that contains one is a hard block; nobody can approve past it. If one leaks, rotate the key. A git command
+   that fails stops the scan with an error, so what could not be read never counts as clean.
 2. Scrub: replace secrets in logs, evidence and dashboard text before anything is shown or posted.
 
 Reused from the old kit's scan_secrets.py and scrub_report.py. Findings name what was found and where, never the value.
@@ -107,7 +108,7 @@ def diff_findings(diff: str, values: Dict[str, str]) -> List[Tuple[str, str]]:
 
 
 def tree_findings(root: str, values: Dict[str, str]) -> List[Tuple[str, str]]:
-    listed = gitutil.run_bytes(["ls-files", "-z"], cwd=root).stdout.split(b"\0")
+    listed = gitutil.run_bytes(["ls-files", "-z"], cwd=root, check=True).stdout.split(b"\0")
     found = set()
     for raw in listed:
         if not raw:
@@ -128,31 +129,32 @@ def tree_findings(root: str, values: Dict[str, str]) -> List[Tuple[str, str]]:
 
 
 def scan_range(root: str, base: str, head: str = "HEAD", values: Optional[Dict[str, str]] = None) -> List[Tuple[str, str]]:
-    diff = gitutil.run(["diff", "--no-color", "--no-ext-diff", base, head], cwd=root, check=False, lossy=True).stdout
+    diff = gitutil.run(["diff", "--no-color", "--no-ext-diff", base, head], cwd=root, lossy=True).stdout
     return diff_findings(diff, values or {})
 
 
 def scan_staged(root: str, values: Dict[str, str]) -> List[Tuple[str, str]]:
-    diff = gitutil.run(["diff", "--cached", "--no-color", "--no-ext-diff"], cwd=root, check=False, lossy=True).stdout
+    diff = gitutil.run(["diff", "--cached", "--no-color", "--no-ext-diff"], cwd=root, lossy=True).stdout
     return diff_findings(diff, values)
 
 
 def scan_push(root: str, values: Dict[str, str], hook_stdin: str = "") -> List[Tuple[str, str]]:
-    """The commits a push would send. With pre-push hook input, each pushed range; else everything not on any remote."""
+    """The commits a push would send. With pre-push hook input, each pushed range; else everything not on any remote.
+    A remote commit this clone does not have gives no range, so that push is scanned as everything not on any remote."""
     found = set()
     ranges = []
     for line in hook_stdin.splitlines():
         parts = line.split()
         if len(parts) == 4 and set(parts[1]) != {"0"}:
             remote_sha = parts[3]
-            ranges.append(parts[1] if set(remote_sha) == {"0"} else "%s..%s" % (remote_sha, parts[1]))
+            ranges.append(parts[1] if set(remote_sha) == {"0"} or not gitutil.rev(remote_sha, cwd=root) else "%s..%s" % (remote_sha, parts[1]))
     if not ranges:
         ranges = ["HEAD"]
     for spec in ranges:
         args = ["log", "-p", "--no-color", "--no-ext-diff", spec]
         if ".." not in spec:
             args += ["--not", "--remotes"]
-        diff = gitutil.run(args, cwd=root, check=False, lossy=True).stdout
+        diff = gitutil.run(args, cwd=root, lossy=True).stdout
         found.update(diff_findings(diff, values))
     return sorted(found)
 
