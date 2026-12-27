@@ -46,7 +46,7 @@ def git_argv(args: List[str], env: Optional[Dict[str, str]] = None) -> List[str]
     """Git's --no-replace-objects still honors local grafts. Mask those for original-history reads under either user."""
     users = run_as()
     command = ["git"] + args
-    if args[:2] == ["--no-replace-objects", "log"]:
+    if "--no-replace-objects" in args[:1]:
         command = ["/usr/bin/env", "GIT_GRAFT_FILE=" + os.devnull] + command
     if not users:
         return command
