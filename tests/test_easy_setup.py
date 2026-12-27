@@ -22,7 +22,7 @@ import harness
 from harness import SandboxTest, git, pyz
 from test_pinned_kit import pin
 
-from kit import appcmd, errors, features, github, gitutil, host as hostmod, hostsetup, installer, launcher, lockfile, setupcmd, watch
+from kit import appcmd, checks, errors, features, github, gitutil, host as hostmod, hostsetup, installer, launcher, lockfile, setupcmd, watch
 
 
 class UpdateLauncherTest(SandboxTest):
@@ -189,14 +189,34 @@ class LockAddHostTest(unittest.TestCase):
 
 
 class FakeRules:
-    def __init__(self, rulesets):
-        self.rulesets = rulesets
+    """GitHub's rulesets for one repo; each is on and covers main unless it says otherwise."""
+
+    def __init__(self, rulesets, default_branch="main"):
+        on_main = {"enforcement": "active", "conditions": {"ref_name": {"include": ["refs/heads/main"], "exclude": []}}}
+        self.rulesets = [dict(on_main, **r) for r in rulesets]
+        self.default_branch = default_branch
 
     def _call(self, method, path, data=None):
+        if path == "/repos/org/app":
+            return {"default_branch": self.default_branch}
         if path.endswith("/rulesets"):
             return [{"id": r["id"], "name": r["name"]} for r in self.rulesets]
         rid = int(path.rsplit("/", 1)[1])
         return [r for r in self.rulesets if r["id"] == rid][0]
+
+
+def covering(include, exclude=()):
+    return {"ref_name": {"include": list(include), "exclude": list(exclude)}}
+
+
+def run_protect(call):
+    """kit github protect --apply on org/app, with `call` answering GitHub: (exit code, what it printed)."""
+    fake = mock.Mock()
+    fake._call.side_effect = call
+    args = argparse.Namespace(app_id="42", repo=["org/app"], release_tags=False, apply=True)
+    with mock.patch.object(setupcmd, "owner_token", return_value="x"), mock.patch.object(setupcmd, "client", return_value=fake), \
+            contextlib.redirect_stdout(io.StringIO()) as printed:
+        return setupcmd.cmd_github_protect(args), printed.getvalue()
 
 
 class ProtectTest(unittest.TestCase):
@@ -207,6 +227,7 @@ class ProtectTest(unittest.TestCase):
         self.assertEqual(body["name"], "protect-main")
         self.assertIn({"actor_id": 42, "actor_type": "Integration", "bypass_mode": "always"}, body["bypass_actors"])
         self.assertIn("quick-check", str(body["rules"]))
+        self.assertEqual(body["conditions"], covering(["refs/heads/main"]))
         self.assertEqual(plan[1][3]["conditions"]["ref_name"]["include"], ["refs/tags/release-*"])
 
     def test_an_existing_ruleset_only_gains_the_app_and_quick_check(self):
@@ -269,7 +290,7 @@ class ProtectTest(unittest.TestCase):
             fake = mock.Mock()
             fake._call.side_effect = lambda method, path, answers=answers, hub=hub: answers[path] if path in answers else hub._call(method, path)
             with mock.patch.object(setupcmd, "client", return_value=fake):
-                item, = setupcmd.github_items(["org/app"], "x")
+                item, = setupcmd.github_items(["org/app"], "x", 42)
             self.assertEqual(item.state, state, (rules, bypass))
             self.assertEqual("Team 9" in item.detail, team in (bypass or []))
 
@@ -297,6 +318,70 @@ class ProtectTest(unittest.TestCase):
         for data in ({"content": "", "encoding": "none"}, {"encoding": "base64"}):
             with self.assertRaisesRegex(errors.KitError, "without the text of kit-settings"):
                 setupcmd.main_settings(mock.Mock(_call=mock.Mock(return_value=data)), "org/app")
+
+    def test_empty_damaged_or_cut_settings_text_is_refused(self):
+        whole = base64.encodebytes(b"option quick-check runner\n").decode()
+        settings = setupcmd.main_settings(mock.Mock(_call=mock.Mock(return_value={"content": whole, "encoding": "base64", "size": 26})), "org/app")
+        self.assertFalse(checks.quick_check_on_github(settings))
+        for data in ({"content": ""}, {"content": base64.b64encode(b" \n").decode()}, {"content": "!!" + whole}, {"content": whole[:9]},
+                     {"content": whole, "size": 900}, {"content": base64.b64encode(b"\xff\xfe").decode()}):
+            with self.assertRaisesRegex(errors.KitError, "could not be read", msg=data):
+                setupcmd.main_settings(mock.Mock(_call=mock.Mock(return_value=dict(data, encoding="base64"))), "org/app")
+
+    def test_protect_changes_nothing_when_the_bypass_list_cannot_be_read(self):
+        ruleset = {"id": 7, "name": "protect-main", "bypass_actors": [{"actor_id": 42, "actor_type": "Integration"}], "rules": setupcmd.MAIN_RULES}
+        for option in (b"option quick-check runner\n", b"option quick-check github\n"):
+            for fails_on, hidden in (("/rulesets", False), ("/rulesets/7", False), (None, True)):
+                hub = FakeRules([{k: v for k, v in ruleset.items() if k != "bypass_actors" or not hidden}])
+                calls, failed = [], []
+
+                def answer(method, path, data=None):
+                    calls.append(method)
+                    if "/contents/" in path:
+                        return {"content": base64.b64encode(option).decode(), "encoding": "base64"}
+                    if fails_on and path.endswith(fails_on) and not failed:
+                        failed.append(path)
+                        raise errors.KitError("GitHub GET %s failed: HTTP 502" % path)
+                    return hub._call(method, path)
+                code, printed = run_protect(answer)
+                self.assertEqual((code, set(calls)), (1, {"GET"}), (option, fails_on))
+                self.assertIn("nothing changed", printed)
+
+    def test_an_existing_ruleset_that_misses_main_or_is_off_is_made_to_cover_it(self):
+        done = {"id": 7, "name": "protect-main", "bypass_actors": [{"actor_id": 42, "actor_type": "Integration"}], "rules": setupcmd.MAIN_RULES}
+        for include, default_branch, covered in ((["~DEFAULT_BRANCH"], "main", True), (["~DEFAULT_BRANCH"], "trunk", False), (["~ALL"], "trunk", True),
+                                                 (["refs/heads/m*"], "trunk", True), (["refs/heads/**/*"], "trunk", True),
+                                                 (["refs/*"], "trunk", False), (["refs/heads/dev"], "main", False), ([], "main", False)):
+            plan = setupcmd.protect_plan(FakeRules([dict(done, conditions=covering(include))], default_branch), "org/app", 42, release_tags=False)
+            self.assertEqual(plan == [], covered, include)
+            if not covered:
+                what, method, _, body = plan[0]
+                self.assertEqual((what, method), ("protect-main: cover refs/heads/main", "PUT"))
+                self.assertEqual(body["conditions"], covering(include + ["refs/heads/main"]))
+        what, _, _, body = setupcmd.protect_plan(FakeRules([dict(done, enforcement="disabled")]), "org/app", 42, release_tags=False)[0]
+        self.assertEqual((what, body["enforcement"]), ("protect-main: turn it on", "active"))
+
+    def test_a_ruleset_that_leaves_main_out_by_name_stops_with_the_reason(self):
+        done = {"id": 7, "name": "protect-main", "bypass_actors": [], "rules": [], "conditions": covering(["~ALL"], ["refs/heads/main"])}
+        with self.assertRaisesRegex(errors.KitError, "leaves out refs/heads/main"):
+            setupcmd.protect_plan(FakeRules([done]), "org/app", 42, release_tags=False)
+
+    def test_status_accepts_only_the_gatekeepers_own_app(self):
+        content = base64.b64encode(b"option quick-check runner\n").decode()
+        app = {"actor_id": 42, "actor_type": "Integration"}
+        other = {"actor_id": 43, "actor_type": "Integration"}
+        ours, theirs = [{"type": "update", "ruleset_id": 7}], [{"type": "update", "ruleset_id": 8}]
+        for bypass, rules, app_id, state, said in (([app], ours, 42, "ok", ""), ([app, other], ours, 42, "missing", "Integration 43 can update"),
+                                                   ([other], ours, 0, "unknown", "App 43"), ([], ours, 42, "missing", "not on the bypass list"),
+                                                   ([app], theirs, 42, "missing", "protect-main is not what limits")):
+            hub = FakeRules([{"id": 7, "name": "protect-main", "bypass_actors": bypass}])
+            fake = mock.Mock()
+            fake._call.side_effect = lambda method, path: rules if "/rules/branches/" in path else \
+                {"content": content, "encoding": "base64"} if "/contents/" in path else hub._call(method, path)
+            with mock.patch.object(setupcmd, "client", return_value=fake):
+                item, = setupcmd.github_items(["org/app"], "x", app_id)
+            self.assertEqual(item.state, state, (bypass, rules, app_id))
+            self.assertIn(said, item.detail)
 
     def test_a_protected_repo_needs_nothing(self):
         done = {"id": 7, "name": "protect-main", "bypass_actors": [{"actor_id": 42, "actor_type": "Integration"}],
