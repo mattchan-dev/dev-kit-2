@@ -192,7 +192,7 @@ class FakeRules:
     """GitHub's rulesets for one repo; each is on and covers main unless it says otherwise."""
 
     def __init__(self, rulesets, default_branch="main"):
-        on_main = {"enforcement": "active", "conditions": {"ref_name": {"include": ["refs/heads/main"], "exclude": []}}}
+        on_main = {"enforcement": "active", "target": "branch", "source_type": "Repository", "conditions": {"ref_name": {"include": ["refs/heads/main"], "exclude": []}}}
         self.rulesets = [dict(on_main, **r) for r in rulesets]
         self.default_branch = default_branch
 
@@ -200,7 +200,7 @@ class FakeRules:
         if path == "/repos/org/app":
             return {"default_branch": self.default_branch}
         if path.endswith("/rulesets"):
-            return [{"id": r["id"], "name": r["name"]} for r in self.rulesets]
+            return [{k: r[k] for k in ("id", "name", "target", "source_type")} for r in self.rulesets]
         rid = int(path.rsplit("/", 1)[1])
         return [r for r in self.rulesets if r["id"] == rid][0]
 
@@ -365,6 +365,52 @@ class ProtectTest(unittest.TestCase):
         done = {"id": 7, "name": "protect-main", "bypass_actors": [], "rules": [], "conditions": covering(["~ALL"], ["refs/heads/main"])}
         with self.assertRaisesRegex(errors.KitError, "leaves out refs/heads/main"):
             setupcmd.protect_plan(FakeRules([done]), "org/app", 42, release_tags=False)
+
+    def test_protect_plans_from_one_read_of_the_ruleset(self):
+        app = {"actor_id": 42, "actor_type": "Integration"}
+        done = {"id": 7, "name": "protect-main", "bypass_actors": [app], "rules": setupcmd.MAIN_RULES}
+        late = dict(done, bypass_actors=[app, {"actor_id": 9, "actor_type": "Team"}])
+        hubs = [FakeRules([done]), FakeRules([late])]
+        reads, sent = [], []
+
+        def answer(method, path, data=None):
+            if "/contents/" in path:
+                return {"content": base64.b64encode(b"option quick-check runner\n").decode(), "encoding": "base64"}
+            if method != "GET":
+                sent.append(data)
+                return None
+            if path.endswith("/rulesets/7"):
+                reads.append(path)
+                return hubs[min(len(reads), 2) - 1]._call(method, path)
+            return hubs[0]._call(method, path)
+        self.assertEqual(run_protect(answer)[0], 0)
+        self.assertEqual((len(reads), [body["bypass_actors"] for body in sent]), (1, [[app]]))
+
+    def test_a_ruleset_with_the_name_that_is_not_the_repos_own_stops(self):
+        ruleset = {"id": 7, "name": "protect-main", "bypass_actors": [], "rules": []}
+        for found, said in (([dict(ruleset, target="tag")], "not the repo's own branch ruleset"),
+                            ([dict(ruleset, source_type="Organization")], "not the repo's own branch ruleset"),
+                            ([ruleset, dict(ruleset, id=8)], "2 rulesets are named protect-main")):
+            with self.assertRaisesRegex(errors.KitError, said):
+                setupcmd.protect_plan(FakeRules(found), "org/app", 42, release_tags=False)
+
+    def test_release_tags_are_covered_whole_and_only_the_bypass_list_makes_them(self):
+        app = [{"actor_id": 42, "actor_type": "Integration"}]
+        main = {"id": 7, "name": "protect-main", "bypass_actors": app, "rules": setupcmd.MAIN_RULES}
+
+        def plan(include=("refs/tags/release-*",), exclude=(), rules=setupcmd.TAG_RULES):
+            tags = {"id": 8, "name": "release-tags", "target": "tag", "bypass_actors": app, "rules": list(rules), "conditions": covering(include, exclude)}
+            return setupcmd.protect_plan(FakeRules([main, tags]), "org/app", 42, release_tags=True)
+        self.assertIn({"type": "creation"}, setupcmd.protect_plan(FakeRules([main]), "org/app", 42, release_tags=True)[0][3]["rules"])
+        self.assertEqual(plan(), [])
+        self.assertEqual(plan(include=["refs/tags/*"], exclude=["refs/tags/beta-*", "refs/tags/rel", "refs/tags/v1"]), [])
+        what, _, _, body = plan(rules=[{"type": "deletion"}, {"type": "non_fast_forward"}, {"type": "update"}])[0]
+        self.assertEqual(what, "release-tags: limit creation to the bypass list")
+        self.assertEqual(body["rules"][-1], {"type": "creation"})
+        self.assertEqual(plan(include=["refs/tags/release-?"])[0][0], "release-tags: cover refs/tags/release-*")
+        for left_out in ("refs/tags/release-42", "refs/tags/release-4*", "refs/tags/*", "refs/tags/*-rc", "refs/tags/r[a-f]*", "refs/**/*", "~ALL"):
+            with self.assertRaisesRegex(errors.KitError, "leaves out refs/tags/release-", msg=left_out):
+                plan(exclude=[left_out])
 
     def test_status_accepts_only_the_gatekeepers_own_app(self):
         content = base64.b64encode(b"option quick-check runner\n").decode()

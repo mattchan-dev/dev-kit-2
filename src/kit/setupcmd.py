@@ -182,7 +182,7 @@ def runner_only_item(gh, repo: str, rules: List[Dict], checks: List[str], app_id
     if gh is None:
         return unseen
     try:
-        ruleset = named_ruleset(gh, repo, "protect-main")
+        ruleset = named_ruleset(gh, repo, "protect-main", "branch")
     except errors.KitError:
         return unseen
     if ruleset is None or not any(r.get("type") == "update" and r.get("ruleset_id", ruleset.get("id")) == ruleset.get("id") for r in rules):
@@ -1016,7 +1016,7 @@ def ruleset_body(app_id: int, name: str, target: str, include: List[str], rules:
 MAIN_RULES = [{"type": "deletion"}, {"type": "non_fast_forward"}, {"type": "update"},
               {"type": "required_status_checks", "parameters": {"strict_required_status_checks_policy": False,
                                                                 "required_status_checks": [{"context": "quick-check"}]}}]
-TAG_RULES = [{"type": "deletion"}, {"type": "non_fast_forward"}, {"type": "update"}]
+TAG_RULES = [{"type": "creation"}, {"type": "deletion"}, {"type": "non_fast_forward"}, {"type": "update"}]
 
 
 def ref_matches(pattern: str, ref: str, default_branch: Callable[[], str]) -> bool:
@@ -1032,20 +1032,35 @@ def ref_matches(pattern: str, ref: str, default_branch: Callable[[], str]) -> bo
     return False
 
 
-def named_ruleset(gh, repo: str, name: str) -> Optional[Dict]:
-    """The repo's ruleset with this name, whole; None when there is none. Raises when GitHub does not answer."""
-    ids = [r["id"] for r in gh._call("GET", "/repos/%s/rulesets" % repo) or [] if r.get("name") == name]
-    if not ids:
+def may_leave_out(pattern: str, wanted: str) -> bool:
+    """Whether an excluded ref pattern could take out any ref that wanted, a pattern ending in `*`, covers. It compares the
+    text before the first wildcard, so an unusual pattern counts as one that could."""
+    if pattern == "~ALL":
+        return True
+    fixed, start = re.split(r"[*?\[{\\]", pattern)[0], wanted.rstrip("*")
+    return fixed.startswith(start) or (fixed != pattern and start.startswith(fixed))
+
+
+def named_ruleset(gh, repo: str, name: str, target: str) -> Optional[Dict]:
+    """The repo's own ruleset with this name, whole; None when there is none. Raises when GitHub does not answer, when the
+    name is taken by a ruleset for something else than target ("branch" or "tag"), by one the org sets, or by several."""
+    found = [r for r in gh._call("GET", "/repos/%s/rulesets" % repo) or [] if r.get("name") == name]
+    if not found:
         return None
-    full = gh._call("GET", "/repos/%s/rulesets/%s" % (repo, ids[0]))
+    if len(found) > 1:
+        raise errors.KitError("%s: %d rulesets are named %s; rename the others in the settings on GitHub" % (repo, len(found), name))
+    if found[0].get("source_type") != "Repository" or found[0].get("target") != target:
+        raise errors.KitError("%s: the ruleset %s is not the repo's own %s ruleset (it is a %s ruleset from the %s); rename it in the "
+                              "settings on GitHub" % (repo, name, target, found[0].get("target"), str(found[0].get("source_type")).lower()))
+    full = gh._call("GET", "/repos/%s/rulesets/%s" % (repo, found[0]["id"]))
     if not isinstance(full, dict):
         raise errors.KitError("%s: GitHub answered without the ruleset %s" % (repo, name))
     return full
 
 
-def readable_ruleset(gh, repo: str, name: str) -> Optional[Dict]:
+def readable_ruleset(gh, repo: str, name: str, target: str) -> Optional[Dict]:
     """named_ruleset, but one whose bypass list this login may not see raises too: a change would overwrite that list."""
-    full = named_ruleset(gh, repo, name)
+    full = named_ruleset(gh, repo, name, target)
     if full is not None and full.get("bypass_actors") is None:
         raise errors.KitError("%s: this login cannot see who may bypass the ruleset %s; use a login that is an admin of the repo" % (repo, name))
     return full
@@ -1054,7 +1069,8 @@ def readable_ruleset(gh, repo: str, name: str) -> Optional[Dict]:
 def protect_plan(gh, repo: str, app_id: int, release_tags: bool, on_github: bool = True) -> List[Tuple[str, str, str, Optional[Dict]]]:
     """(what, method, path, body) for each change, from what GitHub has now: a missing ruleset is made; an existing one only
     gains the App on its bypass list, the quick-check requirement and main itself, and is turned on when it is off. Raises when
-    one cannot be read, and when one leaves main out by name. With `option quick-check runner` (on_github False)
+    one cannot be read, when one leaves out main or a release tag by name, and, with the quick check on the Runner, when
+    anyone but the App and admins may update main. A release-tags ruleset gains each missing rule. With `option quick-check runner` (on_github False)
     that requirement is left out, or taken off, because no GitHub job would ever answer it, and main gets the rule that only
     the bypass list may update it, so the Gatekeeper stays the gate. Nothing else is ever removed."""
     plan = []
@@ -1066,19 +1082,24 @@ def protect_plan(gh, repo: str, app_id: int, release_tags: bool, on_github: bool
     if release_tags:
         wanted.append(("release-tags", "tag", ["refs/tags/release-*"], TAG_RULES))
     for name, target, include, rules in wanted:
-        full = readable_ruleset(gh, repo, name)
+        full = readable_ruleset(gh, repo, name, target)
         if full is None:
             plan.append(("make ruleset %s on %s" % (name, repo), "POST", "/repos/%s/rulesets" % repo,
                          ruleset_body(app_id, name, target, include, rules)))
             continue
+        others = other_updaters(full, app_id) if target == "branch" and not on_github else []
+        if others:
+            raise errors.KitError("%s can update main past the Runner, which is the only check there; take them off the bypass list of "
+                                  "protect-main in the repo's settings on GitHub, then run this again" % ", ".join(others))
         bypass = list(full["bypass_actors"])
         changed = []
         refs = (full.get("conditions") or {}).get("ref_name") or {}
         covered, left_out = list(refs.get("include") or []), list(refs.get("exclude") or [])
-        if any(ref_matches(p, include[0], default_branch) for p in left_out):
+        sample = include[0].replace("*", "any-number")
+        if any(ref_matches(p, sample, default_branch) or (target == "tag" and may_leave_out(p, include[0])) for p in left_out):
             raise errors.KitError("%s: the ruleset %s leaves out %s; take that off its excluded refs in the repo's settings on GitHub"
                                   % (repo, name, include[0]))
-        if not any(ref_matches(p, include[0], default_branch) for p in covered):
+        if not any(ref_matches(p, sample, default_branch) for p in covered):
             covered += include
             changed.append("cover %s" % include[0])
         if full.get("enforcement") != "active":
@@ -1087,6 +1108,11 @@ def protect_plan(gh, repo: str, app_id: int, release_tags: bool, on_github: bool
             bypass.append({"actor_id": app_id, "actor_type": "Integration", "bypass_mode": "always"})
             changed.append("add the App to its bypass list")
         new_rules = list(full.get("rules") or [])
+        if target == "tag":
+            missing = [r for r in rules if r["type"] not in [have.get("type") for have in new_rules]]
+            if missing:
+                new_rules += missing
+                changed.append("limit %s to the bypass list" % ", ".join(r["type"] for r in missing))
         if target == "branch":
             checks = [r for r in new_rules if r.get("type") == "required_status_checks"]
             contexts = [c.get("context") for r in checks for c in (r.get("parameters") or {}).get("required_status_checks", [])]
@@ -1160,17 +1186,10 @@ def cmd_github_protect(args) -> int:
             print("%s: main has no kit-settings yet, so this plans for the quick check on GitHub" % repo)
         on_github = not settings or checksmod.quick_check_on_github(settings)
         try:
-            current = None if on_github else readable_ruleset(gh, repo, "protect-main")
-            others = other_updaters(current, int(app_id)) if current else []
-            plan = [] if others else protect_plan(gh, repo, int(app_id), args.release_tags, on_github)
+            plan = protect_plan(gh, repo, int(app_id), args.release_tags, on_github)
         except errors.KitError as exc:
             stopped += 1
             print("%s: nothing changed: %s" % (repo, exc))
-            continue
-        if others:
-            stopped += 1
-            print("%s: nothing changed, because %s can update main past the Runner, which is the only check there; take them off the bypass "
-                  "list of protect-main in the repo's settings on GitHub, then run this again" % (repo, ", ".join(others)))
             continue
         if not plan:
             print("%s: already protected; nothing to change" % repo)
