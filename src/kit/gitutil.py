@@ -75,6 +75,12 @@ def run(args: List[str], cwd: Optional[str] = None, check: bool = True, env: Opt
     return proc
 
 
+def private_failure(args: List[str], status: int) -> errors.KitError:
+    command = next((arg for arg in args if not arg.startswith("-")), "")
+    label = "git " + command if command in ("diff", "log", "ls-files", "rev-parse") else "git"
+    return errors.KitError("%s failed (exit %d). Output withheld because it may contain a secret." % (label, status))
+
+
 def run_bytes(args: List[str], cwd: Optional[str] = None, private: bool = False,
               allow_quiet_miss: bool = False) -> subprocess.CompletedProcess:
     """Run git and return the finished process with its output as bytes, for paths and contents that may not be text.
@@ -83,8 +89,7 @@ def run_bytes(args: List[str], cwd: Optional[str] = None, private: bool = False,
     if allow_quiet_miss and proc.returncode == 1 and not proc.stdout and not proc.stderr:
         return proc
     if private and proc.returncode != 0:
-        raise errors.KitError("git %s failed (exit %d); what it printed is left out, since it may hold a secret. Run it yourself to "
-                              "see why" % (args[0], proc.returncode))
+        raise private_failure(args, proc.returncode)
     check_it_started(args, proc)
     return proc
 
@@ -97,7 +102,7 @@ def private_lines(args: List[str], cwd: str) -> Iterator[str]:
                 yield raw.rstrip(b"\n").decode("utf-8", "replace")
             status = proc.wait()
             if status:
-                raise errors.KitError("git failed (exit %d) while reading changes. Its output may contain a secret." % status)
+                raise private_failure(args, status)
         finally:
             if proc.poll() is None:
                 proc.kill()

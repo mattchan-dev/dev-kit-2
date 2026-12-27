@@ -1433,11 +1433,15 @@ class GitUserPerThreadTest(unittest.TestCase):
                 handle.write("#!/bin/sh\necho private-output\necho private-error >&2\nexit 7\n")
             os.chmod(helper, 0o755)
             with mock.patch.dict(os.environ, {"PATH": folder + os.pathsep + os.environ["PATH"]}):
-                lines = gitutil.private_lines(["diff"], folder)
-                self.assertEqual(next(lines), "private-output")
-                with self.assertRaisesRegex(errors.KitError, "exit 7") as caught:
-                    next(lines)
-                self.assertNotIn("private-", str(caught.exception))
+                for command in ("diff", "log"):
+                    args = ["--no-replace-objects", command, "private-ref"]
+                    lines = gitutil.private_lines(args, folder)
+                    self.assertEqual(next(lines), "private-output")
+                    for read in (lambda: next(lines), lambda: gitutil.run_bytes(args, cwd=folder, private=True)):
+                        with self.assertRaisesRegex(errors.KitError, "git %s failed .*exit 7" % command) as caught:
+                            read()
+                        self.assertNotIn("private-", str(caught.exception))
+                self.assertNotIn("private-", str(gitutil.private_failure(["private-arg"], 7)))
 
     def test_push_reads_original_commits_despite_a_local_replacement(self):
         with tempfile.TemporaryDirectory() as repo:
