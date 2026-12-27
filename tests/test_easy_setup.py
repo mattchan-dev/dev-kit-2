@@ -23,7 +23,8 @@ import harness
 from harness import SandboxTest, git, pyz
 from test_pinned_kit import pin
 
-from kit import appcmd, checks, errors, features, github, gitutil, host as hostmod, hostsetup, installer, launcher, lockfile, setupcmd, watch
+from kit import (appcmd, checks, errors, features, github, gitutil, host as hostmod, hostsetup, installer, launcher, lockfile, overview, rules,
+                 secretguard, setupcmd, watch)
 
 
 class UpdateLauncherTest(SandboxTest):
@@ -440,6 +441,38 @@ class ProtectTest(unittest.TestCase):
                 with self.assertRaisesRegex(errors.KitError, "also covers other tags"):
                     plan(include, rules=setupcmd.TAG_RULES, bypass_actors=bypass)
         self.assertEqual(len(plan(["refs/tags/release-*", "refs/tags/release-1"])), 1)
+
+    def test_a_pattern_with_more_path_parts_is_other_tags_for_every_check(self):
+        app = [{"actor_id": 42, "actor_type": "Integration"}]
+        main = {"id": 7, "name": "protect-main", "bypass_actors": app, "rules": setupcmd.MAIN_RULES}
+
+        def plan(include, exclude=(), **changes):
+            tags = dict({"id": 8, "name": "release-tags", "target": "tag", "bypass_actors": app, "rules": setupcmd.TAG_RULES,
+                         "conditions": covering(include, exclude)}, **changes)
+            return setupcmd.protect_plan(FakeRules([main, tags]), "org/app", 42, release_tags=True)
+        nested = "refs/tags/release-old/*"
+        for changes in ({"bypass_actors": []}, {"rules": [{"type": "deletion"}]}, {"enforcement": "disabled"}):
+            with self.assertRaisesRegex(errors.KitError, "also covers other tags \\(refs/tags/release-old/\\*\\)", msg=changes):
+                plan(["refs/tags/release-*", nested], **changes)
+        self.assertEqual(plan(["refs/tags/release-*"], [nested]), [], "it takes out no release-* tag, so it may stay left out")
+        self.assertEqual(plan([nested])[0][0], "release-tags: cover refs/tags/release-*")
+        wanted = "refs/tags/release-*"
+        for pattern in (wanted, nested, "refs/tags/release-1", "refs/tags/release-1*", "refs/tags/release-[0-9]*", "refs/tags/*", "refs/tags/rel*",
+                        "refs/tags/v*", "refs/tags/**", "refs/*", "refs/**/*", "refs/*/release-1", "refs/tags/release-old/**/*", "~ALL"):
+            inside = setupcmd.only_covers(pattern, wanted, lambda: "main")
+            every = setupcmd.covers_all(pattern, wanted)
+            touches = setupcmd.may_leave_out(pattern, wanted)
+            self.assertTrue(touches or not (inside or every), "%s: a pattern inside or over release-* also touches it" % pattern)
+            self.assertEqual(inside and every, pattern == wanted, pattern)
+
+    def test_a_default_branch_github_does_not_name_stops_the_plan(self):
+        done = {"id": 7, "name": "protect-main", "bypass_actors": [{"actor_id": 42, "actor_type": "Integration"}], "rules": setupcmd.MAIN_RULES}
+        for conditions in (covering(["~ALL"], ["~DEFAULT_BRANCH"]), covering(["~DEFAULT_BRANCH"])):
+            for name in (None, ""):
+                with self.assertRaisesRegex(errors.KitError, "did not say which branch is the default", msg=(conditions, name)):
+                    setupcmd.protect_plan(FakeRules([dict(done, conditions=conditions)], name), "org/app", 42, release_tags=False)
+        with self.assertRaisesRegex(errors.KitError, "leaves out refs/heads/main"):
+            setupcmd.protect_plan(FakeRules([dict(done, conditions=covering(["~ALL"], ["~DEFAULT_BRANCH"]))]), "org/app", 42, release_tags=False)
 
     def test_a_protect_main_ruleset_for_other_branches_too_only_gains_main(self):
         app = [{"actor_id": 42, "actor_type": "Integration"}]
@@ -1252,6 +1285,545 @@ class GitUserPerThreadTest(unittest.TestCase):
             with self.assertRaises(errors.KitError):
                 gitutil.git_argv(["push"], {"GIT_CONFIG_VALUE_0": "AUTHORIZATION: basic secret"})
         self.assertEqual(gitutil.git_argv(["push"], {"GIT_X": "1"}), ["git", "push"])
+
+    def test_the_scans_and_the_rules_run_git_as_that_user_too(self):
+        ran = []
+
+        def record(argv, **kwargs):
+            ran.append(argv)
+            if "rev-parse" in argv or "write-tree" in argv:
+                return subprocess.CompletedProcess(argv, 0, b"a" * 40 + b"\n", b"")
+            return subprocess.CompletedProcess(argv, 0, b"" if not kwargs.get("text") else "", b"" if not kwargs.get("text") else "")
+        def stream(argv, **kwargs):
+            ran.append(argv)
+            process = mock.MagicMock()
+            process.__enter__.return_value = process
+            process.stdout = io.BytesIO()
+            process.wait.return_value = 0
+            return process
+
+        with mock.patch.object(gitutil.subprocess, "run", record), mock.patch.object(gitutil.subprocess, "Popen", stream), \
+                gitutil.as_user("kit-gatekeeper"):
+            secretguard.tree_findings("/repo", {})
+            secretguard.scan_range("/repo", "main")
+            secretguard.scan_staged("/repo", {})
+            secretguard.scan_push("/repo", {})
+            rules.grep("/repo", "word", regex=False)
+        self.assertEqual({tuple(argv[:6]) for argv in ran}, {("sudo", "-n", "-u", "kit-gatekeeper", "-H", "--")})
+        commands = [argv[argv.index("git") + 1:] for argv in ran]
+        scans = [argv for argv in ran if "--no-replace-objects" in argv]
+        self.assertEqual([args[0] for args in commands if args[0] != "--no-replace-objects"],
+                         ["ls-files", "rev-parse", "rev-parse", "grep"])
+        self.assertCountEqual([args[1] for args in commands if args[0] == "--no-replace-objects"],
+                              ["rev-parse"] * 2 + ["write-tree"] + ["diff"] * 4 + ["log"] * 2)
+        for argv in scans:
+            self.assertEqual(argv[6:9], ["/usr/bin/env", "GIT_GRAFT_FILE=" + os.devnull, "git"])
+
+    def test_a_diff_that_is_not_utf8_is_read_and_bytes_stay_bytes(self):
+        with tempfile.TemporaryDirectory() as repo:
+            git(["init", "-q"], repo)
+            with open(os.path.join(repo, "word"), "wb") as handle:
+                handle.write(b"na\xefve AKIA" + b"A" * 16 + b"\n")
+            blob = gitutil.out(["hash-object", "-w", "word"], cwd=repo)
+            git(["update-index", "--add", "--cacheinfo", "100644,%s,%s" % (blob, os.fsdecode(b"caf\xe9"))], repo)
+            self.assertIn("na\ufffdve", secretguard.read_diff(repo, ["diff", "--cached"]))
+            self.assertEqual([what for what, _ in secretguard.scan_staged(repo, {})], ["an AWS access key"])
+            self.assertIn(b"caf\xe9", gitutil.run_bytes(["ls-files", "-z"], cwd=repo).stdout)
+            self.assertEqual(gitutil.run_bytes(["no-such-command"], cwd=repo).returncode, 1)
+
+    def test_the_overview_merge_reads_its_own_scratch_files_inside_as_user(self):
+        with gitutil.as_user("no-such-user"):
+            self.assertEqual(overview._merge_text("one\n2\nthree\n", "1\n2\n3\n", "1\n2\n3\nfour\n")[1], False)
+            self.assertEqual(overview._merge_text("one\n2\n3\n4\n5\n", "1\n2\n3\n4\n5\n", "1\n2\n3\n4\nfive\n"),
+                             ("one\n2\n3\n4\nfive\n", True))
+            self.assertEqual(gitutil.git_argv(["status"])[:4], ["sudo", "-n", "-u", "no-such-user"])
+
+    def test_a_scan_whose_git_fails_stops_and_never_counts_as_clean(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for scan in (lambda: secretguard.tree_findings(folder, {}), lambda: secretguard.scan_range(folder, "main"),
+                         lambda: secretguard.scan_staged(folder, {}), lambda: secretguard.scan_push(folder, {}),
+                         lambda: checks.run_builtin("secrets", checks.Context(folder, None, None))):
+                with self.assertRaises(errors.KitError):
+                    scan()
+
+    def test_a_sudo_that_does_not_run_git_is_never_read_as_no_match(self):
+        with tempfile.TemporaryDirectory() as folder:
+            git(["init", "-q"], folder)
+            sudo = os.path.join(folder, "sudo")
+            with open(sudo, "w") as handle:
+                handle.write('#!/bin/sh\nwhile [ "$1" != -- ]; do shift; done; shift\n'
+                             '[ "$2" != "$DENIED" ] || { echo "sudo: a password is required" >&2; exit 1; }\nexec "$@"\n')
+            os.chmod(sudo, 0o755)
+            path = folder + os.pathsep + os.environ["PATH"]
+            with gitutil.as_user("kit-gatekeeper"):
+                with mock.patch.dict(os.environ, {"PATH": path, "DENIED": "none"}):
+                    self.assertEqual(rules.grep(folder, "no-such" + "-word", regex=False), [])
+                    self.assertIsNone(gitutil.rev("no-such-ref", cwd=folder))
+                for denied, call in (("grep", lambda: rules.grep(folder, "no-such" + "-word", regex=False)),
+                                     ("rev-parse", lambda: gitutil.rev("no-such-ref", cwd=folder))):
+                    with mock.patch.dict(os.environ, {"PATH": path, "DENIED": denied}):
+                        self.assertEqual(gitutil.run(["--version"]).returncode, 0)
+                        with self.assertRaisesRegex(errors.KitError, "git %s as kit-gatekeeper failed: sudo" % denied):
+                            call()
+
+    def test_a_push_that_only_deletes_a_branch_scans_nothing(self):
+        with tempfile.TemporaryDirectory() as repo:
+            git(["init", "-q"], repo)
+            self.assertEqual(secretguard.scan_push(repo, {}, "(delete) %s refs/heads/x %s\n" % ("0" * 40, "a" * 40)), [])
+            with self.assertRaises(errors.KitError):
+                secretguard.scan_push(repo, {})
+
+    def test_a_pushed_ref_is_read_whatever_its_name_holds_and_a_line_that_is_not_one_stops_the_push(self):
+        with tempfile.TemporaryDirectory() as repo:
+            git(["init", "-q"], repo)
+            with open(os.path.join(repo, "word"), "w") as handle:
+                handle.write("before\x0cAKIA" + "A" * 16 + "\n")
+            git(["add", "word"], repo)
+            git(["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "one"], repo)
+            sha = gitutil.out(["rev-parse", "HEAD"], cwd=repo)
+            for local, remote in (("refs/heads/a\u00a0b", "refs/heads/a\u00a0b"), ("HEAD@{1 day ago}", "refs/heads/x"),
+                                  ("refs/heads/a\u2028b", "refs/heads/a\u2028b")):
+                self.assertEqual(secretguard.scan_push(repo, {}, "%s %s %s %s\n" % (local, sha, remote, "0" * 40)),
+                                 [("an AWS access key", "word")], local)
+            for line in ("refs/heads/x %s refs/heads/x\n" % sha, "x\n", " \n", "\n", "\n\n",
+                         "refs/heads/x %s refs/heads/x %s\n" % (sha + "0" * 8, "0" * 40), "refs/heads/x %s refs/heads/x %s\n\n" % (sha, "0" * 40)):
+                with self.assertRaisesRegex(errors.KitError, "Nothing was scanned"):
+                    secretguard.scan_push(repo, {}, line)
+
+    def test_push_requires_a_commit_even_when_pushing_a_tag(self):
+        with tempfile.TemporaryDirectory() as repo:
+            git(["init", "-q"], repo)
+            git(["commit", "--allow-empty", "-qm", "base"], repo)
+            base = git(["rev-parse", "HEAD"], repo)
+            with open(os.path.join(repo, "word"), "w") as handle:
+                handle.write("synthetic test value\n")
+            git(["add", "word"], repo)
+            git(["commit", "-qm", "sample"], repo)
+            for kind, target in (("blob", "HEAD:word"), ("tree", "HEAD^{tree}"), ("commit", "HEAD")):
+                git(["tag", kind, target], repo)
+                git(["tag", "-a", "-m", "sample", "annotated-" + kind, target], repo)
+                for tag in (kind, "annotated-" + kind):
+                    tip = git(["rev-parse", "refs/tags/" + tag], repo)
+                    for remote in ("0" * 40, base, "a" * 40):
+                        line = "refs/tags/%s %s refs/tags/%s %s\n" % (tag, tip, tag, remote)
+                        with self.subTest(tag=tag, remote=remote):
+                            if kind == "commit":
+                                self.assertEqual(secretguard.scan_push(repo, {"TEST": "synthetic test value"}, line),
+                                                 [("the value of TEST", "word")])
+                            else:
+                                with self.assertRaisesRegex(errors.KitError, "git log failed"):
+                                    secretguard.scan_push(repo, {}, line)
+
+    def test_a_bad_push_record_reports_only_its_number(self):
+        deletion = "(delete) %s refs/heads/x %s\n" % ("0" * 40, "a" * 40)
+        with self.assertRaises(errors.KitError) as caught:
+            secretguard.scan_push("/repo", {}, deletion + "refs/heads/private-value malformed\n")
+        self.assertEqual(str(caught.exception), "cannot read pre-push record 2. Nothing was scanned")
+
+    def test_a_refused_remote_probe_stops_before_log_without_disclosing_output(self):
+        key = "AKIA" + "A" * 16
+        remote = "b" * 40
+        line = "HEAD %s refs/heads/x %s\n" % ("a" * 40, remote)
+        refused = subprocess.CompletedProcess([], 1, b"", b"sudo: " + key.encode())
+        with mock.patch.object(gitutil.subprocess, "run", return_value=refused) as run, gitutil.as_user("kit-gatekeeper"):
+            with self.assertRaisesRegex(errors.KitError, "git rev-parse failed") as caught:
+                secretguard.scan_push("/repo", {}, line)
+            self.assertNotIn(key, str(caught.exception))
+            run.assert_called_once_with(gitutil.git_argv(["rev-parse", "--verify", "--quiet", remote + "^{object}"]),
+                                        cwd="/repo", capture_output=True)
+
+    def test_a_path_cannot_stand_in_for_a_missing_revision(self):
+        with tempfile.TemporaryDirectory() as repo:
+            git(["init", "-q"], repo)
+            git(["commit", "--allow-empty", "-qm", "base"], repo)
+            open(os.path.join(repo, "missing-head"), "w").close()
+            with self.assertRaisesRegex(errors.KitError, "git rev-parse failed"):
+                secretguard.scan_range(repo, "HEAD", "missing-head")
+            git(["branch", "missing-head"], repo)
+            self.assertEqual(secretguard.scan_range(repo, "HEAD", "missing-head"), [])
+
+    def test_range_rejects_options_as_either_revision_and_pins_the_same_tree_for_both_reads(self):
+        with tempfile.TemporaryDirectory() as repo:
+            git(["init", "-q"], repo)
+            git(["commit", "--allow-empty", "-qm", "base"], repo)
+            for option in ("--cached", "--quiet", "--", "-p", "--stat"):
+                for base, head in ((option, "HEAD"), ("HEAD", option)):
+                    with self.assertRaises(errors.KitError):
+                        secretguard.scan_range(repo, base, head)
+            with open(os.path.join(repo, "word"), "w") as handle:
+                handle.write("synthetic test value\n")
+            git(["add", "word"], repo)
+            git(["commit", "-qm", "add sample"], repo)
+            git(["branch", "moving"], repo)
+            tip = git(["rev-parse", "HEAD"], repo)
+            target = "HEAD^"
+            stream = gitutil.private_lines
+
+            def move_before_patch(args, cwd):
+                git(["update-ref", "refs/heads/moving", target], repo)
+                return stream(args, cwd)
+
+            with mock.patch.object(gitutil, "private_lines", move_before_patch):
+                values = {"TEST": "synthetic test value"}
+                expected = [("the value of TEST", "word")]
+                self.assertEqual(secretguard.scan_range(repo, "HEAD^", "moving", values), expected)
+                git(["symbolic-ref", "HEAD", "refs/heads/moving"], repo)
+                target = tip
+                self.assertEqual(secretguard.scan_working(repo, values), expected)
+                git(["update-ref", "HEAD", "HEAD^"], repo)
+                with self.subTest(scan="staged"):
+                    self.assertEqual(secretguard.scan_staged(repo, values), expected)
+                target = "HEAD^"
+                with self.subTest(scan="push without hook input"):
+                    self.assertEqual(secretguard.scan_push(repo, values), expected)
+
+    def test_missing_tree_id_stops_the_scan(self):
+        with mock.patch.object(secretguard, "read_diff", return_value=""):
+            with self.assertRaisesRegex(errors.KitError, "did not return a tree ID"):
+                secretguard.read_tree_id("/repo", ["write-tree"])
+
+    def test_staged_names_and_contents_come_from_the_same_index(self):
+        with tempfile.TemporaryDirectory() as repo:
+            git(["init", "-q"], repo)
+            with open(os.path.join(repo, "word"), "w") as handle:
+                handle.write("synthetic test value\n")
+            git(["add", "word"], repo)
+            stream = gitutil.private_lines
+
+            def restage_before_patch(args, cwd):
+                git(["rm", "--cached", "word"], repo)
+                open(os.path.join(repo, "signing.key"), "w").close()
+                git(["add", "-f", "signing.key"], repo)
+                return stream(args, cwd)
+
+            with mock.patch.object(gitutil, "private_lines", restage_before_patch):
+                self.assertEqual(secretguard.scan_staged(repo, {"TEST": "synthetic test value"}),
+                                 [("the value of TEST", "word")])
+            self.assertEqual(secretguard.scan_staged(repo, {}), [("a secret file name", "signing.key")])
+
+    def test_a_failed_scan_never_quotes_the_diff(self):
+        key = "AKIA" + "A" * 16
+        for code, user in ((2, contextlib.nullcontext()), (1, gitutil.as_user("kit-gatekeeper"))):
+            failed = subprocess.CompletedProcess([], code, b"+" + key.encode(), b"helper: " + key.encode())
+            with mock.patch.object(gitutil.subprocess, "run", return_value=failed), user:
+                self.check_errors_leave_out(key, "exit %d" % code)
+
+    def check_errors_leave_out(self, key, wanted):
+        for scan in (lambda: secretguard.tree_findings("/repo", {}), lambda: secretguard.scan_range("/repo", "main"), lambda: secretguard.scan_staged("/repo", {}),
+                     lambda: secretguard.scan_working("/repo", {}), lambda: secretguard.scan_push("/repo", {}),
+                     lambda: secretguard.scan_push("/repo", {}, "HEAD %s refs/heads/x %s\n" % ("a" * 40, "b" * 40))):
+            with self.assertRaisesRegex(errors.KitError, wanted) as caught:
+                scan()
+            self.assertNotIn(key, str(caught.exception))
+
+    def test_added_plus_signs_cannot_hide_a_secret_or_replace_the_reported_path(self):
+        with tempfile.TemporaryDirectory() as repo:
+            git(["init", "-q"], repo)
+            key = "AKIA" + "A" * 16
+            with open(os.path.join(repo, "word"), "w") as handle:
+                handle.write("++ " + key + "\nsecond-value\n")
+            git(["add", "word"], repo)
+            found = secretguard.scan_staged(repo, {"SECOND": "second-value"})
+            self.assertEqual(found, [("an AWS access key", "word"), ("the value of SECOND", "word")])
+            self.assertNotIn(key, secretguard.report(found))
+
+    def test_a_partial_patch_that_exits_late_fails_without_showing_its_output(self):
+        with tempfile.TemporaryDirectory() as folder:
+            helper = os.path.join(folder, "git")
+            with open(helper, "w") as handle:
+                handle.write("#!/bin/sh\necho private-output\necho private-error >&2\nexit 7\n")
+            os.chmod(helper, 0o755)
+            with mock.patch.dict(os.environ, {"PATH": folder + os.pathsep + os.environ["PATH"]}):
+                for command in ("diff", "log"):
+                    args = ["--no-replace-objects", command, "private-ref"]
+                    lines = gitutil.private_lines(args, folder)
+                    self.assertEqual(next(lines), "private-output")
+                    for read in (lambda: next(lines), lambda: gitutil.run_bytes(args, cwd=folder, private=True)):
+                        with self.assertRaisesRegex(errors.KitError, "git %s failed .*exit 7" % command) as caught:
+                            read()
+                        self.assertNotIn("private-", str(caught.exception))
+                self.assertNotIn("private-", str(gitutil.private_failure(["private-arg"], 7)))
+
+    def test_push_and_range_read_original_history_with_default_or_custom_grafts(self):
+        with tempfile.TemporaryDirectory() as repo:
+            git(["init", "-q"], repo)
+            git(["commit", "--allow-empty", "-qm", "base"], repo)
+            with open(os.path.join(repo, "word"), "w") as handle:
+                handle.write("synthetic test value\n")
+            open(os.path.join(repo, "sample.key"), "w").close()
+            git(["add", "-f", "word", "sample.key"], repo)
+            git(["commit", "-qm", "sample"], repo)
+            sample = git(["rev-parse", "HEAD"], repo)
+            substitute = git(["commit-tree", "HEAD^{tree}", "-m", "same files"], repo)
+            git(["rm", "word", "sample.key"], repo)
+            git(["commit", "-qm", "remove"], repo)
+            head = git(["rev-parse", "HEAD"], repo)
+            line = "HEAD %s refs/heads/new %s\n" % (head, "0" * 40)
+            expected = [("a secret file name", "sample.key"), ("the value of TEST", "word")]
+            for relative in ("custom-grafts", ".git/info/grafts"):
+                path = os.path.join(repo, relative)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "w") as handle:
+                    handle.write("%s\n%s %s\n" % (head, sample, substitute))
+                with mock.patch.dict(os.environ, {"GIT_GRAFT_FILE": path} if relative == "custom-grafts" else {}):
+                    values = {"TEST": "synthetic test value"}
+                    self.assertEqual(secretguard.scan_push(repo, values, line), expected)
+                    self.assertEqual(secretguard.scan_range(repo, sample + "^", sample, values), expected)
+
+    def test_push_reads_original_commits_despite_a_local_replacement(self):
+        with tempfile.TemporaryDirectory() as repo:
+            git(["init", "-q"], repo)
+            git(["commit", "--allow-empty", "-qm", "base"], repo)
+            base = git(["rev-parse", "HEAD"], repo)
+            with open(os.path.join(repo, "word"), "w") as handle:
+                handle.write("synthetic test value\n")
+            git(["add", "word"], repo)
+            git(["commit", "-qm", "add sample"], repo)
+            original = git(["rev-parse", "HEAD"], repo)
+            git(["rm", "word"], repo)
+            git(["commit", "-qm", "remove sample"], repo)
+            head = git(["rev-parse", "HEAD"], repo)
+            git(["replace", original, base], repo)
+            self.assertNotIn("synthetic test value", git(["log", "-p", base + ".." + head], repo))
+            line = "HEAD %s refs/heads/x %s\n" % (head, base)
+            self.assertEqual(secretguard.scan_push(repo, {"TEST": "synthetic test value"}, line),
+                             [("the value of TEST", "word")])
+
+    def test_patch_prefix_settings_preserve_real_paths_starting_with_b(self):
+        with tempfile.TemporaryDirectory() as repo:
+            git(["init", "-q"], repo)
+            os.mkdir(os.path.join(repo, "b"))
+            paths = ["b/credentials", "b/with spaces", "credentials"]
+            for path in paths:
+                with open(os.path.join(repo, path), "w") as handle:
+                    handle.write("synthetic test value\n")
+            git(["add"] + paths, repo)
+            values = {"TEST": "synthetic test value"}
+            expected = [("the value of TEST", path) for path in paths]
+            for setting in ("false", "true"):
+                git(["config", "diff.noprefix", setting], repo)
+                self.assertEqual(secretguard.scan_staged(repo, values), expected)
+            git(["commit", "-qm", "add samples"], repo)
+            self.assertEqual(secretguard.scan_push(repo, values), expected)
+
+    def test_git_display_settings_cannot_hide_text_even_if_removed_before_push(self):
+        for attribute in ("diff=preview", "-diff"):
+            with self.subTest(attribute=attribute), tempfile.TemporaryDirectory() as repo:
+                git(["init", "-q"], repo)
+                git(["config", "diff.preview.textconv", "true"], repo)
+                with open(os.path.join(repo, ".gitattributes"), "w") as handle:
+                    handle.write("word %s\n" % attribute)
+                git(["add", ".gitattributes"], repo)
+                git(["commit", "-qm", "set diff attribute"], repo)
+                base = git(["rev-parse", "HEAD"], repo)
+                with open(os.path.join(repo, "word"), "w") as handle:
+                    handle.write("synthetic test value\n")
+                git(["add", "word"], repo)
+                values = {"TEST": "synthetic test value"}
+                expected = [("the value of TEST", "word")]
+                self.assertNotIn("synthetic test value", git(["diff", "--cached"], repo))
+                self.assertEqual(secretguard.scan_staged(repo, values), expected)
+                self.assertEqual(secretguard.scan_working(repo, values), expected)
+                git(["commit", "-qm", "add sample"], repo)
+                self.assertEqual(secretguard.scan_range(repo, base, values=values), expected)
+                git(["rm", "word"], repo)
+                git(["commit", "-qm", "remove sample"], repo)
+                head = git(["rev-parse", "HEAD"], repo)
+                self.assertEqual(secretguard.scan_push(repo, values, "HEAD %s refs/heads/x %s\n" % (head, base)), expected)
+
+    def test_working_scan_before_first_commit_uses_the_empty_tree(self):
+        with tempfile.TemporaryDirectory() as repo:
+            git(["init", "-q"], repo)
+            self.assertEqual(secretguard.scan_working(repo, {}), [])
+            with open(os.path.join(repo, "word"), "w") as handle:
+                handle.write("ordinary\n")
+            git(["add", "word"], repo)
+            self.assertEqual(gitutil.working_changes(repo), ["word"])
+            self.assertTrue(checks.run_builtin("secrets", checks.Context(repo, None, None)).ok)
+            with open(os.path.join(repo, "word"), "a") as handle:
+                handle.write("synthetic test value\n")
+            values = {"TEST": "synthetic test value"}
+            expected = [("the value of TEST", "word")]
+            self.assertEqual(secretguard.scan_working(repo, values), expected)
+            git(["add", "word"], repo)
+            self.assertEqual(secretguard.scan_working(repo, values), expected)
+            self.assertEqual(secretguard.scan_staged(repo, values), expected)
+            git(["commit", "-qm", "first"], repo)
+            self.assertEqual(secretguard.scan_working(repo, values), [])
+            git(["checkout", "-q", "--detach"], repo)
+            self.assertEqual(secretguard.scan_working(repo, values), [])
+
+    def test_a_branch_with_a_missing_object_is_not_an_unborn_branch(self):
+        with tempfile.TemporaryDirectory() as repo:
+            git(["init", "-q"], repo)
+            ref = git(["symbolic-ref", "HEAD"], repo)
+            with open(os.path.join(repo, ".git", ref), "w") as handle:
+                handle.write("a" * 40 + "\n")
+            with self.assertRaises(errors.KitError):
+                secretguard.scan_working(repo, {})
+
+    def test_working_check_reports_each_tracked_and_untracked_secret_filename_once(self):
+        with tempfile.TemporaryDirectory() as repo:
+            git(["init", "-q"], repo)
+            git(["commit", "--allow-empty", "-qm", "base"], repo)
+            for path in ("tracked.key", "new.key", "ignored.key"):
+                open(os.path.join(repo, path), "w").close()
+            with open(os.path.join(repo, ".gitignore"), "w") as handle:
+                handle.write("ignored.key\n!new.key\n")
+            git(["add", "-f", "tracked.key"], repo)
+            checked = checks.run_builtin("secrets", checks.Context(repo, None, None))
+            self.assertEqual([line for line in checked.lines if line.startswith("Found ")],
+                             ["Found a secret file name in new.key", "Found a secret file name in tracked.key"])
+            git(["commit", "-qm", "tracked"], repo)
+            git(["rm", "tracked.key"], repo)
+            self.assertEqual(secretguard.scan_working(repo, {}), [("a secret file name", "new.key")])
+
+    def test_names_are_scanned_even_without_patch_headers_and_after_removal(self):
+        with tempfile.TemporaryDirectory() as repo:
+            git(["init", "-q"], repo)
+            with open(os.path.join(repo, "ordinary"), "w") as handle:
+                handle.write("sample\n")
+            git(["add", "ordinary"], repo)
+            git(["commit", "-qm", "base"], repo)
+            base = git(["rev-parse", "HEAD"], repo)
+            git(["mv", "ordinary", "renamed.key"], repo)
+            with open(os.path.join(repo, "binary.p12"), "wb") as handle:
+                handle.write(b"\x00sample")
+            empty = "empty\nfile.pem"
+            open(os.path.join(repo, empty), "wb").close()
+            git(["add", "-f", "binary.p12", empty], repo)
+            names = ["binary.p12", empty, "renamed.key"]
+            expected = [("a secret file name", path) for path in names]
+            self.assertEqual(secretguard.scan_staged(repo, {}), expected)
+            self.assertEqual(secretguard.scan_working(repo, {}), expected)
+            git(["commit", "-qm", "add and rename"], repo)
+            self.assertEqual(secretguard.scan_range(repo, base), expected)
+            git(["rm"] + names, repo)
+            self.assertEqual(secretguard.scan_staged(repo, {}), [])
+            git(["commit", "-qm", "remove"], repo)
+            head = git(["rev-parse", "HEAD"], repo)
+            for remote in (base, "a" * 40, "0" * 40):
+                line = "HEAD %s refs/heads/x %s\n" % (head, remote)
+                self.assertEqual(secretguard.scan_push(repo, {}, line), expected)
+
+    def test_a_merge_does_not_reintroduce_a_secret_already_on_the_destination(self):
+        with tempfile.TemporaryDirectory() as repo:
+            git(["init", "-q"], repo)
+            git(["commit", "--allow-empty", "-qm", "base"], repo)
+            git(["branch", "side"], repo)
+            with open(os.path.join(repo, "word"), "w") as handle:
+                handle.write("AKIA" + "A" * 16 + "\n")
+            git(["add", "word"], repo)
+            git(["commit", "-qm", "destination"], repo)
+            destination = git(["rev-parse", "HEAD"], repo)
+            git(["checkout", "-q", "side"], repo)
+            git(["commit", "--allow-empty", "-qm", "side"], repo)
+            git(["merge", "-q", "--no-edit", destination], repo)
+            line = "HEAD %s refs/heads/x %s\n" % (git(["rev-parse", "HEAD"], repo), destination)
+            self.assertEqual(secretguard.scan_push(repo, {}, line), [])
+
+    def test_the_same_additions_are_found_in_all_scans_even_in_a_merge(self):
+        with tempfile.TemporaryDirectory() as repo:
+            git(["init", "-q"], repo)
+            git(["config", "log.diffMerges", "first-parent"], repo)
+            git(["config", "diff.noprefix", "true"], repo)
+            git(["config", "diff.preview.textconv", "true"], repo)
+            with open(os.path.join(repo, ".gitattributes"), "w") as handle:
+                handle.write("binary -diff\npreview diff=preview\n")
+            git(["add", ".gitattributes"], repo)
+            git(["commit", "-qm", "base"], repo)
+            git(["branch", "side"], repo)
+            git(["commit", "--allow-empty", "-qm", "first parent"], repo)
+            first = git(["rev-parse", "HEAD"], repo)
+            git(["checkout", "-q", "side"], repo)
+            git(["commit", "--allow-empty", "-qm", "second parent"], repo)
+            git(["merge", "--no-commit", first], repo)
+            os.mkdir(os.path.join(repo, "b"))
+            paths = ["b/with spaces", "binary", "ordinary", "preview"]
+            for path in paths:
+                with open(os.path.join(repo, path), "wb") as handle:
+                    handle.write(b"++ synthetic test value\n")
+            git(["add"] + paths, repo)
+            values = {"TEST": "synthetic test value"}
+            expected = [("the value of TEST", path) for path in paths]
+            self.assertEqual(secretguard.scan_working(repo, values), expected)
+            self.assertEqual(secretguard.scan_staged(repo, values), expected)
+            git(["commit", "-qm", "merge"], repo)
+            self.assertEqual(secretguard.scan_range(repo, first, values=values), expected)
+            git(["rm"] + paths, repo)
+            git(["commit", "-qm", "remove"], repo)
+            head = git(["rev-parse", "HEAD"], repo)
+            for remote in (first, "a" * 40, "0" * 40):
+                line = "HEAD %s refs/heads/x %s\n" % (head, remote)
+                self.assertEqual(secretguard.scan_push(repo, values, line), expected, remote)
+
+    def test_a_merge_addition_after_a_blank_line_survives_display_settings_and_later_removal(self):
+        with tempfile.TemporaryDirectory() as repo:
+            git(["init", "-q"], repo)
+            path = os.path.join(repo, "word")
+            with open(path, "w") as handle:
+                handle.write("a\nx\nb\n")
+            git(["add", "word"], repo)
+            git(["commit", "-qm", "base"], repo)
+            git(["branch", "side"], repo)
+            git(["commit", "--allow-empty", "-qm", "first parent"], repo)
+            first = git(["rev-parse", "HEAD"], repo)
+            git(["checkout", "-q", "side"], repo)
+            with open(path, "w") as handle:
+                handle.write("a\n\nb\n")
+            git(["commit", "-qm", "blank line", "word"], repo)
+            git(["merge", "--no-commit", first], repo)
+            with open(path, "a") as handle:
+                handle.write("synthetic test value\n")
+            git(["commit", "-qm", "merge", "--include", "word"], repo)
+            git(["rm", "word"], repo)
+            git(["commit", "-qm", "remove"], repo)
+            line = "HEAD %s refs/heads/x %s\n" % (git(["rev-parse", "HEAD"], repo), first)
+            for setting in ("true", "false"):
+                git(["config", "diff.suppressBlankEmpty", setting], repo)
+                git(["config", "diff.interHunkContext", "10"], repo)
+                self.assertEqual(secretguard.scan_push(repo, {"TEST": "synthetic test value"}, line),
+                                 [("the value of TEST", "word")])
+
+    def test_quoted_patch_paths_match_the_filename_scan(self):
+        with tempfile.TemporaryDirectory() as repo:
+            git(["init", "-q"], repo)
+            paths = ['tab\t"quoted"\\file.key', "line\nbreak.key", "word-中.key", "space here.key"]
+            for path in paths:
+                with open(os.path.join(repo, path), "w") as handle:
+                    handle.write("synthetic test value\n")
+            git(["add", "-f"] + paths, repo)
+            expected = sorted((what, path) for path in paths for what in ("a secret file name", "the value of TEST"))
+            for setting in ("true", "false"):
+                git(["config", "core.quotePath", setting], repo)
+                self.assertEqual(secretguard.scan_staged(repo, {"TEST": "synthetic test value"}), expected)
+
+    def test_unexpected_merge_patch_format_stops_the_scan(self):
+        with self.assertRaisesRegex(errors.KitError, "patch header"):
+            secretguard.diff_findings(["@@@ -1 -1 +1 @@@"], {})
+
+    def test_inherited_matches_on_different_lines_do_not_add_up_to_a_new_secret(self):
+        header = ["commit merge left right", "diff --git word word", "+++ word"]
+        left = header + ["@@ -1 +1,3 @@", " sample", "+middle", "+sample"]
+        right = header + ["@@ -1 +1,3 @@", "+sample", "+middle", " sample"]
+        self.assertEqual(secretguard.diff_findings(left + right, {"OLD": "sample", "NEW": "middle"}),
+                         [("the value of NEW", "word")])
+
+    def test_a_push_over_a_remote_commit_this_clone_lacks_is_still_scanned(self):
+        with tempfile.TemporaryDirectory() as repo:
+            git(["init", "-q"], repo)
+            with open(os.path.join(repo, "word"), "w") as handle:
+                handle.write("AKIA" + "A" * 16 + "\n")
+            git(["add", "word"], repo)
+            git(["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "one"], repo)
+            git(["update-ref", "refs/remotes/private/x", "HEAD"], repo)
+            git(["config", "log.showRoot", "false"], repo)
+            git(["rm", "word"], repo)
+            git(["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "remove"], repo)
+            head = gitutil.out(["rev-parse", "HEAD"], cwd=repo)
+            update = "refs/heads/x %s refs/heads/x " % head
+            self.assertEqual(secretguard.scan_push(repo, {}, update + "a" * 40 + "\n"), [("an AWS access key", "word")])
+            self.assertEqual(secretguard.scan_push(repo, {}, update + head + "\n"), [])
 
 
 class AgentTokenProblemTest(unittest.TestCase):

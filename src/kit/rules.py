@@ -7,10 +7,9 @@ A violation listed in the migration to-do list (`kit-todo`) is reported but does
 """
 import fnmatch
 import re
-import subprocess
 from typing import Dict, Iterable, List, Optional, Set
 
-from kit import errors
+from kit import errors, gitutil
 from kit.settings import Row
 
 RULE_KINDS = ("forbid", "restrict", "also-update", "no-skip")
@@ -78,11 +77,11 @@ def in_any(path: str, specs: Iterable[str]) -> bool:
 
 
 def grep(root: str, pattern: str, regex: bool, ignore_case: bool = False) -> List[tuple]:
-    args = ["git", "grep", "-n", "-I", "--null", "--untracked", "-E" if regex else "-F"]
+    args = ["grep", "-n", "-I", "--null", "--untracked", "-E" if regex else "-F"]
     if ignore_case:
         args.append("-i")
     args += ["-e", pattern, "--", "."]
-    proc = subprocess.run(args, cwd=root, capture_output=True)
+    proc = gitutil.run_bytes(args, cwd=root)
     if proc.returncode not in (0, 1):
         raise errors.KitError("git grep failed for pattern %r: %s" % (pattern, proc.stderr.decode(errors="replace").strip()))
     hits = []

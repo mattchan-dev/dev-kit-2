@@ -5,7 +5,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
-from typing import Dict, List, Optional
+from typing import Dict, Iterator, List, Optional
 
 from kit import errors
 
@@ -30,26 +30,86 @@ def as_user(user: str):
         run_as().pop()
 
 
+@contextlib.contextmanager
+def as_caller():
+    """Inside an `as_user` block, run git as the calling user again. Only for git commands that read the caller's own
+    scratch files and no repo: the other user cannot open those files, and there is no config of theirs to obey."""
+    users = list(run_as())
+    run_as().clear()
+    try:
+        yield
+    finally:
+        run_as().extend(users)
+
+
 def git_argv(args: List[str], env: Optional[Dict[str, str]] = None) -> List[str]:
+    """Git's --no-replace-objects still honors local grafts. Mask those for original-history reads under either user."""
     users = run_as()
+    command = ["git"] + args
+    if "--no-replace-objects" in args[:1]:
+        command = ["/usr/bin/env", "GIT_GRAFT_FILE=" + os.devnull] + command
     if not users:
-        return ["git"] + args
+        return command
     if env:
         raise errors.KitError("git %s as %s: an environment would go on the sudo command line, where ps shows it; "
                               "run it as this user instead" % (args[0] if args else "", users[-1]))
-    return ["sudo", "-n", "-u", users[-1], "-H", "--", "git"] + args
+    return ["sudo", "-n", "-u", users[-1], "-H", "--"] + command
+
+
+def check_it_started(args: List[str], proc: subprocess.CompletedProcess) -> None:
+    """sudo exits 1 when it does not run the command, and always says why; git exits 1 for an answer such as "no match",
+    and says nothing. So inside `as_user` an exit of 1 with a message raises, even for a caller that does not check."""
+    if run_as() and proc.returncode == 1 and proc.stderr.strip():
+        said = proc.stderr if isinstance(proc.stderr, str) else proc.stderr.decode("utf-8", "replace")
+        raise errors.KitError("git %s as %s failed: %s" % (args[0] if args else "", run_as()[-1], said.strip()[:300]))
 
 
 def run(args: List[str], cwd: Optional[str] = None, check: bool = True, env: Optional[Dict[str, str]] = None,
         input_text: Optional[str] = None) -> subprocess.CompletedProcess:
+    """Run git and return the finished process, its output as text. Every git call in the kit goes through here or
+    the byte and streaming helpers, so `as_user` covers it. Only runas.OtherUser fetches under its own sudo."""
     full_env = None
     if env:
         full_env = dict(os.environ)
         full_env.update(env)
     proc = subprocess.run(git_argv(args, env), cwd=cwd, capture_output=True, text=True, env=full_env, input=input_text)
+    check_it_started(args, proc)
     if check and proc.returncode != 0:
         raise errors.KitError("git %s failed: %s" % (" ".join(args[:3]), (proc.stderr or proc.stdout).strip()[:500]))
     return proc
+
+
+def private_failure(args: List[str], status: int) -> errors.KitError:
+    command = next((arg for arg in args if not arg.startswith("-")), "")
+    label = "git " + command if command in ("diff", "log", "ls-files", "rev-parse", "symbolic-ref", "hash-object") else "git"
+    return errors.KitError("%s failed (exit %d). Output withheld because it may contain a secret." % (label, status))
+
+
+def run_bytes(args: List[str], cwd: Optional[str] = None, private: bool = False,
+              allow_quiet_miss: bool = False) -> subprocess.CompletedProcess:
+    """Run git and return the finished process with its output as bytes, for paths and contents that may not be text.
+    A private failure raises without quoting either stream. A quiet probe can opt into exit 1 with no output."""
+    proc = subprocess.run(git_argv(args), cwd=cwd, capture_output=True)
+    if allow_quiet_miss and proc.returncode == 1 and not proc.stdout and not proc.stderr:
+        return proc
+    if private and proc.returncode != 0:
+        raise private_failure(args, proc.returncode)
+    check_it_started(args, proc)
+    return proc
+
+
+def private_lines(args: List[str], cwd: str) -> Iterator[str]:
+    """Read a patch one line at a time. A partial result is never success, and neither stream goes in an error."""
+    with subprocess.Popen(git_argv(args), cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
+        try:
+            for raw in proc.stdout:
+                yield raw.rstrip(b"\n").decode("utf-8", "replace")
+            status = proc.wait()
+            if status:
+                raise private_failure(args, status)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
 
 
 def out(args: List[str], cwd: Optional[str] = None, env: Optional[Dict[str, str]] = None) -> str:
@@ -63,8 +123,12 @@ def toplevel(cwd: Optional[str] = None) -> str:
     return proc.stdout.strip()
 
 
-def rev(ref: str, cwd: Optional[str] = None) -> Optional[str]:
-    proc = run(["rev-parse", "--verify", "--quiet", ref + "^{object}"], cwd=cwd, check=False)
+def rev(ref: str, cwd: Optional[str] = None, private: bool = False) -> Optional[str]:
+    args = ["rev-parse", "--verify", "--quiet", ref + "^{object}"]
+    if private:
+        proc = run_bytes(args, cwd=cwd, private=True, allow_quiet_miss=True)
+        return proc.stdout.decode("ascii").strip() or None
+    proc = run(args, cwd=cwd, check=False)
     return proc.stdout.strip() or None
 
 
@@ -80,7 +144,7 @@ def show(treeish: str, path: str, cwd: Optional[str] = None) -> Optional[str]:
 
 
 def show_bytes(treeish: str, path: str, cwd: Optional[str] = None) -> Optional[bytes]:
-    proc = subprocess.run(git_argv(["show", "%s:%s" % (treeish, path)]), cwd=cwd, capture_output=True)
+    proc = run_bytes(["show", "%s:%s" % (treeish, path)], cwd=cwd)
     return proc.stdout if proc.returncode == 0 else None
 
 
@@ -94,9 +158,21 @@ def changed_paths(base: str, head: str = "HEAD", cwd: Optional[str] = None) -> L
     return sorted(set(paths))
 
 
+def working_base(cwd: Optional[str] = None) -> str:
+    """Only an unborn branch needs the empty tree. A missing object still has a ref and must fail the diff."""
+    head = run_bytes(["rev-parse", "--verify", "--quiet", "HEAD"], cwd=cwd, private=True, allow_quiet_miss=True)
+    if head.returncode == 0:
+        return head.stdout.decode("ascii").strip()
+    branch = run_bytes(["symbolic-ref", "HEAD"], cwd=cwd, private=True)
+    if not branch.stdout.startswith(b"refs/heads/"):
+        raise errors.KitError("cannot determine the current branch")
+    empty = run_bytes(["hash-object", "-t", "tree", os.devnull], cwd=cwd, private=True)
+    return empty.stdout.decode("ascii").strip()
+
+
 def working_changes(cwd: Optional[str] = None) -> List[str]:
     """Paths changed in the working tree and index against HEAD, plus untracked files."""
-    tracked = out(["diff", "--name-only", "HEAD"], cwd=cwd).splitlines()
+    tracked = out(["diff", "--name-only", working_base(cwd), "--"], cwd=cwd).splitlines()
     untracked = out(["ls-files", "--others", "--exclude-standard"], cwd=cwd).splitlines()
     return sorted(set(p for p in tracked + untracked if p))
 

@@ -20,12 +20,12 @@ Generated from `docs/backlog/` (one file per ticket; add one with `kit backlog a
 | [B-029](backlog/B-029-work-out-the-to-fix-state-once-per-poll.md) | Work out the To fix state once per poll | open | 2026-12-18 |
 | [B-030](backlog/B-030-write-a-state-table-for-the-to-fix-item-lifecycl.md) | Write a state table for the To fix item lifecycle | open | 2026-12-18 |
 | [B-032](backlog/B-032-command-level-tests-for-kit-host-join-reviewer-s.md) | Command-level tests for kit host join, reviewer setup, app add-key and github protect | open | 2026-12-20 |
-| [B-033](backlog/B-033-forbid-subprocess-git-calls-outside-gitutil.md) | Forbid subprocess git calls outside gitutil | open | 2026-12-20 |
 | [B-035](backlog/B-035-split-setupcmd-py-rulesets-and-app-key-handling.md) | Split setupcmd.py: rulesets and App key handling in their own modules | open | 2026-12-20 |
 | [B-036](backlog/B-036-a-renamed-feature-row-is-judged-as-new-from-the.md) | A renamed feature row is judged as new from the author's proof | open | 2026-12-20 |
 | [B-037](backlog/B-037-formal-model-mark-says-no-model-row-ran-while-th.md) | Formal model mark says no model row ran while the Runner ran one | open | 2026-12-20 |
 | [B-038](backlog/B-038-model-the-skip-review-merge-path-in-the-runner-p.md) | Model the skip-review merge path in the runner pr lifecycle model | open | 2026-12-21 |
 | [B-039](backlog/B-039-watcher-s-codex-profile-check-on-a-real-host-tha.md) | Watcher's Codex profile: check on a real host that Codex honours it | open | 2026-12-27 |
+| [B-040](backlog/B-040-scan-a-push-of-a-new-branch-against-its-own-remo.md) | Scan a push of a new branch against its own remote, not every remote | open | 2026-12-27 |
 
 ## Reported problems
 
@@ -48,3 +48,4 @@ Generated from `docs/backlog/` (one file per ticket; add one with `kit backlog a
 | [B-020](backlog/B-020-give-the-reusable-verify-driver-skip-a-real-reas.md) | Give the reusable verify driver skip a real reason | 2026-12-26 |
 | [B-026](backlog/B-026-revisit-the-runner-re-testing-a-trusted-reviewer.md) | Revisit the Runner re-testing a trusted reviewer tool by itself | 2026-12-27 |
 | [B-031](backlog/B-031-make-the-review-guide-path-owner-only.md) | Make the review guide path owner-only | 2026-12-27 |
+| [B-033](backlog/B-033-forbid-subprocess-git-calls-outside-gitutil.md) | Forbid subprocess git calls outside gitutil | 2026-12-27 |

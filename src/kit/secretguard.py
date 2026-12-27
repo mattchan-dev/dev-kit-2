@@ -1,16 +1,20 @@
 """The secret guard: one set of patterns, two uses.
 
 1. Block: find secrets on added lines of a commit, a push or a candidate tree, and secret files by name. A push
-   or merge that contains one is a hard block; nobody can approve past it. If one leaks, rotate the key.
+   or merge that contains one is a hard block; nobody can approve past it. If one leaks, rotate the key. A git command
+   that fails stops the scan with an error, so what could not be read never counts as clean.
 2. Scrub: replace secrets in logs, evidence and dashboard text before anything is shown or posted.
 
 Reused from the old kit's scan_secrets.py and scrub_report.py. Findings name what was found and where, never the value.
 """
+import codecs
 import fnmatch
 import os
 import re
-import subprocess
+from collections import Counter
 from typing import Dict, Iterable, List, Optional, Tuple
+
+from kit import errors, gitutil
 
 BLOCK_PATTERNS = {
     "a private key block": r"-----BEGIN [A-Z ]*PRIVATE KEY-----",
@@ -26,6 +30,8 @@ SECRET_FILE_NAMES = ["*.pem", "*.p8", "*.p12", "*.key", "AuthKey*", ".env", ".en
 SECRET_FILE_ALLOW = [".env.example", ".env.sample", "*.pub"]
 DEFAULT_ENV_FILES = [".env", ".env.local"]
 MIN_VALUE_LENGTH = 8
+COMMIT_ID = r"[0-9a-f]{40}(?:[0-9a-f]{24})?"
+PUSHED_REF = re.compile(r"(?P<local_ref>.+) (?P<local>%s) (?P<remote_ref>[^ ]+) (?P<remote>%s)" % (COMMIT_ID, COMMIT_ID))
 
 SCRUB_PATTERNS = [
     (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)"), "[private key]"),
@@ -91,22 +97,59 @@ def line_findings(text: str, values: Dict[str, str]) -> List[str]:
     return found
 
 
-def diff_findings(diff: str, values: Dict[str, str]) -> List[Tuple[str, str]]:
-    """(what, file) for each secret on an added line of a unified diff, and each added secret file."""
-    found, current = set(), "?"
-    for line in diff.splitlines():
-        if line.startswith("+++ "):
-            current = line[6:] if line.startswith("+++ b/") else line[4:]
-            if current != "/dev/null" and is_secret_file(current):
-                found.add(("a secret file name", current))
-        elif line.startswith("+") and not line.startswith("+++"):
-            for what in line_findings(line, values):
+def read_diff(root: str, args: List[str]) -> str:
+    """Read private Git output. Bytes that are not UTF-8 become replacement characters."""
+    return gitutil.run_bytes(args, cwd=root, private=True).stdout.decode("utf-8", "replace")
+
+
+def patch_path(header: str) -> str:
+    """Git uses C escapes for quoted paths and a tab after unquoted paths with spaces."""
+    path = header[4:].rstrip("\t")
+    if path.startswith('"') and path.endswith('"'):
+        raw, _ = codecs.escape_decode(path[1:-1].encode("utf-8"))
+        return raw.decode("utf-8", "replace")
+    return path
+
+
+def diff_findings(lines: Iterable[str], values: Dict[str, str]) -> List[Tuple[str, str]]:
+    """Git can hide binary-marked content in combined patches even with --text. Read ordinary patches instead.
+    A merge introduces a line only when that result line is an addition against every parent."""
+    found = set()
+    commit, parent_count = "", 1
+    additions = Counter()
+    current, result_line = "?", None
+    for line in lines:
+        if line.startswith("commit "):
+            _, revision, *parents = line.split()
+            if revision != commit:
+                additions.clear()
+                commit, parent_count = revision, max(1, len(parents))
+            current, result_line = "?", None
+        elif line.startswith("diff --"):
+            current, result_line = "?", None
+        elif line.startswith("@@"):
+            hunk = re.match(r"@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@", line)
+            if not hunk:
+                raise errors.KitError("cannot read Git patch header during secret scan")
+            result_line = int(hunk.group(1))
+        elif result_line is None and line.startswith("+++ "):
+            current = patch_path(line)
+        elif result_line is not None and (not line or line.startswith(" ")):
+            result_line += 1
+        elif result_line is not None and line.startswith("+"):
+            for what in line_findings(line[1:], values):
+                if parent_count > 1:
+                    key = (current, result_line, what)
+                    additions[key] += 1
+                    if additions[key] < parent_count:
+                        continue
                 found.add((what, current))
+            result_line += 1
     return sorted(found)
 
 
 def tree_findings(root: str, values: Dict[str, str]) -> List[Tuple[str, str]]:
-    listed = subprocess.run(["git", "ls-files", "-z"], cwd=root, capture_output=True).stdout.split(b"\0")
+    listed = gitutil.run_bytes(["ls-files", "-z"], cwd=root, private=True).stdout.split(b"\0")
     found = set()
     for raw in listed:
         if not raw:
@@ -126,35 +169,80 @@ def tree_findings(root: str, values: Dict[str, str]) -> List[Tuple[str, str]]:
     return sorted(found)
 
 
+def secret_filenames(root: str, args: List[str]) -> List[Tuple[str, str]]:
+    paths = read_diff(root, args).split("\0")
+    return [("a secret file name", path) for path in paths if path and is_secret_file(path)]
+
+
+def scan_changes(root: str, command: List[str], revisions: List[str], values: Dict[str, str]) -> List[Tuple[str, str]]:
+    """Read names separately because binary files, empty files and renames can have no patch headers."""
+    args = ["--no-replace-objects"] + command + ["--no-color", "--no-ext-diff", "--no-textconv", "--no-renames"]
+    revisions_only = revisions + ["--"]
+    names = ["--name-only", "-z", "--diff-filter=d"]
+    patch = ["-p", "--text", "--no-prefix", "--submodule=short", "--unified=0", "--inter-hunk-context=0"]
+    if command[0] == "log":
+        names += ["-c", "--format="]
+        patch += ["--diff-merges=separate", "--format=commit %H %P"]
+    found = set(secret_filenames(root, args + names + revisions_only))
+    found.update(diff_findings(gitutil.private_lines(args + patch + revisions_only, cwd=root), values))
+    return sorted(found)
+
+
+def read_tree_id(root: str, command: List[str]) -> str:
+    tree = read_diff(root, ["--no-replace-objects"] + command).strip()
+    if not re.fullmatch(COMMIT_ID, tree):
+        raise errors.KitError("git %s did not return a tree ID for the secret scan" % command[0])
+    return tree
+
+
 def scan_range(root: str, base: str, head: str = "HEAD", values: Optional[Dict[str, str]] = None) -> List[Tuple[str, str]]:
-    diff = subprocess.run(["git", "diff", "--no-color", "--no-ext-diff", base, head], cwd=root,
-                          capture_output=True, text=True, errors="replace").stdout
-    return diff_findings(diff, values or {})
+    """Pin both trees once so each reader compares the same objects and never sees a user-supplied option."""
+    trees = [read_tree_id(root, ["rev-parse", "--verify", "--end-of-options", revision + "^{tree}"])
+             for revision in (base, head)]
+    return scan_changes(root, ["diff"], trees, values or {})
 
 
 def scan_staged(root: str, values: Dict[str, str]) -> List[Tuple[str, str]]:
-    diff = subprocess.run(["git", "diff", "--cached", "--no-color", "--no-ext-diff"], cwd=root,
-                          capture_output=True, text=True, errors="replace").stdout
-    return diff_findings(diff, values)
+    trees = [gitutil.working_base(root), read_tree_id(root, ["write-tree"])]
+    return scan_changes(root, ["diff"], trees, values)
+
+
+def scan_working(root: str, values: Dict[str, str]) -> List[Tuple[str, str]]:
+    tracked = scan_changes(root, ["diff"], [gitutil.working_base(root)], values)
+    untracked = secret_filenames(root, ["ls-files", "--others", "--exclude-standard", "-z"])
+    return sorted(tracked + untracked)
 
 
 def scan_push(root: str, values: Dict[str, str], hook_stdin: str = "") -> List[Tuple[str, str]]:
-    """The commits a push would send. With pre-push hook input, each pushed range; else everything not on any remote."""
+    """The commits a push would send. With pre-push hook input, each pushed range (none when it only deletes branches);
+    else everything not on any remote. Require each pushed tip to resolve to a commit, including annotated tags.
+    Include merge patches so edits made during a merge are scanned too.
+    A remote commit this clone does not have gives no range, so all of the pushed history is scanned: another remote may
+    already hold a commit that this one does not."""
     found = set()
+    unpushed = ["--not", "--remotes"]
     ranges = []
-    for line in hook_stdin.splitlines():
-        parts = line.split()
-        if len(parts) == 4 and set(parts[1]) != {"0"}:
-            remote_sha = parts[3]
-            ranges.append(parts[1] if set(remote_sha) == {"0"} else "%s..%s" % (remote_sha, parts[1]))
-    if not ranges:
-        ranges = ["HEAD"]
+    lines = hook_stdin.split("\n")
+    if lines[-1] == "":
+        lines.pop()
+    for record_number, line in enumerate(lines, start=1):
+        pushed = PUSHED_REF.fullmatch(line)
+        if not pushed:
+            raise errors.KitError("cannot read pre-push record %d. Nothing was scanned" % record_number)
+        local_sha, remote_sha = pushed.group("local"), pushed.group("remote")
+        if set(local_sha) == {"0"}:
+            continue
+        commit = local_sha + "^{commit}"
+        if set(remote_sha) == {"0"}:
+            ranges.append([commit] + unpushed)
+        elif gitutil.rev(remote_sha, cwd=root, private=True):
+            ranges.append(["%s..%s" % (remote_sha, commit)])
+        else:
+            ranges.append([commit])
+    if not hook_stdin:
+        ranges = [[gitutil.working_base(root) + "^{commit}"] + unpushed]
     for spec in ranges:
-        args = ["git", "log", "-p", "--no-color", "--no-ext-diff", spec]
-        if ".." not in spec:
-            args += ["--not", "--remotes"]
-        diff = subprocess.run(args, cwd=root, capture_output=True, text=True, errors="replace").stdout
-        found.update(diff_findings(diff, values))
+        found.update(scan_changes(root, ["log", "--root", "--no-notes", "--no-show-signature"], spec, values))
     return sorted(found)
 
 

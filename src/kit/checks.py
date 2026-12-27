@@ -7,7 +7,6 @@ chooses (the runner user under the Gatekeeper's supervisor).
 import os
 import re
 import shlex
-import subprocess
 import time
 from typing import Callable, Dict, List, Optional, Set
 
@@ -193,9 +192,7 @@ def run_builtin(name: str, ctx: Context) -> Result:
         if ctx.base:
             found += secretguard.scan_range(ctx.root, ctx.base, ctx.head, values)
         if ctx.working:
-            found += secretguard.diff_findings(subprocess.run(["git", "diff", "HEAD"], cwd=ctx.root, capture_output=True,
-                                                              text=True, errors="replace").stdout, values)
-            found += [("a secret file name", p) for p in gitutil.working_changes(ctx.root) if secretguard.is_secret_file(p)]
+            found += secretguard.scan_working(ctx.root, values)
         if ctx.all_files:
             found += secretguard.tree_findings(ctx.root, values)
         found = sorted(set(found))

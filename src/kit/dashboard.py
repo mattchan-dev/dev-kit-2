@@ -28,7 +28,7 @@ import urllib.request
 import webbrowser
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from kit import VERSION, errors, friendly, host as hostmod, hostsetup, queues, runner, secretguard
+from kit import VERSION, errors, friendly, gitutil, host as hostmod, hostsetup, queues, runner, secretguard
 
 TAIL_LINES = 150
 TAIL_BYTES = 32768
@@ -182,10 +182,10 @@ def registered_hosts(host: hostmod.Host) -> Dict[str, Any]:
     for row in host.repos():
         repo_dir = os.path.join(host.state_dir(), re.sub(r"[^A-Za-z0-9._-]", "_", row.name), "repo")
         if os.path.isdir(repo_dir):
-            proc = subprocess.run(["git", "show", "refs/kit/hosts:hosts.json"], cwd=repo_dir, capture_output=True, text=True)
-            if proc.returncode == 0:
+            text = gitutil.show("refs/kit/hosts", "hosts.json", cwd=repo_dir)
+            if text is not None:
                 try:
-                    return json.loads(proc.stdout)
+                    return json.loads(text)
                 except ValueError:
                     pass
     return {"hosts": {}, "active": None}
@@ -195,11 +195,10 @@ def repo_status(host: hostmod.Host) -> List[Dict[str, Any]]:
     found = []
     for row in host.repos():
         repo_dir = os.path.join(host.state_dir(), re.sub(r"[^A-Za-z0-9._-]", "_", row.name), "repo")
-        proc = subprocess.run(["git", "show", "refs/kit/status:status.json"], cwd=repo_dir, capture_output=True, text=True) \
-            if os.path.isdir(repo_dir) else None
-        if proc is not None and proc.returncode == 0:
+        text = gitutil.show("refs/kit/status", "status.json", cwd=repo_dir) if os.path.isdir(repo_dir) else None
+        if text is not None:
             try:
-                found.append(json.loads(proc.stdout))
+                found.append(json.loads(text))
             except ValueError:
                 pass
     return found

@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 from typing import Dict, List, Optional
 
-from kit import errors, queues
+from kit import errors, gitutil, queues
 
 SAFE_PATH = "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 # A proof that calls `kit ios screenshot` or `kit queue` inside the supervisor's heavy slot must see that it already
@@ -39,7 +39,7 @@ class SameUser:
         source = os.path.join(self.workdir, "src")
         for args in (["init", "-q", source], ["-C", source, "fetch", "-q", bundle, "+refs/*:refs/*"],
                      ["-C", source, "checkout", "-q", "--detach", commit]):
-            subprocess.run(["git"] + args, check=True, capture_output=True)
+            gitutil.run(args)
         return source
 
     def command(self, shell_command: str) -> List[str]:
