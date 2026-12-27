@@ -15,8 +15,7 @@ RUNNER_USERS_OWN_FETCH = ("OtherUser.prepare", "self._sudo", "git -c safe.direct
 
 def names_git(node: ast.AST) -> bool:
     """Whether a constant is the git program or a command line that starts with it."""
-    return isinstance(node, ast.Constant) and isinstance(node.value, str) and (
-        node.value == "git" or node.value.endswith("/git") or node.value.startswith("git "))
+    return isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value.split(" ")[0].rsplit("/", 1)[-1] == "git"
 
 
 def imported_names(tree: ast.AST):
@@ -85,7 +84,7 @@ class GitCallsTest(unittest.TestCase):
                        'subprocess.Popen(("git", "log"))', 'subprocess.run(env + ["git"] + args)', 'os.system("git log")',
                        'subprocess.run("git log", shell=True)', 'cmd = "git log"\nsubprocess.run(cmd, shell=True)',
                        'tool = "git"\nsubprocess.run([tool, "log"])', 'subprocess.run(["sh", "-c", "git log"])',
-                       'subprocess.run(["/usr/bin/git", "log"])', 'helper(["git", "log"])', 'subprocess.run(["sudo", "git", "log"])',
+                       'subprocess.run(["/usr/bin/git", "log"])', 'os.system("/usr/bin/git log")', 'helper(["git", "log"])', 'subprocess.run(["sudo", "git", "log"])',
                        'subprocess.run(f"git log {ref}", shell=True)', 'from subprocess import run\nrun("git log", shell=True)',
                        'from subprocess import run as start\nstart("git log", shell=True)', 'import subprocess as sp\nsp.run("git log", shell=True)',
                        'from os import system\nsystem("git log")'):

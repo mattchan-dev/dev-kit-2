@@ -1,4 +1,4 @@
-# Scan a push of a new branch against its own remote, not every remote. It worked
+# Scan a push of a new branch against its own remote, not every remote
 
 status: open
 added: 2026-12-27
