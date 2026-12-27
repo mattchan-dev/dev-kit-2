@@ -77,7 +77,7 @@ def run(args: List[str], cwd: Optional[str] = None, check: bool = True, env: Opt
 
 def private_failure(args: List[str], status: int) -> errors.KitError:
     command = next((arg for arg in args if not arg.startswith("-")), "")
-    label = "git " + command if command in ("diff", "log", "ls-files", "rev-parse") else "git"
+    label = "git " + command if command in ("diff", "log", "ls-files", "rev-parse", "symbolic-ref", "hash-object") else "git"
     return errors.KitError("%s failed (exit %d). Output withheld because it may contain a secret." % (label, status))
 
 
@@ -154,9 +154,21 @@ def changed_paths(base: str, head: str = "HEAD", cwd: Optional[str] = None) -> L
     return sorted(set(paths))
 
 
+def working_base(cwd: Optional[str] = None) -> str:
+    """Only an unborn branch needs the empty tree. A missing object still has a ref and must fail the diff."""
+    head = run_bytes(["rev-parse", "--verify", "--quiet", "HEAD"], cwd=cwd, private=True, allow_quiet_miss=True)
+    if head.returncode == 0:
+        return "HEAD"
+    branch = run_bytes(["symbolic-ref", "HEAD"], cwd=cwd, private=True)
+    if not branch.stdout.startswith(b"refs/heads/"):
+        raise errors.KitError("cannot determine the current branch")
+    empty = run_bytes(["hash-object", "-t", "tree", os.devnull], cwd=cwd, private=True)
+    return empty.stdout.decode("ascii").strip()
+
+
 def working_changes(cwd: Optional[str] = None) -> List[str]:
     """Paths changed in the working tree and index against HEAD, plus untracked files."""
-    tracked = out(["diff", "--name-only", "HEAD"], cwd=cwd).splitlines()
+    tracked = out(["diff", "--name-only", working_base(cwd), "--"], cwd=cwd).splitlines()
     untracked = out(["ls-files", "--others", "--exclude-standard"], cwd=cwd).splitlines()
     return sorted(set(p for p in tracked + untracked if p))
 

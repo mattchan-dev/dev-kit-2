@@ -1538,6 +1538,37 @@ class GitUserPerThreadTest(unittest.TestCase):
                 head = git(["rev-parse", "HEAD"], repo)
                 self.assertEqual(secretguard.scan_push(repo, values, "HEAD %s refs/heads/x %s\n" % (head, base)), expected)
 
+    def test_working_scan_before_first_commit_uses_the_empty_tree(self):
+        with tempfile.TemporaryDirectory() as repo:
+            git(["init", "-q"], repo)
+            self.assertEqual(secretguard.scan_working(repo, {}), [])
+            with open(os.path.join(repo, "word"), "w") as handle:
+                handle.write("ordinary\n")
+            git(["add", "word"], repo)
+            self.assertEqual(gitutil.working_changes(repo), ["word"])
+            self.assertTrue(checks.run_builtin("secrets", checks.Context(repo, None, None)).ok)
+            with open(os.path.join(repo, "word"), "a") as handle:
+                handle.write("synthetic test value\n")
+            values = {"TEST": "synthetic test value"}
+            expected = [("the value of TEST", "word")]
+            self.assertEqual(secretguard.scan_working(repo, values), expected)
+            git(["add", "word"], repo)
+            self.assertEqual(secretguard.scan_working(repo, values), expected)
+            self.assertEqual(secretguard.scan_staged(repo, values), expected)
+            git(["commit", "-qm", "first"], repo)
+            self.assertEqual(secretguard.scan_working(repo, values), [])
+            git(["checkout", "-q", "--detach"], repo)
+            self.assertEqual(secretguard.scan_working(repo, values), [])
+
+    def test_a_branch_with_a_missing_object_is_not_an_unborn_branch(self):
+        with tempfile.TemporaryDirectory() as repo:
+            git(["init", "-q"], repo)
+            ref = git(["symbolic-ref", "HEAD"], repo)
+            with open(os.path.join(repo, ".git", ref), "w") as handle:
+                handle.write("a" * 40 + "\n")
+            with self.assertRaises(errors.KitError):
+                secretguard.scan_working(repo, {})
+
     def test_working_check_reports_each_tracked_and_untracked_secret_filename_once(self):
         with tempfile.TemporaryDirectory() as repo:
             git(["init", "-q"], repo)

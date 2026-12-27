@@ -197,7 +197,7 @@ def scan_staged(root: str, values: Dict[str, str]) -> List[Tuple[str, str]]:
 
 
 def scan_working(root: str, values: Dict[str, str]) -> List[Tuple[str, str]]:
-    tracked = scan_changes(root, ["diff"], ["HEAD"], values)
+    tracked = scan_changes(root, ["diff"], [gitutil.working_base(root)], values)
     untracked = secret_filenames(root, ["ls-files", "--others", "--exclude-standard", "-z"])
     return sorted(tracked + untracked)
 

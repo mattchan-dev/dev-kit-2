@@ -128,6 +128,9 @@ def direct_git_calls(source: str):
     """(where, what is called, the words known) for each git call: where is Class.function, and what is called is empty for
     a list outside a call."""
     tree = ast.parse(source)
+    for literal in ast.walk(tree):
+        if isinstance(literal, ast.Constant) and isinstance(literal.value, bytes):
+            literal.value = os.fsdecode(literal.value)
     imported, found = imported_names(tree), []
 
     def visit(node: ast.AST, where: str, called: str, variables) -> None:
@@ -232,6 +235,15 @@ class GitCallsTest(unittest.TestCase):
                     argv = ", ".join(map(repr, arguments)) if variant.startswith("l") else repr(arguments)
                     source = "os.%s(%s%r, %s%s)" % (launcher, mode, program, argv, env)
                     self.assertEqual(bool(direct_git_calls(source)), expected, source)
+
+    def test_byte_arguments_follow_the_same_command_rules_as_text(self):
+        for source in ('subprocess.run([b"git", b"status"])', 'os.system(b"cd src && git log")',
+                       'subprocess.run(b"git status", shell=True)', 'tool = b"/usr/bin/git"\nsubprocess.run([tool])',
+                       'os.execv(b"/bin/sh", [b"sh", b"-c", b"git log"])',
+                       'subprocess.run([b"sudo", b"-u", b"runner", b"git", b"log"])'):
+            self.assertTrue(direct_git_calls(source), source)
+        for source in ('subprocess.run([b"echo", b"git"])', 'os.system(b"echo git")'):
+            self.assertEqual(direct_git_calls(source), [], source)
 
     def test_another_git_call_beside_the_runner_users_fetch_is_not_excused(self):
         fetch = "        self._sudo(env + ['git', '-c', 'safe.directory=*'] + args)\n"
