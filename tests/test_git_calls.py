@@ -30,7 +30,7 @@ def command_words(node: ast.AST):
         program = str(first.value).rsplit("/", 1)[-1] if isinstance(first, ast.Constant) else ""
         if program in ("sh", "bash", "zsh", "dash"):
             for index, arg in enumerate(args[:-1]):
-                if isinstance(arg, ast.Constant) and str(arg.value).startswith("-") and str(arg.value).endswith("c"):
+                if isinstance(arg, ast.Constant) and re.fullmatch("-[a-zA-Z]*c[a-zA-Z]*", str(arg.value)):
                     yield from command_words(args[index + 1])
                     return
         if program in ("sudo", "env", "exec", "command"):
@@ -43,7 +43,7 @@ def command_words(node: ast.AST):
                 else:
                     break
             if args:
-                yield from command_words(ast.List(elts=args))
+                yield from command_words(ast.List(elts=args, ctx=ast.Load()))
             return
         yield first
     elif isinstance(node, (ast.Constant, ast.Name)):
@@ -96,12 +96,32 @@ def variables_naming_git(scope: ast.AST):
 
 
 def process_commands(node: ast.Call, called: str):
-    position = 1 if called.startswith("os.spawn") else 0
-    if len(node.args) > position:
-        yield node.args[position]
-    for keyword in node.keywords:
-        if keyword.arg in ("args", "executable", "path", "file", "command", "cmd"):
-            yield keyword.value
+    """Normalize OS launchers to [executable, *argv[1:]]. argv[0] can be an arbitrary display name."""
+    named = {keyword.arg: keyword.value for keyword in node.keywords}
+    if called.startswith(("os.exec", "os.spawn", "os.posix_spawn")):
+        args = node.args[1:] if called.startswith("os.spawn") else node.args
+        program = args[0] if args else named.get("path", named.get("file"))
+        if called.startswith(("os.execl", "os.spawnl")):
+            argv = args[1:-1] if called.endswith("e") else args[1:]
+        else:
+            vector = args[1] if len(args) > 1 else named.get("argv", named.get("args"))
+            if isinstance(vector, (ast.List, ast.Tuple)):
+                argv = vector.elts
+            else:
+                if vector is not None:
+                    yield vector
+                argv = []
+        if program is not None:
+            yield ast.List(elts=[program] + argv[1:], ctx=ast.Load())
+        return
+    command = node.args[0] if node.args else named.get("args", named.get("command", named.get("cmd")))
+    if "executable" in named:
+        if isinstance(command, (ast.List, ast.Tuple)):
+            yield ast.List(elts=[named["executable"]] + command.elts[1:], ctx=ast.Load())
+            return
+        yield named["executable"]
+    if command is not None:
+        yield command
 
 
 def direct_git_calls(source: str):
@@ -187,13 +207,31 @@ class GitCallsTest(unittest.TestCase):
         for source in ('subprocess.run(["echo", "git"])', 'subprocess.run(["printf", "git log"])',
                        'message = "git"\nsubprocess.run(["echo", message])', 'subprocess.run(["echo"], cwd="git")',
                        'cmd = ["echo", "git"]\nsubprocess.Popen(cmd)', 'os.system("echo git")',
+                       'subprocess.run(["git", "log"], executable="echo")',
                        'subprocess.run(["sh", "-c", "echo git"])', 'subprocess.run(["sudo", "echo", "git"])'):
             self.assertEqual(direct_git_calls(source), [], source)
         for source in ('subprocess.run(args=["git", "status"])', 'subprocess.run(["echo"], executable="git")',
                        'subprocess.run(["sudo", "-u", "runner", "git", "log"])', 'subprocess.run(["env", "X=1", "git"])',
                        'os.system("sudo -u runner git status")', 'subprocess.run(["echo", subprocess.check_output(["git", "status"])])',
+                       'subprocess.Popen(["alias", "-c", "git log"], executable="/bin/sh")',
                        'os.spawnvp(0, "git", args)', 'subprocess.run(["sh", "-c", "echo ok && git status"])'):
             self.assertTrue(direct_git_calls(source), source)
+
+    def test_os_launchers_check_the_program_and_shell_command_but_not_the_display_name(self):
+        for family in ("exec", "spawn", "posix_spawn"):
+            variants = ("", "p") if family == "posix_spawn" else ("l", "le", "lp", "lpe", "v", "ve", "vp", "vpe")
+            for variant in variants:
+                launcher = family + variant
+                mode = "0, " if family == "spawn" else ""
+                env = ", {}" if family == "posix_spawn" or variant.endswith("e") else ""
+                for program, arguments, expected in (("/bin/sh", ["alias", "-c", "git status"], True),
+                                                     ("bash", ["alias", "-ce", "cd x && git log"], True),
+                                                     ("git", ["alias", "log"], True),
+                                                     ("echo", ["git", "git status"], False),
+                                                     ("sh", ["alias", "-c", "echo git"], False)):
+                    argv = ", ".join(map(repr, arguments)) if variant.startswith("l") else repr(arguments)
+                    source = "os.%s(%s%r, %s%s)" % (launcher, mode, program, argv, env)
+                    self.assertEqual(bool(direct_git_calls(source)), expected, source)
 
     def test_another_git_call_beside_the_runner_users_fetch_is_not_excused(self):
         fetch = "        self._sudo(env + ['git', '-c', 'safe.directory=*'] + args)\n"
