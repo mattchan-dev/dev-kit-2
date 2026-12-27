@@ -10,6 +10,7 @@ Reused from the old kit's scan_secrets.py and scrub_report.py. Findings name wha
 import fnmatch
 import os
 import re
+from collections import Counter
 from typing import Dict, Iterable, List, Optional, Tuple
 
 from kit import errors, gitutil
@@ -96,24 +97,44 @@ def line_findings(text: str, values: Dict[str, str]) -> List[str]:
 
 
 def read_diff(root: str, args: List[str]) -> str:
-    """The output of a git diff or log command. Bytes that are not UTF-8 become replacement characters."""
+    """Read private Git output. Bytes that are not UTF-8 become replacement characters."""
     return gitutil.run_bytes(args, cwd=root, private=True).stdout.decode("utf-8", "replace")
 
 
 def diff_findings(lines: Iterable[str], values: Dict[str, str]) -> List[Tuple[str, str]]:
-    """A combined hunk has one prefix column per parent. Only a plus in every column is new to the merge."""
-    found, current = set(), "?"
-    addition = ""
+    """Git can hide binary-marked content in combined patches even with --text. Read ordinary patches instead.
+    A merge introduces a line only when that result line is an addition against every parent."""
+    found = set()
+    commit, parent_count = "", 1
+    additions = Counter()
+    current, result_line = "?", None
     for line in lines:
-        if line.startswith("diff --"):
-            addition, current = "", "?"
+        if line.startswith("commit "):
+            _, revision, *parents = line.split()
+            if revision != commit:
+                additions.clear()
+                commit, parent_count = revision, max(1, len(parents))
+            current, result_line = "?", None
+        elif line.startswith("diff --"):
+            current, result_line = "?", None
         elif line.startswith("@@"):
-            addition = "+" * (len(line) - len(line.lstrip("@")) - 1)
-        elif addition and line.startswith(addition):
-            for what in line_findings(line[len(addition):], values):
-                found.add((what, current))
-        elif not addition and line.startswith("+++ "):
+            hunk = re.match(r"@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@", line)
+            if not hunk:
+                raise errors.KitError("cannot read Git patch header during secret scan")
+            result_line = int(hunk.group(1))
+        elif result_line is None and line.startswith("+++ "):
             current = line[4:].rstrip("\t")
+        elif result_line is not None and line.startswith(" "):
+            result_line += 1
+        elif result_line is not None and line.startswith("+"):
+            for what in line_findings(line[1:], values):
+                if parent_count > 1:
+                    key = (current, result_line, what)
+                    additions[key] += 1
+                    if additions[key] < parent_count:
+                        continue
+                found.add((what, current))
+            result_line += 1
     return sorted(found)
 
 
@@ -138,14 +159,22 @@ def tree_findings(root: str, values: Dict[str, str]) -> List[Tuple[str, str]]:
     return sorted(found)
 
 
+def secret_filenames(root: str, args: List[str]) -> List[Tuple[str, str]]:
+    paths = read_diff(root, args).split("\0")
+    return [("a secret file name", path) for path in paths if path and is_secret_file(path)]
+
+
 def scan_changes(root: str, command: List[str], revisions: List[str], values: Dict[str, str]) -> List[Tuple[str, str]]:
     """Read names separately because binary files, empty files and renames can have no patch headers."""
     args = ["--no-replace-objects"] + command + ["--no-color", "--no-ext-diff", "--no-textconv", "--no-renames"]
     revisions_only = revisions + ["--"]
-    paths = read_diff(root, args + ["--name-only", "-z", "--diff-filter=d"] + revisions_only)
-    found = {("a secret file name", path) for path in paths.split("\0") if path and is_secret_file(path)}
-    patch = gitutil.private_lines(args + ["-p", "--text", "--no-prefix"] + revisions_only, cwd=root)
-    found.update(diff_findings(patch, values))
+    names = ["--name-only", "-z", "--diff-filter=d"]
+    patch = ["-p", "--text", "--no-prefix", "--submodule=short"]
+    if command[0] == "log":
+        names += ["-c", "--format="]
+        patch += ["--diff-merges=separate", "--format=commit %H %P"]
+    found = set(secret_filenames(root, args + names + revisions_only))
+    found.update(diff_findings(gitutil.private_lines(args + patch + revisions_only, cwd=root), values))
     return sorted(found)
 
 
@@ -158,7 +187,9 @@ def scan_staged(root: str, values: Dict[str, str]) -> List[Tuple[str, str]]:
 
 
 def scan_working(root: str, values: Dict[str, str]) -> List[Tuple[str, str]]:
-    return scan_changes(root, ["diff"], ["HEAD"], values)
+    tracked = scan_changes(root, ["diff"], ["HEAD"], values)
+    untracked = secret_filenames(root, ["ls-files", "--others", "--exclude-standard", "-z"])
+    return sorted(tracked + untracked)
 
 
 def scan_push(root: str, values: Dict[str, str], hook_stdin: str = "") -> List[Tuple[str, str]]:
@@ -188,7 +219,7 @@ def scan_push(root: str, values: Dict[str, str], hook_stdin: str = "") -> List[T
     if not hook_stdin:
         ranges = [["HEAD"] + unpushed]
     for spec in ranges:
-        found.update(scan_changes(root, ["log", "--root", "-c", "--format="], spec, values))
+        found.update(scan_changes(root, ["log", "--root", "--no-notes", "--no-show-signature"], spec, values))
     return sorted(found)
 
 
