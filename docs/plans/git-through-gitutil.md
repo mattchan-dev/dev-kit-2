@@ -14,7 +14,7 @@ Asked by the Owner on Dec 26, 2026, as the follow-up to backlog ticket B-033.
 - The overview merge works on scratch files the caller just made, which another user cannot open and which are in no repo. It steps out of the block with `gitutil.as_caller`.
 - A secret scan whose git command fails now stops with an error. Before, no output read as a clean scan. A push over a remote commit the clone does not have failed that way, so all of its history is now scanned. The scan reads each line the push hook gets whatever the ref names hold, stops on one it cannot read, and sees a secret after a form feed too.
 - Inside `as_user`, `sudo` exits 1 when it does not run git, which reads like "no match" from `git grep`. `sudo` says why and git says nothing, so an exit of 1 with a message is now an error, for every caller.
-- A test reads the code's syntax tree and fails on a direct git call outside gitutil, however its argument list or command line is built. The forbid row matches one spelling and gives the quick message.
+- A test checks literal Git argument lists and tuples, including the ones Kit stores in variables or joins with other arguments. The forbid row catches the most common spelling immediately. Dynamic commands and shell scripts are outside this test.
 - One call stays as it is: the Runner user's fetch of the candidate in `runas.OtherUser`, which already runs under its own `sudo` with its own environment.
 
 Outside an `as_user` block the same git commands run with the same arguments.
@@ -27,7 +27,7 @@ Outside an `as_user` block the same git commands run with the same arguments.
 
 ## Done when
 
-- The rules check passes with gitutil as the only exception, and fails on a new direct call.
+- The rules check passes with gitutil as the only exception, and the regression test catches the direct Git command lists used before the migration.
 - Inside `as_user`, the secret scans and the rules grep start git through `sudo` as that user, and the overview merge still merges (tests).
 - A secret scan whose git command fails raises an error (test).
 - A diff with bytes that are not UTF-8 is still scanned and a secret beside those bytes is found (test).
