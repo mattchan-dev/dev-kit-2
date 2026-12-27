@@ -113,7 +113,7 @@ def diff_findings(lines: Iterable[str], values: Dict[str, str]) -> List[Tuple[st
             for what in line_findings(line[len(addition):], values):
                 found.add((what, current))
         elif not addition and line.startswith("+++ "):
-            current = line[6:] if line.startswith("+++ b/") else line[4:]
+            current = line[4:].rstrip("\t")
     return sorted(found)
 
 
@@ -143,7 +143,8 @@ def scan_changes(root: str, command: List[str], revisions: List[str], values: Di
     args = ["--no-replace-objects"] + command + ["--no-color", "--no-ext-diff", "--no-textconv", "--no-renames"]
     paths = read_diff(root, args + ["--name-only", "-z", "--diff-filter=d"] + revisions)
     found = {("a secret file name", path) for path in paths.split("\0") if path and is_secret_file(path)}
-    found.update(diff_findings(gitutil.private_lines(args + ["-p", "--text"] + revisions, cwd=root), values))
+    patch = gitutil.private_lines(args + ["-p", "--text", "--no-prefix"] + revisions, cwd=root)
+    found.update(diff_findings(patch, values))
     return sorted(found)
 
 

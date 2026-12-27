@@ -1462,6 +1462,23 @@ class GitUserPerThreadTest(unittest.TestCase):
             self.assertEqual(secretguard.scan_push(repo, {"TEST": "synthetic test value"}, line),
                              [("the value of TEST", "word")])
 
+    def test_patch_prefix_settings_preserve_real_paths_starting_with_b(self):
+        with tempfile.TemporaryDirectory() as repo:
+            git(["init", "-q"], repo)
+            os.mkdir(os.path.join(repo, "b"))
+            paths = ["b/credentials", "b/with spaces", "credentials"]
+            for path in paths:
+                with open(os.path.join(repo, path), "w") as handle:
+                    handle.write("synthetic test value\n")
+            git(["add"] + paths, repo)
+            values = {"TEST": "synthetic test value"}
+            expected = [("the value of TEST", path) for path in paths]
+            for setting in ("false", "true"):
+                git(["config", "diff.noprefix", setting], repo)
+                self.assertEqual(secretguard.scan_staged(repo, values), expected)
+            git(["commit", "-qm", "add samples"], repo)
+            self.assertEqual(secretguard.scan_push(repo, values), expected)
+
     def test_git_display_settings_cannot_hide_text_even_if_removed_before_push(self):
         for attribute in ("diff=preview", "-diff"):
             with self.subTest(attribute=attribute), tempfile.TemporaryDirectory() as repo:
