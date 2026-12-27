@@ -52,14 +52,12 @@ def git_argv(args: List[str], env: Optional[Dict[str, str]] = None) -> List[str]
     return ["sudo", "-n", "-u", users[-1], "-H", "--", "git"] + args
 
 
-def check_it_started(proc: subprocess.CompletedProcess) -> None:
-    """sudo exits 1 when it cannot run git, and git exits 1 for an answer such as "no match". Inside `as_user`, an exit
-    of 1 counts as git's own only when that user can run git at all; otherwise this raises."""
-    if not run_as() or proc.returncode != 1:
-        return
-    probe = subprocess.run(git_argv(["--version"]), capture_output=True, text=True, errors="replace")
-    if probe.returncode != 0:
-        raise errors.KitError("cannot run git as %s: %s" % (run_as()[-1], probe.stderr.strip()[:300]))
+def check_it_started(args: List[str], proc: subprocess.CompletedProcess) -> None:
+    """sudo exits 1 when it does not run the command, and always says why; git exits 1 for an answer such as "no match",
+    and says nothing. So inside `as_user` an exit of 1 with a message raises, even for a caller that does not check."""
+    if run_as() and proc.returncode == 1 and proc.stderr.strip():
+        said = proc.stderr if isinstance(proc.stderr, str) else proc.stderr.decode("utf-8", "replace")
+        raise errors.KitError("git %s as %s failed: %s" % (args[0] if args else "", run_as()[-1], said.strip()[:300]))
 
 
 def run(args: List[str], cwd: Optional[str] = None, check: bool = True, env: Optional[Dict[str, str]] = None,
@@ -73,7 +71,7 @@ def run(args: List[str], cwd: Optional[str] = None, check: bool = True, env: Opt
         full_env.update(env)
     proc = subprocess.run(git_argv(args, env), cwd=cwd, capture_output=True, text=True, env=full_env, input=input_text,
                           errors="replace" if lossy else None)
-    check_it_started(proc)
+    check_it_started(args, proc)
     if check and proc.returncode != 0:
         raise errors.KitError("git %s failed: %s" % (" ".join(args[:3]), (proc.stderr or proc.stdout).strip()[:500]))
     return proc
@@ -83,7 +81,7 @@ def run_bytes(args: List[str], cwd: Optional[str] = None, check: bool = False) -
     """Run git and return the finished process with its output as bytes, for paths and contents that may not be text.
     Without check the caller reads returncode."""
     proc = subprocess.run(git_argv(args), cwd=cwd, capture_output=True)
-    check_it_started(proc)
+    check_it_started(args, proc)
     if check and proc.returncode != 0:
         raise errors.KitError("git %s failed: %s" % (" ".join(args[:3]), proc.stderr.decode("utf-8", "replace").strip()[:500]))
     return proc

@@ -1,7 +1,7 @@
-"""Every git call in src/kit goes through gitutil, however it is built: this reads the syntax tree, so a list or command line
-kept in a variable or added to another list counts too. The forbid row in kit-settings gives the quick message for the usual
-spelling. A list that starts with git counts wherever it stands, since a helper in another file may be what runs it; name such
-a list for something else if it is not a command."""
+"""Every git call in src/kit goes through gitutil: this reads the syntax tree, so a list or command line kept in a variable,
+added to another list, or run by a function imported from subprocess or os counts too. The forbid row in kit-settings gives
+the quick message for the usual spelling. A list that starts with git counts wherever it stands, since a helper in another
+file may be what runs it. A command put together at run time from other text is out of its reach."""
 import ast
 import os
 import unittest
@@ -10,7 +10,7 @@ import harness
 
 SOURCE = os.path.join(harness.ROOT, "src", "kit")
 STARTERS = ("subprocess", "os")
-RUNNER_USERS_OWN_FETCH = ("OtherUser.prepare", "self._sudo")
+RUNNER_USERS_OWN_FETCH = ("OtherUser.prepare", "self._sudo", "git -c safe.directory=*")
 
 
 def names_git(node: ast.AST) -> bool:
@@ -19,9 +19,22 @@ def names_git(node: ast.AST) -> bool:
         node.value == "git" or node.value.endswith("/git") or node.value.startswith("git "))
 
 
-def callee(node: ast.Call) -> str:
+def imported_names(tree: ast.AST):
+    """{the name this file uses: the full name} for what it imports from subprocess and os, or imports them as."""
+    names = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names.update({alias.asname or alias.name: alias.name for alias in node.names if alias.name in STARTERS})
+        elif isinstance(node, ast.ImportFrom) and node.module in STARTERS:
+            names.update({alias.asname or alias.name: "%s.%s" % (node.module, alias.name) for alias in node.names})
+    return names
+
+
+def callee(node: ast.Call, imported) -> str:
+    if isinstance(node.func, ast.Name):
+        return imported.get(node.func.id, node.func.id)
     if isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name):
-        return "%s.%s" % (node.func.value.id, node.func.attr)
+        return "%s.%s" % (imported.get(node.func.value.id, node.func.value.id), node.func.attr)
     return ""
 
 
@@ -31,20 +44,24 @@ def variables_naming_git(tree: ast.AST):
 
 
 def direct_git_calls(source: str):
-    """(where, what is called) for each git call: where is Class.function, and what is empty for a list outside a call."""
+    """(where, what is called, the words known) for each git call: where is Class.function, and what is called is empty for
+    a list outside a call."""
     tree = ast.parse(source)
-    variables, found = variables_naming_git(tree), set()
+    imported, variables, found = imported_names(tree), variables_naming_git(tree), []
 
     def visit(node: ast.AST, where: str, called: str) -> None:
         if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
             where = (where + "." + node.name).lstrip(".")
         if isinstance(node, ast.Call):
-            called = callee(node)
-        in_starter = called.split(".")[0] in STARTERS
+            called = callee(node, imported)
         if isinstance(node, (ast.List, ast.Tuple)) and node.elts and names_git(node.elts[0]):
-            found.add((where, called))
-        elif in_starter and (names_git(node) or (isinstance(node, ast.Name) and node.id in variables)):
-            found.add((where, called))
+            found.append((where, called, " ".join(str(e.value) for e in node.elts if isinstance(e, ast.Constant))))
+            return
+        if called.split(".")[0] in STARTERS:
+            if names_git(node):
+                found.append((where, called, node.value))
+            elif isinstance(node, ast.Name) and node.id in variables:
+                found.append((where, called, node.id))
         for child in ast.iter_child_nodes(node):
             visit(child, where, called)
 
@@ -61,21 +78,28 @@ class GitCallsTest(unittest.TestCase):
                     calls = direct_git_calls(handle.read())
                 if calls:
                     found[name] = calls
-        self.assertEqual(found, {"runas.py": {RUNNER_USERS_OWN_FETCH}}, "run git through kit.gitutil, so gitutil.as_user covers the call")
+        self.assertEqual(found, {"runas.py": [RUNNER_USERS_OWN_FETCH]}, "run git through kit.gitutil, so gitutil.as_user covers the call")
 
     def test_other_ways_to_build_the_call_are_found(self):
-        for source in ('subprocess.run(["git", "log"])', 'args = ["git", "log"]\nsubprocess.run(args)', 'subprocess.Popen(("git", "log"))',
-                       'subprocess.run(env + ["git"] + args)', 'os.system("git log")', 'subprocess.run("git log", shell=True)',
-                       'cmd = "git log"\nsubprocess.run(cmd, shell=True)', 'tool = "git"\nsubprocess.run([tool, "log"])',
-                       'subprocess.run(["sh", "-c", "git log"])', 'subprocess.run(["/usr/bin/git", "log"])', 'helper(["git", "log"])',
-                       'subprocess.run(["sudo", "git", "log"])', 'subprocess.run(f"git log {ref}", shell=True)'):
+        for source in ('import subprocess\nsubprocess.run(["git", "log"])', 'args = ["git", "log"]\nsubprocess.run(args)',
+                       'subprocess.Popen(("git", "log"))', 'subprocess.run(env + ["git"] + args)', 'os.system("git log")',
+                       'subprocess.run("git log", shell=True)', 'cmd = "git log"\nsubprocess.run(cmd, shell=True)',
+                       'tool = "git"\nsubprocess.run([tool, "log"])', 'subprocess.run(["sh", "-c", "git log"])',
+                       'subprocess.run(["/usr/bin/git", "log"])', 'helper(["git", "log"])', 'subprocess.run(["sudo", "git", "log"])',
+                       'subprocess.run(f"git log {ref}", shell=True)', 'from subprocess import run\nrun("git log", shell=True)',
+                       'from subprocess import run as start\nstart("git log", shell=True)', 'import subprocess as sp\nsp.run("git log", shell=True)',
+                       'from os import system\nsystem("git log")'):
             self.assertTrue(direct_git_calls(source), source)
-        for source in ('gitutil.run(["log"])', 'print("git log failed")', 'names = ["gitutil", "git"]', 'cmd = "git log"\nprint(cmd)'):
-            self.assertEqual(direct_git_calls(source), set(), source)
+        for source in ('gitutil.run(["log"])', 'print("git log failed")', 'names = ["gitutil", "git"]', 'cmd = "git log"\nprint(cmd)',
+                       'run("git log")'):
+            self.assertEqual(direct_git_calls(source), [], source)
 
     def test_another_git_call_beside_the_runner_users_fetch_is_not_excused(self):
-        source = "class OtherUser:\n    def prepare(self):\n        self._sudo(['git', 'fetch'])\n        subprocess.run(['git', 'log'])\n"
-        self.assertEqual(direct_git_calls(source), {RUNNER_USERS_OWN_FETCH, ("OtherUser.prepare", "subprocess.run")})
+        fetch = "        self._sudo(env + ['git', '-c', 'safe.directory=*'] + args)\n"
+        start = "class OtherUser:\n    def prepare(self):\n" + fetch
+        self.assertEqual(direct_git_calls(start), [RUNNER_USERS_OWN_FETCH])
+        for extra in (fetch, "        self._sudo(['git', 'log'])\n", "        subprocess.run(['git', 'log'])\n"):
+            self.assertEqual(len(direct_git_calls(start + extra)), 2, extra)
 
 
 if __name__ == "__main__":

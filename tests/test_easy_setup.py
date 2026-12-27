@@ -1328,22 +1328,25 @@ class GitUserPerThreadTest(unittest.TestCase):
                 with self.assertRaises(errors.KitError):
                     scan()
 
-    def test_a_sudo_that_cannot_start_git_is_never_read_as_no_match(self):
+    def test_a_sudo_that_does_not_run_git_is_never_read_as_no_match(self):
         with tempfile.TemporaryDirectory() as folder:
             git(["init", "-q"], folder)
             sudo = os.path.join(folder, "sudo")
-            with mock.patch.dict(os.environ, {"PATH": folder + os.pathsep + os.environ["PATH"]}), gitutil.as_user("kit-gatekeeper"):
-                for script, starts in (('while [ "$1" != -- ]; do shift; done; shift; exec "$@"', True), ("exit 1", False)):
-                    with open(sudo, "w") as handle:
-                        handle.write("#!/bin/sh\n" + script + "\n")
-                    os.chmod(sudo, 0o755)
-                    if starts:
-                        self.assertEqual(rules.grep(folder, "no-such" + "-word", regex=False), [])
-                        continue
-                    with self.assertRaisesRegex(errors.KitError, "cannot run git as kit-gatekeeper"):
-                        rules.grep(folder, "no-such" + "-word", regex=False)
-                    with self.assertRaisesRegex(errors.KitError, "cannot run git as kit-gatekeeper"):
-                        gitutil.show("HEAD", "word", cwd=folder)
+            with open(sudo, "w") as handle:
+                handle.write('#!/bin/sh\nwhile [ "$1" != -- ]; do shift; done; shift\n'
+                             '[ "$2" != "$DENIED" ] || { echo "sudo: a password is required" >&2; exit 1; }\nexec "$@"\n')
+            os.chmod(sudo, 0o755)
+            path = folder + os.pathsep + os.environ["PATH"]
+            with gitutil.as_user("kit-gatekeeper"):
+                with mock.patch.dict(os.environ, {"PATH": path, "DENIED": "none"}):
+                    self.assertEqual(rules.grep(folder, "no-such" + "-word", regex=False), [])
+                    self.assertIsNone(gitutil.rev("no-such-ref", cwd=folder))
+                for denied, call in (("grep", lambda: rules.grep(folder, "no-such" + "-word", regex=False)),
+                                     ("rev-parse", lambda: gitutil.rev("no-such-ref", cwd=folder))):
+                    with mock.patch.dict(os.environ, {"PATH": path, "DENIED": denied}):
+                        self.assertEqual(gitutil.run(["--version"]).returncode, 0)
+                        with self.assertRaisesRegex(errors.KitError, "git %s as kit-gatekeeper failed: sudo" % denied):
+                            call()
 
     def test_a_push_over_a_remote_commit_this_clone_lacks_is_still_scanned(self):
         with tempfile.TemporaryDirectory() as repo:
