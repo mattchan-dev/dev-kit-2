@@ -1305,9 +1305,10 @@ class GitUserPerThreadTest(unittest.TestCase):
     def test_a_diff_that_is_not_utf8_is_read_and_bytes_stay_bytes(self):
         with tempfile.TemporaryDirectory() as repo:
             git(["init", "-q"], repo)
-            with open(os.path.join(os.fsencode(repo), b"caf\xe9"), "wb") as handle:
+            with open(os.path.join(repo, "word"), "wb") as handle:
                 handle.write(b"na\xefve\n")
-            git(["add", "-A"], repo)
+            blob = gitutil.out(["hash-object", "-w", "word"], cwd=repo)
+            git(["update-index", "--add", "--cacheinfo", "100644,%s,%s" % (blob, os.fsdecode(b"caf\xe9"))], repo)
             self.assertIn("na\ufffdve", gitutil.run(["diff", "--cached"], cwd=repo, lossy=True).stdout)
             self.assertEqual(secretguard.scan_staged(repo, {}), [])
             self.assertIn(b"caf\xe9", gitutil.run_bytes(["ls-files", "-z"], cwd=repo).stdout)
