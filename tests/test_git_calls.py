@@ -6,6 +6,7 @@ import ast
 import os
 import re
 import unittest
+from pathlib import Path
 
 import harness
 
@@ -92,16 +93,30 @@ def direct_git_calls(source: str):
     return found
 
 
+def git_calls_in_tree(root: Path):
+    found = {}
+    for path in sorted(root.rglob("*.py")):
+        if path == root / "gitutil.py":
+            continue
+        calls = direct_git_calls(path.read_text(encoding="utf-8"))
+        if calls:
+            found[path.relative_to(root).as_posix()] = calls
+    return found
+
+
 class GitCallsTest(unittest.TestCase):
     def test_only_gitutil_and_the_runner_users_own_fetch_start_git(self):
-        found = {}
-        for name in sorted(os.listdir(SOURCE)):
-            if name.endswith(".py") and name != "gitutil.py":
-                with open(os.path.join(SOURCE, name), encoding="utf-8") as handle:
-                    calls = direct_git_calls(handle.read())
-                if calls:
-                    found[name] = calls
+        found = git_calls_in_tree(Path(SOURCE))
         self.assertEqual(found, {"runas.py": [RUNNER_USERS_OWN_FETCH]}, "run git through kit.gitutil, so gitutil.as_user covers the call")
+
+    def test_only_the_top_level_gitutil_is_exempt(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "nested").mkdir()
+            for name in ("gitutil.py", "nested/gitutil.py", "nested/helper.py"):
+                (root / name).write_text('subprocess.Popen(["git", "log"])', encoding="utf-8")
+            self.assertEqual(set(git_calls_in_tree(root)), {"nested/gitutil.py", "nested/helper.py"})
 
     def test_other_ways_to_build_the_call_are_found(self):
         for source in ('import subprocess\nsubprocess.run(["git", "log"])', 'args = ["git", "log"]\nsubprocess.run(args)',

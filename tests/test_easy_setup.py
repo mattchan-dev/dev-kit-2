@@ -1405,6 +1405,33 @@ class GitUserPerThreadTest(unittest.TestCase):
                 scan()
             self.assertNotIn(key, str(caught.exception))
 
+    def test_added_plus_signs_cannot_hide_a_secret_or_replace_the_reported_path(self):
+        with tempfile.TemporaryDirectory() as repo:
+            git(["init", "-q"], repo)
+            key = "AKIA" + "A" * 16
+            with open(os.path.join(repo, "word"), "w") as handle:
+                handle.write("++ " + key + "\nsecond-value\n")
+            git(["add", "word"], repo)
+            found = secretguard.scan_staged(repo, {"SECOND": "second-value"})
+            self.assertEqual(found, [("an AWS access key", "word"), ("the value of SECOND", "word")])
+            self.assertNotIn(key, secretguard.report(found))
+
+    def test_a_merge_does_not_reintroduce_a_secret_already_on_the_destination(self):
+        with tempfile.TemporaryDirectory() as repo:
+            git(["init", "-q"], repo)
+            git(["commit", "--allow-empty", "-qm", "base"], repo)
+            git(["branch", "side"], repo)
+            with open(os.path.join(repo, "word"), "w") as handle:
+                handle.write("AKIA" + "A" * 16 + "\n")
+            git(["add", "word"], repo)
+            git(["commit", "-qm", "destination"], repo)
+            destination = git(["rev-parse", "HEAD"], repo)
+            git(["checkout", "-q", "side"], repo)
+            git(["commit", "--allow-empty", "-qm", "side"], repo)
+            git(["merge", "-q", "--no-edit", destination], repo)
+            line = "HEAD %s refs/heads/x %s\n" % (git(["rev-parse", "HEAD"], repo), destination)
+            self.assertEqual(secretguard.scan_push(repo, {}, line), [])
+
     def test_a_secret_added_only_in_a_merge_is_scanned_even_if_removed_before_push(self):
         with tempfile.TemporaryDirectory() as repo:
             git(["init", "-q"], repo)

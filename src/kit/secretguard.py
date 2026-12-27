@@ -101,16 +101,21 @@ def read_diff(root: str, args: List[str]) -> str:
 
 
 def diff_findings(diff: str, values: Dict[str, str]) -> List[Tuple[str, str]]:
-    """(what, file) for each secret on an added line of a unified diff, and each added secret file."""
+    """A combined hunk has one prefix column per parent. Only a plus in every column is new to the merge."""
     found, current = set(), "?"
+    addition = ""
     for line in diff.split("\n"):
-        if line.startswith("+++ "):
+        if line.startswith("diff --"):
+            addition, current = "", "?"
+        elif line.startswith("@@"):
+            addition = "+" * (len(line) - len(line.lstrip("@")) - 1)
+        elif addition and line.startswith(addition):
+            for what in line_findings(line[len(addition):], values):
+                found.add((what, current))
+        elif not addition and line.startswith("+++ "):
             current = line[6:] if line.startswith("+++ b/") else line[4:]
             if current != "/dev/null" and is_secret_file(current):
                 found.add(("a secret file name", current))
-        elif line.startswith("+") and not line.startswith("+++"):
-            for what in line_findings(line, values):
-                found.add((what, current))
     return sorted(found)
 
 
@@ -174,7 +179,7 @@ def scan_push(root: str, values: Dict[str, str], hook_stdin: str = "") -> List[T
     if not hook_stdin:
         ranges = [["HEAD"] + unpushed]
     for spec in ranges:
-        found.update(diff_findings(read_diff(root, ["log", "-p", "-m", "--no-color", "--no-ext-diff"] + spec), values))
+        found.update(diff_findings(read_diff(root, ["log", "-p", "-c", "--format=", "--no-color", "--no-ext-diff"] + spec), values))
     return sorted(found)
 
 
