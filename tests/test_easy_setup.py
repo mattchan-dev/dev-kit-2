@@ -1291,6 +1291,8 @@ class GitUserPerThreadTest(unittest.TestCase):
 
         def record(argv, **kwargs):
             ran.append(argv)
+            if "rev-parse" in argv:
+                return subprocess.CompletedProcess(argv, 0, b"a" * 40 + b"\n", b"")
             return subprocess.CompletedProcess(argv, 0, b"" if not kwargs.get("text") else "", b"" if not kwargs.get("text") else "")
         def stream(argv, **kwargs):
             ran.append(argv)
@@ -1307,8 +1309,8 @@ class GitUserPerThreadTest(unittest.TestCase):
             secretguard.scan_staged("/repo", {})
             secretguard.scan_push("/repo", {})
             rules.grep("/repo", "word", regex=False)
-        self.assertEqual([argv[7] for argv in ran], ["ls-files"] + ["--no-replace-objects"] * 6 + ["grep"])
-        self.assertEqual([argv[8] for argv in ran[1:-1]], ["diff"] * 4 + ["log"] * 2)
+        self.assertEqual([argv[7] for argv in ran], ["ls-files"] + ["--no-replace-objects"] * 8 + ["grep"])
+        self.assertEqual([argv[8] for argv in ran[1:-1]], ["rev-parse"] * 2 + ["diff"] * 4 + ["log"] * 2)
         self.assertEqual({tuple(argv[:7]) for argv in ran}, {("sudo", "-n", "-u", "kit-gatekeeper", "-H", "--", "git")})
 
     def test_a_diff_that_is_not_utf8_is_read_and_bytes_stay_bytes(self):
@@ -1429,10 +1431,33 @@ class GitUserPerThreadTest(unittest.TestCase):
             git(["init", "-q"], repo)
             git(["commit", "--allow-empty", "-qm", "base"], repo)
             open(os.path.join(repo, "missing-head"), "w").close()
-            with self.assertRaisesRegex(errors.KitError, "git diff failed"):
+            with self.assertRaisesRegex(errors.KitError, "git rev-parse failed"):
                 secretguard.scan_range(repo, "HEAD", "missing-head")
             git(["branch", "missing-head"], repo)
             self.assertEqual(secretguard.scan_range(repo, "HEAD", "missing-head"), [])
+
+    def test_range_rejects_options_as_either_revision_and_pins_the_same_tree_for_both_reads(self):
+        with tempfile.TemporaryDirectory() as repo:
+            git(["init", "-q"], repo)
+            git(["commit", "--allow-empty", "-qm", "base"], repo)
+            for option in ("--cached", "--quiet", "--", "-p", "--stat"):
+                for base, head in ((option, "HEAD"), ("HEAD", option)):
+                    with self.assertRaises(errors.KitError):
+                        secretguard.scan_range(repo, base, head)
+            with open(os.path.join(repo, "word"), "w") as handle:
+                handle.write("synthetic test value\n")
+            git(["add", "word"], repo)
+            git(["commit", "-qm", "add sample"], repo)
+            git(["branch", "moving"], repo)
+            stream = gitutil.private_lines
+
+            def move_before_patch(args, cwd):
+                git(["branch", "-f", "moving", "HEAD^"], repo)
+                return stream(args, cwd)
+
+            with mock.patch.object(gitutil, "private_lines", move_before_patch):
+                self.assertEqual(secretguard.scan_range(repo, "HEAD^", "moving", {"TEST": "synthetic test value"}),
+                                 [("the value of TEST", "word")])
 
     def test_a_failed_scan_never_quotes_the_diff(self):
         key = "AKIA" + "A" * 16

@@ -189,7 +189,15 @@ def scan_changes(root: str, command: List[str], revisions: List[str], values: Di
 
 
 def scan_range(root: str, base: str, head: str = "HEAD", values: Optional[Dict[str, str]] = None) -> List[Tuple[str, str]]:
-    return scan_changes(root, ["diff"], [base, head], values or {})
+    """Pin both trees once so each reader compares the same objects and never sees a user-supplied option."""
+    trees = []
+    for revision in (base, head):
+        args = ["--no-replace-objects", "rev-parse", "--verify", "--end-of-options", revision + "^{tree}"]
+        tree = read_diff(root, args).strip()
+        if not re.fullmatch(COMMIT_ID, tree):
+            raise errors.KitError("git rev-parse did not return a tree ID for the secret scan")
+        trees.append(tree)
+    return scan_changes(root, ["diff"], trees, values or {})
 
 
 def scan_staged(root: str, values: Dict[str, str]) -> List[Tuple[str, str]]:

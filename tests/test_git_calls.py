@@ -27,7 +27,9 @@ def command_words(node: ast.AST):
     """Look at the executable, including the command passed to a shell or launcher, and ignore data arguments."""
     if isinstance(node, (ast.List, ast.Tuple)) and node.elts:
         first, *args = node.elts
-        program = str(first.value).rsplit("/", 1)[-1] if isinstance(first, ast.Constant) else ""
+        executable = list(command_words(first))
+        literal = next((word.value for word in reversed(executable) if isinstance(word, ast.Constant)), "")
+        program = str(literal).rsplit("/", 1)[-1]
         if program in ("sh", "bash", "zsh", "dash"):
             for index, arg in enumerate(args[:-1]):
                 if isinstance(arg, ast.Constant) and re.fullmatch("-[a-zA-Z]*c[a-zA-Z]*", str(arg.value)):
@@ -45,7 +47,7 @@ def command_words(node: ast.AST):
             if args:
                 yield from command_words(ast.List(elts=args, ctx=ast.Load()))
             return
-        yield first
+        yield from executable
     elif isinstance(node, (ast.Constant, ast.Name)):
         yield node
     else:
@@ -235,6 +237,15 @@ class GitCallsTest(unittest.TestCase):
                     argv = ", ".join(map(repr, arguments)) if variant.startswith("l") else repr(arguments)
                     source = "os.%s(%s%r, %s%s)" % (launcher, mode, program, argv, env)
                     self.assertEqual(bool(direct_git_calls(source)), expected, source)
+
+    def test_executable_expressions_are_checked_without_treating_path_arguments_as_programs(self):
+        for expression in ('Path("/usr/bin/git")', 'pathlib.Path("/usr/bin") / "git"', 'os.path.join(directory, "git")',
+                           'PurePosixPath("git")', 'os.fspath(Path("git"))', 'str(Path("/usr/bin/git"))'):
+            self.assertTrue(direct_git_calls('subprocess.run([%s, "status"])' % expression), expression)
+            self.assertEqual(direct_git_calls('subprocess.run(["echo", %s])' % expression), [], expression)
+        self.assertTrue(direct_git_calls('tool = Path("/usr/bin/git")\nsubprocess.run([tool, "status"])'))
+        self.assertTrue(direct_git_calls('subprocess.run([Path("/bin/sh"), "-c", "git status"])'))
+        self.assertTrue(direct_git_calls('subprocess.run([Path("/usr/bin") / "env", "git", "status"])'))
 
     def test_byte_arguments_follow_the_same_command_rules_as_text(self):
         for source in ('subprocess.run([b"git", b"status"])', 'os.system(b"cd src && git log")',
