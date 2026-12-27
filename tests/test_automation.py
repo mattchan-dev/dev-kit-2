@@ -75,6 +75,10 @@ class ScheduledRunsTest(SandboxTest):
         self.assertIn("no maintenance bot due", out)
         self.assertEqual(sb.main_tip(), tip, "scheduled runs merge nothing")
 
+    def test_a_nightly_on_a_healthy_main_passes_and_reports_nothing(self):
+        nightly = self.gk("runner", "nightly")
+        self.assertEqual((nightly["ok"], nightly["report"]), (True, None), nightly)
+
     def test_a_failing_nightly_is_reported(self):
         sb = self.sb
         git(["pull", "-q", "origin", "main"], sb.owner, env={"KIT_FAKE_PUSHER": "owner"})

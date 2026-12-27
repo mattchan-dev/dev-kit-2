@@ -412,11 +412,12 @@ def make_bundle(ws: Workspace, candidate: Candidate) -> Tuple[str, str]:
 
 
 def run_level_as_runner(ws: Workspace, wt: str, candidate: Candidate, settings: Settings, runner_user: Optional[str], label: str,
-                        body: str, level: str, publish=None, touched: Optional[Dict[str, str]] = None
+                        body: Optional[str], level: str, publish=None, touched: Optional[Dict[str, str]] = None
                         ) -> Tuple[List[Any], List[Dict[str, Any]], Dict[str, Any]]:
     """Run a check level on a candidate as the runner user, in the heavy queue. Returns (results, proof results, evidence);
     publish(evidence folder, proof results) keeps the evidence before the folder goes. touched (a PR's touched features)
-    limits the proofs to those; None runs every one (nightly, release run)."""
+    limits the proofs to those; None runs every one (nightly, release run). body is the PR's text, None without a PR: then
+    there is no preflight list to check."""
     runner = runas.for_host(runner_user)
     drop, bundle = make_bundle(ws, candidate)
     evidence_drop = os.path.join(drop, "evidence")

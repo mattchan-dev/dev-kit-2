@@ -70,7 +70,7 @@ def main() -> int:
         ok = (len(note) == 1 and tofix.open_count(first) == 1 and "_not owed" not in first
               and "the docstring could name the return type — _not owed: %s_" % tofix.SPARE_TIDIED in second
               and tofix.open_count(second) == 0 and tofix.open_ids(second) == []
-              and merged == [number] and "notes_pr" not in nightly and not open_prs and not tickets)
+              and merged == [number] and nightly["ok"] and "notes_pr" not in nightly and not open_prs and not tickets)
         log.append("RESULT: %s" % ("works" if ok else "FAILS"))
     finally:
         sb.cleanup()
