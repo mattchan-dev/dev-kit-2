@@ -1191,11 +1191,12 @@ def open_revert_pr(ws: Workspace, commit: str, branch: str, reason: str) -> int:
         parents = gitutil.out(["rev-list", "--parents", "-n", "1", commit], cwd=wt).split()[1:]
         args = ["revert", "--no-edit"] + (["-m", "1"] if len(parents) > 1 else []) + [commit]
         gitutil.run(args, cwd=wt)
+        session = prcmd.session_line(generated_in=wt)
         gitutil.run(["push", "-q", "origin", "HEAD:refs/heads/%s" % branch], cwd=wt, env=ws.gh.git_env())
     habits = preflight.habits_from(ws.show(ws.tip(), "PREFLIGHT.md"))
     decided = preflight.kit_made(habits, "automatic revert opened by the Gatekeeper")
-    body = ("Commit %s is on %s without a pass certificate (%s). This PR reverts it. The Owner decides whether to merge.\n\n%s\n"
-            % (commit, ws.target, reason, preflight.template(habits, decided)))
+    body = ("Commit %s is on %s without a pass certificate (%s). This PR reverts it. The Owner decides whether to merge.\n\n%s\n\n%s\n"
+            % (commit, ws.target, reason, session, preflight.template(habits, decided)))
     return prcmd.open_or_update(ws.gh, ws.repo, branch, ws.target, "Revert uncertified commit %s" % commit[:10], body, habits)[0]
 
 

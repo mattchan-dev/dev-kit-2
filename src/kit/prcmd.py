@@ -44,12 +44,14 @@ def detect_repo(root: str, settings: Settings) -> str:
     return repo
 
 
-def session_line(explicit: str = "") -> str:
+def session_line(explicit: str = "", generated_in: str = "") -> str:
     if explicit:
         return "session: " + explicit
     for tool, env in SESSION_ENV:
         if os.environ.get(env):
             return "session: %s:%s" % (tool, os.environ[env])
+    if generated_in:
+        return "session: kit:" + gitutil.out(["rev-parse", "HEAD"], cwd=generated_in)
     return "session: unknown (pass --session tool:id so a reviewer can prove it is a fresh session)"
 
 
@@ -170,6 +172,7 @@ def validate_prose(text: str, values: Dict[str, str]) -> None:
 def introduction(title: str, summary: str, previous: str, description: Optional[str], technical_details: Optional[str]) -> str:
     """Keep each authored section on updates unless its flag replaces or clears it."""
     before_session = re.split(r"^session:|^## Preflight$", previous.replace("\r\n", "\n"), maxsplit=1, flags=re.M)[0].strip()
+    before_session = "\n".join(line for line in before_session.splitlines() if not line.startswith(proofs.RUNNER_RESULTS))
     first, _, rest = before_session.partition("\n")
     if first.startswith(("- ", "#", "<!--")):
         first, rest = "", before_session
@@ -289,7 +292,7 @@ def run(root: str, settings: Settings, summary: str = "", title: str = "", sessi
         status, reason = kit_marks.get(marksmod.PROOF, ("", ""))
         if status == "applied" and evidence_link:
             kit_marks[marksmod.PROOF] = (status, "%s: evidence %s" % (reason, evidence_link))
-        body = build_body(title, summary, session_line(session), plans, habits, previous, marks,
+        body = build_body(title, summary, session_line(session, root if kit_made else ""), plans, habits, previous, marks,
                           proofs.body_section(drive, fresh, comment_url) + (note or []) + kit_lines, kit_marks, marksmod.hints(found), kit_made,
                           description, technical_details)
         return proofs.with_runner_results(body, results) if results else body

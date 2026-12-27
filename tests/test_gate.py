@@ -171,6 +171,7 @@ class GateTest(SandboxTest):
         prs = [p for p in sb.fake("x").list_open_prs("org/app") if p["head_ref"].startswith("kit/revert-")]
         self.assertEqual(len(prs), 1)
         body = sb.fake("x").get_pr("org/app", prs[0]["number"])["body"]
+        self.assertIn("session: kit:" + prs[0]["head_sha"], body)
         self.assertEqual(preflight.check_body(body, [h for h, _ in preflight.HABITS]), [])
 
     def test_owner_override_commit_is_reported_not_reverted(self):
@@ -322,6 +323,7 @@ class UpgradeTest(unittest.TestCase):
             self.assertEqual(preflight.check_body(body, [h for h, _ in preflight.HABITS]), [])
             self.assertIn("Plan and design first: applied", body)
             self.assertIn("the Runner will use release-1", body)
+            self.assertIn("session: kit:" + git(["rev-parse", "HEAD"], sb.agent), body)
             self.assertIn("Clean up old patterns: skipped: kit version change made by `kit upgrade`", body)
             self.assertIn("Script the chore: applied", body)
             with open(pyz("release-1") + ".sha256") as handle:

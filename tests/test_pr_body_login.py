@@ -7,18 +7,29 @@ from unittest import mock
 
 import harness  # puts src/ on the import path
 
-from kit import errors, generate, github, prcmd, preflight, review, watch
+from kit import errors, generate, github, prcmd, preflight, proofs, review, watch
 
 HABITS = ["Plan first", "Script the chore", "Formal model"]
 
 
 class DescriptionTest(unittest.TestCase):
+    def test_generated_commit_identity_is_only_a_fallback_for_automated_prs(self):
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertIsNone(review.author_session(prcmd.session_line()))
+            os.environ["CODEX_THREAD_ID"] = "author"
+            self.assertEqual(prcmd.session_line(generated_in="/unused"), "session: codex:author")
+
     def test_authored_test_notes_survive_repeated_edits_separately_from_runner_output(self):
         notes = "Three passed. [Log](https://example.org/log)"
         previous = "Summary\n\nOld text\n\n## Testing and evidence\n\n" + notes + "\n\nsession: test:old"
+        previous = proofs.with_runner_results(previous, "Old run")
         for output in ("First run", "Second run"):
             previous = prcmd.build_body("Title", "Summary", "session: test:new", [], HABITS, previous,
-                                        description="New text", evidence=["## Testing and evidence", output])
+                                        description="New text", evidence=proofs.body_section(None, False))
+            previous = proofs.with_runner_results(previous, output)
+            self.assertEqual(previous.count(proofs.RUNNER_RESULTS), 1)
+            self.assertIn(proofs.RUNNER_RESULTS + output, previous)
+            self.assertNotIn("pending", previous)
             self.assertEqual(previous.count(notes), 1)
             self.assertEqual(previous.count("## Testing and evidence"), 1)
             self.assertLess(previous.index(notes), previous.index("session:"))

@@ -58,7 +58,8 @@ def commit_and_open(ws: Workspace, wt: str, branch: str, title: str, summary: st
     gitutil.run(["push", "-q", "-f", "origin", "HEAD:refs/heads/%s" % branch], cwd=wt, env=ws.gh.git_env())
     habits = preflight.habits_from(ws.show(ws.tip(), "PREFLIGHT.md"))
     decided = preflight.kit_made(habits, "scheduled run by the Gatekeeper; the Owner reviews it")
-    body = prcmd.DESCRIPTION + "\n\n%s\n\nOpened by a scheduled run. It merges only through the normal gate.\n\n%s\n" % (summary, preflight.template(habits, decided))
+    body = prcmd.DESCRIPTION + "\n\n%s\n\nOpened by a scheduled run. It merges only through the normal gate.\n\n%s\n\n%s\n" % (
+        summary, prcmd.session_line(generated_in=wt), preflight.template(habits, decided))
     return prcmd.open_or_update(ws.gh, ws.repo, branch, ws.target, secretguard.scrub(title), secretguard.scrub(body), habits)[0]
 
 
