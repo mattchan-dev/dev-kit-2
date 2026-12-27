@@ -162,7 +162,7 @@ def working_base(cwd: Optional[str] = None) -> str:
     """Only an unborn branch needs the empty tree. A missing object still has a ref and must fail the diff."""
     head = run_bytes(["rev-parse", "--verify", "--quiet", "HEAD"], cwd=cwd, private=True, allow_quiet_miss=True)
     if head.returncode == 0:
-        return "HEAD"
+        return head.stdout.decode("ascii").strip()
     branch = run_bytes(["symbolic-ref", "HEAD"], cwd=cwd, private=True)
     if not branch.stdout.startswith(b"refs/heads/"):
         raise errors.KitError("cannot determine the current branch")

@@ -1452,15 +1452,21 @@ class GitUserPerThreadTest(unittest.TestCase):
             git(["add", "word"], repo)
             git(["commit", "-qm", "add sample"], repo)
             git(["branch", "moving"], repo)
+            tip = git(["rev-parse", "HEAD"], repo)
+            target = "HEAD^"
             stream = gitutil.private_lines
 
             def move_before_patch(args, cwd):
-                git(["branch", "-f", "moving", "HEAD^"], repo)
+                git(["update-ref", "refs/heads/moving", target], repo)
                 return stream(args, cwd)
 
             with mock.patch.object(gitutil, "private_lines", move_before_patch):
-                self.assertEqual(secretguard.scan_range(repo, "HEAD^", "moving", {"TEST": "synthetic test value"}),
-                                 [("the value of TEST", "word")])
+                values = {"TEST": "synthetic test value"}
+                expected = [("the value of TEST", "word")]
+                self.assertEqual(secretguard.scan_range(repo, "HEAD^", "moving", values), expected)
+                git(["symbolic-ref", "HEAD", "refs/heads/moving"], repo)
+                target = tip
+                self.assertEqual(secretguard.scan_working(repo, values), expected)
 
     def test_a_failed_scan_never_quotes_the_diff(self):
         key = "AKIA" + "A" * 16
