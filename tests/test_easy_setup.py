@@ -1311,9 +1311,11 @@ class GitUserPerThreadTest(unittest.TestCase):
             rules.grep("/repo", "word", regex=False)
         self.assertEqual({tuple(argv[:6]) for argv in ran}, {("sudo", "-n", "-u", "kit-gatekeeper", "-H", "--")})
         commands = [argv[argv.index("git") + 1:] for argv in ran]
-        self.assertEqual([args[0] for args in commands], ["ls-files"] + ["--no-replace-objects"] * 8 + ["grep"])
-        self.assertEqual([args[1] for args in commands[1:-1]], ["rev-parse"] * 2 + ["diff"] * 4 + ["log"] * 2)
-        for argv in ran[1:-1]:
+        scans = [argv for argv in ran if "--no-replace-objects" in argv]
+        self.assertEqual([args[0] for args in commands if args[0] != "--no-replace-objects"],
+                         ["ls-files", "rev-parse", "rev-parse", "grep"])
+        self.assertEqual([argv[10] for argv in scans], ["rev-parse"] * 2 + ["diff"] * 4 + ["log"] * 2)
+        for argv in scans:
             self.assertEqual(argv[6:9], ["/usr/bin/env", "GIT_GRAFT_FILE=" + os.devnull, "git"])
 
     def test_a_diff_that_is_not_utf8_is_read_and_bytes_stay_bytes(self):
@@ -1467,6 +1469,12 @@ class GitUserPerThreadTest(unittest.TestCase):
                 git(["symbolic-ref", "HEAD", "refs/heads/moving"], repo)
                 target = tip
                 self.assertEqual(secretguard.scan_working(repo, values), expected)
+                git(["update-ref", "HEAD", "HEAD^"], repo)
+                with self.subTest(scan="staged"):
+                    self.assertEqual(secretguard.scan_staged(repo, values), expected)
+                target = "HEAD^"
+                with self.subTest(scan="push without hook input"):
+                    self.assertEqual(secretguard.scan_push(repo, values), expected)
 
     def test_a_failed_scan_never_quotes_the_diff(self):
         key = "AKIA" + "A" * 16

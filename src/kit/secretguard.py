@@ -201,7 +201,7 @@ def scan_range(root: str, base: str, head: str = "HEAD", values: Optional[Dict[s
 
 
 def scan_staged(root: str, values: Dict[str, str]) -> List[Tuple[str, str]]:
-    return scan_changes(root, ["diff", "--cached"], [], values)
+    return scan_changes(root, ["diff", "--cached"], [gitutil.working_base(root)], values)
 
 
 def scan_working(root: str, values: Dict[str, str]) -> List[Tuple[str, str]]:
@@ -237,7 +237,7 @@ def scan_push(root: str, values: Dict[str, str], hook_stdin: str = "") -> List[T
         else:
             ranges.append([commit])
     if not hook_stdin:
-        ranges = [["HEAD"] + unpushed]
+        ranges = [[gitutil.working_base(root) + "^{commit}"] + unpushed]
     for spec in ranges:
         found.update(scan_changes(root, ["log", "--root", "--no-notes", "--no-show-signature"], spec, values))
     return sorted(found)
