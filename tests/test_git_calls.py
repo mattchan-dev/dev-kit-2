@@ -82,18 +82,30 @@ def starts_a_process(called: str) -> bool:
     return called.startswith("subprocess.") or bool(re.fullmatch(r"os\.(system|popen|exec\w+|spawn\w+|posix_spawnp?)", called))
 
 
-def variables_naming_git(scope: ast.AST):
-    """The names this module or function gives a value that mentions git, leaving out the functions inside it."""
-    found, waiting = set(), list(ast.iter_child_nodes(scope))
+def variables_naming_git(scope: ast.AST, inherited=()):
+    """Follow simple command assignments within a scope. Cycles stop once each name has been visited."""
+    found, users = set(inherited), {}
+    if isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        found.difference_update(arg.arg for arg in ast.walk(scope.args) if isinstance(arg, ast.arg))
+    waiting = list(ast.iter_child_nodes(scope))
     while waiting:
         node = waiting.pop()
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
             continue
         if isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) and node.value is not None:
-            if any(mentions_git(part) for part in command_words(node.value)):
-                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-                found.update(target.id for target in targets if isinstance(target, ast.Name))
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            names = {target.id for target in targets if isinstance(target, ast.Name)}
+            for word in command_words(node.value):
+                if mentions_git(word):
+                    found.update(names)
+                elif isinstance(word, ast.Name):
+                    users.setdefault(word.id, set()).update(names)
         waiting.extend(ast.iter_child_nodes(node))
+    pending = list(found)
+    while pending:
+        indirect = users.get(pending.pop(), set()) - found
+        found.update(indirect)
+        pending.extend(indirect)
     return found
 
 
@@ -139,7 +151,7 @@ def direct_git_calls(source: str):
         if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
             where = (where + "." + node.name).lstrip(".")
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            variables = variables | variables_naming_git(node)
+            variables = variables_naming_git(node, variables)
         if isinstance(node, ast.Call):
             called = callee(node, imported)
             if starts_a_process(called):
@@ -246,6 +258,17 @@ class GitCallsTest(unittest.TestCase):
         self.assertTrue(direct_git_calls('tool = Path("/usr/bin/git")\nsubprocess.run([tool, "status"])'))
         self.assertTrue(direct_git_calls('subprocess.run([Path("/bin/sh"), "-c", "git status"])'))
         self.assertTrue(direct_git_calls('subprocess.run([Path("/usr/bin") / "env", "git", "status"])'))
+
+    def test_assignment_chains_follow_programs_and_shell_commands_without_following_data(self):
+        for source in ('program = "git"\nargs = [program, "status"]\nsubprocess.run(args)',
+                       'tool = b"git"\nprogram = tool\nargs = [program]\ncommand = args\nsubprocess.run(command)',
+                       'tool = Path("git")\ndef run():\n    args = [tool, "log"]\n    subprocess.call(args)',
+                       'line = "git status"\ncmd = ["sh", "-c", line]\nos.execv("/bin/sh", cmd)'):
+            self.assertTrue(direct_git_calls(source), source)
+        for source in ('word = "git"\nargs = ["echo", word]\nsubprocess.run(args)',
+                       'word = "git"\ndef run(word):\n    args = [word]\n    subprocess.run(args)',
+                       'one = two\ntwo = one\nsubprocess.run(two)'):
+            self.assertEqual(direct_git_calls(source), [], source)
 
     def test_byte_arguments_follow_the_same_command_rules_as_text(self):
         for source in ('subprocess.run([b"git", b"status"])', 'os.system(b"cd src && git log")',

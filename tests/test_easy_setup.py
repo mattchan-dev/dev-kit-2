@@ -1309,9 +1309,12 @@ class GitUserPerThreadTest(unittest.TestCase):
             secretguard.scan_staged("/repo", {})
             secretguard.scan_push("/repo", {})
             rules.grep("/repo", "word", regex=False)
-        self.assertEqual([argv[7] for argv in ran], ["ls-files"] + ["--no-replace-objects"] * 8 + ["grep"])
-        self.assertEqual([argv[8] for argv in ran[1:-1]], ["rev-parse"] * 2 + ["diff"] * 4 + ["log"] * 2)
-        self.assertEqual({tuple(argv[:7]) for argv in ran}, {("sudo", "-n", "-u", "kit-gatekeeper", "-H", "--", "git")})
+        self.assertEqual({tuple(argv[:6]) for argv in ran}, {("sudo", "-n", "-u", "kit-gatekeeper", "-H", "--")})
+        commands = [argv[argv.index("git") + 1:] for argv in ran]
+        self.assertEqual([args[0] for args in commands], ["ls-files"] + ["--no-replace-objects"] * 8 + ["grep"])
+        self.assertEqual([args[1] for args in commands[1:-1]], ["rev-parse"] * 2 + ["diff"] * 4 + ["log"] * 2)
+        for argv in ran[-3:-1]:
+            self.assertEqual(argv[6:9], ["/usr/bin/env", "GIT_GRAFT_FILE=" + os.devnull, "git"])
 
     def test_a_diff_that_is_not_utf8_is_read_and_bytes_stay_bytes(self):
         with tempfile.TemporaryDirectory() as repo:
@@ -1501,6 +1504,27 @@ class GitUserPerThreadTest(unittest.TestCase):
                             read()
                         self.assertNotIn("private-", str(caught.exception))
                 self.assertNotIn("private-", str(gitutil.private_failure(["private-arg"], 7)))
+
+    def test_push_reads_original_history_with_default_or_custom_grafts(self):
+        with tempfile.TemporaryDirectory() as repo:
+            git(["init", "-q"], repo)
+            with open(os.path.join(repo, "word"), "w") as handle:
+                handle.write("synthetic test value\n")
+            open(os.path.join(repo, "sample.key"), "w").close()
+            git(["add", "-f", "word", "sample.key"], repo)
+            git(["commit", "-qm", "sample"], repo)
+            git(["rm", "word", "sample.key"], repo)
+            git(["commit", "-qm", "remove"], repo)
+            head = git(["rev-parse", "HEAD"], repo)
+            line = "HEAD %s refs/heads/new %s\n" % (head, "0" * 40)
+            expected = [("a secret file name", "sample.key"), ("the value of TEST", "word")]
+            for relative in ("custom-grafts", ".git/info/grafts"):
+                path = os.path.join(repo, relative)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "w") as handle:
+                    handle.write(head + "\n")
+                with mock.patch.dict(os.environ, {"GIT_GRAFT_FILE": path} if relative == "custom-grafts" else {}):
+                    self.assertEqual(secretguard.scan_push(repo, {"TEST": "synthetic test value"}, line), expected)
 
     def test_push_reads_original_commits_despite_a_local_replacement(self):
         with tempfile.TemporaryDirectory() as repo:

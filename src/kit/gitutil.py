@@ -43,13 +43,17 @@ def as_caller():
 
 
 def git_argv(args: List[str], env: Optional[Dict[str, str]] = None) -> List[str]:
+    """Git's --no-replace-objects still honors local grafts. Mask those for original-history reads under either user."""
     users = run_as()
+    command = ["git"] + args
+    if args[:2] == ["--no-replace-objects", "log"]:
+        command = ["/usr/bin/env", "GIT_GRAFT_FILE=" + os.devnull] + command
     if not users:
-        return ["git"] + args
+        return command
     if env:
         raise errors.KitError("git %s as %s: an environment would go on the sudo command line, where ps shows it; "
                               "run it as this user instead" % (args[0] if args else "", users[-1]))
-    return ["sudo", "-n", "-u", users[-1], "-H", "--", "git"] + args
+    return ["sudo", "-n", "-u", users[-1], "-H", "--"] + command
 
 
 def check_it_started(args: List[str], proc: subprocess.CompletedProcess) -> None:
