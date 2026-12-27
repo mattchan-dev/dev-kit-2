@@ -131,6 +131,13 @@ class MergeReadyTest(SandboxTest):
 
 
 class JobRulesTest(unittest.TestCase):
+    def test_reader_setup_interruption_cannot_leave_a_running_command(self):
+        with tempfile.TemporaryDirectory() as folder:
+            with mock.patch.object(queues.threading, "Thread", side_effect=runner.CheckExpired), self.assertRaises(runner.CheckExpired):
+                queues._run_capped(["sh", "-c", "sleep 0.2; touch late"], None, folder, None, None)
+            time.sleep(0.5)
+            self.assertFalse(os.path.exists(os.path.join(folder, "late")))
+
     def test_a_child_holding_output_past_cleanup_cannot_earn_a_pass(self):
         with tempfile.TemporaryDirectory() as folder:
             script = "import subprocess; subprocess.Popen(['sh', '-c', 'sleep 7.5; touch late'])"

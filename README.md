@@ -38,7 +38,7 @@ kit pr --summary "Download receipts from your order history" \
   --technical-details "The download uses the existing receipt service and checks that the order belongs to the signed-in customer."
 ```
 
-The summary goes in the changelog. The explanation and optional technical details appear on the PR before the checks. Later pushes keep both sections. Pass either flag again to revise that section, or use `--technical-details ""` to remove outdated details.
+The summary goes in the changelog. The explanation and optional technical details appear on the PR before the checks. Use `###` for subheadings inside either field. Kit treats `##` headings as separate sections. Later pushes keep both sections. Pass either flag again to revise that section, or use `--technical-details ""` to remove outdated details.
 
 Use plain language. If an image would make the change easier to understand, consider including one. Text alone is usually enough. Under **Testing and evidence**, readers can open the author's published proof and the Runner's check results. If the Runner ran feature proofs, it links those too. Show the actual output or link to it for any other testing you mention.
 

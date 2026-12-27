@@ -419,7 +419,6 @@ class RunResult:
 
 
 def _run_capped(cmd: List[str], cap: Optional[float], cwd: Optional[str], env: Optional[Dict[str, str]], log) -> tuple:
-    proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
     chunks: List[bytes] = []
     stop = threading.Event()
 
@@ -440,7 +439,9 @@ def _run_capped(cmd: List[str], cap: Optional[float], cwd: Optional[str], env: O
 
     reader = threading.Thread(target=pump, daemon=True)
     overran = False
+    proc = None
     try:
+        proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
         reader.start()
         try:
             code = proc.wait(cap)
@@ -457,7 +458,10 @@ def _run_capped(cmd: List[str], cap: Optional[float], cwd: Optional[str], env: O
         reader.join(0.5)
     except BaseException:
         stop.set()
-        _stop_group(proc)
+        if proc is not None:
+            _stop_group(proc)
+            if reader.ident is None:
+                proc.stdout.close()
         raise
     return code, b"".join(chunks).decode("utf-8", "replace"), overran
 

@@ -13,6 +13,17 @@ HABITS = ["Plan first", "Script the chore", "Formal model"]
 
 
 class DescriptionTest(unittest.TestCase):
+    def test_subheadings_in_an_authored_field_use_level_three(self):
+        with self.assertRaisesRegex(errors.KitError, "###"):
+            prcmd.validate_prose("A new page\n\n## Rollout\nToday", {})
+        prcmd.validate_prose("A new page\n\n### Rollout\nToday\n```\n## A code example\n```", {})
+        text = "A new page\n\n### Rollout\nToday"
+        previous = ""
+        for _ in range(2):
+            previous = prcmd.introduction("Title", "", previous, text, text)
+            self.assertEqual(previous.count("### Rollout"), 2)
+        self.assertNotIn("Rollout", prcmd.introduction("Title", "", previous, "Changed", ""))
+
     def test_editing_one_section_keeps_independent_sections_and_examples(self):
         extra = "## What changes for authors\n\nUse the form.\n\n## Review scope\n\nOnly this form."
         previous = "Summary\n\n## ELI10\n\nOld.\n\n" + extra + "\n\n## Technical details\n\nOld API.\n\n## Rollout\n\nTomorrow.\n\nsession: test:old"

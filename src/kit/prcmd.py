@@ -162,10 +162,16 @@ def validate_prose(text: str, values: Dict[str, str]) -> None:
     if secretguard.line_findings(text, values):
         raise errors.KitError("possible secret in the PR text, remove it before posting")
     lines = text.splitlines()
+    fence = ""
     for line in lines:
-        if line.strip() in (DESCRIPTION, TECHNICAL_DETAILS, TEST_NOTES, proofs.TESTING_HEADING, preflight.SECTION) or line.lstrip().startswith(("session:", "<!-- kit:")):
+        marker = line.lstrip()[:3]
+        if marker in ("```", "~~~") and fence in ("", marker):
+            fence = "" if fence else marker
+        elif not fence and line.lstrip().startswith("## "):
+            raise errors.KitError("use ### for subheadings inside PR text. Kit reserves ## for independent sections")
+        if line.lstrip().startswith(("session:", "<!-- kit:")):
             raise errors.KitError("leave the section headings, session line and kit markers to `kit pr`")
-    if not preflight.section_span(lines + [preflight.SECTION]):
+    if fence:
         raise errors.KitError("close the code fence in the PR text")
 
 
