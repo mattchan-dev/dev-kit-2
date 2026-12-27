@@ -628,6 +628,25 @@ def reviewer_setup(host: hostmod.Host, gh: github.GitHub) -> Tuple[review.ToolRu
     return review.host_runner(None if same_user else host.users().get("reviewer")), isolated
 
 
+def advisory_readiness(ws: Workspace, settings: Settings) -> List[Dict[str, Any]]:
+    rows = [r for r in review.reviewers(settings) if r.opts.get("trusted") == "no" and r.opts.get("version")]
+    if not rows:
+        return []
+    run, isolated = reviewer_setup(ws.host, ws.gh)
+    if not isolated:
+        return []
+    folder = runas.shared_dir("kit-review-test-")
+    try:
+        results = []
+        for row in rows:
+            r = review.check_advisory(row, run, folder, ws.host.state_dir())
+            results.append({"tool": row.name, "ok": r["ok"], "version": review.clean(r["version"], 200),
+                            "at": r.get("at"), "problems": [review.clean(p, 300) for p in r.get("problems", [])]})
+        return results
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def rules_text(ws: Workspace, base: str) -> str:
     from kit import rules
     lines = ["# Hard rules (kit-settings on the target)", ""]
@@ -758,13 +777,15 @@ def retest_if_new_version(ws: Workspace, row: Any, run: review.ToolRunner, folde
     if not row.opts.get("version"):
         return ""
     before = tested.get(row.name) or {}
-    if not before.get("ok") or before.get("command") != review.command_hash(row):
+    if not before.get("ok") or before.get("automatic_advisory") or before.get("command") != review.command_hash(row):
         return ""
     try:
         version = review.tool_version(row, run, folder)
     except (OSError, subprocess.TimeoutExpired):
         return ""
     if not version or version == before.get("version", ""):
+        return ""
+    if row.opts.get("trusted") == "no" and review.advisory_record(row, tested, version):
         return ""
     result = review.test_tool(row, run, folder)
     review.save_tested(ws.host.state_dir(), row.name, result)
@@ -1318,6 +1339,9 @@ def poll(repo: str, host: hostmod.Host, gh: Optional[github.GitHub] = None, judg
         ws.fetch_published_status()
         return summary
     summary["actions"] = sweep(ws, settings)
+    if any(r.opts.get("trusted") == "no" and r.opts.get("version") for r in review.reviewers(settings)):
+        if ws.pin_commit() == tip:
+            summary["reviewer_readiness"] = advisory_readiness(ws, settings)
     try:
         summary["release_tags"] = release_tags(ws, settings, tip)
     except errors.KitError as exc:

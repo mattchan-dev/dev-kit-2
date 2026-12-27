@@ -34,13 +34,17 @@ def main():
         )
         executable.chmod(0o700)
         shell = review.shell_runner(lambda line: ["/bin/sh", "-c", line], {"HOME": folder, "PATH": review.SAFE_PATH})
-        connection = review.test_tool(row, shell, folder)
+        connection = review.check_advisory(row, shell, folder, folder)
         if not connection["ok"]:
             raise SystemExit("; ".join(connection["problems"]))
-        result = review.run_review(row, {"number": 1, "head_sha": "candidate", "body": "session: codex:author"}, folder, shell, {})
-        if result["session"] != connection["session"] or result["verdict"] != "approve" or result["counts"]:
-            raise SystemExit("Expected a parseable advisory verdict from the configured Codex command")
-    line = "PASS: the configured Codex command and Kit JSON parsing work against the stand-in CLI"
+        if review.check_advisory(row, shell, folder, folder) != connection:
+            raise SystemExit("Expected the second readiness check to reuse its result")
+        result = review.run_review(row, {"number": 1, "head_sha": "candidate", "body": "session: codex:author"},
+                                   folder, shell, review.load_tested(folder))
+        if (result["session"] != connection["session"] or result["verdict"] != "approve"
+                or result["counts"] or not result["finished"]):
+            raise SystemExit("Expected a finished but non-trusted advisory verdict from the configured Codex command")
+    line = "PASS: automatic advisory readiness, cached repeat and finished non-trusted Codex review against the stand-in CLI"
     print(line)
     evidence = os.environ.get("KIT_EVIDENCE_DIR")
     if evidence:

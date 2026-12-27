@@ -19,6 +19,7 @@ passed on this host for the tool's current version and the row's current command
 A PR whose author session is unknown gets an advisory review only. Owner-only-file changes need counting approvals
 from `option owner-only-review-tools N` different tools (default 1; 2 asks for a second model).
 """
+import fcntl
 import hashlib
 import json
 import os
@@ -361,8 +362,8 @@ def command_hash(row: Row) -> str:
 def tool_version(row: Row, run: ToolRunner, folder: str) -> str:
     if not row.opts.get("version"):
         return ""
-    _, out = run(row.opts["version"], "", folder, min(60.0, timeout_of(row)))
-    return out.strip().splitlines()[0][:200] if out.strip() else ""
+    code, out = run(row.opts["version"], "", folder, min(60.0, timeout_of(row)))
+    return out.strip().splitlines()[0][:200] if code == 0 and out.strip() else ""
 
 
 def run_review(row: Row, pr: Dict[str, Any], packet: str, run: ToolRunner, tested: Dict[str, Any],
@@ -422,9 +423,25 @@ def is_trusted(row: Row, tested: Dict[str, Any], version: Optional[str] = None) 
     return tested_tool(row, tested, version)
 
 
+def advisory_key(row: Row) -> str:
+    opts = {k: v for k, v in row.opts.items() if k != "trusted"}
+    return "advisory:" + hashlib.sha256(json.dumps([row.name, opts], sort_keys=True).encode()).hexdigest()
+
+
+def advisory_record(row: Row, tested: Dict[str, Any], version: Optional[str]) -> Dict[str, Any]:
+    manual = tested.get(row.name) or {}
+    automatic = tested.get(advisory_key(row)) or {}
+    records = [r for r in (manual, automatic) if r.get("command") == command_hash(row)
+               and (version is None or r.get("checked_version", r.get("version")) == version)
+               and (not r.get("ok") or version_ok(r.get("version", ""), row.opts.get("min-version", "")))]
+    return max(records, key=lambda r: r.get("at", 0), default={})
+
+
 def tested_tool(row: Row, tested: Dict[str, Any], version: Optional[str] = None) -> Tuple[bool, str]:
     record = tested.get(row.name)
-    if not record or not record.get("ok"):
+    if row.opts.get("trusted") == "no":
+        record = advisory_record(row, tested, version) or record
+    if not record or not record.get("ok") or (row.opts.get("trusted") == "yes" and record.get("automatic_advisory")):
         return False, "`kit peer-review --test %s` has not passed on this host" % row.name
     if record.get("command") != command_hash(row):
         return False, "%s's row changed since `kit peer-review --test %s` passed; test it again" % (row.name, row.name)
@@ -495,7 +512,7 @@ def test_tool(row: Row, run: ToolRunner, folder: str) -> Dict[str, Any]:
         problems.append("a command the tool ran reached this host: a request arrived at %s, so its commands are not cut off; "
                         "tighten the row's sandbox or permissions" % probe.url)
     sid = session_from(output, row.opts.get("session", "json:session_id")) if code == 0 else ""
-    if code > 0:
+    if code != 0 and not problems:
         problems.append("the tool exited with %d" % code)
     if code == 0 and not sid:
         problems.append("no session id at %s in its output" % row.opts.get("session", "json:session_id"))
@@ -640,13 +657,42 @@ def load_tested(state_dir: str) -> Dict[str, Any]:
 
 
 def save_tested(state_dir: str, name: str, result: Dict[str, Any]) -> None:
-    data = load_tested(state_dir)
-    data[name] = result
     os.makedirs(state_dir, exist_ok=True)
-    tmp = tested_path(state_dir) + ".tmp"
-    with open(tmp, "w") as handle:
-        json.dump(data, handle, indent=1, sort_keys=True)
-    os.replace(tmp, tested_path(state_dir))
+    with open(tested_path(state_dir) + ".lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        data = load_tested(state_dir)
+        data[name] = result
+        tmp = tested_path(state_dir) + ".tmp"
+        with open(tmp, "w") as handle:
+            json.dump(data, handle, indent=1, sort_keys=True)
+        os.replace(tmp, tested_path(state_dir))
+
+
+def check_advisory(row: Row, run: ToolRunner, folder: str, state_dir: str) -> Dict[str, Any]:
+    key = advisory_key(row)
+    with open(os.path.join(state_dir, key.replace(":", "-") + ".lock"), "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            version = tool_version(row, run, folder)
+        except (OSError, subprocess.TimeoutExpired, UnicodeDecodeError):
+            version = ""
+        if not version:
+            return {"ok": False, "version": "", "problems": ["could not determine reviewer version"]}
+        result = advisory_record(row, load_tested(state_dir), version)
+        if result:
+            return result
+        try:
+            result = test_tool(row, run, folder)
+        except (OSError, UnicodeDecodeError):
+            result = {"ok": False, "version": version, "problems": ["reviewer probe could not finish"],
+                      "command": command_hash(row), "at": time.time()}
+        if result.get("version") != version:
+            result["ok"] = False
+            result["problems"].append("the reviewer version changed during the probe")
+        result["checked_version"] = version
+        result["automatic_advisory"] = True
+        save_tested(state_dir, key, result)
+        return result
 
 
 SAFE_PATH = "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"

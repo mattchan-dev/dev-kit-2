@@ -71,6 +71,8 @@ For a PR subject to peer review, even Owner approval waits for a finished review
 
 If review failed, fix the reviewer login or author session line. As the Gatekeeper on the active host, run `kit peer-review --test <tool> --repo <org>/<repo>`, then `kit peer-review --pr <number> --again --repo <org>/<repo>`. The next poll refreshes the sign-off box.
 
+The active Runner automatically checks rows with `trusted=no` and a version command from the certified target, even when no PR is open. Its dashboard shows PASS or FAIL for advisory readiness. Identical configurations across repositories share the host's result, and the probe runs again when the configuration or executable version changes. A failure is not retried on each poll; run the existing `kit peer-review --test <name>` after fixing it. These automatic results cannot grant trusted review status: a trusted row still needs the explicit host test below. This works on both Mac and Linux without changing sudo privileges.
+
 A review counts toward trusted approval only when:
 
 1. its row has `trusted=yes` (the Owner's call), and
