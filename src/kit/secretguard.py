@@ -143,7 +143,7 @@ def scan_changes(root: str, command: List[str], revisions: List[str], values: Di
     args = command + ["--no-color", "--no-ext-diff", "--no-textconv", "--no-renames"]
     paths = read_diff(root, args + ["--name-only", "-z", "--diff-filter=d"] + revisions)
     found = {("a secret file name", path) for path in paths.split("\0") if path and is_secret_file(path)}
-    found.update(diff_findings(read_diff(root, args + ["-p"] + revisions), values))
+    found.update(diff_findings(read_diff(root, args + ["-p", "--text"] + revisions), values))
     return sorted(found)
 
 
