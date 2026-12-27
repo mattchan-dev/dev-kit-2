@@ -141,9 +141,10 @@ def tree_findings(root: str, values: Dict[str, str]) -> List[Tuple[str, str]]:
 def scan_changes(root: str, command: List[str], revisions: List[str], values: Dict[str, str]) -> List[Tuple[str, str]]:
     """Read names separately because binary files, empty files and renames can have no patch headers."""
     args = ["--no-replace-objects"] + command + ["--no-color", "--no-ext-diff", "--no-textconv", "--no-renames"]
-    paths = read_diff(root, args + ["--name-only", "-z", "--diff-filter=d"] + revisions)
+    revisions_only = revisions + ["--"]
+    paths = read_diff(root, args + ["--name-only", "-z", "--diff-filter=d"] + revisions_only)
     found = {("a secret file name", path) for path in paths.split("\0") if path and is_secret_file(path)}
-    patch = gitutil.private_lines(args + ["-p", "--text", "--no-prefix"] + revisions, cwd=root)
+    patch = gitutil.private_lines(args + ["-p", "--text", "--no-prefix"] + revisions_only, cwd=root)
     found.update(diff_findings(patch, values))
     return sorted(found)
 

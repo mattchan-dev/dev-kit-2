@@ -1400,6 +1400,16 @@ class GitUserPerThreadTest(unittest.TestCase):
             run.assert_called_once_with(gitutil.git_argv(["rev-parse", "--verify", "--quiet", remote + "^{object}"]),
                                         cwd="/repo", capture_output=True)
 
+    def test_a_path_cannot_stand_in_for_a_missing_revision(self):
+        with tempfile.TemporaryDirectory() as repo:
+            git(["init", "-q"], repo)
+            git(["commit", "--allow-empty", "-qm", "base"], repo)
+            open(os.path.join(repo, "missing-head"), "w").close()
+            with self.assertRaisesRegex(errors.KitError, "git diff failed"):
+                secretguard.scan_range(repo, "HEAD", "missing-head")
+            git(["branch", "missing-head"], repo)
+            self.assertEqual(secretguard.scan_range(repo, "HEAD", "missing-head"), [])
+
     def test_a_failed_scan_never_quotes_the_diff(self):
         key = "AKIA" + "A" * 16
         for code, user in ((2, contextlib.nullcontext()), (1, gitutil.as_user("kit-gatekeeper"))):
