@@ -1291,7 +1291,7 @@ class GitUserPerThreadTest(unittest.TestCase):
 
         def record(argv, **kwargs):
             ran.append(argv)
-            if "rev-parse" in argv:
+            if "rev-parse" in argv or "write-tree" in argv:
                 return subprocess.CompletedProcess(argv, 0, b"a" * 40 + b"\n", b"")
             return subprocess.CompletedProcess(argv, 0, b"" if not kwargs.get("text") else "", b"" if not kwargs.get("text") else "")
         def stream(argv, **kwargs):
@@ -1314,7 +1314,8 @@ class GitUserPerThreadTest(unittest.TestCase):
         scans = [argv for argv in ran if "--no-replace-objects" in argv]
         self.assertEqual([args[0] for args in commands if args[0] != "--no-replace-objects"],
                          ["ls-files", "rev-parse", "rev-parse", "grep"])
-        self.assertEqual([argv[10] for argv in scans], ["rev-parse"] * 2 + ["diff"] * 4 + ["log"] * 2)
+        self.assertCountEqual([args[1] for args in commands if args[0] == "--no-replace-objects"],
+                              ["rev-parse"] * 2 + ["write-tree"] + ["diff"] * 4 + ["log"] * 2)
         for argv in scans:
             self.assertEqual(argv[6:9], ["/usr/bin/env", "GIT_GRAFT_FILE=" + os.devnull, "git"])
 
@@ -1475,6 +1476,30 @@ class GitUserPerThreadTest(unittest.TestCase):
                 target = "HEAD^"
                 with self.subTest(scan="push without hook input"):
                     self.assertEqual(secretguard.scan_push(repo, values), expected)
+
+    def test_missing_tree_id_stops_the_scan(self):
+        with mock.patch.object(secretguard, "read_diff", return_value=""):
+            with self.assertRaisesRegex(errors.KitError, "did not return a tree ID"):
+                secretguard.read_tree_id("/repo", ["write-tree"])
+
+    def test_staged_names_and_contents_come_from_the_same_index(self):
+        with tempfile.TemporaryDirectory() as repo:
+            git(["init", "-q"], repo)
+            with open(os.path.join(repo, "word"), "w") as handle:
+                handle.write("synthetic test value\n")
+            git(["add", "word"], repo)
+            stream = gitutil.private_lines
+
+            def restage_before_patch(args, cwd):
+                git(["rm", "--cached", "word"], repo)
+                open(os.path.join(repo, "signing.key"), "w").close()
+                git(["add", "-f", "signing.key"], repo)
+                return stream(args, cwd)
+
+            with mock.patch.object(gitutil, "private_lines", restage_before_patch):
+                self.assertEqual(secretguard.scan_staged(repo, {"TEST": "synthetic test value"}),
+                                 [("the value of TEST", "word")])
+            self.assertEqual(secretguard.scan_staged(repo, {}), [("a secret file name", "signing.key")])
 
     def test_a_failed_scan_never_quotes_the_diff(self):
         key = "AKIA" + "A" * 16
