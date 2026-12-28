@@ -39,7 +39,7 @@ def slug(repo: str) -> str:
 
 
 def running_pyz() -> Optional[str]:
-    path = os.path.abspath(sys.argv[0]) if sys.argv and sys.argv[0] else ""
+    path = os.path.realpath(sys.argv[0]) if sys.argv and sys.argv[0] else ""
     return path if path.endswith(".pyz") and os.path.isfile(path) else None
 
 

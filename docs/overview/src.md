@@ -9,6 +9,7 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.8
 - `kit/appcmd.py`: `kit app create` by GitHub's App manifest flow, then it waits for the install, finds the installation id as the App itself and fills the host's `github` row; `kit host set-app` (release 2).
 
 - `kit/audit.py`: the permission audit.
+- `kit/appaccess.py` checks GitHub App scope and main protection. Unverified access blocks automatic clearance.
 
 - `kit/autocmd.py`: `kit runner merge-ready/nightly/release-run/maintenance/sweep` and `kit stats`; one per-repo loop; each repo's merge-ready, nightly, release run and maintenance run with the kit its main pins on the newest commit the gate let through, the sweep always with the installed launcher.
 

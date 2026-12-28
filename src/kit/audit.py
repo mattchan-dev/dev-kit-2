@@ -1,5 +1,4 @@
-"""`kit audit`: the permission audit. Lists every identity that can write to each repo and flags all but two:
-the Owner and the Gatekeeper App, which it reports as separate identities.
+"""`kit audit`: the permission audit. Lists every identity that can write to each repo and flags unexpected main writers and unknown access.
 
 GitHub identities come from the GitHub interface (collaborators, teams, deploy keys, apps). Credentials on the Runner
 host are found by looking for GitHub login files in the home folders of the kit's OS users: the runner and reviewer
@@ -10,7 +9,7 @@ import os
 import time
 from typing import Dict, List
 
-from kit import github, host as hostmod, osusers
+from kit import appaccess, errors, github, host as hostmod, osusers
 from kit.settings import Settings
 
 CREDENTIAL_FILES = [".git-credentials", ".config/gh/hosts.yml"]
@@ -21,6 +20,8 @@ def classify(identity: Dict[str, str], owner: str, app_login: str) -> str:
         return "Owner"
     if identity["kind"] == "app" and app_login and identity["name"] == app_login:
         return "Gatekeeper App"
+    if identity["kind"] == "app" and identity.get("branch_only") == "yes":
+        return "branch writer"
     return "unexpected"
 
 
@@ -45,7 +46,12 @@ def run(repos: List[str], settings: Settings, host: hostmod.Host, gh: github.Git
     extra = host_credentials(host)
     for repo in repos:
         rows = []
-        for identity in gh.write_identities(repo):
+        try:
+            identities = gh.write_identities(repo)
+        except appaccess.UNAVAILABLE as exc:
+            reason = str(exc) if isinstance(exc, errors.KitError) else "incomplete GitHub data"
+            identities = [dict(kind="audit", name="GitHub", permission="unverified: " + reason)]
+        for identity in identities:
             rows.append(dict(identity, role=classify(identity, owner, app_login)))
         for identity in extra:
             rows.append(dict(identity, role="unexpected"))
@@ -65,8 +71,8 @@ def render(report: Dict[str, object]) -> str:
         if not any(r["role"] == "Owner" for r in rows):
             lines.append("  note: the Owner has no write access listed here")
     lines.append("")
-    lines.append("PASS: only the Owner and the Gatekeeper App can write" if report["ok"] else
-                 "FAIL: remove write access from every FLAG line; auto-merge stays off for these repos until the audit is clean")
+    lines.append("PASS: no unexpected main writers or unverified access" if report["ok"] else
+                 "FAIL: resolve every FLAG before auto-merge can resume on this host")
     return "\n".join(lines)
 
 
