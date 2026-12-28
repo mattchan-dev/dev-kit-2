@@ -88,6 +88,38 @@ class ReadinessTest(SandboxTest):
         self.assertEqual(result["reviewer_readiness"], published["last_poll"]["reviewer_readiness"])
         self.assertNotIn("codex", review.load_tested(str(state)))
 
+    def test_deeply_nested_cache_is_recovered_without_stopping_pr_checks(self):
+        self.sb.poll()
+        state = Path(next(iter(self.sb.hosts.values()))).parent / "state"
+        path = Path(review.tested_path(str(state)))
+        path.write_text("[" * 10000 + "0" + "]" * 10000)
+        self.sb.branch("normal-pr")
+        self.sb.commit({"app/util.py": "answer = 42\n"}, "Add normal helper")
+        number = self.sb.open_pr("Add normal helper")
+        result = self.sb.poll()
+        self.assertTrue(result["reviewer_readiness"][0]["ok"])
+        self.assertEqual(result["checked"], [{"pr": number, "ok": True}])
+        published = json.loads(git(["show", "refs/kit/status:status.json"], self.sb.base))
+        self.assertEqual(result["reviewer_readiness"], published["last_poll"]["reviewer_readiness"])
+
+    def test_version_rollback_rechecks_current_install_once(self):
+        self.fail.touch()
+        manual = self.sb.kit_run(["peer-review", "--test", "codex", "--repo", "org/app"],
+                                 self.sb.dir, "kit-gatekeeper[bot]", check=False)
+        self.assertNotEqual(manual.returncode, 0)
+        self.assertFalse(self.sb.poll()["reviewer_readiness"][0]["ok"])
+        self.assertEqual(self.calls.read_text(), "x")
+        self.version.write_text("2.0")
+        self.fail.unlink()
+        self.assertTrue(self.sb.poll()["reviewer_readiness"][0]["ok"])
+        self.assertEqual(self.calls.read_text(), "xx")
+        self.version.write_text("1.0")
+        rollback = self.sb.poll()["reviewer_readiness"]
+        self.assertTrue(rollback[0]["ok"])
+        self.assertEqual(self.calls.read_text(), "xxx")
+        self.assertEqual(self.sb.poll()["reviewer_readiness"], rollback)
+        self.assertEqual(self.calls.read_text(), "xxx")
+
 
 class CacheTest(unittest.TestCase):
     def test_auto_readiness_is_not_a_trusted_certificate_and_never_crosses_configuration(self):

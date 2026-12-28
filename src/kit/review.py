@@ -694,7 +694,7 @@ def load_tested(state_dir: str) -> Dict[str, Any]:
     try:
         with open(tested_path(state_dir)) as handle:
             data = json.load(handle)
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return {}
     return {key: record for key, record in data.items() if valid_tested_record(record)} if isinstance(data, dict) else {}
 
