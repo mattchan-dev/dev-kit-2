@@ -117,7 +117,23 @@ def reconcile_jobs(repair=True):
         subprocess.run(check, check=True, stdout=subprocess.DEVNULL)
 
 
+def recover(installed, receipt):
+    pending = Path(receipt + ".pending")
+    if not pending.exists():
+        return
+    identity, before, after = pending.read_text().split()
+    backup = Path(receipt + ".rollback")
+    if not Path(receipt).exists() or Path(receipt).read_text() != identity:
+        current = launcher.own_checksum(installed)
+        require(current in (before, after), "administrator changed the launcher during setup")
+        if current == after:
+            launcher.install_bytes(installed, backup.read_bytes(), before)
+    pending.unlink()
+    backup.unlink(missing_ok=True)
+
+
 def apply(plan, data, installed, receipt, setup):
+    recover(installed, receipt)
     plan.verify(data)
     previous = Path(installed).read_bytes()
     if Path(receipt).exists() and Path(receipt).read_text() == plan.identity:
@@ -126,12 +142,15 @@ def apply(plan, data, installed, receipt, setup):
         return
     require(previous == data or 0 < rollout.upgrade.release_number(launcher.version_of(previous)) <
             rollout.upgrade.release_number(plan.tag), "automatic downgrades are disabled")
-    backup = Path(receipt + ".rollback-" + plan.identity)
+    backup = Path(receipt + ".rollback")
     if previous != data:
         launcher.install_bytes(str(backup), previous, lockfile.checksum(previous))
+        with open(receipt + ".pending.new", "w") as pending:
+            pending.write(" ".join([plan.identity, lockfile.checksum(previous), plan.checksum]))
+            pending.flush()
+            os.fsync(pending.fileno())
+        os.replace(receipt + ".pending.new", receipt + ".pending")
         launcher.install_bytes(installed, data, plan.checksum)
-    elif backup.exists():
-        previous = backup.read_bytes()
     try:
         setup()
         require(launcher.own_checksum(installed) == plan.checksum, "launcher verification failed")
@@ -140,9 +159,9 @@ def apply(plan, data, installed, receipt, setup):
         staged.chmod(0o644)
         staged.replace(receipt)
     except Exception:
-        launcher.install_bytes(installed, previous, lockfile.checksum(previous))
+        recover(installed, receipt)
         raise
-    backup.unlink(missing_ok=True)
+    recover(installed, receipt)
 
 
 def tick():
@@ -159,6 +178,7 @@ def tick():
     require(account and account.uid != 0, "Gatekeeper must be unprivileged")
     with open(BOOTSTRAP, "rb") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        recover(LAUNCHER, RECEIPT)
         child = subprocess.run([sys.executable, "-I", "-S", BOOTSTRAP, "host", "release-probe"],
                                cwd="/", user=account.uid, group=account.gid, extra_groups=[],
                                env=dict(os.environ, HOME=account.home, USER=account.name, LOGNAME=account.name),

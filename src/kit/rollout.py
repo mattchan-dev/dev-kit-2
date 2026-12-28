@@ -211,7 +211,7 @@ def verify_branch(ws, base, head, plan):
     matching_files(ws, parents[0], head, plan)
 
 
-def pin(ws, settings, plan):
+def pin(ws, settings, plan, readiness=()):
     base = ws.tip()
     lock = lockfile.parse(ws.show(base, "kit.lock"))
     if lock.get("version") == plan.tag:
@@ -221,6 +221,7 @@ def pin(ws, settings, plan):
         require(lock.get("checksum") == plan.checksum, "conflicting pin for " + plan.tag)
         return "pinned"
     require(ws.pin_commit() == base and ws.target == "main", "target is not the followed pin")
+    require(all(r["ok"] for r in readiness), "reviewer readiness failed")
     require(review.reviewers(settings), "no configured reviewer")
     require(ws.repo in plan.repos and ws.host.name() in plan.hosts, "unapproved destination")
     existing = ws.gh.find_pr(ws.repo, plan.branch)

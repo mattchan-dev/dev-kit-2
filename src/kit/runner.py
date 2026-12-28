@@ -1383,8 +1383,7 @@ def poll(repo: str, host: hostmod.Host, gh: Optional[github.GitHub] = None, judg
             with job_lock(ws, "release-pin") as mine:
                 plan = rollout.published(gh, settings, host, repo) if mine else None
                 if plan:
-                    rollout.require(all(r["ok"] for r in readiness), "reviewer readiness failed")
-                    summary["release_pin"] = rollout.pin(ws, settings, plan)
+                    summary["release_pin"] = rollout.pin(ws, settings, plan, readiness)
         except urllib.error.HTTPError as exc:
             if exc.code == 404 and plan:
                 summary["release_publication"] = "waiting for " + plan.tag

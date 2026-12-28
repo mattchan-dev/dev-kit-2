@@ -83,6 +83,11 @@ class ApprovalTest(unittest.TestCase):
                 apply(data)
             self.assertEqual(installed.read_bytes(), data)
             self.assertFalse(receipt.exists())
+            releasehost.recover(str(installed), str(receipt))
+            self.assertEqual(installed.read_bytes(), old)
+            self.assertFalse(Path(str(receipt) + ".pending").exists())
+            with self.assertRaises(KeyboardInterrupt):
+                apply(data)
             setup.side_effect = OSError("job failed")
             with self.assertRaises(OSError):
                 apply(data)
@@ -91,9 +96,9 @@ class ApprovalTest(unittest.TestCase):
             setup.side_effect = None
             apply(data)
             apply(data)
-            self.assertEqual(setup.call_count, 4)
+            self.assertEqual(setup.call_count, 5)
             self.assertEqual(installed.read_bytes(), data)
-            self.assertFalse(list(Path(folder).glob("receipt.rollback-*")))
+            self.assertFalse(Path(str(receipt) + ".rollback").exists())
             installed.write_bytes(old)
             with self.assertRaises(errors.KitError):
                 apply(data)
@@ -267,7 +272,7 @@ printf '%s' '{"session_id":"fresh","result":"## Implementation review\\nOK\\n## 
                 for repo, merged_tip in tips.items():
                     project = runner.Workspace(repo, gh, machine)
                     project.fetch()
-                    self.assertEqual(rollout.pin(project, policy, plan), "pinned")
+                    self.assertEqual(rollout.pin(project, policy, plan, [dict(ok=False)]), "pinned")
                     self.assertEqual(project.tip(), merged_tip)
                 record = releasehost.probe(machine, gh, policy)
                 self.assertEqual(record["tag"], plan.tag)
