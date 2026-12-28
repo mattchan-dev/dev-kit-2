@@ -14,6 +14,7 @@ class AuditTest(unittest.TestCase):
         self.app = dict(id=3, app_id=7, app_slug="editor", repository_selection="all", permissions={"contents": "write"})
         self.rules = [dict(type=kind, ruleset_id=2, ruleset_source="org", ruleset_source_type="Organization")
                       for kind in ("pull_request", "update")]
+        self.rules[0]["parameters"] = {"required_approving_review_count": 1}
         self.detail = dict(id=2, source="org", source_type="Organization", enforcement="active", target="branch",
                            rules=self.rules, bypass_actors=[dict(actor_type="Integration", actor_id=8, bypass_mode="always")])
         self.responses = {
@@ -166,6 +167,35 @@ class AuditTest(unittest.TestCase):
         for contents in ("read", "write"):
             self.app["permissions"] = dict(contents=contents, administration=None)
             self.check_access(False, "unknown installation permissions")
+
+    def test_pr_without_update_restriction_requires_actual_approval(self):
+        self.rules.pop()
+        rule = self.rules[0]
+        del rule["parameters"]
+        self.check_access(False, "unverified")
+        for count in (0, -1, None, True, "1"):
+            rule["parameters"] = {"required_approving_review_count": count}
+            self.check_access(False, "unverified")
+        rule["parameters"] = {"required_approving_review_count": 1}
+        self.check_access(True, "requires a PR with approval")
+
+    def test_restricted_installation_is_bound_to_acknowledgment(self):
+        from kit import settings
+        policy = settings.load_text("role owner github=owner\noption release-source org/app\noption release-repos org/app,org/b\n")
+        gh = github.RealGitHub(None, "gate[bot]")
+        gh._call = self.read
+        direct = dict(kind="app", name="other", permission=appaccess.DIRECT, scope="snapshot", role="unexpected")
+        def report(comments):
+            writer = gh.write_identities("org/app")[0]
+            self.assertEqual(audit.classify(writer, "owner", "gate[bot]"), "branch writer")
+            result = dict(ok=False, repos={"org/app": [dict(writer, role="branch writer")], "org/b": [direct]})
+            audit.release_warning(result, policy, gh, comments)
+            return result
+        replies = [dict(author="owner", id=7, edited=False, body=report([])["command"])]
+        self.assertEqual(report(replies)["acknowledgment"], 7)
+        for change in (dict(id=9), dict(permissions={"contents": "write", "issues": "write"})):
+            with patch.dict(self.app, change):
+                self.assertNotIn("acknowledgment", report(replies))
 
     def test_each_restriction_and_combined_rules(self):
         update = self.rules.pop()

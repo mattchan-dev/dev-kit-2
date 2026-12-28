@@ -38,7 +38,7 @@ def bypass_mode(ruleset, app_id):
 
 
 CLASSIC = "branch only: classic main push restriction"
-REVIEW = "branch only: main requires a PR without app bypass"
+REVIEW = "branch only: main requires a PR with approval and no app bypass"
 RESTRICTED = "branch only: main updates restricted"
 
 
@@ -89,10 +89,14 @@ def main_access(gh, repo, app):
             hidden.add(kind)
             continue
         mode = bypass_mode(detail, app["app_id"])
-        if mode == "none":
+        if mode != "none":
+            bypass.add(mode)
+        elif kind == "update":
             blocked.add(kind)
         else:
-            bypass.add(mode)
+            approvals = rule.get("parameters", {}).get("required_approving_review_count")
+            if type(approvals) is int and approvals > 0:
+                blocked.add(kind)
     if hidden == {"pull_request", "update"} and len(checked) == 1:
         number, detail = next(iter(checked.items()))
         stamp = detail["updated_at"]
@@ -128,13 +132,17 @@ def writers(gh, repo, suffix):
             if permissions.get("contents") != "write":
                 access = "unverified: administrative or unknown permissions"
             elif app["repository_selection"] == "all":
+                if type(app["id"]) is not int or app["id"] <= 0:
+                    raise errors.KitError("invalid installation ID")
                 access = main_access(gh, repo, app)
-                if (access == DIRECT or access.startswith(HIDDEN)) and type(app["id"]) is int and app["id"] > 0:
+                fields = [app["id"], app["app_id"], app["repository_selection"], permissions]
+                if access == DIRECT or access.startswith(HIDDEN):
                     metadata = gh._call("GET", "/repos/" + repo)
-                    if (metadata["private"] is (access == DIRECT) and metadata["full_name"] == repo
-                            and type(metadata["id"]) is int and metadata["id"] > 0 and metadata["default_branch"] == "main"):
-                        fields = [metadata["id"], app["id"], app["app_id"], app["repository_selection"], permissions]
-                        scope = hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest()
+                    if (metadata["private"] is not (access == DIRECT) or metadata["full_name"] != repo
+                            or type(metadata["id"]) is not int or metadata["id"] <= 0 or metadata["default_branch"] != "main"):
+                        raise errors.KitError("unexpected repository identity or visibility")
+                    fields.append(metadata["id"])
+                scope = hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest()
             else:
                 access = "unverified: Gatekeeper cannot confirm selected repository access"
         except UNAVAILABLE as exc:
