@@ -2,9 +2,11 @@
 import json
 import subprocess
 import tempfile
+import time
 import unittest
 import types
 from pathlib import Path
+from unittest import mock
 
 from harness import SandboxTest, git
 from kit import dashboard, review, runner
@@ -69,6 +71,24 @@ class ReadinessTest(SandboxTest):
         self.assertEqual(result["checked"], [{"pr": number, "ok": True}])
         published = json.loads(git(["show", "refs/kit/status:status.json"], self.sb.base))
         self.assertEqual(result["reviewer_readiness"], published["last_poll"]["reviewer_readiness"])
+
+    def test_broken_write_lock_prevents_connection_probes_on_repeated_polls(self):
+        state = Path(next(iter(self.sb.hosts.values()))).parent / "state"
+        state.mkdir(parents=True, exist_ok=True)
+        lock = Path(review.tested_path(str(state)) + ".lock")
+        lock.mkdir()
+        for _ in range(2):
+            result = self.sb.poll()
+            self.assertFalse(result["reviewer_readiness"][0]["ok"])
+            self.assertEqual(self.calls.read_text(), "")
+            published = json.loads(git(["show", "refs/kit/status:status.json"], self.sb.base))
+            self.assertEqual(result["reviewer_readiness"], published["last_poll"]["reviewer_readiness"])
+        self.sb.branch("normal-pr")
+        self.sb.commit({"app/util.py": "answer = 42\n"}, "Add normal helper")
+        number = self.sb.open_pr("Add normal helper")
+        result = self.sb.poll()
+        self.assertEqual(result["checked"], [{"pr": number, "ok": True}])
+        self.assertFalse(result["reviewer_readiness"][0]["ok"])
 
     def test_malformed_cache_records_are_recovered_without_stopping_pr_checks(self):
         self.sb.poll()
@@ -229,3 +249,69 @@ class CacheTest(unittest.TestCase):
                       "flag": dict(valid, automatic_advisory="no"), "valid": valid}
             path.write_text(json.dumps(broken))
             self.assertEqual(review.load_tested(folder), {"valid": valid})
+
+
+    def test_failed_result_write_reservation_prevents_second_probe(self):
+        with tempfile.TemporaryDirectory() as folder:
+            row = Row("reviewer", ["codex"], {"run": "codex", "version": "version", "trusted": "no"}, 1, "kit-settings")
+            calls = []
+            def run(command, prompt, cwd, timeout):
+                if command == "version":
+                    return 0, "1.0"
+                calls.append(command)
+                return 0, '{"session_id":"s","result":"OK"}'
+            real_write = review.write_tested
+            writes = []
+            def fail_final_write(state, data):
+                writes.append(data)
+                if len(writes) == 2:
+                    raise OSError("result write failed")
+                return real_write(state, data)
+            with mock.patch.object(review, "write_tested", side_effect=fail_final_write):
+                with self.assertRaises(OSError):
+                    review.check_advisory(row, run, folder, folder)
+            self.assertEqual(calls, ["codex"])
+            failure = review.check_advisory(row, run, folder, folder)
+            self.assertFalse(failure["ok"])
+            self.assertIn("could not be saved", failure["problems"][0])
+            self.assertEqual(calls, ["codex"])
+            review.save_tested(folder, row.name, review.test_tool(row, run, folder), row=row)
+            self.assertTrue(review.check_advisory(row, run, folder, folder)["ok"])
+            self.assertEqual(calls, ["codex", "codex"])
+
+    def test_manual_retry_during_advisory_probe_is_not_overwritten(self):
+        with tempfile.TemporaryDirectory() as folder:
+            row = Row("reviewer", ["codex"], {"run": "codex", "version": "version", "trusted": "no"}, 1, "kit-settings")
+            def run(command, prompt, cwd, timeout):
+                if command == "version":
+                    return 0, "1.0"
+                record = dict(review.load_tested(folder)[review.advisory_key(row)], automatic_advisory=False,
+                              at=time.time(), problems=["explicit manual retry failed"])
+                review.save_tested(folder, row.name, record, row=row)
+                return 0, '{"session_id":"s","result":"OK"}'
+            result = review.check_advisory(row, run, folder, folder)
+            self.assertFalse(result["ok"])
+            self.assertEqual(result["problems"], ["explicit manual retry failed"])
+            self.assertFalse(review.tested_tool(row, review.load_tested(folder), "1.0")[0])
+
+
+    def test_advisory_version_retest_respects_write_lock(self):
+        with tempfile.TemporaryDirectory() as folder:
+            row = Row("reviewer", ["codex"], {"run": "codex", "version": "version", "trusted": "no"}, 1, "kit-settings")
+            calls = []
+            version = ["1.0"]
+            def run(command, prompt, cwd, timeout):
+                if command == "version":
+                    return 0, version[0]
+                calls.append(command)
+                return 0, '{"session_id":"s","result":"OK"}'
+            review.save_tested(folder, row.name, review.test_tool(row, run, folder), row=row)
+            lock = Path(review.tested_path(folder) + ".lock")
+            lock.unlink()
+            lock.mkdir()
+            version[0] = "2.0"
+            ws = types.SimpleNamespace(host=types.SimpleNamespace(state_dir=lambda: folder))
+            for _ in range(2):
+                note = runner.retest_if_new_version(ws, row, run, folder, review.load_tested(folder))
+                self.assertIn("readiness could not finish", note)
+            self.assertEqual(calls, ["codex"])

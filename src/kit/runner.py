@@ -798,10 +798,16 @@ def retest_if_new_version(ws: Workspace, row: Any, run: review.ToolRunner, folde
         return ""
     if not version or version == before.get("version", ""):
         return ""
-    if row.opts.get("trusted") == "no" and review.advisory_record(row, tested, version):
-        return ""
-    result = review.test_tool(row, run, folder)
-    review.save_tested(ws.host.state_dir(), row.name, result, row=row)
+    if row.opts.get("trusted") == "no":
+        if review.advisory_record(row, tested, version):
+            return ""
+        try:
+            result = review.check_advisory(row, run, folder, ws.host.state_dir())
+        except (OSError, ValueError, errors.KitError) as exc:
+            return "%s readiness could not finish: %s" % (row.name, review.clean(str(exc), 300))
+    else:
+        result = review.test_tool(row, run, folder)
+        review.save_tested(ws.host.state_dir(), row.name, result, row=row)
     if result["ok"]:
         return "%s changed to version %s; the Runner re-ran `kit peer-review --test %s` and it passed" % (row.name, version, row.name)
     return "%s changed to version %s; the Runner re-ran `kit peer-review --test %s` and it failed (%s), so its reviews are advice only" % (

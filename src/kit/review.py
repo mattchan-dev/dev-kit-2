@@ -19,6 +19,7 @@ passed on this host for the tool's current version and the row's current command
 A PR whose author session is unknown gets an advisory review only. Owner-only-file changes need counting approvals
 from `option owner-only-review-tools N` different tools (default 1; 2 asks for a second model).
 """
+import contextlib
 import fcntl
 import hashlib
 import json
@@ -699,10 +700,23 @@ def load_tested(state_dir: str) -> Dict[str, Any]:
     return {key: record for key, record in data.items() if valid_tested_record(record)} if isinstance(data, dict) else {}
 
 
-def save_tested(state_dir: str, name: str, result: Dict[str, Any], row: Optional[Row] = None) -> None:
+@contextlib.contextmanager
+def tested_lock(state_dir: str):
     os.makedirs(state_dir, exist_ok=True)
     with open(tested_path(state_dir) + ".lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def write_tested(state_dir: str, data: Dict[str, Any]) -> None:
+    tmp = tested_path(state_dir) + ".tmp"
+    with open(tmp, "w") as handle:
+        json.dump(data, handle, indent=1, sort_keys=True)
+    os.replace(tmp, tested_path(state_dir))
+
+
+def save_tested(state_dir: str, name: str, result: Dict[str, Any], row: Optional[Row] = None) -> None:
+    with tested_lock(state_dir):
         data = load_tested(state_dir)
         if row is not None:
             previous = data.get(name) or {}
@@ -714,10 +728,21 @@ def save_tested(state_dir: str, name: str, result: Dict[str, Any], row: Optional
             result = dict(result, configuration=manual_key(row))
             data[manual_key(row)] = result
         data[name] = result
-        tmp = tested_path(state_dir) + ".tmp"
-        with open(tmp, "w") as handle:
-            json.dump(data, handle, indent=1, sort_keys=True)
-        os.replace(tmp, tested_path(state_dir))
+        write_tested(state_dir, data)
+
+
+def reserve_advisory(row: Row, state_dir: str, version: str) -> Tuple[Dict[str, Any], bool]:
+    with tested_lock(state_dir):
+        data = load_tested(state_dir)
+        existing = advisory_record(row, data, version)
+        if existing:
+            return existing, False
+        attempt = {"ok": False, "version": version, "checked_version": version, "command": command_hash(row),
+                   "at": time.time(), "automatic_advisory": True,
+                   "problems": ["reviewer probe was interrupted or its result could not be saved; retry manually"]}
+        data[advisory_key(row)] = attempt
+        write_tested(state_dir, data)
+        return attempt, True
 
 
 def check_advisory(row: Row, run: ToolRunner, folder: str, state_dir: str) -> Dict[str, Any]:
@@ -730,21 +755,20 @@ def check_advisory(row: Row, run: ToolRunner, folder: str, state_dir: str) -> Di
             version = ""
         if not version:
             return {"ok": False, "version": "", "problems": ["could not determine reviewer version"]}
-        result = advisory_record(row, load_tested(state_dir), version)
-        if result:
-            return result
+        attempt, should_probe = reserve_advisory(row, state_dir, version)
+        if not should_probe:
+            return attempt
         try:
             result = test_tool(row, run, folder)
         except (OSError, UnicodeDecodeError):
             result = {"ok": False, "version": version, "problems": ["reviewer probe could not finish"],
-                      "command": command_hash(row), "at": time.time()}
+                      "command": command_hash(row)}
         if result.get("version") != version:
             result["ok"] = False
             result["problems"].append("the reviewer version changed during the probe")
-        result["checked_version"] = version
-        result["automatic_advisory"] = True
+        result.update(checked_version=version, automatic_advisory=True, at=attempt["at"])
         save_tested(state_dir, key, result)
-        return result
+        return advisory_record(row, load_tested(state_dir), version) or result
 
 
 SAFE_PATH = "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
