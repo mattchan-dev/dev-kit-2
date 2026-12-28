@@ -195,6 +195,13 @@ def apply(plan, data, installed, receipt, setup):
     recover(installed, receipt)
 
 
+def install_approved(policy, machine, record, plan):
+    confirm(policy, machine, record)
+    data = rollout.artifact(plan)
+    require(confirm(policy, machine, record) == plan, "release changed during download")
+    apply(plan, data, LAUNCHER, RECEIPT, reconcile_jobs)
+
+
 def tick():
     require(osusers.FAKE_ENV not in os.environ and osusers.is_admin() and sys.flags.isolated and sys.flags.no_site and os.path.abspath(sys.argv[0]) == BOOTSTRAP,
             "use the enrolled, isolated bootstrap")
@@ -219,8 +226,7 @@ def tick():
         if record:
             plan = rollout.Release.from_settings(policy, record["commit"], record["tag"], record["checksum"])
             try:
-                confirm(policy, machine, record)
-                apply(plan, rollout.artifact(plan), LAUNCHER, RECEIPT, reconcile_jobs)
+                install_approved(policy, machine, record, plan)
             except Exception:
                 Path(RECEIPT + ".failed").write_text(plan.identity)
                 raise

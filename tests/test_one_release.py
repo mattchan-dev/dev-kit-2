@@ -55,6 +55,19 @@ class ApprovalTest(unittest.TestCase):
             confirm(dict(response, user={"login": "agent"}))
         with self.assertRaises(errors.KitError):
             confirm(commit="d"*40)
+        for withdrawn in (True, False):
+            state = [response, {"object": {"sha": self.plan.commit}}, {"tag_name": self.plan.tag}]
+            def download(plan):
+                if withdrawn:
+                    state[0] = dict(response, body="withdrawn")
+                else:
+                    state[2] = {"tag_name": "release-3"}
+                return b"fixture"
+            with mock.patch.object(releasehost, "public", side_effect=lambda _, path: state[0 if "issues" in path else 1 if "git/ref" in path else 2]), \
+                    mock.patch.object(rollout, "artifact", side_effect=download), mock.patch.object(releasehost, "apply") as apply:
+                with self.assertRaises(errors.KitError):
+                    releasehost.install_approved(POLICY, machine, record, self.plan)
+                apply.assert_not_called()
         machine.name.return_value = "unknown"
         with self.assertRaises(errors.KitError):
             confirm()
@@ -188,7 +201,17 @@ printf '%s' '{"session_id":"fresh","result":"## Implementation review\\nOK\\n## 
             ws.fetch()
             policy = ws.settings_at(tip)
             self.assertEqual(runner.release_tags(ws, policy, tip), [])
-            sb.fake("owner").add_comment(REPO, issue, "kit door yes " + identity)
+            owner = sb.fake("owner")
+            approval = owner.add_comment(REPO, issue, "kit door yes " + identity)
+            post = gh.add_comment
+            def withdraw(*args):
+                post(*args)
+                owner.edit_own_comment(REPO, approval, "withdrawn")
+            with mock.patch.object(gh, "add_comment", side_effect=withdraw), mock.patch.object(gh, "create_tag") as create:
+                with self.assertRaisesRegex(errors.KitError, "withdrawn"):
+                    runner.release_tags(ws, policy, tip)
+                create.assert_not_called()
+            owner.add_comment(REPO, issue, "kit door yes " + identity)
             with mock.patch.object(gh, "create_tag", side_effect=errors.KitError("offline")):
                 with self.assertRaises(errors.KitError):
                     runner.release_tags(ws, policy, tip)
@@ -212,6 +235,10 @@ printf '%s' '{"session_id":"fresh","result":"## Implementation review\\nOK\\n## 
             releases = FakeReleases()
             dist = os.path.join(sb.dir, "dist")
             publish_release.build_twice(sb.agent, plan.tag, dist, sys.executable)
+            with mock.patch.object(publish_release, "door_record", side_effect=[plan.checksum, None]):
+                with self.assertRaisesRegex(errors.KitError, "changed during publication"):
+                    publish_release.publish(sb.agent, plan.tag, False, "", policy, gh, REPO, releases, dist, say=lambda line: None)
+                self.assertFalse(releases.calls)
             for _ in range(2):
                 publish_release.publish(sb.agent, plan.tag, False, "", policy, gh, REPO, releases, dist, say=lambda line: None)
             self.assertEqual(len(releases.calls), 1)
