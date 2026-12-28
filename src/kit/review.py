@@ -437,6 +437,10 @@ def legacy_key(name: str, command: str) -> str:
     return "legacy:" + hashlib.sha256(json.dumps([name, command]).encode()).hexdigest()
 
 
+def legacy_name_key(name: str) -> str:
+    return "legacy-name:" + hashlib.sha256(name.encode()).hexdigest()
+
+
 def record_order(record: Dict[str, Any]) -> Tuple[int, float]:
     return record.get("generation", 0), record.get("at", 0)
 
@@ -452,18 +456,26 @@ def name_record(name: str, data: Dict[str, Any]) -> Dict[str, Any]:
     return record
 
 
+def legacy_fence(name: str, data: Dict[str, Any]) -> int:
+    previous = name_record(name, data)
+    current = previous.get("generation", 0) if not previous.get("configuration") and not previous.get("automatic_advisory") else 0
+    return max(current, (data.get(legacy_name_key(name)) or {}).get("generation", 0))
+
+
 def manual_record(row: Row, tested: Dict[str, Any]) -> Dict[str, Any]:
     key = manual_key(row)
+    fence = legacy_fence(row.name, tested)
     records = [r for r in (tested.get(key) or {}, name_record(row.name, tested),
                            tested.get(legacy_key(row.name, command_hash(row))) or {})
                if not r.get("automatic_advisory") and r.get("command") == command_hash(row)
-               and r.get("configuration", key) == key]
+               and r.get("configuration", key) == key and r.get("generation", 0) >= fence]
     return max(records, key=record_order, default={})
 
 
 def advisory_record(row: Row, tested: Dict[str, Any], version: Optional[str]) -> Dict[str, Any]:
+    fence = legacy_fence(row.name, tested)
     records = [r for r in (manual_record(row, tested), tested.get(advisory_key(row)) or {})
-               if r.get("command") == command_hash(row)]
+               if r.get("command") == command_hash(row) and r.get("generation", 0) >= fence]
     record = max(records, key=record_order, default={})
     if version is not None and record.get("checked_version", record.get("version")) != version:
         return {}
@@ -743,6 +755,9 @@ def preserve_legacy(name: str, data: Dict[str, Any]) -> None:
         key = legacy_key(name, previous["command"])
         if record_order(previous) >= record_order(data.get(key) or {}):
             data[key] = previous
+        fence = legacy_name_key(name)
+        if record_order(previous) >= record_order(data.get(fence) or {}):
+            data[fence] = previous
         data[name] = previous
 
 
@@ -792,7 +807,9 @@ def check_advisory(row: Row, run: ToolRunner, folder: str, state_dir: str) -> Di
                       "command": command_hash(row)}
         if result.get("version") != version:
             result["ok"] = False
-            result["problems"].append("the reviewer version changed during the probe")
+            result["problems"].append("the reviewer version changed during the probe from %r to %r" %
+                                      (version, result.get("version")))
+            result["version"] = version
         result.update(checked_version=version, automatic_advisory=True, at=attempt["at"], generation=attempt["generation"])
         save_tested(state_dir, key, result)
         current = advisory_record(row, load_tested(state_dir), version)
