@@ -187,3 +187,8 @@ printf '%s' '{"session_id":"fresh","result":"## Implementation review\\nOK\\n## 
                     releasehost.apply(plan, data, installed, receipt, lambda: None)
                     self.assertEqual(releasehost.probe(machine, gh, policy), {})
                     self.assertIn("verified on wsl-a", gh.list_comments(REPO, issue)[-1]["body"])
+            agent = sb.fake("agent")
+            request = agent.find_comment(REPO, issue, rollout.MARKER, "agent")
+            agent.edit_own_comment(REPO, request["id"], request["body"].split("\n", 1)[1])
+            with self.assertRaisesRegex(errors.KitError, "original rollout approval"):
+                publish_release.door_record(gh, REPO, policy, plan.tag, tip)

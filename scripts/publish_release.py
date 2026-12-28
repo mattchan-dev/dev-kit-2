@@ -128,7 +128,9 @@ def door_record(gh, repo: str, settings, tag: str, commit: str):
         if not result or result["outcome"] != "created":
             continue
         request = next((c for c in comments if c["id"] == int(result["request"])), None)
-        if request and request["body"].startswith(rollout.MARKER):
+        intent = "<!-- kit:release-start %s %s -->" % (result["request"], result["used"])
+        started = any(c["author"] == gatekeeper and c["body"] == intent for c in comments)
+        if request and (started or request["body"].startswith(rollout.MARKER)):
             asked = doors.TAG_REQUEST.search(request["body"])
             if asked and asked["tag"] == tag and not any(
                     plan.source == repo and plan.commit == commit and request_id == request["id"] and
