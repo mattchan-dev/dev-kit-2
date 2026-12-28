@@ -251,6 +251,58 @@ class CacheTest(unittest.TestCase):
             self.assertEqual(review.load_tested(folder), {"valid": valid})
 
 
+    def test_unreadable_cache_does_not_erase_certificates_or_start_probe(self):
+        with tempfile.TemporaryDirectory() as folder:
+            row = Row("reviewer", ["codex"], {"run": "codex", "version": "version", "trusted": "no"}, 1, "kit-settings")
+            trusted = Row("reviewer", ["other"], {"run": "other", "version": "version", "trusted": "yes"}, 1, "kit-settings")
+            calls = []
+            def run(command, prompt, cwd, timeout):
+                if command == "version":
+                    return 0, "1.0"
+                calls.append(command)
+                return 0, '{"session_id":"s","result":"OK"}'
+            review.save_tested(folder, trusted.name, review.test_tool(trusted, run, folder), row=trusted)
+            path = Path(review.tested_path(folder))
+            before = path.read_bytes()
+            real_open = open
+            def denied(file, mode="r", *args, **kwargs):
+                if str(file) == str(path) and mode == "r":
+                    raise PermissionError("cache read denied")
+                return real_open(file, mode, *args, **kwargs)
+            with mock.patch("builtins.open", side_effect=denied):
+                for _ in range(2):
+                    with self.assertRaises(PermissionError):
+                        review.check_advisory(row, run, folder, folder)
+                self.assertFalse(review.is_trusted(trusted, review.load_tested(folder), "1.0")[0])
+            self.assertEqual(path.read_bytes(), before)
+            self.assertEqual(calls, ["other"])
+            self.assertTrue(review.is_trusted(trusted, review.load_tested(folder), "1.0")[0])
+
+    def test_clock_rollback_preserves_new_probe_and_manual_retry_order(self):
+        with tempfile.TemporaryDirectory() as folder:
+            row = Row("reviewer", ["codex"], {"run": "codex", "version": "version", "trusted": "no"}, 1, "kit-settings")
+            calls, version, failed = [], ["1.0"], [False]
+            def run(command, prompt, cwd, timeout):
+                if command == "version":
+                    return 0, version[0]
+                calls.append(command)
+                return (7, "") if failed[0] else (0, '{"session_id":"s","result":"OK"}')
+            manual = review.test_tool(row, run, folder)
+            manual["at"] += 3600
+            review.save_tested(folder, row.name, manual, row=row)
+            version[0], failed[0] = "2.0", True
+            for _ in range(2):
+                self.assertFalse(review.check_advisory(row, run, folder, folder)["ok"])
+            self.assertEqual(calls, ["codex", "codex"])
+            failed[0] = False
+            review.save_tested(folder, row.name, review.test_tool(row, run, folder), row=row)
+            self.assertTrue(review.check_advisory(row, run, folder, folder)["ok"])
+            self.assertEqual(calls, ["codex"] * 3)
+            version[0] = "1.0"
+            self.assertTrue(review.check_advisory(row, run, folder, folder)["ok"])
+            self.assertTrue(review.check_advisory(row, run, folder, folder)["ok"])
+            self.assertEqual(calls, ["codex"] * 4)
+
     def test_failed_result_write_reservation_prevents_second_probe(self):
         with tempfile.TemporaryDirectory() as folder:
             row = Row("reviewer", ["codex"], {"run": "codex", "version": "version", "trusted": "no"}, 1, "kit-settings")
