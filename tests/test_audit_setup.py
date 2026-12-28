@@ -18,7 +18,6 @@ class AuditTest(unittest.TestCase):
                            rules=self.rules, bypass_actors=[dict(actor_type="Integration", actor_id=8, bypass_mode="always")])
         self.responses = {
             "/orgs/org/installations": dict(total_count=1, installations=[self.app]),
-            "/user/installations/3/repositories": dict(total_count=1, repositories=[dict(full_name="org/app")]),
             "/repos/org/app": dict(id=77, full_name="org/app", private=True, default_branch="main"),
             "/repos/org/app/branches/main": {"protected": True},
             "/repos/org/app/branches/main/protection": appaccess.NotFound("HTTP 404"),
@@ -28,6 +27,7 @@ class AuditTest(unittest.TestCase):
 
     def read(self, method, path):
         self.assertEqual(method, "GET")
+        self.assertFalse(path.startswith("/user/"))
         value = self.responses.get(path.split("?")[0], [])
         if isinstance(value, Exception):
             raise value
@@ -45,9 +45,7 @@ class AuditTest(unittest.TestCase):
     def test_restricted_writer_and_selected_scope(self):
         self.check_access(True, "branch writer")
         self.app["repository_selection"] = "selected"
-        self.check_access(True, "branch only")
-        self.responses["/user/installations/3/repositories"]["repositories"][0]["full_name"] = "org/other"
-        self.check_access(False, "unverified")
+        self.check_access(False, "Gatekeeper cannot confirm selected repository access")
 
     def test_bypass_modes_and_hidden_actors(self):
         for mode in ("always", "exempt", "pull_request"):
@@ -88,10 +86,13 @@ class AuditTest(unittest.TestCase):
         gh = github.RealGitHub(None, "gate[bot]")
         gh._call = self.read
         plan = Mock(repos=["org/app", "org/kit"])
+        gate = dict(self.app, id=27, app_id=28, app_slug="gate")
+        self.responses["/orgs/org/installations"] = dict(total_count=2, installations=[self.app, gate])
         with patch.object(audit, "host_credentials", return_value=[]) as credentials:
             report = audit.run(plan.repos, policy, None, gh)
             audit.release_warning(report, policy, gh, [])
             self.assertIn("FLAG", audit.render(report))
+            self.assertEqual(report["repos"]["org/app"][1]["role"], "Gatekeeper App")
             yes = dict(author="owner", id=7, body=report["command"], edited=False)
             for replies in ([], [dict(yes, author="other")], [dict(yes, edited=True)], [dict(yes, body="kit door yes")]):
                 with self.assertRaises(errors.KitError):
@@ -124,14 +125,25 @@ class AuditTest(unittest.TestCase):
             for change in (dict(id=91), dict(app_id=18), dict(permissions={"contents": "write", "issues": "write"})):
                 with patch.dict(self.app, change), self.assertRaises(errors.KitError):
                     audit.verify_release(plan, policy, None, gh, [yes])
-            with patch.dict(self.responses, {"/orgs/org/installations": dict(total_count=2, installations=[
-                    self.app, dict(self.app, app_slug="another", app_id=21, id=4)])}), self.assertRaises(errors.KitError):
+            with patch.dict(self.responses, {"/orgs/org/installations": dict(total_count=3, installations=[
+                    self.app, gate, dict(self.app, app_slug="another", app_id=21, id=4)])}), self.assertRaises(errors.KitError):
                 audit.verify_release(plan, policy, None, gh, [yes])
             for endpoint, value in (("/repos/org/app", dict(id=77, private=False, full_name="org/app", default_branch="main")),
                                     ("/repos/org/app/branches/main", errors.KitError("HTTP 403")),
                                     ("/repos/org/kit/branches/main", {"protected": False})):
                 with patch.dict(self.responses, {endpoint: value}), self.assertRaises(errors.KitError):
                     audit.verify_release(plan, policy, None, gh, [yes])
+
+    def test_warning_groups_only_repositories_with_the_same_writers(self):
+        from kit import settings
+        policy = settings.load_text("role owner github=owner\noption release-source org/kit\n"
+                                    "option release-repos org/kit,org/a,org/b,org/c\n")
+        writer = dict(kind="app", name="first", permission=appaccess.DIRECT, scope="snapshot", role="unexpected")
+        report = dict(ok=False, repos={"org/kit": [], "org/a": [writer], "org/b": [dict(writer, name="second")],
+                                      "org/c": [writer]})
+        audit.release_warning(report, policy, None, [])
+        self.assertIn("first can write directly to main in org/a, org/c.", report["warning"])
+        self.assertIn("second can write directly to main in org/b.", report["warning"])
 
     def test_scheduled_health_and_manual_audit_have_separate_verdicts(self):
         from kit import commands

@@ -18,15 +18,6 @@ def complete_page(gh, path, key):
     return rows
 
 
-def covers(gh, app, repo):
-    if app["repository_selection"] == "all":
-        return True
-    if app["repository_selection"] == "selected":
-        path = "/user/installations/%d/repositories" % app["id"]
-        return any(row["full_name"].lower() == repo.lower() for row in complete_page(gh, path, "repositories"))
-    return False
-
-
 def bypass_mode(ruleset, app_id):
     actors = ruleset["bypass_actors"]
     if not isinstance(actors, list):
@@ -136,7 +127,7 @@ def writers(gh, repo, suffix):
         try:
             if permissions.get("contents") != "write":
                 access = "unverified: administrative or unknown permissions"
-            elif covers(gh, app, repo):
+            elif app["repository_selection"] == "all":
                 access = main_access(gh, repo, app)
                 if (access == DIRECT or access.startswith(HIDDEN)) and type(app["id"]) is int and app["id"] > 0:
                     metadata = gh._call("GET", "/repos/" + repo)
@@ -145,7 +136,7 @@ def writers(gh, repo, suffix):
                         fields = [metadata["id"], app["id"], app["app_id"], app["repository_selection"], permissions]
                         scope = hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest()
             else:
-                access = "unverified: repository selection"
+                access = "unverified: Gatekeeper cannot confirm selected repository access"
         except UNAVAILABLE as exc:
             access = "unverified: " + (str(exc) if isinstance(exc, errors.KitError) else "incomplete GitHub data")
         yield {"kind": "app", "name": app["app_slug"] + suffix, "permission": access, "scope": scope,

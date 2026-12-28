@@ -40,9 +40,9 @@ def host_credentials(host: hostmod.Host) -> List[Dict[str, str]]:
     return found
 
 
-def run(repos: List[str], settings: Settings, host: hostmod.Host, gh: github.GitHub, gatekeeper="") -> Dict[str, object]:
+def run(repos: List[str], settings: Settings, host: hostmod.Host, gh: github.GitHub) -> Dict[str, object]:
     owner = settings.role_login("owner")
-    app = settings.role_login("gatekeeper", "app") or gatekeeper
+    app = settings.role_login("gatekeeper", "app") or gh.login
     app_login = (app + github.APP_SUFFIX) if app and not app.endswith(github.APP_SUFFIX) else app
     report = {"time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "repos": {}, "ok": True}
     extra = host_credentials(host)
@@ -91,10 +91,11 @@ def release_warning(report, policy, gh, comments=None):
     digest = hashlib.sha256(json.dumps([source, owner, snapshot], sort_keys=True).encode()).hexdigest()
     command = "kit acknowledge release-audit " + digest
     report["command"] = command
-    names = sorted({name for group in affected.values() for name in group})
-    reasons = []
-    if affected:
-        reasons.append("%s can write directly to main in %s." % (", ".join(names), ", ".join(sorted(affected))))
+    groups = {}
+    for repo, names in sorted(affected.items()):
+        groups.setdefault(tuple(sorted(names)), []).append(repo)
+    reasons = ["%s can write directly to main in %s." % (", ".join(names), ", ".join(projects))
+               for names, projects in groups.items()]
     if revisions:
         writers = sorted(row["name"] for row in repos[source] if row["role"] == "unexpected")
         reasons.append("%s has an %s for %s." % (source, next(iter(revisions)), ", ".join(writers)))
@@ -112,7 +113,7 @@ def release_warning(report, policy, gh, comments=None):
 
 
 def verify_release(plan, policy, machine, gh, comments=None):
-    report = run(list(plan.repos), policy, machine, gh, gh.login)
+    report = run(list(plan.repos), policy, machine, gh)
     release_warning(report, policy, gh, comments)
     if not report["ok"] and not report.get("acknowledgment"):
         raise errors.KitError("release blocked by permission audit; check kit audit --all")

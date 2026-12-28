@@ -148,7 +148,7 @@ Each run starts one session per PR whose open items are new: a new head, or a ne
 
 ### Known app access during Kit releases
 
-After setup, run `kit audit --all` as Gatekeeper on each enrolled host. Check that both show the same warning and command. Review every listed app and repository. For a hidden bypass list, open the source repository's **Settings → Rules → Rulesets** as Owner. Verify the named revision, the main branch restrictions and the bypass actors. Stop if you cannot verify them. The private repositories may still allow direct writes.
+After setup, run `kit audit --all` as Gatekeeper on each enrolled host. Check that both show the same warning and command. Review every listed app and repository. For a hidden bypass list, open the source repository's **Settings → Rules → Rulesets** as Owner. Verify the named revision, the main branch restrictions and the bypass actors. Stop if you cannot verify them. The private repositories may still allow direct writes. Gatekeeper cannot use its installation token to list another app’s selected repositories. That scope stays unverified and ineligible for acknowledgment.
 
 To accept exactly those risks for verified Kit releases, post the printed `kit acknowledge release-audit <digest>` command as a new Owner comment in the source door issue. Delete it to withdraw. A changed snapshot needs a new comment. Each release still needs its own exact approval. This grants no GitHub access.
 
