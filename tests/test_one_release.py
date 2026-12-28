@@ -104,6 +104,13 @@ class ApprovalTest(unittest.TestCase):
                 apply(data)
 
 
+    def test_failed_last_job_is_unhealthy_even_when_scheduled(self):
+        for system, output in (("macos", "last exit code = 1"), ("linux", "exit-code")):
+            with mock.patch.object(releasehost.subprocess, "run", return_value=mock.Mock(stdout=output)):
+                with self.assertRaisesRegex(errors.KitError, "last execution"):
+                    releasehost.check_execution(system, "poll", ["fixture"])
+
+
     def test_changed_job_requires_admin_review(self):
         with tempfile.TemporaryDirectory() as folder:
             job = Path(folder, "fixture.timer")
@@ -111,7 +118,7 @@ class ApprovalTest(unittest.TestCase):
             system.name = "linux"
             system.job_files.return_value = ({str(job): "fixture"}, [])
             with mock.patch.object(releasehost.hostsetup, "host_os", return_value=system), \
-                    mock.patch.object(releasehost.hostsetup, "run_commands"), mock.patch.object(releasehost.subprocess, "run"):
+                    mock.patch.object(releasehost.hostsetup, "run_commands"), mock.patch.object(releasehost.subprocess, "run", return_value=mock.Mock(stdout="success")):
                 releasehost.reconcile_jobs()
                 self.assertEqual(job.read_text(), "fixture")
                 job.write_text("unexpected")
@@ -287,7 +294,13 @@ printf '%s' '{"session_id":"fresh","result":"## Implementation review\\nOK\\n## 
                         self.assertEqual(releasehost.probe(machine, gh, policy), {})
                     self.assertIn("verified on wsl-a", gh.list_comments(REPO, issue)[-1]["body"])
                     Path(receipt).unlink()
-                    self.assertTrue(releasehost.probe(machine, gh, policy))
+                    Path(installed).write_bytes(Path(sb.kit).read_bytes())
+                    for _ in range(2):
+                        with self.assertRaisesRegex(errors.KitError, "receipt"):
+                            releasehost.probe(machine, gh, policy)
+                        with self.assertRaisesRegex(errors.KitError, "receipt"):
+                            releasehost.apply(plan, data, installed, receipt, lambda: None)
+                        self.assertEqual(Path(installed).read_bytes(), Path(sb.kit).read_bytes())
                     self.assertIn("unverified", gh.list_comments(REPO, issue)[-1]["body"])
                     Path(receipt).write_text(plan.identity)
                     with mock.patch.object(releasehost, "checked_pins", side_effect=errors.KitError("still awaits its pin")):

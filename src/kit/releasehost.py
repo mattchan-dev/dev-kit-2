@@ -2,6 +2,7 @@
 import fcntl
 import json
 import os
+import re
 import subprocess
 import sys
 import urllib.request
@@ -33,6 +34,11 @@ def checked_pins(machine, gh, policy, plan):
         plan.verify(data)
 
 
+def consistent_receipt(receipt):
+    history = Path(receipt + ".history")
+    return not history.exists() or (Path(receipt).exists() and history.read_bytes() == Path(receipt).read_bytes())
+
+
 def probe(machine, gh, policy):
     source = policy.option("release-source")
     plan = rollout.published(gh, policy, machine, source)
@@ -44,6 +50,10 @@ def probe(machine, gh, policy):
     require(approved, "release approval missing")
     marker = "<!-- kit:release-host %s %s -->" % (plan.identity, machine.name())
     installed = Path(RECEIPT).is_file() and Path(RECEIPT).read_text() == plan.identity
+    if not consistent_receipt(RECEIPT):
+        gh.upsert_comment(source, issue, marker, marker + "\n%s unverified on %s. Administrator must check the installation receipt." %
+                          (plan.tag, machine.name()))
+        raise errors.KitError("missing or changed installation receipt")
     if not installed:
         previous = gh.find_comment(source, issue, marker, gh.login)
         if previous and " verified on " in previous["body"]:
@@ -91,6 +101,19 @@ def confirm(policy, machine, record):
     return plan
 
 
+def check_execution(system, name, check):
+    if system == "macos":
+        output = subprocess.run(check, check=True, capture_output=True, text=True).stdout
+        last = re.search(r"^\s*last exit (?:code|status) = (.+)$", output, re.M)
+        require((not last or last[1].strip() in ("0", "(never exited)")) and "last terminating signal =" not in output,
+                name + " failed on its last execution")
+    else:
+        subprocess.run(check, check=True, stdout=subprocess.DEVNULL)
+        result = subprocess.run(["systemctl", "show", "kit-" + name + ".service", "--property=Result", "--value"],
+                                capture_output=True, text=True, check=True)
+        require(result.stdout.strip() == "success", name + " failed on its last execution")
+
+
 def reconcile_jobs(repair=True):
     system = hostsetup.host_os("auto", host.DEFAULT_USERS)
     files, commands = system.job_files(system.python)
@@ -114,7 +137,7 @@ def reconcile_jobs(repair=True):
         else:
             check = ["systemctl", "is-active", "--quiet", "kit-" + name + (".service" if schedule == "always" else ".timer")]
             subprocess.run(["systemctl", "is-enabled", "--quiet", check[-1]], check=True)
-        subprocess.run(check, check=True, stdout=subprocess.DEVNULL)
+        check_execution(system.name, name, check)
 
 
 def recover(installed, receipt):
@@ -128,6 +151,11 @@ def recover(installed, receipt):
         require(current in (before, after), "administrator changed the launcher during setup")
         if current == after:
             launcher.install_bytes(installed, backup.read_bytes(), before)
+    else:
+        history = Path(receipt + ".history.new")
+        history.write_text(identity)
+        history.chmod(0o644)
+        history.replace(receipt + ".history")
     pending.unlink()
     backup.unlink(missing_ok=True)
 
@@ -135,6 +163,8 @@ def recover(installed, receipt):
 def apply(plan, data, installed, receipt, setup):
     recover(installed, receipt)
     plan.verify(data)
+    require(consistent_receipt(receipt),
+            "administrator must verify the missing or changed installation receipt")
     previous = Path(installed).read_bytes()
     if Path(receipt).exists() and Path(receipt).read_text() == plan.identity:
         require(previous == data, "launcher changed after installation. Check for an administrator rollback")
