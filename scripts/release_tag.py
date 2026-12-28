@@ -97,15 +97,26 @@ def post_request(settings, tag: str, commit: str, checksum: str) -> int:
 
 def main() -> int:
     try:
-        if sys.argv[1:]:
+        prepare = sys.argv[1:] == ["--prepare"]
+        if sys.argv[1:] and not prepare:
             refuse("takes no arguments")
         upstream = prcmd.upstream_remote(ROOT)
         with open(os.path.join(ROOT, "kit-settings"), encoding="utf-8") as handle:
             settings = load_text(handle.read())
         commit = target_tip(upstream, settings)
         tag = next_tag(upstream)
+        if prepare:
+            from kit import certs, rollout
+            certs.fetch(ROOT, upstream)
+            rollout.certified(ROOT, prcmd.detect_repo(ROOT, settings), commit)
         run_tests()
         checksum = build_twice(tag)
+        if prepare:
+            target_tip(upstream, settings)
+            if tag != next_tag(upstream):
+                refuse("the next tag changed while testing")
+            print(rollout.request(ROOT, settings, github.for_role("agent"), tag, commit, checksum))
+            return 0
         issue = post_request(settings, tag, commit, checksum)
     except (errors.KitError, subprocess.CalledProcessError) as exc:
         print(str(exc), file=sys.stderr)

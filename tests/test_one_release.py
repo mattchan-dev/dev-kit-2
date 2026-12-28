@@ -1,0 +1,189 @@
+"""Exercise the release with a local Agent, GitHub, Gatekeeper, reviewer and service fixture."""
+import os
+import re
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from harness import SandboxTest, git, pyz
+from kit import errors, host, lockfile, releasehost, rollout, runner
+from kit.settings import load_text
+from proofs.release_door import DOOR, python39_shim, scratch_files
+from verify import REPO, GATEKEEPER
+from test_publish_release import FakeReleases, publish_release
+
+OPTIONS = """option release-source org/app
+option release-repos org/app
+option release-hosts wsl-a
+"""
+POLICY = load_text("role owner github=owner\nrole agent github=agent\n" + OPTIONS + DOOR)
+
+
+class ApprovalTest(unittest.TestCase):
+    def setUp(self):
+        self.plan = rollout.Release.from_settings(POLICY, "a" * 40, "release-2", "sha256:" + "b" * 64)
+        self.request = dict(author="agent", id=1, body=self.plan.request())
+        self.yes = dict(author="owner", id=2, body="kit door yes " + self.plan.identity)
+
+    def test_owner_must_approve_the_exact_request_after_it_is_posted(self):
+        self.assertEqual(list(rollout.authorized(POLICY, [self.request, self.yes])), [(self.plan, 1, 2)])
+        for bad in (dict(author="agent"), dict(edited=True), dict(body="kit door yes release-tag")):
+            self.assertFalse(list(rollout.authorized(POLICY, [self.request, {**self.yes, **bad}])))
+        self.assertFalse(list(rollout.authorized(POLICY, [self.yes, self.request])))
+        for change in (dict(commit="f"*40), dict(tag="release-3"), dict(checksum="sha256:" + "c"*64),
+                       dict(repos=("org/app", "org/extra")), dict(hosts=("mac",))):
+            request = dict(self.request, body=self.plan._replace(**change).request())
+            self.assertFalse(list(rollout.authorized(POLICY, [request, self.yes])))
+
+    def test_host_refuses_wrong_identity_tag_and_scope(self):
+        machine = mock.Mock()
+        machine.repos.return_value = [mock.Mock()]
+        machine.repos.return_value[0].name = REPO
+        machine.name.return_value = "wsl-a"
+        record = dict(tag=self.plan.tag, checksum=self.plan.checksum, commit=self.plan.commit, approval=2, issue=1)
+        response = dict(user={"login": "owner"}, created_at=1, updated_at=1, body=self.yes["body"],
+                        issue_url="https://api.github.com/repos/org/app/issues/1")
+        def confirm(reply=response, commit=self.plan.commit):
+            with mock.patch.object(releasehost, "public", side_effect=[reply, {"object": {"sha": commit}}, {"tag_name": self.plan.tag}]):
+                return releasehost.confirm(POLICY, machine, record)
+        self.assertEqual(confirm(), self.plan)
+        with self.assertRaises(errors.KitError):
+            confirm(dict(response, user={"login": "agent"}))
+        with self.assertRaises(errors.KitError):
+            confirm(commit="d"*40)
+        machine.name.return_value = "unknown"
+        with self.assertRaises(errors.KitError):
+            confirm()
+
+    def test_privileged_command_refuses_an_unenrolled_caller(self):
+        with mock.patch.object(releasehost.subprocess, "run") as command, self.assertRaises(errors.KitError):
+            releasehost.tick()
+        command.assert_not_called()
+
+    def test_host_never_executes_an_artifact_or_accepts_an_altered_copy(self):
+        data = Path(pyz("release-2")).read_bytes()
+        plan = self.plan._replace(checksum=lockfile.checksum(data))
+        with tempfile.TemporaryDirectory() as folder:
+            installed = Path(folder, "launcher")
+            receipt = Path(folder, "receipt")
+            old = Path(pyz("release-1")).read_bytes()
+            installed.write_bytes(old)
+            setup = mock.Mock(side_effect=OSError("job failed"))
+            def apply(blob):
+                releasehost.apply(plan, blob, str(installed), str(receipt), setup)
+            with self.assertRaises(errors.KitError):
+                apply(data + b"change")
+            setup.assert_not_called()
+            with self.assertRaises(OSError):
+                apply(data)
+            self.assertEqual(installed.read_bytes(), old)
+            self.assertFalse(receipt.exists())
+            setup.side_effect = None
+            apply(data)
+            apply(data)
+            self.assertEqual(setup.call_count, 2)
+            self.assertEqual(installed.read_bytes(), data)
+            installed.write_bytes(old)
+            with self.assertRaises(errors.KitError):
+                apply(data)
+
+
+class RoundTripTest(SandboxTest):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        tool = Path(folder.name, "review")
+        tool.write_text("""cat >/dev/null
+printf '%s' '{"session_id":"fresh","result":"## Implementation review\\nOK\\n## Design review\\nOK\\nVERDICT: approve"}'
+""")
+        self.extra_settings = OPTIONS + DOOR + 'reviewer codex run="sh %s" version="echo 1.0" trusted=no\n' % tool
+        self.extra_files = scratch_files()
+        super().setUp()
+
+    def test_release_and_pin(self):
+        sb = self.sb
+        sb.branch("source")
+        sb.commit({"docs/API.md": "# Revised API\n"}, "Prepare source")
+        number = sb.open_pr("Prepare source")
+        sb.approve(number)
+        first = sb.poll()
+        self.assertIn(number, first["merged"], first)
+        tip = sb.main_tip()
+        git(["tag", "release-1", tip], sb.base)
+        sb.branch("request")
+        with mock.patch.dict(os.environ):
+            python39_shim(sb.dir)
+            result = sb.kit_run(["release"], sb.agent, "agent")
+        identity = re.search("kit door yes ([a-f0-9]{64})", result.stdout)[1]
+        gh = sb.fake(GATEKEEPER)
+        issue = gh.find_issue(REPO, rollout.doors.ISSUE_TITLE)
+        with mock.patch.dict(os.environ, sb.env(GATEKEEPER), clear=True):
+            machine = host.load()
+            ws = runner.Workspace(REPO, gh, machine)
+            ws.fetch()
+            policy = ws.settings_at(tip)
+            self.assertEqual(runner.release_tags(ws, policy, tip), [])
+            sb.fake("owner").add_comment(REPO, issue, "kit door yes " + identity)
+            with mock.patch.object(gh, "create_tag", side_effect=errors.KitError("offline")):
+                with self.assertRaises(errors.KitError):
+                    runner.release_tags(ws, policy, tip)
+            self.assertTrue(runner.release_tags(ws, policy, tip)[0]["created"])
+            self.assertEqual(runner.release_tags(ws, policy, tip), [])
+            plan = rollout.published(gh, policy, machine, REPO)
+            self.assertEqual(plan.identity, identity)
+            git(["fetch", "upstream", "tag", plan.tag], sb.agent)
+            releases = FakeReleases()
+            dist = os.path.join(sb.dir, "dist")
+            publish_release.build_twice(sb.agent, plan.tag, dist, sys.executable)
+            for _ in range(2):
+                publish_release.publish(sb.agent, plan.tag, False, "", policy, gh, REPO, releases, dist, say=lambda line: None)
+            self.assertEqual(len(releases.calls), 1)
+            data = releases.published[plan.tag]["kit.pyz"]
+            with mock.patch.object(rollout.upgrade, "fetch", return_value=b"altered"):
+                with self.assertRaises(errors.KitError):
+                    rollout.pin(ws, policy, plan)
+            with mock.patch.object(rollout.upgrade, "fetch", return_value=data):
+                with mock.patch.object(gh, "create_pr", side_effect=errors.KitError("offline")):
+                    with self.assertRaises(errors.KitError):
+                        rollout.pin(ws, policy, plan)
+                ws.fetch()
+                opened = rollout.pin(ws, policy, plan)
+                self.assertEqual(rollout.pin(ws, policy, plan), opened)
+                pin = gh.find_pr(REPO, plan.branch)
+                ws.fetch()
+                with self.assertRaises(errors.KitError):
+                    releasehost.checked_pins(machine, gh, policy, plan)
+                with self.assertRaises(errors.KitError):
+                    runner.merge(ws, pin["number"])
+                with ws.worktree("negative", pin["head_sha"]) as folder:
+                    git(["update-index", "--chmod=+x", "kit.lock"], folder)
+                    with self.assertRaises(errors.KitError):
+                        rollout.matching_files(ws, tip, git(["write-tree"], folder), plan)
+                    git(["restore", "--staged", "kit.lock"], folder)
+                    for name in ("kit.lock", "kit.pyz", "unexpected"):
+                        with open(os.path.join(folder, name), "ab") as handle:
+                            handle.write(b"bad")
+                        git(["add", name], folder)
+                        with self.assertRaises(errors.KitError):
+                            rollout.matching_files(ws, tip, git(["write-tree"], folder), plan)
+                        git(["restore", "--staged", name], folder)
+                result = runner.check_pr(ws, machine, pin["number"], False)
+                self.assertTrue(result["checked"][0]["ok"], result)
+                with mock.patch.object(runner, "reviews_for", return_value=[]), self.assertRaises(errors.KitError):
+                    runner.merge(ws, pin["number"])
+                with mock.patch.object(gh, "reviews", return_value=[dict(user="owner", state="CHANGES_REQUESTED")]):
+                    with self.assertRaisesRegex(errors.KitError, "Owner review"):
+                        runner.merge(ws, pin["number"])
+                runner.merge(ws, pin["number"])
+                self.assertEqual(rollout.pin(ws, policy, plan), "pinned")
+                record = releasehost.probe(machine, gh, policy)
+                self.assertEqual(record["tag"], plan.tag)
+                receipt = os.path.join(sb.dir, "receipt")
+                installed = os.path.join(sb.dir, "installed")
+                Path(installed).write_bytes(Path(sb.kit).read_bytes())
+                with mock.patch.object(releasehost, "RECEIPT", receipt), mock.patch.object(releasehost, "LAUNCHER", installed):
+                    releasehost.apply(plan, data, installed, receipt, lambda: None)
+                    self.assertEqual(releasehost.probe(machine, gh, policy), {})
+                    self.assertIn("verified on wsl-a", gh.list_comments(REPO, issue)[-1]["body"])

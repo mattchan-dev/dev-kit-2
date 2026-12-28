@@ -38,6 +38,21 @@ Nothing opens a one-way door except `kit door yes <id>`. Before it runs, the kit
 
 Everything the kit posts to the issue (the command, the message, the `used` note) is scrubbed of secrets first; the issue may be public.
 
+### One approval for enrolled projects
+
+Run `kit release` as the Agent in a clean worktree at the certified tip of the source repository. It runs the release tests and builds twice. Review the commit, next tag, SHA-256, projects and hosts in **kit: door requests**. Reply from the Owner account with the full line shown. The request uses a long ID so that any change to those details needs another decision. An ordinary door approval cannot authorize a rollout.
+
+The Runner tags the certified tip. GitHub Actions builds again and checks the artifact against the request. Each active Runner checks the download, opens a two-file PR, and applies the release approval only to that exact pin. Reviewers must finish and approve. Existing trusted review requirements still apply. The Runner also checks its own generated rules and status sections against a fresh render. A failed check, unexpected change or unresolved finding stops that pin. A moved base requires a new certificate.
+
+**Enrollment happens once, using the old process.** Publish the first capable version through the manual door below. Obtain Owner review for the initial pin and for the three matching options in each project's kit-settings. Use the exact release-source, release-repos and release-hosts values from the source. Only list repositories and host names suitable for the public release issue. All must share the Owner, Agent and Gatekeeper and use main. Every host must register all the listed projects. Keep both review and the existing tag protection enabled.
+
+Once all initial pins merge, the administrator updates the launcher and applies host setup on each machine. For automatic updates an administrator must separately enroll a trusted copy of the verified bootstrap. No sudo rule is added.
+
+- Copy the reviewed, checksum-verified initial archive to `/etc/kit/release.pyz` as a regular root-owned file, separate from the live launcher. Create `/etc/kit/release.policy` with only the matching Owner and Agent role rows and the three release options. Use root-owned files and directories without group or other write access and allow the Gatekeeper to read them. Use the standard service accounts. A user-writable launcher directory requires manual administration.
+- Schedule the fixed command `/usr/bin/python3 -I -S /etc/kit/release.pyz host release-update` as root every ten minutes using launchd on macOS or a systemd timer on Linux. Use the root-managed system Python with Python 3.9 or later. Review the frozen bootstrap separately before changing it. Never schedule the live launcher or a checkout as root.
+- The frozen bootstrap drops privileges for Git operations, checks every signed pin, verifies the public GitHub approval and tag, and checks the release download independently. It replaces only the launcher and reconciles its own scheduled jobs. Changed job definitions require administrator review. When setup fails it restores the previous launcher.
+- The existing issue records pin blockers and each host's verification. Wait for both host confirmations. A missing report means unverified. Check the Runner's last poll, the release workflow and the host scheduler log if progress stops. Rerun the failed publication job for the same tag, or let the next poll retry. Before a manual rollback, suspend the updater, close any pending pin PRs and use the normal kit upgrade rollback path. A closed release PR requires manual repair.
+
 ### Releasing the kit (the release-tag door)
 
 This repo tags each kit release as `release-N` on `main`, and kit.pyz is published from that tag. The Agent cannot write tags, so the Gatekeeper tags, and only after the Owner's yes:

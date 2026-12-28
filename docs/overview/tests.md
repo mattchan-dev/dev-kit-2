@@ -175,3 +175,5 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 - `verify.py`: the reusable verify driver: `Drive` runs a scenario on the harness Sandbox and writes the user's log; `verify.py list` names the proofs built on it.
 
 - `verify.sh`: runs `verify.py`; the `verify` row names it, so `kit verify -- <scenario>` reaches the driver.
+
+- `test_one_release.py` and `proofs/one_release.py` exercise an approved release, pin and host update using a local GitHub fixture.
