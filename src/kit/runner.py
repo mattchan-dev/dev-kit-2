@@ -628,20 +628,33 @@ def reviewer_setup(host: hostmod.Host, gh: github.GitHub) -> Tuple[review.ToolRu
     return review.host_runner(None if same_user else host.users().get("reviewer")), isolated
 
 
-def advisory_readiness(ws: Workspace, settings: Settings) -> List[Dict[str, Any]]:
+def advisory_failure(tool: str, exc: Exception) -> Dict[str, Any]:
+    return {"tool": tool, "ok": False, "version": "", "at": time.time(),
+            "problems": ["readiness check could not finish: " + review.clean(str(exc), 300)]}
+
+
+def advisory_readiness(ws: Workspace, settings: Settings, tip: str) -> List[Dict[str, Any]]:
     rows = [r for r in review.reviewers(settings) if r.opts.get("trusted") == "no" and r.opts.get("version")]
     if not rows:
         return []
-    run, isolated = reviewer_setup(ws.host, ws.gh)
-    if not isolated:
-        return []
-    folder = runas.shared_dir("kit-review-test-")
+    try:
+        if ws.pin_commit() != tip:
+            return []
+        run, isolated = reviewer_setup(ws.host, ws.gh)
+        if not isolated:
+            return []
+        folder = runas.shared_dir("kit-review-test-")
+    except (OSError, ValueError, errors.KitError) as exc:
+        return [advisory_failure(row.name, exc) for row in rows]
     try:
         results = []
         for row in rows:
-            r = review.check_advisory(row, run, folder, ws.host.state_dir())
-            results.append({"tool": row.name, "ok": r["ok"], "version": review.clean(r["version"], 200),
-                            "at": r.get("at"), "problems": [review.clean(p, 300) for p in r.get("problems", [])]})
+            try:
+                r = review.check_advisory(row, run, folder, ws.host.state_dir())
+                results.append({"tool": row.name, "ok": r["ok"], "version": review.clean(r["version"], 200),
+                                "at": r.get("at"), "problems": [review.clean(p, 300) for p in r.get("problems", [])]})
+            except (OSError, ValueError, errors.KitError) as exc:
+                results.append(advisory_failure(row.name, exc))
         return results
     finally:
         shutil.rmtree(folder, ignore_errors=True)
@@ -776,7 +789,7 @@ def retest_if_new_version(ws: Workspace, row: Any, run: review.ToolRunner, folde
     say so; the Owner's trusted=yes is still what makes it count."""
     if not row.opts.get("version"):
         return ""
-    before = tested.get(row.name) or {}
+    before = review.manual_record(row, tested)
     if not before.get("ok") or before.get("automatic_advisory") or before.get("command") != review.command_hash(row):
         return ""
     try:
@@ -788,7 +801,7 @@ def retest_if_new_version(ws: Workspace, row: Any, run: review.ToolRunner, folde
     if row.opts.get("trusted") == "no" and review.advisory_record(row, tested, version):
         return ""
     result = review.test_tool(row, run, folder)
-    review.save_tested(ws.host.state_dir(), row.name, result)
+    review.save_tested(ws.host.state_dir(), row.name, result, row=row)
     if result["ok"]:
         return "%s changed to version %s; the Runner re-ran `kit peer-review --test %s` and it passed" % (row.name, version, row.name)
     return "%s changed to version %s; the Runner re-ran `kit peer-review --test %s` and it failed (%s), so its reviews are advice only" % (
@@ -1339,9 +1352,9 @@ def poll(repo: str, host: hostmod.Host, gh: Optional[github.GitHub] = None, judg
         ws.fetch_published_status()
         return summary
     summary["actions"] = sweep(ws, settings)
-    if any(r.opts.get("trusted") == "no" and r.opts.get("version") for r in review.reviewers(settings)):
-        if ws.pin_commit() == tip:
-            summary["reviewer_readiness"] = advisory_readiness(ws, settings)
+    readiness = advisory_readiness(ws, settings, tip)
+    if readiness:
+        summary["reviewer_readiness"] = readiness
     try:
         summary["release_tags"] = release_tags(ws, settings, tip)
     except errors.KitError as exc:

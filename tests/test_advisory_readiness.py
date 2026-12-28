@@ -1,12 +1,14 @@
 """The regular Gatekeeper poll checks advisory reviewer readiness even without a PR."""
+import json
+import subprocess
 import tempfile
 import unittest
 import types
 from pathlib import Path
 
-from harness import SandboxTest
+from harness import SandboxTest, git
 from kit import dashboard, review, runner
-from kit.settings import Row
+from kit.settings import Row, load_text
 
 
 class ReadinessTest(SandboxTest):
@@ -51,6 +53,23 @@ class ReadinessTest(SandboxTest):
         self.assertTrue(self.sb.poll()["reviewer_readiness"][0]["ok"])
         self.assertEqual(self.calls.read_text(), "xxx")
 
+    def test_readiness_lock_failure_does_not_stop_normal_pr_checks(self):
+        self.sb.poll()
+        row = review.reviewers(load_text(self.extra_settings))[0]
+        state = Path(next(iter(self.sb.hosts.values()))).parent / "state"
+        lock = state / (review.advisory_key(row).replace(":", "-") + ".lock")
+        lock.unlink()
+        lock.mkdir()
+        self.sb.branch("normal-pr")
+        self.sb.commit({"app/util.py": "answer = 42\n"}, "Add normal helper")
+        number = self.sb.open_pr("Add normal helper")
+        result = self.sb.poll()
+        self.assertFalse(result["reviewer_readiness"][0]["ok"])
+        self.assertIn("readiness check could not finish", result["reviewer_readiness"][0]["problems"][0])
+        self.assertEqual(result["checked"], [{"pr": number, "ok": True}])
+        published = json.loads(git(["show", "refs/kit/status:status.json"], self.sb.base))
+        self.assertEqual(result["reviewer_readiness"], published["last_poll"]["reviewer_readiness"])
+
 
 class CacheTest(unittest.TestCase):
     def test_auto_readiness_is_not_a_trusted_certificate_and_never_crosses_configuration(self):
@@ -78,7 +97,54 @@ class CacheTest(unittest.TestCase):
             self.assertFalse(review.is_trusted(row("one", "yes"), {"codex": records[review.advisory_key(first)]}, "1.0")[0])
             manual = review.test_tool(first, run, folder)
             manual["version"] = "0.9"
+            manual["at"] = records[review.advisory_key(first)]["at"] - 1
             review.save_tested(folder, "codex", manual)
             ws = types.SimpleNamespace(host=types.SimpleNamespace(state_dir=lambda: folder))
             self.assertEqual(runner.retest_if_new_version(ws, first, run, folder, review.load_tested(folder)), "")
             self.assertEqual(calls, ["one", "two", "one"])
+
+
+    def test_manual_success_and_failure_survive_retries_of_another_configuration(self):
+        with tempfile.TemporaryDirectory() as folder:
+            def row(command):
+                return Row("reviewer", ["codex"], {"run": command, "version": "version", "trusted": "no"}, 1, "kit-settings")
+
+            failing = {"a"}
+            calls = []
+            def run(command, prompt, cwd, timeout):
+                if command == "version":
+                    return 0, "1.0"
+                calls.append(command)
+                return (7, "") if command in failing else (0, '{"session_id":"s","result":"OK"}')
+
+            a, b = row("a"), row("b")
+            self.assertFalse(review.check_advisory(a, run, folder, folder)["ok"])
+            self.assertTrue(review.check_advisory(b, run, folder, folder)["ok"])
+            failing.clear()
+            review.save_tested(folder, a.name, review.test_tool(a, run, folder), row=a)
+            failing.add("b")
+            review.save_tested(folder, b.name, review.test_tool(b, run, folder), row=b)
+            self.assertTrue(review.check_advisory(a, run, folder, folder)["ok"])
+            self.assertFalse(review.check_advisory(b, run, folder, folder)["ok"])
+            failing.clear()
+            review.save_tested(folder, a.name, review.test_tool(a, run, folder), row=a)
+            self.assertFalse(review.check_advisory(b, run, folder, folder)["ok"])
+            self.assertFalse(review.tested_tool(b, review.load_tested(folder), "1.0")[0])
+            self.assertEqual(calls, ["a", "b", "a", "b", "a"])
+
+    def test_timeout_preserves_version_and_invalidates_earlier_advisory_pass(self):
+        with tempfile.TemporaryDirectory() as folder:
+            row = Row("reviewer", ["codex"], {"run": "codex", "version": "version", "trusted": "no"}, 1, "kit-settings")
+            def ready(command, prompt, cwd, timeout):
+                return (0, "1.0") if command == "version" else (0, '{"session_id":"s","result":"OK"}')
+            def timed_out(command, prompt, cwd, timeout):
+                if command == "version":
+                    return 0, "1.0"
+                raise subprocess.TimeoutExpired(command, timeout)
+            self.assertTrue(review.check_advisory(row, ready, folder, folder)["ok"])
+            result = review.test_tool(row, timed_out, folder)
+            self.assertEqual(result["version"], "1.0")
+            self.assertFalse(result["ok"])
+            review.save_tested(folder, row.name, result, row=row)
+            self.assertFalse(review.check_advisory(row, ready, folder, folder)["ok"])
+            self.assertFalse(review.tested_tool(row, review.load_tested(folder), "1.0")[0])

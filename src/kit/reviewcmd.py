@@ -163,7 +163,7 @@ def cmd_peer_review(args) -> int:
             result = review.test_tool(row, tool_runner, folder)
         finally:
             shutil.rmtree(folder, ignore_errors=True)
-        review.save_tested(host.state_dir(), row.name, result)
+        review.save_tested(host.state_dir(), row.name, result, row=row)
         print("%s %s: version %s, session id %s" % ("PASS" if result["ok"] else "FAIL", row.name, result["version"] or "?",
                                                    "found" if result["session"] else "missing"))
         for problem in result["problems"]:
