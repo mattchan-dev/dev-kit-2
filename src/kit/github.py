@@ -445,7 +445,11 @@ class RealGitHub(GitHub):
         for key in self._pages("/repos/%s/keys" % repo):
             if not key.get("read_only", True):
                 found.append({"kind": "deploy key", "name": key["title"], "permission": "write"})
-        found.extend(appaccess.writers(self, repo, APP_SUFFIX))
+        try:
+            found.extend(appaccess.writers(self, repo, APP_SUFFIX))
+        except appaccess.UNAVAILABLE as exc:
+            reason = str(exc) if isinstance(exc, errors.KitError) else "incomplete GitHub data"
+            found.append(dict(kind="audit", name="installations", permission="unverified: " + reason))
         return found
 
     def push_actor(self, repo: str, sha: str) -> Optional[str]:

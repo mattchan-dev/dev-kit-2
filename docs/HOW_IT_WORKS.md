@@ -94,6 +94,8 @@ A kit release is one such door. After the Owner's yes, the release's tests run o
 For enrolled projects, `kit release` lists the exact build, projects and computers in one request. One yes lets each project take that build after its checks and reviews pass. Extra changes need separate approval. The computers wait for every project to finish before updating. See [one-time setup](setup/doors-and-review.md#one-approval-for-enrolled-projects).
 
 
+If apps can write directly to a private project's main branch, Kit shows one warning. The Owner can accept that exact risk for verified Kit updates after checking the apps and any hidden bypass list. A different app, permission or ruleset revision needs another look. The warning stays visible, ordinary automatic merges stay off and each release still needs its own yes.
+
 ## What runs by itself, and what needs you
 
 | Happens automatically | Needs the Owner |

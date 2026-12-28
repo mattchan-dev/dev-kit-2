@@ -3,5 +3,5 @@
 Written by `kit overview confirm`; the Runner folds it into docs/overview/tests.md at merge and deletes it.
 
 area: tests
-fingerprint: tests/=7a08c78f98d20325035fcc7a4aae4fd564e70c65
-no-change: The audit regression recognizes the updated verdict wording.
+fingerprint: tests/=3be0f5211c97cb63b337ccb08d48e9b62d04f92e
+no-change: Permission and deployment cases extend the same existing test suites.

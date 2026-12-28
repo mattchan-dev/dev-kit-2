@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import harness
-from kit import appaccess, audit, cli, errors, github, host, hostsetup, releasehost
+from kit import appaccess, audit, cli, errors, github, host, hostsetup, releasehost, runner
 
 
 class AuditTest(unittest.TestCase):
@@ -19,6 +19,7 @@ class AuditTest(unittest.TestCase):
         self.responses = {
             "/orgs/org/installations": dict(total_count=1, installations=[self.app]),
             "/user/installations/3/repositories": dict(total_count=1, repositories=[dict(full_name="org/app")]),
+            "/repos/org/app": dict(id=77, full_name="org/app", private=True, default_branch="main"),
             "/repos/org/app/branches/main": {"protected": True},
             "/repos/org/app/branches/main/protection": appaccess.NotFound("HTTP 404"),
             "/repos/org/app/rules/branches/main": self.rules,
@@ -75,10 +76,102 @@ class AuditTest(unittest.TestCase):
         self.responses["/repos/org/app/branches/main/protection"] = errors.KitError("HTTP 403")
         self.check_access(False, "unverified")
 
+    def test_release_acknowledgment_never_clears_ordinary_merge(self):
+        from kit import automation, dashboard, settings
+        policy = settings.load_text("role owner github=owner\nrole agent github=agent\n"
+                                    "option release-source org/kit\noption release-repos org/app,org/kit\n")
+        self.responses["/repos/org/app/branches/main"] = {"protected": False}
+        self.responses["/repos/org/kit/branches/main"] = {"protected": True}
+        self.responses["/repos/org/kit/branches/main/protection"] = appaccess.NotFound("HTTP 404")
+        self.responses["/repos/org/kit/rules/branches/main"] = self.rules
+        self.responses["/repos/org/kit/rulesets/2"] = self.detail
+        gh = github.RealGitHub(None, "gate[bot]")
+        gh._call = self.read
+        plan = Mock(repos=["org/app", "org/kit"])
+        with patch.object(audit, "host_credentials", return_value=[]) as credentials:
+            report = audit.run(plan.repos, policy, None, gh)
+            audit.release_warning(report, policy, gh, [])
+            self.assertIn("FLAG", audit.render(report))
+            yes = dict(author="owner", id=7, body=report["command"], edited=False)
+            for replies in ([], [dict(yes, author="other")], [dict(yes, edited=True)], [dict(yes, body="kit door yes")]):
+                with self.assertRaises(errors.KitError):
+                    audit.verify_release(plan, policy, None, gh, replies)
+            known = audit.verify_release(plan, policy, None, gh, [yes])
+            self.assertFalse(known["ok"])
+            self.assertFalse(automation.audit_detail(known, 0)[0])
+            self.assertEqual(known["acknowledgment"], 7)
+            self.assertEqual(len(audit.render(known).splitlines()), 1)
+            data = dict(warning=known["warning"], repos=[], queues={}, hosts=[])
+            with patch.object(dashboard, "host_body", return_value=""):
+                self.assertIn("editor[bot]", dashboard.cards(data)["host"])
+            for rule in self.rules:
+                rule.update(ruleset_source_type="Repository", ruleset_source="org/kit")
+            self.detail.update(source_type="Repository", source="org/kit", updated_at="2026-01-01T00:00:00Z")
+            del self.detail["bypass_actors"]
+            self.responses["/repos/org/kit"] = dict(private=False, id=88, default_branch="main", full_name="org/kit")
+            report = audit.run(plan.repos, policy, None, gh)
+            audit.release_warning(report, policy, gh, [yes])
+            self.assertIn("ruleset 2", report["warning"])
+            self.assertNotIn("acknowledgment", report)
+            yes["body"] = report["command"]
+            self.assertFalse(audit.verify_release(plan, policy, None, gh, [yes])["ok"])
+            with patch.dict(self.detail, updated_at="2026-01-01T01:00:00Z"), self.assertRaises(errors.KitError):
+                audit.verify_release(plan, policy, None, gh, [yes])
+            credentials.return_value = [dict(kind="host credential", name="runner", permission="write")]
+            with self.assertRaises(errors.KitError):
+                audit.verify_release(plan, policy, None, gh, [yes])
+            credentials.return_value = []
+            for change in (dict(id=91), dict(app_id=18), dict(permissions={"contents": "write", "issues": "write"})):
+                with patch.dict(self.app, change), self.assertRaises(errors.KitError):
+                    audit.verify_release(plan, policy, None, gh, [yes])
+            with patch.dict(self.responses, {"/orgs/org/installations": dict(total_count=2, installations=[
+                    self.app, dict(self.app, app_slug="another", app_id=21, id=4)])}), self.assertRaises(errors.KitError):
+                audit.verify_release(plan, policy, None, gh, [yes])
+            for endpoint, value in (("/repos/org/app", dict(id=77, private=False, full_name="org/app", default_branch="main")),
+                                    ("/repos/org/app/branches/main", errors.KitError("HTTP 403")),
+                                    ("/repos/org/kit/branches/main", {"protected": False})):
+                with patch.dict(self.responses, {endpoint: value}), self.assertRaises(errors.KitError):
+                    audit.verify_release(plan, policy, None, gh, [yes])
+
+    def test_scheduled_health_and_manual_audit_have_separate_verdicts(self):
+        from kit import commands
+        report = dict(ok=False, repos={}, warning="known", command="example", acknowledgment=1)
+        with patch.object(commands, "host_repos", return_value=["org/app"]), patch.object(commands.github, "for_role"), \
+                patch.object(commands.runner, "Workspace"), patch.object(audit, "run", return_value=report), \
+                patch.object(audit, "release_warning"), patch.object(audit, "save"), redirect_stdout(io.StringIO()):
+            self.assertEqual(cli.main(["audit", "--all"]), 1)
+            self.assertEqual(cli.main(["audit", "--all", "--scheduled"]), 0)
+            del report["acknowledgment"]
+            self.assertEqual(cli.main(["audit", "--all", "--scheduled"]), 1)
+
+    def test_unreadable_installations_preserve_other_writers(self):
+        self.responses["/repos/org/app/collaborators"] = [dict(login="writer", permissions=dict(push=True))]
+        self.responses["/orgs/org/installations"] = errors.KitError("HTTP 403")
+        self.check_access(False, "writer")
+        self.check_access(False, "unverified")
+
+    def test_invalid_admin_permission_is_never_safe(self):
+        for contents in ("read", "write"):
+            self.app["permissions"] = dict(contents=contents, administration=None)
+            self.check_access(False, "unknown installation permissions")
+
+    def test_each_restriction_and_combined_rules(self):
+        update = self.rules.pop()
+        self.check_access(True, "requires a PR")
+        review = self.rules.pop()
+        self.rules.append(update)
+        self.check_access(True, "updates restricted")
+        self.rules.append(dict(review, ruleset_id=3))
+        self.responses["/repos/org/app/rulesets/3"] = dict(self.detail, id=3, bypass_actors=[
+            dict(actor_type="Integration", actor_id=7, bypass_mode="always")])
+        self.check_access(True, "updates restricted")
+
     def test_classic_restrictions(self):
         self.rules.clear()
         apps = []
         self.responses["/repos/org/app/branches/main/protection"] = {"restrictions": {"apps": apps}}
+        self.check_access(True, "classic main push restriction")
+        self.rules.append(dict(type="deletion"))
         self.check_access(True, "classic main push restriction")
         apps.append(dict(id=7))
         self.check_access(False, "unverified")
@@ -100,6 +193,18 @@ class SetupTest(unittest.TestCase):
                 releasehost.reconcile_jobs(repair=False)
                 self.assertEqual([call.args[1] for call in check.call_args_list],
                                  [name for name, _, _ in hostsetup.JOBS if name != "nightly"])
+
+    def test_archive_named_shortcut_can_target_an_extensionless_file(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            target = root / "version-15"
+            target.touch()
+            shortcut = root / "bin" / "kit.pyz"
+            shortcut.parent.mkdir()
+            shortcut.symlink_to(target)
+            (root / "kit.pyz").touch()
+            with patch("sys.argv", [str(shortcut)]), patch("os.getcwd", return_value=str(root)):
+                self.assertEqual(runner.running_pyz(), str(target))
 
     def test_preview_from_unrelated_directory(self):
         with tempfile.TemporaryDirectory() as folder:

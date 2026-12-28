@@ -1,4 +1,8 @@
 """Evidence for GitHub App writers in the permission audit."""
+from datetime import datetime
+import hashlib
+import json
+
 from kit import errors
 
 
@@ -44,6 +48,11 @@ def bypass_mode(ruleset, app_id):
 
 CLASSIC = "branch only: classic main push restriction"
 REVIEW = "branch only: main requires a PR without app bypass"
+RESTRICTED = "branch only: main updates restricted"
+
+
+HIDDEN = "unverified bypass list for ruleset "
+DIRECT = "direct write: main unprotected"
 
 
 def main_access(gh, repo, app):
@@ -54,21 +63,19 @@ def main_access(gh, repo, app):
         return "unverified: missing app ID"
     protected = gh._call("GET", base + "/branches/main")["protected"]
     if protected is False:
-        return "direct write: main unprotected"
+        return DIRECT
     if protected is not True:
         return "unverified: missing main protection"
     rules = gh._pages(base + "/rules/branches/main")
     try:
         classic = gh._call("GET", base + "/branches/main/protection")
     except NotFound:
-        pass
-    else:
-        if not rules:
-            restrictions = classic.get("restrictions")
-            if restrictions and isinstance(restrictions["apps"], list):
-                if all(type(row["id"]) is int and row["id"] > 0 and row["id"] != app["app_id"] for row in restrictions["apps"]):
-                    return CLASSIC
-            return "unverified: classic main protection"
+        classic = {}
+    restrictions = classic.get("restrictions")
+    if restrictions and isinstance(restrictions["apps"], list):
+        if all(type(row["id"]) is int and row["id"] > 0 and row["id"] != app["app_id"] for row in restrictions["apps"]):
+            return CLASSIC
+    hidden = set()
     blocked = set()
     bypass = set()
     checked = {}
@@ -87,13 +94,26 @@ def main_access(gh, repo, app):
                 or detail["source_type"] != rule["ruleset_source_type"] or detail["source"] != rule["ruleset_source"]
                 or kind not in {row["type"] for row in detail["rules"]}):
             return "unverified: inconsistent main rules"
+        if "bypass_actors" not in detail:
+            hidden.add(kind)
+            continue
         mode = bypass_mode(detail, app["app_id"])
         if mode == "none":
             blocked.add(kind)
         else:
             bypass.add(mode)
-    if "pull_request" in blocked and "update" in blocked:
+    if hidden == {"pull_request", "update"} and len(checked) == 1:
+        number, detail = next(iter(checked.items()))
+        stamp = detail["updated_at"]
+        if (detail["source_type"] == "Repository" and detail["source"] == repo and stamp.endswith("Z")
+                and datetime.fromisoformat(stamp[:-1]).tzinfo is None and "T" in stamp):
+            return HIDDEN + "%d at %s" % (number, stamp)
+    if "pull_request" in blocked:
         return REVIEW
+    if "update" in blocked:
+        return RESTRICTED
+    if hidden or classic:
+        return "unverified: incomplete main protection evidence"
     if bypass:
         return "main bypass: " + ", ".join(sorted(bypass))
     return "unverified: no proven main review requirement"
@@ -108,16 +128,25 @@ def writers(gh, repo, suffix):
         permissions = app["permissions"]
         if not isinstance(permissions, dict) or not permissions or not app["app_slug"]:
             raise errors.KitError("incomplete installation permissions")
+        if any(permissions.get(key, "none") not in ("none", "read", "write") for key in ("contents", "administration")):
+            raise errors.KitError("unknown installation permissions")
         if permissions.get("contents", "none") in ("none", "read") and permissions.get("administration") != "write":
             continue
+        scope = ""
         try:
             if permissions.get("contents") != "write":
                 access = "unverified: administrative or unknown permissions"
             elif covers(gh, app, repo):
                 access = main_access(gh, repo, app)
+                if (access == DIRECT or access.startswith(HIDDEN)) and type(app["id"]) is int and app["id"] > 0:
+                    metadata = gh._call("GET", "/repos/" + repo)
+                    if (metadata["private"] is (access == DIRECT) and metadata["full_name"] == repo
+                            and type(metadata["id"]) is int and metadata["id"] > 0 and metadata["default_branch"] == "main"):
+                        fields = [metadata["id"], app["id"], app["app_id"], app["repository_selection"], permissions]
+                        scope = hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest()
             else:
                 access = "unverified: repository selection"
         except UNAVAILABLE as exc:
             access = "unverified: " + (str(exc) if isinstance(exc, errors.KitError) else "incomplete GitHub data")
-        yield {"kind": "app", "name": app["app_slug"] + suffix, "permission": access,
-               "branch_only": "yes" if access in (CLASSIC, REVIEW) else "no"}
+        yield {"kind": "app", "name": app["app_slug"] + suffix, "permission": access, "scope": scope,
+               "branch_only": "yes" if access in (CLASSIC, REVIEW, RESTRICTED) else "no"}

@@ -55,6 +55,16 @@ class ApprovalTest(unittest.TestCase):
             confirm(dict(response, user={"login": "agent"}))
         with self.assertRaises(errors.KitError):
             confirm(commit="d"*40)
+        command = "kit acknowledge release-audit " + "9" * 64
+        acknowledgment = dict(response, body=command)
+        scoped = dict(record, command=command, acknowledgment=3)
+        with mock.patch.object(releasehost, "public", side_effect=[response, acknowledgment, {"object": {"sha": self.plan.commit}},
+                                                                  {"tag_name": self.plan.tag}]):
+            self.assertEqual(releasehost.confirm(POLICY, machine, scoped), self.plan)
+        for invalid in (dict(updated_at=2), dict(user={"login": "agent"}), dict(body=command+"0"), dict(issue_url="other")):
+            with mock.patch.object(releasehost, "public", side_effect=[response, dict(acknowledgment, **invalid)]), \
+                    self.assertRaises(errors.KitError):
+                releasehost.confirm(POLICY, machine, scoped)
         for change in ("approval", "tag", "pin"):
             state = [response, {"object": {"sha": self.plan.commit}}, {"tag_name": self.plan.tag}]
             def download(plan):

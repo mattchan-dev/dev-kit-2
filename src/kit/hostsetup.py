@@ -20,7 +20,7 @@ JOBS = [  # name, kit arguments, schedule
     ("poll", ["runner", "poll", "--all"], "every"),
     ("merge-ready", ["runner", "merge-ready", "--all"], "every"),
     ("sweep", ["runner", "sweep", "--all"], "daily"),
-    ("audit", ["audit", "--all"], "daily"),
+    ("audit", ["audit", "--all", "--scheduled"], "daily"),
     ("nightly", ["runner", "nightly", "--all"], "daily"),
     ("maintenance", ["runner", "maintenance", "--all"], "daily"),
     ("dashboard", ["dashboard", "--serve"], "always"),

@@ -531,8 +531,9 @@ def cmd_backlog_add(args) -> int:
     return 0
 
 
-@command("audit", "Permission audit: list every identity that can write to each repo; flag all but the Owner and the Gatekeeper App",
-         "kit audit --repo my-org/my-app", [opt("--repo"), opt("--all", action="store_true"), opt("--json", help="write the report here")],
+@command("audit", "Report main writers and unknown access. Only scheduled health accepts an acknowledged release warning.",
+         "kit audit --repo my-org/my-app", [opt("--repo"), opt("--all", action="store_true"), opt("--json", help="write the report here"),
+                                             opt("--scheduled", action="store_true", help="report scheduler health separately from ordinary merge eligibility")],
          runnable_example=False)
 def cmd_audit(args) -> int:
     host = hostmod.load()
@@ -540,13 +541,20 @@ def cmd_audit(args) -> int:
     repos = host_repos(args)
     ws = runner.Workspace(repos[0], gh, host)
     ws.fetch()
-    report = auditmod.run(repos, ws.settings_at(ws.tip()), host, gh)
+    policy = ws.settings_at(ws.tip())
+    report = auditmod.run(repos, policy, host, gh)
+    if args.all and not args.repo:
+        try:
+            auditmod.release_warning(report, policy, gh)
+        except auditmod.UNAVAILABLE:
+            report.pop("command", None)
+            report.pop("warning", None)
     auditmod.save(host, report)
     if args.json:
         with open(args.json, "w") as handle:
             json.dump(report, handle, indent=1)
     print(auditmod.render(report))
-    return 0 if report["ok"] else 1
+    return 0 if report["ok"] or (args.scheduled and report.get("acknowledgment")) else 1
 
 
 @command("upgrade", "Move this project to another kit release in a PR (`--to release-N` rolls back); the old kit judges it",
