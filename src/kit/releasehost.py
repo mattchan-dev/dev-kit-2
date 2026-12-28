@@ -130,6 +130,8 @@ def reconcile_jobs(repair=True):
         hostsetup.run_commands(hostsetup.Step("enable the enrolled timers", commands))
     for name, _, schedule in hostsetup.JOBS:
         if system.name == "macos":
+            if name == "nightly" and hostsetup.mac_nightly_disabled():
+                continue
             label = hostsetup.LABEL + "." + name
             check = ["/bin/launchctl", "print", "system/" + label]
             if repair and subprocess.run(check, capture_output=True).returncode:

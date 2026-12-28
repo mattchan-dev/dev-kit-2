@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import harness
-from kit import appaccess, audit, cli, errors, github, hostsetup
+from kit import appaccess, audit, cli, errors, github, host, hostsetup, releasehost
 
 
 class AuditTest(unittest.TestCase):
@@ -85,6 +85,22 @@ class AuditTest(unittest.TestCase):
 
 
 class SetupTest(unittest.TestCase):
+    def test_mac_only_respects_an_explicit_nightly_opt_out(self):
+        system = hostsetup.MacOS(host.DEFAULT_USERS)
+        with patch("sys.platform", "darwin"), patch("subprocess.run") as run:
+            run.return_value.stdout = '"dev.kit.audit" => disabled'
+            self.assertFalse(hostsetup.mac_nightly_disabled())
+            run.return_value.stdout += '\n  "dev.kit.nightly" => disabled'
+            files, commands = system.job_files(system.python)
+            self.assertTrue(any("nightly" in path for path in files))
+            self.assertNotIn("dev.kit.nightly", str(commands))
+            self.assertIn("dev.kit.audit", str(commands))
+            with patch.object(system, "job_files", return_value=({}, [])), patch.object(hostsetup, "host_os", return_value=system), \
+                    patch.object(releasehost, "check_execution") as check:
+                releasehost.reconcile_jobs(repair=False)
+                self.assertEqual([call.args[1] for call in check.call_args_list],
+                                 [name for name, _, _ in hostsetup.JOBS if name != "nightly"])
+
     def test_preview_from_unrelated_directory(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder).resolve()
