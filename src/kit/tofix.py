@@ -305,14 +305,11 @@ def agent_answers(comments: List[Dict[str, Any]], agent: str) -> Dict[str, str]:
 
 
 def settling_pairs(items: List[Dict[str, Any]], answers: Optional[Dict[str, str]] = None,
-                   reviewed: Optional[List[Dict[str, Any]]] = None) -> List[tuple]:
-    """Sorted (id, answer as the list shows it) for the agent's defer and won't-fix answers to blockers and should-fix
-    items from reviews that count; an advice-only review's accept or reject changes nothing, so its items never start a
-    re-review. An id a counting review already saw an answer for stays in, from the agent's comments, even when that
-    review no longer raises the finding (it accepted the answer), so the key does not move and start another review."""
+                   reviewed: Optional[List[Dict[str, Any]]] = None, release_pin: bool = False) -> List[tuple]:
+    """Keep the key stable after acceptance. A release pin needs approval even from advisory reviewers."""
     found = {i["id"]: i["answer"] for i in items
-             if i["answer"] and i["tag"] in ("blocker", "should-fix") and i.get("trusted")}
-    seen = {found_id for done in reviewed or [] if done.get("counts") for found_id in (done.get("answered") or {})}
+             if i["answer"] and i["tag"] in ("blocker", "should-fix") and (release_pin or i.get("trusted"))}
+    seen = {found_id for done in reviewed or [] if release_pin or done.get("counts") for found_id in (done.get("answered") or {})}
     for found_id in seen:
         if found_id not in found and (answers or {}).get(found_id):
             found[found_id] = answers[found_id]

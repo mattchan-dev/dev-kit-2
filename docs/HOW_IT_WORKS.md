@@ -94,6 +94,8 @@ A kit release is one such door. After the Owner's yes, the release's tests run o
 For enrolled projects, `kit release` lists the exact build, projects and computers in one request. One yes lets each project take that build after its checks and reviews pass. Extra changes need separate approval. The computers wait for every project to finish before updating. See [one-time setup](setup/doors-and-review.md#one-approval-for-enrolled-projects).
 
 
+Every reviewer must approve an automatic Kit upgrade, even one who normally only gives advice. The proposal shows the checksum verified for both the published file and the copy in the project. If a reviewer asks for proof, the agent can answer without changing the file. Kit asks the reviewer to check only the outstanding concerns, the answers and any problems introduced by a new edit. The upgrade waits for approval.
+
 If apps can write directly to a private project's main branch, Kit groups projects that have the same writers in one warning. The Owner can accept that exact risk for verified Kit updates after checking the apps and any hidden bypass list. Check again if the writers or their permissions change. When GitHub hides the bypass list, each new revision of that ruleset also needs your confirmation. The warning stays visible, ordinary automatic merges stay off and each release still needs its own yes.
 
 ## What runs by itself, and what needs you

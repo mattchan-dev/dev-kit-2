@@ -1,8 +1,8 @@
 # src
 
 covers: src/
-fingerprint: src/=2a1c90e8042f52c310f8eb3ef93a6e8c9723a0f3
-last-confirmed: fix-release15-audit-setup
+fingerprint: src/=a7bc652c020b9c9849f35f69192db7a3c36b7fc3
+last-confirmed: fix-pin-review-answers
 
 The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.8+, standard library only: the Runner's full check runs the tests on its hosts' 3.8; releases test and build on 3.9).
 
@@ -94,7 +94,7 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.8
 
 - `kit/roller.py`: rolls the changelog when it grows too big.
 
-- `kit/rollout.py`: binds one release approval to a build and its exact pin PRs.
+- `kit/rollout.py`: binds one release approval to a build and its exact pin PRs. It reports the verified checksum and identifies automatic upgrades for the Runner. On these PRs, answers to advisory blockers and should-fix items can trigger a focused review because every reviewer must approve.
 
 - `kit/rules.py`: forbid, restrict, also-update, no-skip over `git grep`; `TOOL_PRAGMA` names the type-checker, linter and build pragmas that the comment check does not count.
 

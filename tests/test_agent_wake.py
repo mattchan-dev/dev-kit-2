@@ -116,6 +116,10 @@ class AnswersKeyTest(unittest.TestCase):
         self.assertEqual(tofix.settling_pairs(advice), [], "advice-only items")
         stored = [{"counts": False, "answered": {"cccccccc": "defer: x"}}]
         self.assertEqual(tofix.settling_pairs([], {"cccccccc": "defer: x"}, stored), [], "an advice-only review's answered ids")
+        self.assertEqual(tofix.settling_pairs(advice, release_pin=True),
+                         [("aaaaaaaa", "defer: later"), ("bbbbbbbb", "won't fix: no")])
+        self.assertEqual(tofix.settling_pairs([], {"cccccccc": "defer: x"}, stored, release_pin=True),
+                         [("cccccccc", "defer: x")])
         stored[0]["counts"] = True
         self.assertEqual(tofix.settling_pairs([], {"cccccccc": "defer: x"}, stored), [("cccccccc", "defer: x")])
 

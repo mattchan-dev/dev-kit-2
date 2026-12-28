@@ -235,6 +235,7 @@ def pin(ws, settings, plan, readiness=()):
     require(not ws.gh.closed_branch(ws.repo, plan.branch), "release PR closed or rolled back. Owner decision required")
     if old:
         verify_branch(ws, base, old, plan)
+        artifact(plan)
         return open_pin(ws, plan, old)
     updated = lock_after(ws.show(base, "kit.lock"), plan)
     data = artifact(plan)
@@ -259,8 +260,9 @@ def open_pin(ws, plan, head):
     reason = "exact release pin, no project feature change"
     body = prcmd.build_body(title, title, "session: kit:" + head, [], habits, "", kit_made=reason,
                             description="Use %s for this project's checks. Only the Kit file and version record change." % plan.tag,
-                            technical_details="[Published build](https://github.com/%s/releases/tag/%s) checked against `%s`."
-                            % (plan.source, plan.tag, plan.checksum))
+                            technical_details="[Published kit.pyz](https://github.com/%s/releases/download/%s/kit.pyz) "
+                            "and kit.pyz at `%s` both verified against the approved SHA-256 `%s`."
+                            % (plan.source, plan.tag, head, plan.checksum))
     number = prcmd.open_or_update(ws.gh, ws.repo, plan.branch, ws.target, title, body, habits)[0]
     return "PR #%d" % number
 
@@ -274,8 +276,12 @@ def current_approval(ws, settings, pr):
     return plan
 
 
+def is_pin_pr(ws, settings, pr):
+    return bool(settings.option("release-source") and pr["author"] == ws.gh.login and pr["head_ref"].startswith(BRANCH))
+
+
 def permits(ws, settings, pr, record, reviews):
-    if not settings.option("release-source") or pr["author"] != ws.gh.login or not pr["head_ref"].startswith(BRANCH):
+    if not is_pin_pr(ws, settings, pr):
         return False
     require(ws.target == "main" and ws.pin_commit() == record["base"], "uncertified target")
     plan = current_approval(ws, settings, pr)

@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest import mock
 
 from harness import SandboxTest, git, pyz
-from kit import errors, host, lockfile, releasehost, rollout, runner
+from kit import errors, host, lockfile, releasehost, rollout, runner, tofix
 from kit.settings import load_text
 from proofs.release_door import DOOR, python39_shim, scratch_files
 from verify import REPO, GATEKEEPER
@@ -172,7 +172,15 @@ class RoundTripTest(SandboxTest):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         tool = Path(folder.name, "review")
-        tool.write_text("""cat >/dev/null
+        self.question = Path(folder.name, "review.question")
+        tool.write_text("""instructions=$(cat)
+if test -f changes.patch; then
+    echo "$instructions" | grep -q 'Do not search unchanged code' || exit 1
+    grep -q 'No code changes' changes.patch && grep -q 'checksum matches' history.md || exit 1
+elif test -f "$0.question" && test -f diff.patch; then
+    printf '%s' '{"session_id":"first","result":"## Implementation review\\nBLOCKER: Verify checksum\\n## Design review\\nOK\\nVERDICT: changes"}'
+    exit
+fi
 printf '%s' '{"session_id":"fresh","result":"## Implementation review\\nOK\\n## Design review\\nOK\\nVERDICT: approve"}'
 """)
         self.others = ["org/" + name for name in "bcde"]
@@ -281,6 +289,8 @@ printf '%s' '{"session_id":"fresh","result":"## Implementation review\\nOK\\n## 
                 opened = rollout.pin(ws, policy, plan)
                 self.assertEqual(rollout.pin(ws, policy, plan), opened)
                 pin = gh.find_pr(REPO, plan.branch)
+                self.assertIn(pin["head_sha"], pin["body"])
+                self.assertIn(plan.checksum, pin["body"])
                 ws.fetch()
                 with self.assertRaises(errors.KitError):
                     releasehost.checked_pins(machine, gh, policy, plan)
@@ -298,8 +308,20 @@ printf '%s' '{"session_id":"fresh","result":"## Implementation review\\nOK\\n## 
                         with self.assertRaises(errors.KitError):
                             rollout.matching_files(ws, tip, git(["write-tree"], folder), plan)
                         git(["restore", "--staged", name], folder)
+                self.question.touch()
                 result = runner.check_pr(ws, machine, pin["number"], False)
                 self.assertTrue(result["checked"][0]["ok"], result)
+                with self.assertRaisesRegex(errors.KitError, "every configured reviewer"):
+                    runner.merge(ws, pin["number"])
+                body = gh.find_comment(REPO, pin["number"], tofix.MARKER)["body"]
+                finding, = tofix.open_ids(body)
+                sb.fake("agent").add_comment(REPO, pin["number"], "kit answer %s: won't fix: checksum matches" % finding)
+                with mock.patch.object(tofix, "answer_quiet", return_value=0):
+                    runner.check_pr(ws, machine, pin["number"], False)
+                    runner.check_pr(ws, machine, pin["number"], False)
+                self.assertEqual(runner.review_round(ws, pin), 2)
+                self.assertEqual(runner.reviews_for(ws, pin, tip)[0]["verdict"], "approve")
+                self.question.unlink()
                 with mock.patch.object(runner, "reviews_for", return_value=[]), self.assertRaises(errors.KitError):
                     runner.merge(ws, pin["number"])
                 with mock.patch.object(gh, "reviews", return_value=[dict(user="owner", state="CHANGES_REQUESTED")]):
