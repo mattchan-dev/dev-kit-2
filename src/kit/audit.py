@@ -139,10 +139,20 @@ def render(report: Dict[str, object]) -> str:
     return "\n".join(lines)
 
 
-def save(host: hostmod.Host, report: Dict[str, object]) -> str:
+def save(host: hostmod.Host, report: Dict[str, object], scoped=False) -> str:
     folder = host.state_dir()
     os.makedirs(folder, exist_ok=True)
     path = os.path.join(folder, "audit.json")
+    if scoped:
+        try:
+            with open(path) as handle:
+                previous = json.load(handle)
+        except (FileNotFoundError, ValueError):
+            previous = {}
+        if previous.get("warning") and previous.get("ok") is False:
+            return path
+        if report["ok"] and len(host.repos()) > 1:
+            return path
     with open(path, "w") as handle:
         json.dump(report, handle, indent=1, sort_keys=True)
     return path

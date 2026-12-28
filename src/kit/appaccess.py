@@ -101,6 +101,10 @@ def main_access(gh, repo, app):
             fresh = params.get("dismiss_stale_reviews_on_push") is True or params.get("require_last_push_approval") is True
             if type(approvals) is int and approvals > 0 and fresh:
                 blocked.add(kind)
+    if checked:
+        current = gh._pages(base + "/rules/branches/main")
+        if json.dumps(current, sort_keys=True) != json.dumps(rules, sort_keys=True):
+            return "unverified: effective main rules changed during audit"
     if hidden == {"pull_request", "update"} and len(checked) == 1:
         number, detail = next(iter(checked.items()))
         stamp = detail["updated_at"]

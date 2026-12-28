@@ -1,4 +1,5 @@
 import io
+import json
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -167,6 +168,36 @@ class AuditTest(unittest.TestCase):
         for contents in ("read", "write"):
             self.app["permissions"] = dict(contents=contents, administration=None)
             self.check_access(False, "unknown installation permissions")
+
+    def test_retargeted_rules_cannot_clear_main(self):
+        original = self.read
+        def changed(method, path):
+            if path.startswith("/repos/org/app/rulesets/"):
+                self.responses["/repos/org/app/rules/branches/main"] = []
+                self.detail["conditions"] = {"ref_name": {"include": ["refs/heads/other"]}}
+            return original(method, path)
+        self.read = changed
+        self.check_access(False, "effective main rules changed")
+
+    def test_scoped_audit_keeps_full_warning_and_merge_block(self):
+        from kit import automation, commands, dashboard
+        machine = Mock()
+        machine.repos.return_value = [Mock(), Mock()]
+        full = dict(ok=False, repos={"org/a": [], "org/b": []}, warning="Known access", acknowledgment=1)
+        clean = dict(ok=True, repos={"org/a": []})
+        with tempfile.TemporaryDirectory() as folder, patch.object(commands.hostmod, "load", return_value=machine), \
+                patch.object(commands.github, "for_role"), patch.object(commands.runner, "Workspace"), \
+                patch.object(audit, "run", side_effect=[full, clean, dict(clean, ok=False)]), \
+                patch.object(audit, "release_warning"), patch.object(dashboard, "cached", return_value=[]), \
+                patch.object(dashboard, "queue_view", return_value={}), patch.object(dashboard, "log_tails", return_value=[]), \
+                patch.object(dashboard, "latest_health"), redirect_stdout(io.StringIO()):
+            machine.state_dir.return_value = folder
+            self.assertEqual(cli.main(["audit", "--all", "--scheduled"]), 0)
+            for code in (0, 1):
+                self.assertEqual(cli.main(["audit", "--repo", "org/a"]), code)
+                self.assertEqual(dashboard.snapshot()["warning"], "Known access")
+                report = json.loads(Path(folder, "audit.json").read_text())
+                self.assertFalse(automation.audit_detail(report, 0)[0])
 
     def test_pr_without_update_restriction_requires_actual_approval(self):
         self.rules.pop()

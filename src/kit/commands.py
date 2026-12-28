@@ -549,7 +549,7 @@ def cmd_audit(args) -> int:
         except auditmod.UNAVAILABLE:
             report.pop("command", None)
             report.pop("warning", None)
-    auditmod.save(host, report)
+    auditmod.save(host, report, scoped=bool(args.repo))
     if args.json:
         with open(args.json, "w") as handle:
             json.dump(report, handle, indent=1)
