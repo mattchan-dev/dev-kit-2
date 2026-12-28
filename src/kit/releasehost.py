@@ -43,15 +43,17 @@ def probe(machine, gh, policy):
     approved = next((a for p, _, a in rollout.authorized(policy, comments) if p == plan), None)
     require(approved, "release approval missing")
     marker = "<!-- kit:release-host %s %s -->" % (plan.identity, machine.name())
+    installed = Path(RECEIPT).is_file() and Path(RECEIPT).read_text() == plan.identity
     try:
         checked_pins(machine, gh, policy, plan)
-    except errors.KitError as exc:
-        if "still awaits its pin" not in str(exc):
-            gh.upsert_comment(source, issue, marker, marker + "\n%s on %s needs a certified pin check. See the host log." %
+        if installed:
+            require(launcher.own_checksum(LAUNCHER) == plan.checksum, "previously installed release was rolled back")
+    except (OSError, errors.KitError) as exc:
+        if installed or "still awaits its pin" not in str(exc):
+            gh.upsert_comment(source, issue, marker, marker + "\n%s on %s needs a pin or launcher check. See the host log." %
                               (plan.tag, machine.name()))
         raise
-    if Path(RECEIPT).is_file() and Path(RECEIPT).read_text() == plan.identity:
-        require(launcher.own_checksum(LAUNCHER) == plan.checksum, "previously installed release was rolled back")
+    if installed:
         try:
             reconcile_jobs(repair=False)
         except (OSError, errors.KitError, subprocess.CalledProcessError):

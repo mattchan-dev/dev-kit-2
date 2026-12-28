@@ -114,13 +114,16 @@ def authorized(settings, comments):
 def tag_approved(ws, settings, comments, issue, tip):
     if settings.option("release-source") != ws.repo:
         return []
-    for plan, request_id, approval_id in authorized(settings, comments):
+    intents = {c["body"] for c in comments if c["author"] == ws.gh.login and not c.get("edited")}
+    def started_first(item):
+        return "<!-- kit:release-start %d %d -->" % item[1:] not in intents
+    for plan, request_id, approval_id in sorted(authorized(settings, comments), key=started_first):
         if any(c["author"] == ws.gh.login and doors.TAG_RESULT.search(c["body"]) and
                doors.TAG_RESULT.search(c["body"])["request"] == str(request_id) for c in comments):
             continue
         tags = doors.release_numbers(ws.gh.list_tags(ws.repo, "release-"))
         intent = "<!-- kit:release-start %d %d -->" % (request_id, approval_id)
-        started = any(c["author"] == ws.gh.login and not c.get("edited") and c["body"] == intent for c in comments)
+        started = intent in intents
         latest = tags[-1] if tags else 0
         number = upgrade.release_number(plan.tag)
         if started and number == latest and remote_ref(ws.gh, ws.repo, "refs/tags/" + plan.tag) == plan.commit:
@@ -201,6 +204,13 @@ def matching_files(ws, base, tree, plan, candidate=False):
     plan.verify(gitutil.show_bytes(tree, "kit.pyz", cwd=ws.git_dir) or b"")
 
 
+def verify_branch(ws, base, head, plan):
+    parents = gitutil.out(["rev-list", "--parents", "-1", head], cwd=ws.git_dir).split()[1:]
+    require(len(parents) == 1 and gitutil.run(["merge-base", "--is-ancestor", parents[0], base],
+                                            cwd=ws.git_dir, check=False).returncode == 0, "unexpected pin ancestry")
+    matching_files(ws, parents[0], head, plan)
+
+
 def pin(ws, settings, plan):
     base = ws.tip()
     lock = lockfile.parse(ws.show(base, "kit.lock"))
@@ -221,7 +231,7 @@ def pin(ws, settings, plan):
     old = gitutil.rev("refs/remotes/origin/" + plan.branch, cwd=ws.git_dir)
     require(not ws.gh.closed_branch(ws.repo, plan.branch), "release PR closed or rolled back. Owner decision required")
     if old:
-        matching_files(ws, base, old, plan)
+        verify_branch(ws, base, old, plan)
         return open_pin(ws, plan, old)
     updated = lock_after(ws.show(base, "kit.lock"), plan)
     data = artifact(plan)
@@ -263,10 +273,7 @@ def permits(ws, settings, pr, record, reviews):
     require(not any(r["user"] == settings.role_login("owner") and r["state"] in ("CHANGES_REQUESTED", "DISMISSED")
                     for r in ws.gh.reviews(ws.repo, pr["number"])), "Owner review requires a decision")
     head, base = pr["head_sha"], record["base"]
-    parents = gitutil.out(["rev-list", "--parents", "-1", head], cwd=ws.git_dir).split()[1:]
-    require(len(parents) == 1 and gitutil.run(["merge-base", "--is-ancestor", parents[0], base],
-                                            cwd=ws.git_dir, check=False).returncode == 0, "unexpected pin ancestry")
-    matching_files(ws, parents[0], head, plan)
+    verify_branch(ws, base, head, plan)
     matching_files(ws, base, record["tree"], plan, candidate=True)
     require(not record.get("review_skipped") and review.reviewers(settings) and
             {r.name for r in review.reviewers(settings)} <= {r["tool"] for r in review.current(reviews, head, base)
