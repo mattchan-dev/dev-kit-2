@@ -310,7 +310,6 @@ printf '%s' '{"session_id":"fresh","result":"## Implementation review\\nOK\\n## 
                         git(["restore", "--staged", name], folder)
                 self.question.touch()
                 result = runner.check_pr(ws, machine, pin["number"], False)
-                self.question.unlink()
                 self.assertTrue(result["checked"][0]["ok"], result)
                 with self.assertRaisesRegex(errors.KitError, "every configured reviewer"):
                     runner.merge(ws, pin["number"])
@@ -321,6 +320,8 @@ printf '%s' '{"session_id":"fresh","result":"## Implementation review\\nOK\\n## 
                     runner.check_pr(ws, machine, pin["number"], False)
                     runner.check_pr(ws, machine, pin["number"], False)
                 self.assertEqual(runner.review_round(ws, pin), 2)
+                self.assertEqual(runner.reviews_for(ws, pin, tip)[0]["verdict"], "approve")
+                self.question.unlink()
                 with mock.patch.object(runner, "reviews_for", return_value=[]), self.assertRaises(errors.KitError):
                     runner.merge(ws, pin["number"])
                 with mock.patch.object(gh, "reviews", return_value=[dict(user="owner", state="CHANGES_REQUESTED")]):
