@@ -68,38 +68,44 @@ def release_warning(report, policy, gh, comments=None):
         return
     source = policy.option("release-source")
     repos = report["repos"]
-    if not source or source not in repos or sorted(repos) != sorted(policy.option("release-repos").split(",")):
-        return
     affected = {}
-    revisions = set()
+    revisions = {}
+    blockers = set()
     for repo, rows in repos.items():
         for row in rows:
             if row["role"] != "unexpected":
                 continue
-            if row["kind"] != "app" or not row.get("scope"):
-                return
-            if repo == source and row["permission"].startswith(appaccess.HIDDEN):
-                revisions.add(row["permission"])
-            elif repo != source and row["permission"] == appaccess.DIRECT:
-                affected.setdefault(repo, []).append(row["name"])
-            else:
-                return
-    if len(revisions) > 1 or not (affected or revisions):
+            if row["kind"] == "app" and row.get("scope"):
+                if repo == source and row["permission"].startswith(appaccess.HIDDEN):
+                    revisions.setdefault(row["permission"], []).append(row["name"])
+                    continue
+                if repo != source and row["permission"] == appaccess.DIRECT:
+                    affected.setdefault(repo, []).append(row["name"])
+                    continue
+            blockers.add("%s %s %s (%s)" % (repo, row["kind"], row["name"], row["permission"]))
+    if not (affected or revisions):
+        return
+    groups = {}
+    for repo, names in sorted(affected.items()):
+        groups.setdefault(tuple(sorted(names)), []).append(repo)
+    reasons = ["%s can write directly to main in %s." % (", ".join(names), ", ".join(projects))
+               for names, projects in groups.items()]
+    for revision, names in sorted(revisions.items()):
+        reasons.append("%s has an %s for %s." % (source, revision, ", ".join(sorted(names))))
+    if not source or source not in repos or sorted(repos) != sorted(policy.option("release-repos").split(",")):
+        blockers.add("incomplete release repository coverage")
+    if len(revisions) > 1:
+        blockers.add("conflicting ruleset revisions")
+    if blockers:
+        reasons.append("Release blocked by " + ", ".join(sorted(blockers)) + ".")
+    report["warning"] = " ".join(reasons) + " Ordinary auto-merge remains blocked."
+    if blockers:
         return
     owner = policy.role_login("owner")
     snapshot = {name: sorted(json.dumps(r, sort_keys=True) for r in rows) for name, rows in repos.items()}
     digest = hashlib.sha256(json.dumps([source, owner, snapshot], sort_keys=True).encode()).hexdigest()
     command = "kit acknowledge release-audit " + digest
     report["command"] = command
-    groups = {}
-    for repo, names in sorted(affected.items()):
-        groups.setdefault(tuple(sorted(names)), []).append(repo)
-    reasons = ["%s can write directly to main in %s." % (", ".join(names), ", ".join(projects))
-               for names, projects in groups.items()]
-    if revisions:
-        writers = sorted(row["name"] for row in repos[source] if row["role"] == "unexpected")
-        reasons.append("%s has an %s for %s." % (source, next(iter(revisions)), ", ".join(writers)))
-    report["warning"] = " ".join(reasons) + " Ordinary auto-merge remains blocked."
     if comments is None:
         from kit import doors
         issue = gh.find_issue(source, doors.ISSUE_TITLE, [policy.role_login("agent"), owner])

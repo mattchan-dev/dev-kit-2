@@ -121,6 +121,18 @@ class AuditTest(unittest.TestCase):
             with patch.dict(self.detail, updated_at="2026-01-01T01:00:00Z"), self.assertRaises(errors.KitError):
                 audit.verify_release(plan, policy, None, gh, [yes])
             credentials.return_value = [dict(kind="host credential", name="runner", permission="write")]
+            mixed = audit.run(plan.repos, policy, None, gh)
+            audit.release_warning(mixed, policy, gh, [yes])
+            self.assertIn("editor[bot] can write directly", mixed["warning"])
+            self.assertIn("host credential", audit.render(mixed))
+            self.assertNotIn("command", mixed)
+            self.assertNotIn("acknowledgment", mixed)
+            self.assertFalse(automation.audit_detail(mixed, 0)[0])
+            from kit import commands
+            with patch.object(commands, "host_repos", return_value=plan.repos), patch.object(commands.github, "for_role"), \
+                    patch.object(commands.runner, "Workspace"), patch.object(audit, "run", return_value=mixed), \
+                    patch.object(audit, "release_warning"), patch.object(audit, "save"), redirect_stdout(io.StringIO()):
+                self.assertEqual(cli.main(["audit", "--all", "--scheduled"]), 1)
             with self.assertRaises(errors.KitError):
                 audit.verify_release(plan, policy, None, gh, [yes])
             credentials.return_value = []
