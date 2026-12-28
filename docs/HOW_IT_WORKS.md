@@ -91,6 +91,8 @@ Some actions cost money or can't be taken back: publishing a release, a paid ser
 - A **two-way door** can be undone, so the Owner can say yes once for a day, or until a date they pick.
 
 A kit release is one such door. After the Owner's yes, the release's tests run once more (the dashboard shows them), the Gatekeeper tags the release, and GitHub then builds kit.pyz and publishes it, but only if it is exactly the file the Owner said yes to. A tag made outside the door is published only when the Owner starts the publish by hand.
+For enrolled projects, `kit release` lists the exact build, projects and computers in one request. One yes lets each project take that build after its checks and reviews pass. Extra changes need separate approval. The computers wait for every project to finish before updating. See [one-time setup](setup/doors-and-review.md#one-approval-for-enrolled-projects).
+
 
 ## What runs by itself, and what needs you
 
