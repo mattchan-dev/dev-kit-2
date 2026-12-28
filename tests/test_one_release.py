@@ -78,6 +78,12 @@ class ApprovalTest(unittest.TestCase):
             with self.assertRaises(errors.KitError):
                 apply(data + b"change")
             setup.assert_not_called()
+            setup.side_effect = KeyboardInterrupt
+            with self.assertRaises(KeyboardInterrupt):
+                apply(data)
+            self.assertEqual(installed.read_bytes(), data)
+            self.assertFalse(receipt.exists())
+            setup.side_effect = OSError("job failed")
             with self.assertRaises(OSError):
                 apply(data)
             self.assertEqual(installed.read_bytes(), old)
@@ -85,8 +91,9 @@ class ApprovalTest(unittest.TestCase):
             setup.side_effect = None
             apply(data)
             apply(data)
-            self.assertEqual(setup.call_count, 3)
+            self.assertEqual(setup.call_count, 4)
             self.assertEqual(installed.read_bytes(), data)
+            self.assertFalse(list(Path(folder).glob("receipt.rollback-*")))
             installed.write_bytes(old)
             with self.assertRaises(errors.KitError):
                 apply(data)
@@ -274,6 +281,10 @@ printf '%s' '{"session_id":"fresh","result":"## Implementation review\\nOK\\n## 
                         self.assertIn("need repair", gh.list_comments(REPO, issue)[-1]["body"])
                         self.assertEqual(releasehost.probe(machine, gh, policy), {})
                     self.assertIn("verified on wsl-a", gh.list_comments(REPO, issue)[-1]["body"])
+                    Path(receipt).unlink()
+                    self.assertTrue(releasehost.probe(machine, gh, policy))
+                    self.assertIn("unverified", gh.list_comments(REPO, issue)[-1]["body"])
+                    Path(receipt).write_text(plan.identity)
                     with mock.patch.object(releasehost, "checked_pins", side_effect=errors.KitError("still awaits its pin")):
                         with self.assertRaises(errors.KitError):
                             releasehost.probe(machine, gh, policy)

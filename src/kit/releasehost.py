@@ -44,6 +44,11 @@ def probe(machine, gh, policy):
     require(approved, "release approval missing")
     marker = "<!-- kit:release-host %s %s -->" % (plan.identity, machine.name())
     installed = Path(RECEIPT).is_file() and Path(RECEIPT).read_text() == plan.identity
+    if not installed:
+        previous = gh.find_comment(source, issue, marker, gh.login)
+        if previous and " verified on " in previous["body"]:
+            gh.upsert_comment(source, issue, marker, marker + "\n%s unverified on %s. Installation receipt missing." %
+                              (plan.tag, machine.name()))
     try:
         checked_pins(machine, gh, policy, plan)
         if installed:
@@ -121,8 +126,12 @@ def apply(plan, data, installed, receipt, setup):
         return
     require(previous == data or 0 < rollout.upgrade.release_number(launcher.version_of(previous)) <
             rollout.upgrade.release_number(plan.tag), "automatic downgrades are disabled")
+    backup = Path(receipt + ".rollback-" + plan.identity)
     if previous != data:
+        launcher.install_bytes(str(backup), previous, lockfile.checksum(previous))
         launcher.install_bytes(installed, data, plan.checksum)
+    elif backup.exists():
+        previous = backup.read_bytes()
     try:
         setup()
         require(launcher.own_checksum(installed) == plan.checksum, "launcher verification failed")
@@ -133,6 +142,7 @@ def apply(plan, data, installed, receipt, setup):
     except Exception:
         launcher.install_bytes(installed, previous, lockfile.checksum(previous))
         raise
+    backup.unlink(missing_ok=True)
 
 
 def tick():
