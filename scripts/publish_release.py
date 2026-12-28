@@ -120,6 +120,22 @@ def door_record(gh, repo: str, settings, tag: str, commit: str):
     if issue is None:
         return None
     comments = doors.mark_tampered(gh, repo, gh.list_comments(repo, issue))
+    from kit import rollout
+    for comment in comments:
+        if comment["author"] != gatekeeper:
+            continue
+        result = doors.TAG_RESULT.match(comment["body"])
+        if not result or result["outcome"] != "created":
+            continue
+        request = next((c for c in comments if c["id"] == int(result["request"])), None)
+        intent = "<!-- kit:release-start %s %s -->" % (result["request"], result["used"])
+        started = any(c["author"] == gatekeeper and c["body"] == intent for c in comments)
+        if request and (started or request["body"].startswith(rollout.MARKER)):
+            asked = doors.TAG_REQUEST.search(request["body"])
+            if asked and asked["tag"] == tag and not any(
+                    plan.source == repo and plan.commit == commit and request_id == request["id"] and
+                    str(approval_id) == result["used"] for plan, request_id, approval_id in rollout.authorized(settings, comments)):
+                refuse("the original rollout approval is missing or changed")
     return door_checksum(comments, tag, commit, owner, agent, gatekeeper)
 
 
@@ -179,12 +195,17 @@ def publish(tag_checkout: str, tag: str, manual: bool, started_by: str, settings
     with open(os.path.join(built_dir, "install.sh"), "w", encoding="utf-8") as handle:
         handle.write(installer.script(tag, built, repo))
     files = [os.path.join(built_dir, "kit.pyz"), os.path.join(built_dir, "kit.pyz.sha256"), os.path.join(built_dir, "install.sh")]
+    def still_approved():
+        if approved and door_record(gh, repo, settings, tag, commit) != approved:
+            refuse("release approval changed during publication")
+
     names = releases.assets(tag)
     if names is None:
         notes = ("kit.pyz for %s (%s).\n\nUpgrade a project with:\n\n    kit upgrade --to %s --source "
                  "https://github.com/%s/releases/download\n\nSet up a new machine with:\n\n    curl -fsSL "
                  "https://github.com/%s/releases/download/%s/install.sh | sh -s -- --role host --repo <org>/<repo>\n\nFor an agent machine use "
                  "--role agent --repo <org>/<repo>; for a project, run kit setup inside its clone.\n" % (tag, built, tag, repo, repo, tag))
+        still_approved()
         releases.create(tag, files, notes)
         say("published %s" % tag)
         return built
@@ -197,9 +218,11 @@ def publish(tag_checkout: str, tag: str, manual: bool, started_by: str, settings
                    % (tag, have, built))
         missing = [f for f in files if os.path.basename(f) not in names]
         if missing:
+            still_approved()
             releases.upload(tag, missing)
         say("%s was already published with this kit.pyz" % tag)
         return built
+    still_approved()
     releases.upload(tag, files)
     say("attached kit.pyz to the existing %s release" % tag)
     return built

@@ -34,6 +34,7 @@ feature  "fix proof"  proof="python3 tests/proofs/fix_proof.py"
 feature  "review loop"  proof="python3 tests/proofs/review_loop.py"
 feature  "merge gate"  proof="python3 tests/proofs/merge_gate.py"
 feature  "kit pr posts evidence"  proof="python3 tests/proofs/pr_evidence.py"
+feature  "one release" proof="python3 tests/proofs/one_release.py"
 feature  release-door  proof="python3 tests/proofs/release_door.py"
 feature  "one-command setup"  proof="python3 tests/proofs/easy_setup.py"
 feature  "parallel full checks"  proof="python3 tests/proofs/parallel_checks.py"
@@ -74,6 +75,9 @@ reviewer codex  run='PATH="$HOME/.local/bin:$PATH" codex exec --ignore-user-conf
 door     release-tag  one-way  run="python3 scripts/release_tag.py"  msg="tags main as the next release-N; kit.pyz is published from it"
 
 # options
+option   release-source mattchan-dev/dev-kit-2
+option   release-repos mattchan-dev/dev-kit-2,mattchan-dev/aestro,mattchan-dev/presszero-app,mattchan-dev/crochet-robot,mattchan-dev/tablescape
+option   release-hosts mac,thinkpad
 option   backlog-prefix  B
 option   no-comments  on
 option   review-rounds  12

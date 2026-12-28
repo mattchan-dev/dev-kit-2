@@ -3,7 +3,7 @@
 <!-- kit:compliance -->
 **Compliant**: the migration to-do list is empty.
 
-Kit release: release-12
+Kit release: release-13
 <!-- /kit:compliance -->
 
 ## Steps done

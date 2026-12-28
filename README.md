@@ -77,14 +77,17 @@ flowchart TD
     auto --> merge
 ```
 
-A release is its own small path, after the merge:
+After [one-time enrollment](docs/setup/doors-and-review.md#one-approval-for-enrolled-projects), the Owner can approve the release and its exact upgrades together. The existing release-tag door remains available for manual adoption.
 
 ```mermaid
 flowchart TD
-    door[Agent: kit door release-tag] --> yes[Owner: yes in the door issue]
-    yes --> again[Agent: kit door release-tag again]
-    again --> tag[Gatekeeper: tag release-N]
-    tag --> pyz["GitHub Actions publishes kit.pyz, projects pin it in kit.lock"]
+    prepare[Agent runs kit release] --> yes[Owner approves one build and destination list]
+    yes --> tag[Gatekeeper tags the certified commit]
+    tag --> build[GitHub rebuilds and verifies the checksum]
+    build --> pins[Gatekeeper opens one pin PR per enrolled repository]
+    pins --> gate{All signed checks and reviews passed?}
+    gate -->|No| wait[Report the blocked PR and keep current launchers]
+    gate -->|Yes, all merged| hosts[Each enrolled host verifies pins and updates its launcher and jobs]
 ```
 
 On a Runner host the kit runs like this:

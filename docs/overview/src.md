@@ -1,8 +1,8 @@
 # src
 
 covers: src/
-fingerprint: src/=1e01bf5d7846ee26fad7784d4ec147afece69e16
-last-confirmed: feat-auto-advisory-reviewer-readiness
+fingerprint: src/=bd0131555fc11ec2cb13335d99f29c31d1ccaf24
+last-confirmed: feat-one-release
 
 The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.8+, standard library only: the Runner's full check runs the tests on its hosts' 3.8; releases test and build on 3.9).
 
@@ -84,11 +84,15 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.8
 
 - `kit/queues.py`: machine-wide express / standard / heavy queues; standard and heavy slots are sized per host (cores, else the host config's `queue <name> slots=N` row, else `KIT_QUEUE_<NAME>_SLOTS`). A run's status record is left out once its pid is gone, or when `ps` says the process holding that pid started after the record was written (the run died and the pid came back).
 
+- `kit/releasehost.py`: verifies enrollment, pins, installation and scheduled jobs.
+
 - `kit/review.py`: reviewer rows, required completion by a tested tool even for advisory reviews, fresh-session check, trust bound to command and version, last-line verdict, skip agreement notes, `ACCEPT:`/`REJECT:` answers to the agent's defer and won't-fix answers, per-row timeout, merge rule with `option owner-only-review-tools` trusted tools for owner-only files (default 1), where a tool's `changes` verdict turns into approval once every blocker that tool raised is cleared (release 3); `option review-guide <path>` checks (a plain repo path; the file exists and no part of its path is a symlink, from the settings check) and the packet's `guide.md` with the prompt lines that name it. Reviewers group related examples. Follow-ups include the full PR and a separate changes.patch when the Runner can compare with the last review. The prompt asks the reviewer to check that a new feature row's proof really exercises the feature. `skip-review in=` rows: a PR whose every changed file (kit bookkeeping left out, owner-only files and the review guide never) is in scope gets no review, the review gate does not hold it and the sign-off box says so (`review_skip`, `render_skipped`, `skipped_sign_off_line`). The guide main names is owner-only (`always_reviewed`). The live test (`test_tool`) keeps the detected version after a probe timeout; it also asks the tool to fetch an address `NetworkProbe` listens on, and fails when a request arrives. Advisory readiness records use a configuration key and the detected version, share the current attempt across equivalent rows on one host, re-probe when the observed version changes (including rollback), and never confer trusted approval. A failed attempt stays cached until a changed command/version or explicit manual retry. Manual outcomes are also kept per configuration, with the legacy name entry retained for older Kit releases and pre-upgrade name-only results preserved by their original command hash; the latest matching outcome wins. Cache reads reject malformed records and excessively nested JSON rather than letting them abort unrelated polls. The cache writes under a file lock. Before any automatic advisory probe (including a version re-test), reserve a failed/incomplete result; a broken write lock or unreadable cache starts no probe, and a failed result write cannot cause repeated calls. Writes preserve existing records on read errors; host cache generations order reservations and manual retries independently of clock changes. An older Kit's name-only write invalidates earlier certificates for the same reviewer name (its single slot may have overwritten a failed test of another command). The cache preserves that generation across later writes, without touching other names. A superseded probe does not return its own stale PASS; a version change during a probe reports failure for the reserved version.
 
 - `kit/reviewcmd.py`: `kit door`, `kit peer-review` (release 3); `--test` prints what the network probe saw and records its outcome for that configuration.
 
 - `kit/roller.py`: rolls the changelog when it grows too big.
+
+- `kit/rollout.py`: binds one release approval to a build and its exact pin PRs.
 
 - `kit/rules.py`: forbid, restrict, also-update, no-skip over `git grep`; `TOOL_PRAGMA` names the type-checker, linter and build pragmas that the comment check does not count.
 

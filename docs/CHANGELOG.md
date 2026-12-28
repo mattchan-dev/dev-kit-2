@@ -8,6 +8,7 @@ Newest first. Each PR adds a file in `changelog.d/` with `kit changelog add`; th
 - Merge ready PRs while other checks run, explain changes with evidence and focus follow-up reviews.
 - Check advisory reviewer readiness automatically without manual host commands
 - Move to dev-kit release-13 for faster merges and clearer PR reviews
+- Approve one verified release for enrolled projects and Runner hosts
 
 ## 2026-12-26
 

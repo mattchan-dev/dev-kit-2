@@ -33,6 +33,9 @@ class GitHub:
     def get_pr(self, repo: str, number: int) -> Dict[str, Any]:
         raise NotImplementedError
 
+    def closed_branch(self, repo: str, branch: str) -> bool:
+        raise NotImplementedError
+
     def find_pr(self, repo: str, head_ref: str) -> Optional[Dict[str, Any]]:
         raise NotImplementedError
 
@@ -170,6 +173,10 @@ class FakeGitHub(GitHub):
                         self._refresh(state, pr)
                     return dict(pr)
         raise errors.KitError("no PR #%d in %s" % (number, repo))
+
+    def closed_branch(self, repo: str, branch: str) -> bool:
+        with _locked_state(self.path) as state:
+            return any(p["repo"] == repo and p["head_ref"] == branch and p["state"] != "open" for p in state["prs"])
 
     def find_pr(self, repo: str, head_ref: str) -> Optional[Dict[str, Any]]:
         with _locked_state(self.path) as state:
@@ -380,6 +387,10 @@ class RealGitHub(GitHub):
 
     def get_pr(self, repo: str, number: int) -> Dict[str, Any]:
         return self._pr(self._call("GET", "/repos/%s/pulls/%d" % (repo, number)))
+
+    def closed_branch(self, repo: str, branch: str) -> bool:
+        head = urllib.parse.quote(repo.split("/")[0] + ":" + branch)
+        return bool(self._call("GET", "/repos/%s/pulls?state=closed&head=%s" % (repo, head)))
 
     def find_pr(self, repo: str, head_ref: str) -> Optional[Dict[str, Any]]:
         owner, _, branch = head_ref.rpartition(":")

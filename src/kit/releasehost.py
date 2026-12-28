@@ -1,0 +1,238 @@
+"""Run only from the administrator's frozen bootstrap. No release supplies privileged commands."""
+import fcntl
+import json
+import os
+import re
+import subprocess
+import sys
+import urllib.request
+from pathlib import Path
+
+from kit import errors, host, hostsetup, launcher, lockfile, osusers, rollout, runner, settings
+from kit.rollout import require
+
+BOOTSTRAP = "/etc/kit/release.pyz"
+POLICY = "/etc/kit/release.policy"
+LAUNCHER = hostsetup.INSTALL_DIR + "/kit.pyz"
+RECEIPT = "/etc/kit/release.receipt"
+
+
+def checked_pins(machine, gh, policy, plan):
+    require(machine.name() in plan.hosts and sorted(row.name for row in machine.repos()) == list(plan.repos),
+            "registered hosts or repositories differ from the approved release")
+    for repo in plan.repos:
+        ws = runner.Workspace(repo, gh, machine, target="main")
+        ws.fetch()
+        tip = ws.tip()
+        rollout.certified(ws.git_dir, repo, tip)
+        require(ws.pin_commit() == tip, repo + " has an uncertified pin")
+        target = ws.settings_at(tip)
+        require(target.role_login("owner") == policy.role_login("owner") and
+                rollout.Release.from_settings(target, plan.commit, plan.tag, plan.checksum) == plan, repo + " has not opted in")
+        lock, data = runner.pinned_kit(ws.git_dir, tip, machine.state_dir(), repo)
+        require(lock.get("version") == plan.tag and lock.get("checksum") == plan.checksum, repo + " still awaits its pin")
+        plan.verify(data)
+
+
+def consistent_receipt(receipt):
+    history = Path(receipt + ".history")
+    return not history.exists() or (Path(receipt).exists() and history.read_bytes() == Path(receipt).read_bytes())
+
+
+def probe(machine, gh, policy):
+    source = policy.option("release-source")
+    plan = rollout.published(gh, policy, machine, source)
+    if plan is None:
+        return {}
+    issue = gh.find_issue(source, rollout.doors.ISSUE_TITLE, [policy.role_login("agent"), policy.role_login("owner")])
+    comments = gh.list_comments(source, issue)
+    approved = next((a for p, _, a in rollout.authorized(policy, comments) if p == plan), None)
+    require(approved, "release approval missing")
+    marker = "<!-- kit:release-host %s %s -->" % (plan.identity, machine.name())
+    installed = Path(RECEIPT).is_file() and Path(RECEIPT).read_text() == plan.identity
+    if not consistent_receipt(RECEIPT):
+        gh.upsert_comment(source, issue, marker, marker + "\n%s unverified on %s. Administrator must check the installation receipt." %
+                          (plan.tag, machine.name()))
+        raise errors.KitError("missing or changed installation receipt")
+    if not installed:
+        previous = gh.find_comment(source, issue, marker, gh.login)
+        if previous and " verified on " in previous["body"]:
+            gh.upsert_comment(source, issue, marker, marker + "\n%s unverified on %s. Installation receipt missing." %
+                              (plan.tag, machine.name()))
+    try:
+        checked_pins(machine, gh, policy, plan)
+        if installed:
+            require(launcher.own_checksum(LAUNCHER) == plan.checksum, "previously installed release was rolled back")
+    except (OSError, errors.KitError) as exc:
+        if installed or "still awaits its pin" not in str(exc):
+            gh.upsert_comment(source, issue, marker, marker + "\n%s on %s needs a pin or launcher check. See the host log." %
+                              (plan.tag, machine.name()))
+        raise
+    if installed:
+        try:
+            reconcile_jobs(repair=False)
+        except (OSError, errors.KitError, subprocess.CalledProcessError):
+            gh.upsert_comment(source, issue, marker, marker + "\n%s scheduled jobs need repair on %s." % (plan.tag, machine.name()))
+        else:
+            gh.upsert_comment(source, issue, marker, marker + "\n%s verified on %s. All %d certified pins, launcher checksum and scheduled jobs passed." %
+                          (plan.tag, machine.name(), len(plan.repos)))
+            return {}
+    if Path(RECEIPT + ".failed").is_file() and Path(RECEIPT + ".failed").read_text() == plan.identity:
+        gh.upsert_comment(source, issue, marker, marker + "\n%s setup failed on %s. Check the administrator job log." %
+                          (plan.tag, machine.name()))
+    return dict(tag=plan.tag, commit=plan.commit, checksum=plan.checksum, approval=approved, issue=issue)
+
+
+def public(source, endpoint):
+    with urllib.request.urlopen("https://api.github.com/repos/" + source + endpoint, timeout=20) as response:
+        return json.load(response)
+
+
+def confirm(policy, machine, record):
+    plan = rollout.Release.from_settings(policy, record["commit"], record["tag"], record["checksum"])
+    require(machine.name() in plan.hosts and sorted(row.name for row in machine.repos()) == list(plan.repos),
+            "host or repository outside enrollment")
+    reply = public(plan.source, "/issues/comments/%d" % int(record["approval"]))
+    require(reply["user"]["login"] == policy.role_login("owner") and reply["created_at"] == reply["updated_at"]
+            and reply["issue_url"] == "https://api.github.com/repos/%s/issues/%d" % (plan.source, int(record["issue"]))
+            and reply["body"].strip() == "kit door yes " + plan.identity, "Owner approval does not match")
+    require(public(plan.source, "/git/ref/tags/" + plan.tag)["object"]["sha"] == plan.commit and
+            public(plan.source, "/releases/latest")["tag_name"] == plan.tag, "not the current published tag")
+    return plan
+
+
+def check_execution(system, name, check):
+    if system == "macos":
+        output = subprocess.run(check, check=True, capture_output=True, text=True).stdout
+        last = re.search(r"^\s*last exit (?:code|status) = (.+)$", output, re.M)
+        require((not last or last[1].strip() in ("0", "(never exited)")) and "last terminating signal =" not in output,
+                name + " failed on its last execution")
+    else:
+        subprocess.run(check, check=True, stdout=subprocess.DEVNULL)
+        result = subprocess.run(["systemctl", "show", "kit-" + name + ".service", "--property=Result", "--value"],
+                                capture_output=True, text=True, check=True)
+        require(result.stdout.strip() == "success", name + " failed on its last execution")
+
+
+def reconcile_jobs(repair=True):
+    system = hostsetup.host_os("auto", host.DEFAULT_USERS)
+    files, commands = system.job_files(system.python)
+    for path, text in files.items():
+        file = Path(path)
+        if file.is_symlink() or (file.exists() and file.read_text() != text):
+            raise errors.KitError("release: administrator must review changed job " + path)
+    for path, text in files.items():
+        if not os.path.exists(path):
+            require(repair, "missing job " + path)
+            with open(path, "x") as file:
+                file.write(text)
+    if repair and system.name == "linux":
+        hostsetup.run_commands(hostsetup.Step("enable the enrolled timers", commands))
+    for name, _, schedule in hostsetup.JOBS:
+        if system.name == "macos":
+            label = hostsetup.LABEL + "." + name
+            check = ["/bin/launchctl", "print", "system/" + label]
+            if repair and subprocess.run(check, capture_output=True).returncode:
+                subprocess.run(["/bin/launchctl", "bootstrap", "system", "/Library/LaunchDaemons/" + label + ".plist"], check=True)
+        else:
+            check = ["systemctl", "is-active", "--quiet", "kit-" + name + (".service" if schedule == "always" else ".timer")]
+            subprocess.run(["systemctl", "is-enabled", "--quiet", check[-1]], check=True)
+        check_execution(system.name, name, check)
+
+
+def recover(installed, receipt):
+    pending = Path(receipt + ".pending")
+    if not pending.exists():
+        return
+    identity, before, after = pending.read_text().split()
+    backup = Path(receipt + ".rollback")
+    if not Path(receipt).exists() or Path(receipt).read_text() != identity:
+        current = launcher.own_checksum(installed)
+        require(current in (before, after), "administrator changed the launcher during setup")
+        if current == after and before != after:
+            launcher.install_bytes(installed, backup.read_bytes(), before)
+    else:
+        history = Path(receipt + ".history.new")
+        history.write_text(identity)
+        history.chmod(0o644)
+        history.replace(receipt + ".history")
+    pending.unlink()
+    backup.unlink(missing_ok=True)
+
+
+def apply(plan, data, installed, receipt, setup):
+    recover(installed, receipt)
+    plan.verify(data)
+    require(consistent_receipt(receipt),
+            "administrator must verify the missing or changed installation receipt")
+    previous = Path(installed).read_bytes()
+    if Path(receipt).exists() and Path(receipt).read_text() == plan.identity:
+        require(previous == data, "launcher changed after installation. Check for an administrator rollback")
+        setup()
+        return
+    require(previous == data or 0 < rollout.upgrade.release_number(launcher.version_of(previous)) <
+            rollout.upgrade.release_number(plan.tag), "automatic downgrades are disabled")
+    backup = Path(receipt + ".rollback")
+    if previous != data:
+        launcher.install_bytes(str(backup), previous, lockfile.checksum(previous))
+    with open(receipt + ".pending.new", "w") as pending:
+        pending.write(" ".join([plan.identity, lockfile.checksum(previous), plan.checksum]))
+        pending.flush()
+        os.fsync(pending.fileno())
+    os.replace(receipt + ".pending.new", receipt + ".pending")
+    if previous != data:
+        launcher.install_bytes(installed, data, plan.checksum)
+    try:
+        setup()
+        require(launcher.own_checksum(installed) == plan.checksum, "launcher verification failed")
+        staged = Path(receipt + ".new")
+        staged.write_text(plan.identity)
+        staged.chmod(0o644)
+        staged.replace(receipt)
+    except Exception:
+        recover(installed, receipt)
+        raise
+    recover(installed, receipt)
+
+
+def enrolled_probe(account):
+    child = subprocess.run([sys.executable, "-I", "-S", BOOTSTRAP, "host", "release-probe"],
+                           cwd="/", user=account.uid, group=account.gid, extra_groups=[],
+                           env=dict(os.environ, HOME=account.home, USER=account.name, LOGNAME=account.name),
+                           capture_output=True, text=True, timeout=300)
+    require(child.returncode == 0, "waiting for certified pins or a working Gatekeeper probe")
+    return json.loads(child.stdout)
+
+
+def install_approved(policy, machine, record, plan, account):
+    confirm(policy, machine, record)
+    data = rollout.artifact(plan)
+    require(enrolled_probe(account) == record, "release eligibility changed during download")
+    require(confirm(policy, machine, record) == plan, "release changed during download")
+    try:
+        apply(plan, data, LAUNCHER, RECEIPT, reconcile_jobs)
+    except Exception:
+        Path(RECEIPT + ".failed").write_text(plan.identity)
+        raise
+    Path(RECEIPT + ".failed").unlink(missing_ok=True)
+
+
+def tick():
+    require(osusers.FAKE_ENV not in os.environ and osusers.is_admin() and sys.flags.isolated and sys.flags.no_site and os.path.abspath(sys.argv[0]) == BOOTSTRAP,
+            "use the enrolled, isolated bootstrap")
+    os.environ.clear()
+    os.environ.update(PATH="/usr/bin:/bin:/usr/sbin:/sbin", HOME="/var/root", KIT_HOST_CONFIG="/etc/kit/host")
+    for path in (BOOTSTRAP, POLICY, "/etc/kit", "/etc/kit/host", "/usr/local", "/usr/local/lib", hostsetup.INSTALL_DIR, LAUNCHER):
+        info = os.lstat(path)
+        require(info.st_uid == 0 and not info.st_mode & 0o022 and not os.path.islink(path), "unsafe bootstrap path " + path)
+    machine, policy = host.load(), settings.load(POLICY)
+    require(machine.users() == host.DEFAULT_USERS, "nonstandard service users need manual setup")
+    account = osusers.entry(host.DEFAULT_USERS["gatekeeper"])
+    require(account and account.uid != 0, "Gatekeeper must be unprivileged")
+    with open(BOOTSTRAP, "rb") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        recover(LAUNCHER, RECEIPT)
+        record = enrolled_probe(account)
+        if record:
+            plan = rollout.Release.from_settings(policy, record["commit"], record["tag"], record["checksum"])
+            install_approved(policy, machine, record, plan, account)

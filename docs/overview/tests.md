@@ -1,8 +1,8 @@
 # tests
 
 covers: tests/
-fingerprint: tests/=43e8ea46122591766b235a74d8f8757e077e0949
-last-confirmed: feat-auto-advisory-reviewer-readiness
+fingerprint: tests/=7ddda5e30e68b2975383c519e2d48d146b537076
+last-confirmed: feat-one-release
 
 Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_CPUS` workers, else one per core), longest first by the last run's times in the git-ignored `tests/.test-times.json`. Most tests drive the real kit.pyz in a sandbox; small unit cases (such as `LayoutTest`, `FoldTest` and `NotesPropertyTest` in `test_overview_notes.py`) import `kit` directly.
 
@@ -37,6 +37,8 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 - `proofs/model_row.py`: the `model rows` feature proof, on the verify driver: a project with an order status and a `model` row; the hotspots report names the row and the Runner writes Formal model applied.
 
 - `proofs/notes_fixed_in_pr.py`: the `notes fixed in the PR` feature proof: a review with only a note is owed and the agent fixes it in one more push, a note from the review of that push is shown as not owed with 0 open, the PR merges on the Owner's approval, and the nightly run opens no PR for leftover notes.
+
+- `proofs/one_release.py`: saves the release simulation log as evidence.
 
 - `proofs/overview_merges_cleanly.py`: the `overview merges cleanly` feature proof: runs the two-PR scenario of `test_overview_notes.py` on a sandbox and saves the Runner's poll log, status comments and the resulting fingerprint lines to `KIT_EVIDENCE_DIR`.
 
@@ -135,6 +137,8 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 - `test_model_rows.py`: the `model` row kind, the Formal model mark it earns, model rows in the hotspots report, and the lifecycle model holding, with each invariant breaking when the kit helper or model rule it rests on is dropped.
 
 - `test_new_feature_proof.py`: the Runner judges the author's posted proof of a feature row new in the PR without running it: the author-summary line, each way a run does not count, the Feature proof mark and its skip reason, the reviewer prompt, and a sandbox PR adding a row (fresh run applied, stale run skipped).
+
+- `test_one_release.py`: exercises an approved release, pin and host update using a local GitHub fixture.
 
 - `test_osusers.py`: fails if any module asks the machine for OS users directly (`import pwd`, `from pwd import ...`, `os.geteuid`, `from os import geteuid`), and checks that a fake file owned by someone else or writable by others is refused; a broken record (null, a number, a text or negative uid, an empty home) or a file of the wrong shape is a plain error for every lookup; `harness.fake_os_users` writes it mode 600 whatever the umask.
 

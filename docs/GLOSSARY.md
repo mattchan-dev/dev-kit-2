@@ -29,3 +29,5 @@ The users' own words for features, alphabetical. Feature proofs are named with t
 - **scripted marks**: the kit sets the preflight marks it can prove and writes them in the PR body; the agent marks only judgment habits.
 - **skip review**: a PR that changes only files in folders the Owner names with `skip-review in=...` (experiments, say) gets no peer review and merges on the Owner's approval; a file outside those folders, or an owner-only file, brings the usual review back, and so does the Owner's `request-review` comment on the PR.
 - **two-way door**: a door whose action can be undone; the Owner may say yes to all of them for a while (`kit door yes two-way`). Its old name was ask-first. A one-way door cannot be undone and needs a yes for every run.
+
+- **one release** means one Owner decision for a fixed build, its listed repository pins and the enrolled hosts.

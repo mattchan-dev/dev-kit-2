@@ -21,9 +21,11 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.error
 import zipfile
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from kit import rollout
 from kit import VERSION, automation, certs, hosts, checks, errors, fixproof, generate, github, gitutil, host as hostmod, lessons, lockfile, marks, pinchain, prcmd, preflight, proofs, queues, review, runas, secretguard, doors, tofix
 from kit.settings import Settings, load_text
 
@@ -227,7 +229,7 @@ def release_tags(ws: Workspace, settings: Settings, tip: str) -> List[Dict[str, 
             return []
         comments = doors.mark_tampered(gh, ws.repo, gh.list_comments(ws.repo, issue))
         decisions = doors.tag_decisions(
-            comments, owner, [agent], gh.login,
+            [c for c in comments if not c["body"].startswith(rollout.MARKER)], owner, [agent], gh.login,
             lambda commit: doors.request_id(ws.repo, doors.RELEASE_DOOR, command_line, "one-way", commit),
             lambda commit: gitutil.run(["merge-base", "--is-ancestor", commit, tip], cwd=ws.git_dir, check=False).returncode == 0,
             gh.list_tags(ws.repo, "release-"))
@@ -238,6 +240,7 @@ def release_tags(ws: Workspace, settings: Settings, tip: str) -> List[Dict[str, 
                 except errors.KitError as exc:
                     decision.update(ok=False, why=str(exc))
             gh.add_comment(ws.repo, issue, doors.tag_result_text(decision))
+        decisions.extend(rollout.tag_approved(ws, settings, comments, issue, tip))
     return [{"tag": d["tag"], "commit": d["commit"][:12], "created": d["ok"], "why": d["why"]} for d in decisions]
 
 
@@ -1127,7 +1130,8 @@ def merge(ws: Workspace, number: int, settings: Optional[Settings] = None, recor
     record = with_review_request(ws, pr, record, settings, comments)
     approved = owner_approved(gh, ws.repo, pr, owner)
     reviews = reviews_for(ws, pr, base)
-    if not approved:
+    release_pin = not approved and rollout.permits(ws, settings, pr, record, reviews)
+    if not approved and not release_pin:
         if not (auto and auto.get("on")):
             raise errors.KitError("PR #%d waits for the Owner's approval on head %s" % (number, pr["head_sha"][:10]))
         if owner_files_in(record):
@@ -1151,7 +1155,10 @@ def merge(ws: Workspace, number: int, settings: Optional[Settings] = None, recor
     blocking = tofix.merge_blockers(fix["items"], fix["ticks"])
     if blocking:
         raise errors.KitError("PR #%d: the To fix list still blocks the merge: %s" % (number, "; ".join(blocking)))
-    waiting = sign_off_waiting(gh, ws.repo, pr, record, owner, approved, reviews,
+    if release_pin and (tofix.open_for_agent(fix["items"], fix["ticks"]) or problem or
+                        any(kind in ("todo", "waiver") for kind, _, _ in sign_off_items(record, reviews, pr["body"]))):
+        raise errors.KitError("release pin needs separate Owner sign-off")
+    waiting = sign_off_waiting(gh, ws.repo, pr, record, owner, approved or release_pin, reviews,
                                tofix.loop_sign_off(fix) + review_extra(pr, record, reviews, settings, fix))
     if waiting:
         raise errors.KitError("PR #%d: the sign-off box still waits on the Owner for: %s" % (number, "; ".join(waiting)))
@@ -1170,6 +1177,12 @@ def merge(ws: Workspace, number: int, settings: Optional[Settings] = None, recor
     found = secretguard.scan_range(ws.git_dir, base, commit)
     if found:
         raise errors.KitError("kit merge refuses PR #%d (hard block, not approvable):\n%s" % (number, secretguard.report(found)))
+    if release_pin:
+        rollout.require(all(r["ok"] for r in advisory_readiness(ws, settings, base)), "reviewer readiness failed")
+        rollout.require(rollout.current_approval(ws, settings, pr) == release_pin, "release authorization changed")
+        latest = gh.get_pr(ws.repo, number)
+        rollout.require(latest["state"] == "open" and latest["head_sha"] == pr["head_sha"]
+                        and latest["base"] == ws.target, "pin changed during verification")
     ws.push("%s:refs/heads/%s" % (commit, ws.target))
     if isinstance(gh, github.FakeGitHub):
         gh.close_pr(ws.repo, number, merged=True)
@@ -1365,16 +1378,38 @@ def poll(repo: str, host: hostmod.Host, gh: Optional[github.GitHub] = None, judg
         summary["release_tags"] = release_tags(ws, settings, tip)
     except errors.KitError as exc:
         summary["release_tags"] = [{"error": str(exc)}]
+    plan = None
+    if settings.option("release-source"):
+        try:
+            with job_lock(ws, "release-pin") as mine:
+                plan = rollout.published(gh, settings, host, repo) if mine else None
+                if plan:
+                    summary["release_pin"] = rollout.pin(ws, settings, plan, readiness)
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404 and plan:
+                summary["release_publication"] = "waiting for " + plan.tag
+            else:
+                summary["release_pin"] = {"error": "GitHub download failed (%d)" % exc.code}
+        except (OSError, errors.KitError) as exc:
+            summary["release_pin"] = {"error": secretguard.scrub(str(exc))[:250]}
     auto = auto_merge_status(ws, settings)
     summary["auto_merge"] = auto["on"]
     at_once = queues.slots("heavy", host)
     summary["at_once"] = at_once
-    for child in check_prs_at_once(repo, [p["number"] for p in open_prs(ws, settings)], merge_ready, at_once):
+    numbers = [p["number"] for p in open_prs(ws, settings)]
+    for number, child in zip(numbers, check_prs_at_once(repo, numbers, merge_ready, at_once)):
         for name in PR_LISTS:
             if child.get(name):
                 summary.setdefault(name, []).extend(child[name])
         if child.get("error"):
             summary.setdefault("errors", []).append(child["error"])
+            if plan:
+                summary.setdefault("failed_children", []).append(number)
+    if plan:
+        try:
+            rollout.report(ws, plan, settings, summary)
+        except (OSError, errors.KitError) as exc:
+            summary.setdefault("errors", []).append({"error": secretguard.scrub(str(exc))[:250]})
     with ws.git_lock():
         registry, _ = hosts.load(ws.git_dir, env=gh.git_env())
         drained = registry.get("active") == me and registry.get("state") == "draining" and hosts.finish_drain(ws.git_dir, me, env=gh.git_env())

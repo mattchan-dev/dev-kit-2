@@ -692,3 +692,29 @@ def cmd_generate(args) -> int:
 
 
 from kit import appcmd, autocmd, features, proofcmd, reviewcmd, setupcmd
+
+
+@command("release", "Prepare one certified build and request the Owner's approval for the listed pins and hosts",
+         "kit release", runnable_example=False)
+def cmd_release(args) -> int:
+    root = repo_root()
+    return subprocess.run([sys.executable, "scripts/release_tag.py", "--prepare"], cwd=root).returncode
+
+
+@command("host release-probe", "Gatekeeper: verify the approved release and each certified pin",
+         "kit host release-probe", runnable_example=False)
+def cmd_release_probe(args) -> int:
+    from kit import releasehost
+    machine = hostmod.load()
+    if machine.role_of_current_user() != "gatekeeper":
+        raise errors.KitError("release probe requires the Gatekeeper")
+    print(json.dumps(releasehost.probe(machine, github.for_role("gatekeeper", machine.github()), load(releasehost.POLICY))))
+    return 0
+
+
+@command("host release-update", "Enrolled host only: reconcile an approved release using the frozen bootstrap",
+         "kit host release-update", runnable_example=False)
+def cmd_release_update(args) -> int:
+    from kit import releasehost
+    releasehost.tick()
+    return 0
