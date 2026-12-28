@@ -1,10 +1,12 @@
 # src
 
 covers: src/
-fingerprint: src/=bd0131555fc11ec2cb13335d99f29c31d1ccaf24
-last-confirmed: feat-one-release
+fingerprint: src/=2a1c90e8042f52c310f8eb3ef93a6e8c9723a0f3
+last-confirmed: fix-release15-audit-setup
 
 The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.8+, standard library only: the Runner's full check runs the tests on its hosts' 3.8; releases test and build on 3.9).
+
+- `kit/appaccess.py`: checks GitHub App scope and main protection. Unverified access blocks automatic clearance.
 
 - `kit/appcmd.py`: `kit app create` by GitHub's App manifest flow, then it waits for the install, finds the installation id as the App itself and fills the host's `github` row; `kit host set-app` (release 2).
 

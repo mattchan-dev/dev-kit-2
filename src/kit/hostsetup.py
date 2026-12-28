@@ -20,7 +20,7 @@ JOBS = [  # name, kit arguments, schedule
     ("poll", ["runner", "poll", "--all"], "every"),
     ("merge-ready", ["runner", "merge-ready", "--all"], "every"),
     ("sweep", ["runner", "sweep", "--all"], "daily"),
-    ("audit", ["audit", "--all"], "daily"),
+    ("audit", ["audit", "--all", "--scheduled"], "daily"),
     ("nightly", ["runner", "nightly", "--all"], "daily"),
     ("maintenance", ["runner", "maintenance", "--all"], "daily"),
     ("dashboard", ["dashboard", "--serve"], "always"),
@@ -62,6 +62,13 @@ class HostOS:
         return []
 
 
+def mac_nightly_disabled() -> bool:
+    if sys.platform != "darwin":
+        return False
+    result = subprocess.run(["/bin/launchctl", "print-disabled", "system"], capture_output=True, text=True, check=True)
+    return any(line.strip() == '"%s.nightly" => disabled' % LABEL for line in result.stdout.splitlines())
+
+
 class MacOS(HostOS):
     name = "macos"
     queue_dir = "/Users/Shared/kit-queues"
@@ -101,6 +108,8 @@ class MacOS(HostOS):
                            "<key>StandardOutPath</key><string>%s</string>"
                            "<key>StandardErrorPath</key><string>%s</string></dict></plist>\n"
                            % (label, gatekeeper, program, timing, log, log))
+            if name == "nightly" and mac_nightly_disabled():
+                continue
             commands.append(["sh", "-c", "launchctl bootout system %s 2>/dev/null; launchctl bootstrap system %s" % (path, path)])
         label = LABEL + ".keepawake"
         path = "/Library/LaunchDaemons/%s.plist" % label

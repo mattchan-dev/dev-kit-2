@@ -8,7 +8,7 @@ import sys
 import urllib.request
 from pathlib import Path
 
-from kit import errors, host, hostsetup, launcher, lockfile, osusers, rollout, runner, settings
+from kit import audit, errors, host, hostsetup, launcher, lockfile, osusers, rollout, runner, settings
 from kit.rollout import require
 
 BOOTSTRAP = "/etc/kit/release.pyz"
@@ -68,6 +68,12 @@ def probe(machine, gh, policy):
             gh.upsert_comment(source, issue, marker, marker + "\n%s on %s needs a pin or launcher check. See the host log." %
                               (plan.tag, machine.name()))
         raise
+    try:
+        access = audit.verify_release(plan, policy, machine, gh)
+    except errors.KitError:
+        gh.upsert_comment(source, issue, marker, marker + "\n%s permission audit blocked on %s. Check the host audit." %
+                          (plan.tag, machine.name()))
+        raise
     if installed:
         try:
             reconcile_jobs(repair=False)
@@ -80,7 +86,10 @@ def probe(machine, gh, policy):
     if Path(RECEIPT + ".failed").is_file() and Path(RECEIPT + ".failed").read_text() == plan.identity:
         gh.upsert_comment(source, issue, marker, marker + "\n%s setup failed on %s. Check the administrator job log." %
                           (plan.tag, machine.name()))
-    return dict(tag=plan.tag, commit=plan.commit, checksum=plan.checksum, approval=approved, issue=issue)
+    record = dict(tag=plan.tag, commit=plan.commit, checksum=plan.checksum, approval=approved, issue=issue)
+    if access.get("acknowledgment"):
+        record.update(acknowledgment=access["acknowledgment"], command=access["command"])
+    return record
 
 
 def public(source, endpoint):
@@ -96,6 +105,12 @@ def confirm(policy, machine, record):
     require(reply["user"]["login"] == policy.role_login("owner") and reply["created_at"] == reply["updated_at"]
             and reply["issue_url"] == "https://api.github.com/repos/%s/issues/%d" % (plan.source, int(record["issue"]))
             and reply["body"].strip() == "kit door yes " + plan.identity, "Owner approval does not match")
+    if "acknowledgment" in record:
+        ack = public(plan.source, "/issues/comments/%d" % int(record["acknowledgment"]))
+        require(ack["user"]["login"] == policy.role_login("owner") and ack["created_at"] == ack["updated_at"]
+                and ack["issue_url"] == reply["issue_url"] and ack["body"].strip() == record["command"]
+                and re.fullmatch(r"kit acknowledge release-audit [0-9a-f]{64}", record["command"]),
+                "Owner acknowledgment does not match")
     require(public(plan.source, "/git/ref/tags/" + plan.tag)["object"]["sha"] == plan.commit and
             public(plan.source, "/releases/latest")["tag_name"] == plan.tag, "not the current published tag")
     return plan
@@ -130,6 +145,8 @@ def reconcile_jobs(repair=True):
         hostsetup.run_commands(hostsetup.Step("enable the enrolled timers", commands))
     for name, _, schedule in hostsetup.JOBS:
         if system.name == "macos":
+            if name == "nightly" and hostsetup.mac_nightly_disabled():
+                continue
             label = hostsetup.LABEL + "." + name
             check = ["/bin/launchctl", "print", "system/" + label]
             if repair and subprocess.run(check, capture_output=True).returncode:

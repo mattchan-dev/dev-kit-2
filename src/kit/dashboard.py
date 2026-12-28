@@ -206,7 +206,12 @@ def repo_status(host: hostmod.Host) -> List[Dict[str, Any]]:
 
 def snapshot() -> Dict[str, Any]:
     host = hostmod.load()
-    return {"time": time.time(), "me": host.name(), "kit_version": VERSION, "queues": queue_view(queues.queue_dir()),
+    try:
+        with open(os.path.join(host.state_dir(), "audit.json")) as handle:
+            warning = json.load(handle).get("warning", "")
+    except (OSError, ValueError, AttributeError):
+        warning = ""
+    return {"warning": warning, "time": time.time(), "me": host.name(), "kit_version": VERSION, "queues": queue_view(queues.queue_dir()),
             "logs": log_tails(), "health": latest_health(15), "repos": cached("repos", 5, lambda: repo_status(host)),
             "hosts": cached("hosts", 5, lambda: registered_hosts(host))}
 
@@ -507,6 +512,8 @@ def cards(data: Dict[str, Any], token: str = "") -> Dict[str, str]:
     data = dict(data, time=float(data.get("time") or time.time()))
     found = {"queue-" + name: queue_body(name, queue) for name, queue in data["queues"].items()}
     found["host"] = host_body(data, token)
+    if data.get("warning"):
+        found["host"] += "<div class=warn>%s</div>" % _esc(data["warning"])
     me, active = str(data.get("me") or ""), str((data.get("hosts") or {}).get("active") or "")
     found["repos"] = "<h2>Repos and open PRs</h2>" + ("".join(repo_section(r, data.get("time"), me, active) for r in data["repos"])
                                                       or "<div class=dim>No repo has published a status yet (the Runner writes one on every poll).</div>")

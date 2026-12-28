@@ -17,7 +17,7 @@ import urllib.parse
 import urllib.request
 from typing import Any, Dict, Iterator, List, Optional
 
-from kit import errors, gitutil
+from kit import appaccess, errors, gitutil
 
 APP_SUFFIX = "[bot]"
 
@@ -359,7 +359,8 @@ class RealGitHub(GitHub):
             with urllib.request.urlopen(request, timeout=30) as response:
                 raw = response.read()
         except urllib.error.HTTPError as exc:
-            raise errors.KitError("GitHub %s %s failed: HTTP %d" % (method, path.split("?")[0], exc.code))
+            failure = appaccess.NotFound if exc.code == 404 else errors.KitError
+            raise failure("GitHub %s %s failed: HTTP %d" % (method, path.split("?")[0], exc.code))
         except (urllib.error.URLError, OSError) as exc:
             raise errors.KitError("GitHub %s %s failed: %s" % (method, path.split("?")[0], getattr(exc, "reason", exc)))
         return json.loads(raw) if raw else None
@@ -444,14 +445,11 @@ class RealGitHub(GitHub):
         for key in self._pages("/repos/%s/keys" % repo):
             if not key.get("read_only", True):
                 found.append({"kind": "deploy key", "name": key["title"], "permission": "write"})
-        org = repo.split("/")[0]
         try:
-            installs = self._call("GET", "/orgs/%s/installations?per_page=100" % org).get("installations", [])
-        except errors.KitError:
-            installs = []
-        for app in installs:
-            if app.get("permissions", {}).get("contents") == "write":
-                found.append({"kind": "app", "name": app["app_slug"] + APP_SUFFIX, "permission": "write"})
+            found.extend(appaccess.writers(self, repo, APP_SUFFIX))
+        except appaccess.UNAVAILABLE as exc:
+            reason = str(exc) if isinstance(exc, errors.KitError) else "incomplete GitHub data"
+            found.append(dict(kind="audit", name="installations", permission="unverified: " + reason))
         return found
 
     def push_actor(self, repo: str, sha: str) -> Optional[str]:

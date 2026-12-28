@@ -649,7 +649,7 @@ class PinnedKitJobsTest(SandboxTest):
             pin(sb, version, lock_version=lock_version)
             proc = job(sb, ["audit"], check=False)
             self.assertIn("org/app:", proc.stdout, proc.stderr)
-            self.assertTrue("PASS: only the Owner" in proc.stdout or "FAIL: remove write access" in proc.stdout, proc.stdout)
+            self.assertTrue("PASS: no unexpected main writers" in proc.stdout or "FAIL: resolve every FLAG" in proc.stdout, proc.stdout)
             self.assertNotIn("hands over", proc.stdout + proc.stderr)
             self.assertNotIn("refusing", proc.stdout + proc.stderr)
             self.assertNotIn("kit release-2", proc.stdout + proc.stderr)

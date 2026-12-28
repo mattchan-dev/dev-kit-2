@@ -31,3 +31,4 @@ The users' own words for features, alphabetical. Feature proofs are named with t
 - **two-way door**: a door whose action can be undone; the Owner may say yes to all of them for a while (`kit door yes two-way`). Its old name was ask-first. A one-way door cannot be undone and needs a yes for every run.
 
 - **one release** means one Owner decision for a fixed build, its listed repository pins and the enrolled hosts.
+- **audit and setup** shows which apps can bypass main and checks that setup uses the installed Kit from any folder.

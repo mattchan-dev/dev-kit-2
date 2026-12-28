@@ -39,8 +39,10 @@ def slug(repo: str) -> str:
 
 
 def running_pyz() -> Optional[str]:
-    path = os.path.abspath(sys.argv[0]) if sys.argv and sys.argv[0] else ""
-    return path if path.endswith(".pyz") and os.path.isfile(path) else None
+    if not sys.argv or not sys.argv[0]:
+        return None
+    path = os.path.realpath(sys.argv[0])
+    return path if (sys.argv[0].endswith(".pyz") or path.endswith(".pyz")) and os.path.isfile(path) else None
 
 
 class Workspace:
@@ -1179,6 +1181,8 @@ def merge(ws: Workspace, number: int, settings: Optional[Settings] = None, recor
         raise errors.KitError("kit merge refuses PR #%d (hard block, not approvable):\n%s" % (number, secretguard.report(found)))
     if release_pin:
         rollout.require(all(r["ok"] for r in advisory_readiness(ws, settings, base)), "reviewer readiness failed")
+        from kit import audit
+        audit.verify_release(release_pin, settings, ws.host, gh)
         rollout.require(rollout.current_approval(ws, settings, pr) == release_pin, "release authorization changed")
         latest = gh.get_pr(ws.repo, number)
         rollout.require(latest["state"] == "open" and latest["head_sha"] == pr["head_sha"]

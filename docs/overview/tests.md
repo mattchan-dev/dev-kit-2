@@ -1,8 +1,8 @@
 # tests
 
 covers: tests/
-fingerprint: tests/=7ddda5e30e68b2975383c519e2d48d146b537076
-last-confirmed: feat-one-release
+fingerprint: tests/=eaa16e506513309eb397d1371e8d36a72b550ebb
+last-confirmed: fix-release15-audit-setup (no overview change: Permission and deployment cases extend the same existing test suites.)
 
 Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_CPUS` workers, else one per core), longest first by the last run's times in the git-ignored `tests/.test-times.json`. Most tests drive the real kit.pyz in a sandbox; small unit cases (such as `LayoutTest`, `FoldTest` and `NotesPropertyTest` in `test_overview_notes.py`) import `kit` directly.
 
