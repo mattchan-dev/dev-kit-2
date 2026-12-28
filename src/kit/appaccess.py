@@ -128,15 +128,20 @@ UNAVAILABLE = (errors.KitError, ValueError, KeyError, TypeError, AttributeError)
 def writers(gh, repo, suffix):
     org = repo.split("/")[0]
     for app in complete_page(gh, "/orgs/%s/installations" % org, "installations"):
-        permissions = app["permissions"]
-        if not isinstance(permissions, dict) or not permissions or not app["app_slug"]:
-            raise errors.KitError("incomplete installation permissions")
-        if any(permissions.get(key, "none") not in ("none", "read", "write") for key in ("contents", "administration")):
-            raise errors.KitError("unknown installation permissions")
-        if permissions.get("contents", "none") in ("none", "read") and permissions.get("administration") != "write":
-            continue
-        scope = ""
+        name = "unknown installation"
         try:
+            if isinstance(app["app_slug"], str) and app["app_slug"].strip():
+                name = app["app_slug"] + suffix
+            else:
+                raise errors.KitError("missing installation name")
+            permissions = app["permissions"]
+            if not isinstance(permissions, dict) or not permissions:
+                raise errors.KitError("incomplete installation permissions")
+            if any(permissions.get(key, "none") not in ("none", "read", "write") for key in ("contents", "administration")):
+                raise errors.KitError("unknown installation permissions")
+            if permissions.get("contents", "none") in ("none", "read") and permissions.get("administration") != "write":
+                continue
+            scope = ""
             if permissions.get("contents") != "write":
                 access = "unverified: administrative or unknown permissions"
             elif app["repository_selection"] == "all":
@@ -155,5 +160,7 @@ def writers(gh, repo, suffix):
                 access = "unverified: Gatekeeper cannot confirm selected repository access"
         except UNAVAILABLE as exc:
             access = "unverified: " + (str(exc) if isinstance(exc, errors.KitError) else "incomplete GitHub data")
-        yield {"kind": "app", "name": app["app_slug"] + suffix, "permission": access, "scope": scope,
+            yield {"kind": "audit", "name": name, "permission": access}
+            continue
+        yield {"kind": "app", "name": name, "permission": access, "scope": scope,
                "branch_only": "yes" if access in (CLASSIC, REVIEW, RESTRICTED) else "no"}

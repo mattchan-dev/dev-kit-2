@@ -176,6 +176,25 @@ class AuditTest(unittest.TestCase):
         self.check_access(False, "writer")
         self.check_access(False, "unverified")
 
+    def test_malformed_installations_never_hide_another_writer(self):
+        from kit import settings
+        policy = settings.load_text("role owner github=owner\noption release-source org/kit\noption release-repos org/kit,org/app\n")
+        self.responses["/repos/org/app/branches/main"] = {"protected": False}
+        gh = github.RealGitHub(None, "gate[bot]")
+        gh._call = self.read
+        for bad in (None, {}, dict(app_slug=42), dict(app_slug="gate", permissions={}),
+                    dict(app_slug="other", permissions=dict(administration=None))):
+            for rows in ([bad, self.app], [self.app, bad]):
+                self.responses["/orgs/org/installations"] = dict(total_count=2, installations=rows)
+                with patch.object(audit, "host_credentials", return_value=[]):
+                    report = audit.run(["org/app"], policy, None, gh)
+                report["repos"]["org/kit"] = []
+                audit.release_warning(report, policy, gh, [])
+                self.assertFalse(report["ok"])
+                self.assertIn("unverified", report["warning"])
+                self.assertIn("editor[bot] can write directly", report["warning"])
+                self.assertNotIn("command", report)
+
     def test_invalid_admin_permission_is_never_safe(self):
         for contents in ("read", "write"):
             self.app["permissions"] = dict(contents=contents, administration=None)

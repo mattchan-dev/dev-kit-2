@@ -3,5 +3,5 @@
 Written by `kit overview confirm`; the Runner folds it into docs/overview/tests.md at merge and deletes it.
 
 area: tests
-fingerprint: tests/=23e7afa3ebb82beaf0c396c07a028b40e9d4f5bb
+fingerprint: tests/=9a2629537d736092a515006bb17dd48f46200f7d
 no-change: Permission and deployment cases extend the same existing test suites.
