@@ -3,5 +3,5 @@
 Written by `kit overview confirm`; the Runner folds it into docs/overview/tests.md at merge and deletes it.
 
 area: tests
-fingerprint: tests/=a7774ed253acc27e0ac5040a4cfaec174a8131d0
-no-change: Regression cases use the existing unittest harness and setup preview.
+fingerprint: tests/=7a08c78f98d20325035fcc7a4aae4fd564e70c65
+no-change: The audit regression recognizes the updated verdict wording.
