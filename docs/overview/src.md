@@ -94,7 +94,7 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.8
 
 - `kit/roller.py`: rolls the changelog when it grows too big.
 
-- `kit/rollout.py`: binds one release approval to a build and its exact pin PRs.
+- `kit/rollout.py`: binds one release approval to a build and its exact pin PRs. It reports the verified checksum and identifies automatic upgrades for the Runner. On these PRs, answers to advisory blockers and should-fix items can trigger a focused review because every reviewer must approve.
 
 - `kit/rules.py`: forbid, restrict, also-update, no-skip over `git grep`; `TOOL_PRAGMA` names the type-checker, linter and build pragmas that the comment check does not count.
 
