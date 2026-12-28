@@ -1333,7 +1333,7 @@ def check_prs_at_once(repo: str, numbers: List[int], merge_ready: bool, at_once:
             found = last_json_line(text)
             del running[number]
             if found is None or proc.returncode:
-                found = dict(found or {}, pr=number, error="the check of PR #%d exited with %d" % (number, proc.returncode))
+                found = dict(found or {}, error="the check of PR #%d exited with %d" % (number, proc.returncode))
             results[number] = found
         if running:
             time.sleep(0.2)
@@ -1396,14 +1396,15 @@ def poll(repo: str, host: hostmod.Host, gh: Optional[github.GitHub] = None, judg
     summary["auto_merge"] = auto["on"]
     at_once = queues.slots("heavy", host)
     summary["at_once"] = at_once
-    for child in check_prs_at_once(repo, [p["number"] for p in open_prs(ws, settings)], merge_ready, at_once):
+    numbers = [p["number"] for p in open_prs(ws, settings)]
+    for number, child in zip(numbers, check_prs_at_once(repo, numbers, merge_ready, at_once)):
         for name in PR_LISTS:
             if child.get(name):
                 summary.setdefault(name, []).extend(child[name])
         if child.get("error"):
             summary.setdefault("errors", []).append(child["error"])
             if plan:
-                summary.setdefault("failed_children", []).append(child.get("pr"))
+                summary.setdefault("failed_children", []).append(number)
     if plan:
         try:
             rollout.report(ws, plan, settings, summary)
