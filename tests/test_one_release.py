@@ -111,6 +111,21 @@ class ApprovalTest(unittest.TestCase):
                     releasehost.check_execution(system, "poll", ["fixture"])
 
 
+    def test_already_installed_bytes_get_the_same_rollback_protection(self):
+        with tempfile.TemporaryDirectory() as folder:
+            installed = Path(folder, "kit")
+            receipt = str(Path(folder, "receipt"))
+            for version in ("release-2", "release-3"):
+                data = Path(pyz(version)).read_bytes()
+                installed.write_bytes(data)
+                plan = self.plan._replace(tag=version, checksum=lockfile.checksum(data))
+                releasehost.apply(plan, data, str(installed), receipt, lambda: None)
+                self.assertEqual(Path(receipt + ".history").read_text(), plan.identity)
+            Path(receipt).unlink()
+            installed.write_bytes(Path(pyz("release-1")).read_bytes())
+            with self.assertRaisesRegex(errors.KitError, "receipt"):
+                releasehost.apply(plan, data, str(installed), receipt, lambda: None)
+
     def test_changed_job_requires_admin_review(self):
         with tempfile.TemporaryDirectory() as folder:
             job = Path(folder, "fixture.timer")
@@ -247,6 +262,15 @@ printf '%s' '{"session_id":"fresh","result":"## Implementation review\\nOK\\n## 
                 with mock.patch.object(runner, "advisory_readiness", return_value=[dict(ok=False)]):
                     with self.assertRaisesRegex(errors.KitError, "readiness"):
                         runner.merge(ws, pin["number"])
+                with mock.patch.object(rollout, "published", side_effect=[plan, None]):
+                    with self.assertRaisesRegex(errors.KitError, "no matching approved release"):
+                        runner.merge(ws, pin["number"])
+                with mock.patch.object(runner, "advisory_readiness", return_value=[]) as final_check:
+                    def late_veto(*args):
+                        return [dict(user="owner", state="CHANGES_REQUESTED")] if final_check.called else []
+                    with mock.patch.object(gh, "reviews", side_effect=late_veto):
+                        with self.assertRaisesRegex(errors.KitError, "Owner review"):
+                            runner.merge(ws, pin["number"])
                 for failure in (dict(checked=[dict(pr=pin["number"], ok=False)]), dict(failed_children=[pin["number"]])):
                     rollout.report(ws, plan, policy, dict(release_pin=opened, merged=[], **failure))
                     self.assertIn("blocked", gh.list_comments(REPO, issue)[-1]["body"])

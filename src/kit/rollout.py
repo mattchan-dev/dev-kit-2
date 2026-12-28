@@ -263,16 +263,21 @@ def open_pin(ws, plan, head):
     return "PR #%d" % number
 
 
+def current_approval(ws, settings, pr):
+    plan = published(ws.gh, settings, ws.host, ws.repo)
+    require(plan and plan.branch == pr["head_ref"], "no matching approved release")
+    require(not ws.gh.closed_branch(ws.repo, plan.branch), "release already closed")
+    require(not any(r["user"] == settings.role_login("owner") and r["state"] in ("CHANGES_REQUESTED", "DISMISSED")
+                    for r in ws.gh.reviews(ws.repo, pr["number"])), "Owner review requires a decision")
+    return plan
+
+
 def permits(ws, settings, pr, record, reviews):
     if not settings.option("release-source") or pr["author"] != ws.gh.login or not pr["head_ref"].startswith(BRANCH):
         return False
     require(ws.target == "main" and ws.pin_commit() == record["base"], "uncertified target")
-    plan = published(ws.gh, settings, ws.host, ws.repo)
-    require(plan and plan.branch == pr["head_ref"], "no matching approved release")
-    require(not ws.gh.closed_branch(ws.repo, plan.branch), "release already closed")
+    plan = current_approval(ws, settings, pr)
     require(all(proof.get("ok") for proof in record.get("proofs", [])), "failed release proof")
-    require(not any(r["user"] == settings.role_login("owner") and r["state"] in ("CHANGES_REQUESTED", "DISMISSED")
-                    for r in ws.gh.reviews(ws.repo, pr["number"])), "Owner review requires a decision")
     head, base = pr["head_sha"], record["base"]
     verify_branch(ws, base, head, plan)
     matching_files(ws, base, record["tree"], plan, candidate=True)
@@ -281,7 +286,7 @@ def permits(ws, settings, pr, record, reviews):
                                                             if r.get("finished") and r.get("verdict") == "approve"},
             "waiting for every configured reviewer to finish and approve")
     artifact(plan)
-    return True
+    return plan
 
 
 def report(ws, plan, settings, summary):

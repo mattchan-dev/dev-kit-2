@@ -149,7 +149,7 @@ def recover(installed, receipt):
     if not Path(receipt).exists() or Path(receipt).read_text() != identity:
         current = launcher.own_checksum(installed)
         require(current in (before, after), "administrator changed the launcher during setup")
-        if current == after:
+        if current == after and before != after:
             launcher.install_bytes(installed, backup.read_bytes(), before)
     else:
         history = Path(receipt + ".history.new")
@@ -175,11 +175,12 @@ def apply(plan, data, installed, receipt, setup):
     backup = Path(receipt + ".rollback")
     if previous != data:
         launcher.install_bytes(str(backup), previous, lockfile.checksum(previous))
-        with open(receipt + ".pending.new", "w") as pending:
-            pending.write(" ".join([plan.identity, lockfile.checksum(previous), plan.checksum]))
-            pending.flush()
-            os.fsync(pending.fileno())
-        os.replace(receipt + ".pending.new", receipt + ".pending")
+    with open(receipt + ".pending.new", "w") as pending:
+        pending.write(" ".join([plan.identity, lockfile.checksum(previous), plan.checksum]))
+        pending.flush()
+        os.fsync(pending.fileno())
+    os.replace(receipt + ".pending.new", receipt + ".pending")
+    if previous != data:
         launcher.install_bytes(installed, data, plan.checksum)
     try:
         setup()

@@ -1179,6 +1179,7 @@ def merge(ws: Workspace, number: int, settings: Optional[Settings] = None, recor
         raise errors.KitError("kit merge refuses PR #%d (hard block, not approvable):\n%s" % (number, secretguard.report(found)))
     if release_pin:
         rollout.require(all(r["ok"] for r in advisory_readiness(ws, settings, base)), "reviewer readiness failed")
+        rollout.require(rollout.current_approval(ws, settings, pr) == release_pin, "release authorization changed")
         latest = gh.get_pr(ws.repo, number)
         rollout.require(latest["state"] == "open" and latest["head_sha"] == pr["head_sha"]
                         and latest["base"] == ws.target, "pin changed during verification")
