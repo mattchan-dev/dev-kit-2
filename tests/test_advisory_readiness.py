@@ -170,8 +170,9 @@ class CacheTest(unittest.TestCase):
             manual["at"] = records[review.advisory_key(first)]["at"] - 1
             review.save_tested(folder, "codex", manual)
             ws = types.SimpleNamespace(host=types.SimpleNamespace(state_dir=lambda: folder))
+            self.assertIn("it passed", runner.retest_if_new_version(ws, first, run, folder, review.load_tested(folder)))
             self.assertEqual(runner.retest_if_new_version(ws, first, run, folder, review.load_tested(folder)), "")
-            self.assertEqual(calls, ["one", "two", "one"])
+            self.assertEqual(calls, ["one", "two", "one", "one"])
 
 
     def test_manual_success_and_failure_survive_retries_of_another_configuration(self):
@@ -346,6 +347,60 @@ class CacheTest(unittest.TestCase):
             self.assertEqual(result["problems"], ["explicit manual retry failed"])
             self.assertFalse(review.tested_tool(row, review.load_tested(folder), "1.0")[0])
 
+
+    def test_older_kit_manual_failure_invalidates_newer_kit_certificate(self):
+        with tempfile.TemporaryDirectory() as folder:
+            def row(command, trust):
+                return Row("reviewer", ["codex"], {"run": command, "version": "version", "trusted": trust}, 1, "kit-settings")
+            calls, failed = [], [False]
+            def run(command, prompt, cwd, timeout):
+                if command == "version":
+                    return 0, "1.0"
+                calls.append(command)
+                return (7, "") if failed[0] else (0, '{"session_id":"s","result":"OK"}')
+            trusted = row("one", "yes")
+            advisory = row("one", "no")
+            review.save_tested(folder, trusted.name, review.test_tool(trusted, run, folder), row=trusted)
+            self.assertTrue(review.is_trusted(trusted, review.load_tested(folder), "1.0")[0])
+            failed[0] = True
+            legacy = review.test_tool(trusted, run, folder)
+            legacy["at"] -= 3600
+            path = Path(review.tested_path(folder))
+            data = json.loads(path.read_text())
+            data[trusted.name] = legacy
+            path.write_text(json.dumps(data))
+            self.assertFalse(review.is_trusted(trusted, review.load_tested(folder), "1.0")[0])
+            self.assertFalse(review.check_advisory(advisory, run, folder, folder)["ok"])
+            self.assertEqual(calls, ["one", "one"])
+            failed[0] = False
+            other = row("two", "no")
+            review.save_tested(folder, other.name, review.test_tool(other, run, folder), row=other)
+            self.assertFalse(review.is_trusted(trusted, review.load_tested(folder), "1.0")[0])
+            self.assertFalse(review.check_advisory(advisory, run, folder, folder)["ok"])
+            review.save_tested(folder, trusted.name, review.test_tool(trusted, run, folder), row=trusted)
+            self.assertTrue(review.is_trusted(trusted, review.load_tested(folder), "1.0")[0])
+            self.assertTrue(review.check_advisory(advisory, run, folder, folder)["ok"])
+            self.assertEqual(calls, ["one", "one", "two", "one"])
+
+    def test_manual_retry_for_new_version_supersedes_in_flight_probe(self):
+        with tempfile.TemporaryDirectory() as folder:
+            row = Row("reviewer", ["codex"], {"run": "codex", "version": "version", "trusted": "no"}, 1, "kit-settings")
+            calls, version = [], ["1.0"]
+            def run(command, prompt, cwd, timeout):
+                if command == "version":
+                    return 0, version[0]
+                calls.append(command)
+                version[0] = "2.0"
+                def failed(command, prompt, cwd, timeout):
+                    if command == "version":
+                        return 0, version[0]
+                    calls.append(command)
+                    return 7, ""
+                review.save_tested(folder, row.name, review.test_tool(row, failed, folder), row=row)
+                return 0, '{"session_id":"s","result":"OK"}'
+            self.assertFalse(review.check_advisory(row, run, folder, folder)["ok"])
+            self.assertFalse(review.check_advisory(row, run, folder, folder)["ok"])
+            self.assertEqual(calls, ["codex", "codex"])
 
     def test_advisory_version_retest_respects_write_lock(self):
         with tempfile.TemporaryDirectory() as folder:

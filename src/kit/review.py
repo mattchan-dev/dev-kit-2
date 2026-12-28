@@ -441,9 +441,20 @@ def record_order(record: Dict[str, Any]) -> Tuple[int, float]:
     return record.get("generation", 0), record.get("at", 0)
 
 
+def next_generation(data: Dict[str, Any]) -> int:
+    return max((r.get("generation", 0) for r in data.values()), default=0) + 1
+
+
+def name_record(name: str, data: Dict[str, Any]) -> Dict[str, Any]:
+    record = data.get(name) or {}
+    if record and not record.get("configuration") and not record.get("automatic_advisory") and not record.get("generation"):
+        return dict(record, generation=next_generation(data))
+    return record
+
+
 def manual_record(row: Row, tested: Dict[str, Any]) -> Dict[str, Any]:
     key = manual_key(row)
-    records = [r for r in (tested.get(key) or {}, tested.get(row.name) or {},
+    records = [r for r in (tested.get(key) or {}, name_record(row.name, tested),
                            tested.get(legacy_key(row.name, command_hash(row))) or {})
                if not r.get("automatic_advisory") and r.get("command") == command_hash(row)
                and r.get("configuration", key) == key]
@@ -726,22 +737,21 @@ def write_tested(state_dir: str, data: Dict[str, Any]) -> None:
     os.replace(tmp, tested_path(state_dir))
 
 
-def next_generation(row: Row, data: Dict[str, Any]) -> int:
-    return max(manual_record(row, data).get("generation", 0),
-               (data.get(advisory_key(row)) or {}).get("generation", 0)) + 1
+def preserve_legacy(name: str, data: Dict[str, Any]) -> None:
+    previous = name_record(name, data)
+    if previous and not previous.get("configuration") and not previous.get("automatic_advisory"):
+        key = legacy_key(name, previous["command"])
+        if record_order(previous) >= record_order(data.get(key) or {}):
+            data[key] = previous
+        data[name] = previous
 
 
 def save_tested(state_dir: str, name: str, result: Dict[str, Any], row: Optional[Row] = None) -> None:
     with tested_lock(state_dir):
         data = load_tested(state_dir, for_write=True)
         if row is not None:
-            previous = data.get(name) or {}
-            if previous and not previous.get("configuration") and not previous.get("automatic_advisory"):
-                key = legacy_key(name, previous["command"])
-                old = data.get(key) or {}
-                if record_order(previous) >= record_order(old):
-                    data[key] = previous
-            result = dict(result, configuration=manual_key(row), generation=next_generation(row, data))
+            preserve_legacy(name, data)
+            result = dict(result, configuration=manual_key(row), generation=next_generation(data))
             data[manual_key(row)] = result
         data[name] = result
         write_tested(state_dir, data)
@@ -750,11 +760,12 @@ def save_tested(state_dir: str, name: str, result: Dict[str, Any], row: Optional
 def reserve_advisory(row: Row, state_dir: str, version: str) -> Tuple[Dict[str, Any], bool]:
     with tested_lock(state_dir):
         data = load_tested(state_dir, for_write=True)
+        preserve_legacy(row.name, data)
         existing = advisory_record(row, data, version)
         if existing:
             return existing, False
         attempt = {"ok": False, "version": version, "checked_version": version, "command": command_hash(row),
-                   "at": time.time(), "automatic_advisory": True, "generation": next_generation(row, data),
+                   "at": time.time(), "automatic_advisory": True, "generation": next_generation(data),
                    "problems": ["reviewer probe was interrupted or its result could not be saved; retry manually"]}
         data[advisory_key(row)] = attempt
         write_tested(state_dir, data)
@@ -784,7 +795,9 @@ def check_advisory(row: Row, run: ToolRunner, folder: str, state_dir: str) -> Di
             result["problems"].append("the reviewer version changed during the probe")
         result.update(checked_version=version, automatic_advisory=True, at=attempt["at"], generation=attempt["generation"])
         save_tested(state_dir, key, result)
-        return advisory_record(row, load_tested(state_dir), version) or result
+        current = advisory_record(row, load_tested(state_dir), version)
+        return current or {"ok": False, "version": version, "at": time.time(),
+                           "problems": ["reviewer outcome changed during the probe; check the current version again"]}
 
 
 SAFE_PATH = "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
