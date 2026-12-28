@@ -82,9 +82,11 @@ def main_access(gh, repo, app):
         detail = checked[number]
         if (detail["id"] != number or detail["enforcement"] != "active" or detail["target"] != "branch"
                 or detail["source_type"] not in ("Organization", "Repository")
-                or detail["source_type"] != rule["ruleset_source_type"] or detail["source"] != rule["ruleset_source"]
-                or kind not in {row["type"] for row in detail["rules"]}):
+                or detail["source_type"] != rule["ruleset_source_type"] or detail["source"] != rule["ruleset_source"]):
             return "unverified: inconsistent main rules"
+        matches = [row for row in detail["rules"] if row["type"] == kind]
+        if len(matches) != 1 or json.dumps(matches[0].get("parameters"), sort_keys=True) != json.dumps(rule.get("parameters"), sort_keys=True):
+            return "unverified: contradictory main rules"
         if "bypass_actors" not in detail:
             hidden.add(kind)
             continue
@@ -94,8 +96,10 @@ def main_access(gh, repo, app):
         elif kind == "update":
             blocked.add(kind)
         else:
-            approvals = rule.get("parameters", {}).get("required_approving_review_count")
-            if type(approvals) is int and approvals > 0:
+            params = rule.get("parameters", {})
+            approvals = params.get("required_approving_review_count")
+            fresh = params.get("dismiss_stale_reviews_on_push") is True or params.get("require_last_push_approval") is True
+            if type(approvals) is int and approvals > 0 and fresh:
                 blocked.add(kind)
     if hidden == {"pull_request", "update"} and len(checked) == 1:
         number, detail = next(iter(checked.items()))

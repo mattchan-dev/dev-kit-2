@@ -14,7 +14,7 @@ class AuditTest(unittest.TestCase):
         self.app = dict(id=3, app_id=7, app_slug="editor", repository_selection="all", permissions={"contents": "write"})
         self.rules = [dict(type=kind, ruleset_id=2, ruleset_source="org", ruleset_source_type="Organization")
                       for kind in ("pull_request", "update")]
-        self.rules[0]["parameters"] = {"required_approving_review_count": 1}
+        self.rules[0]["parameters"] = dict(required_approving_review_count=1, require_last_push_approval=True)
         self.detail = dict(id=2, source="org", source_type="Organization", enforcement="active", target="branch",
                            rules=self.rules, bypass_actors=[dict(actor_type="Integration", actor_id=8, bypass_mode="always")])
         self.responses = {
@@ -174,10 +174,23 @@ class AuditTest(unittest.TestCase):
         del rule["parameters"]
         self.check_access(False, "unverified")
         for count in (0, -1, None, True, "1"):
-            rule["parameters"] = {"required_approving_review_count": count}
+            rule["parameters"] = dict(required_approving_review_count=count, require_last_push_approval=True)
             self.check_access(False, "unverified")
-        rule["parameters"] = {"required_approving_review_count": 1}
-        self.check_access(True, "requires a PR with approval")
+        for dismiss, last_push in ((False, False), (False, True), (True, False), (True, True)):
+            rule["parameters"] = dict(required_approving_review_count=1, dismiss_stale_reviews_on_push=dismiss,
+                                      require_last_push_approval=last_push)
+            fresh = dismiss or last_push
+            self.check_access(fresh, "requires a PR with approval" if fresh else "unverified")
+
+    def test_inconsistent_rule_details_never_authorize_a_writer(self):
+        self.rules.pop()
+        for changed in (dict(required_approving_review_count=0), dict(require_last_push_approval=False),
+                        dict(required_approving_review_count=True)):
+            detail = dict(self.rules[0], parameters=dict(self.rules[0]["parameters"], **changed))
+            self.detail["rules"] = [detail]
+            self.check_access(False, "contradictory")
+        self.detail["rules"] = self.rules * 2
+        self.check_access(False, "contradictory")
 
     def test_restricted_installation_is_bound_to_acknowledgment(self):
         from kit import settings
