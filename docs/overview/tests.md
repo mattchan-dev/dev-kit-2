@@ -38,6 +38,8 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 
 - `proofs/notes_fixed_in_pr.py`: the `notes fixed in the PR` feature proof: a review with only a note is owed and the agent fixes it in one more push, a note from the review of that push is shown as not owed with 0 open, the PR merges on the Owner's approval, and the nightly run opens no PR for leftover notes.
 
+- `proofs/one_release.py`: saves the release simulation log as evidence.
+
 - `proofs/overview_merges_cleanly.py`: the `overview merges cleanly` feature proof: runs the two-PR scenario of `test_overview_notes.py` on a sandbox and saves the Runner's poll log, status comments and the resulting fingerprint lines to `KIT_EVIDENCE_DIR`.
 
 - `proofs/parallel_checks.py`: the `parallel full checks` feature proof: two PRs with 3-second checks overlap on a 2-slot host and run one after the other on a 1-slot host (helpers in `test_parallel_runner.py`).
@@ -136,6 +138,8 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 
 - `test_new_feature_proof.py`: the Runner judges the author's posted proof of a feature row new in the PR without running it: the author-summary line, each way a run does not count, the Feature proof mark and its skip reason, the reviewer prompt, and a sandbox PR adding a row (fresh run applied, stale run skipped).
 
+- `test_one_release.py`: exercises an approved release, pin and host update using a local GitHub fixture.
+
 - `test_osusers.py`: fails if any module asks the machine for OS users directly (`import pwd`, `from pwd import ...`, `os.geteuid`, `from os import geteuid`), and checks that a fake file owned by someone else or writable by others is refused; a broken record (null, a number, a text or negative uid, an empty home) or a file of the wrong shape is a plain error for every lookup; `harness.fake_os_users` writes it mode 600 whatever the umask.
 
 - `test_overview_notes.py`: overview notes: two PRs that both change the code and the overview both merge with no new push, a PR without a note fails, a stale note fails until the author confirms again, a branch holding a fresh note passes the local quick-check and keeps its note, a note for a missing area fails, a legacy fresh fingerprint line still passes, `kit overview migrate` moves a conflicting legacy branch onto notes writes no note for an area the branch never confirmed and saves text edits it cannot fold, the Runner checks the layout of area text the PR changed; the bullet layout check (including this repo's own area files) and the fold step, in and outside git, against the real tree hash; round-trip property cases for fingerprint values, note names and a repeated fold.
@@ -175,7 +179,3 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 - `verify.py`: the reusable verify driver: `Drive` runs a scenario on the harness Sandbox and writes the user's log; `verify.py list` names the proofs built on it.
 
 - `verify.sh`: runs `verify.py`; the `verify` row names it, so `kit verify -- <scenario>` reaches the driver.
-
-- `test_one_release.py`: exercises an approved release, pin and host update using a local GitHub fixture.
-
-- `proofs/one_release.py`: saves the release simulation log as evidence.
