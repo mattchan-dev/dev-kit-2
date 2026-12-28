@@ -1,0 +1,36 @@
+{
+ "pr": 95,
+ "results": [
+  {
+   "feature": "Codex peer review",
+   "kind": "feature",
+   "required": false,
+   "ok": true,
+   "retried": false,
+   "attempts": 1,
+   "seconds": 0.3,
+   "evidence_dir": "codex-peer-review",
+   "tail": [
+    "PASS: automatic advisory readiness, cached repeat and finished non-trusted Codex review against the stand-in CLI"
+   ],
+   "command": "python3 tests/proofs/codex_peer_review.py",
+   "flaky": false
+  },
+  {
+   "feature": "runner pr lifecycle",
+   "kind": "model",
+   "required": true,
+   "ok": true,
+   "retried": false,
+   "attempts": 1,
+   "seconds": 29.7,
+   "evidence_dir": "runner-pr-lifecycle",
+   "tail": [
+    "runner pr lifecycle: 74858 states, 223772 transitions (pushes <= 2, main moves <= 1, round limit 3)",
+    "all invariants hold: certified, reviewed, locked, cleared, once, approval, carry, no-revert, loop-ends, tidy-once"
+   ],
+   "command": "python3 tests/models/pr_lifecycle.py",
+   "flaky": false
+  }
+ ]
+}
