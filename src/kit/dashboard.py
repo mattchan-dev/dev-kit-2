@@ -481,6 +481,11 @@ def repo_section(repo: Dict[str, Any], now: Optional[float] = None, me: str = ""
            "<div class=dim>kit %s &middot; main %s &middot; %slast poll: %s &middot; waiting %s</div>"
            % (esc(repo.get("kit_version")), esc(str(repo.get("tip"))[:10]), "" if own_old_data else repo_poll_age(repo, when) + " &middot; ",
               poll_counts(poll), esc(len(poll.get("waiting", []))))]
+    for readiness in poll.get("reviewer_readiness", []):
+        label = "%s %s: %s (advisory readiness)" % (readiness["tool"], readiness.get("version") or "unknown version",
+                                                    "PASS" if readiness["ok"] else "FAIL")
+        out.append("<div class=%s>%s%s</div>" % ("ok" if readiness["ok"] else "warn", esc(label),
+                   esc(" — " + "; ".join(readiness["problems"])) if readiness.get("problems") else ""))
     flagged = [f["feature"] for f in repo.get("flaky", []) if f.get("flagged")]
     if flagged:
         out.append("<p class=warn><b>Flaky (retries over the limit):</b> %s</p>" % esc(", ".join(flagged)))

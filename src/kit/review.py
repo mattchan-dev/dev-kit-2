@@ -19,6 +19,8 @@ passed on this host for the tool's current version and the row's current command
 A PR whose author session is unknown gets an advisory review only. Owner-only-file changes need counting approvals
 from `option owner-only-review-tools N` different tools (default 1; 2 asks for a second model).
 """
+import contextlib
+import fcntl
 import hashlib
 import json
 import os
@@ -361,8 +363,8 @@ def command_hash(row: Row) -> str:
 def tool_version(row: Row, run: ToolRunner, folder: str) -> str:
     if not row.opts.get("version"):
         return ""
-    _, out = run(row.opts["version"], "", folder, min(60.0, timeout_of(row)))
-    return out.strip().splitlines()[0][:200] if out.strip() else ""
+    code, out = run(row.opts["version"], "", folder, min(60.0, timeout_of(row)))
+    return out.strip().splitlines()[0][:200] if code == 0 and out.strip() else ""
 
 
 def run_review(row: Row, pr: Dict[str, Any], packet: str, run: ToolRunner, tested: Dict[str, Any],
@@ -422,12 +424,76 @@ def is_trusted(row: Row, tested: Dict[str, Any], version: Optional[str] = None) 
     return tested_tool(row, tested, version)
 
 
+def advisory_key(row: Row) -> str:
+    opts = {k: v for k, v in row.opts.items() if k != "trusted"}
+    return "advisory:" + hashlib.sha256(json.dumps([row.name, opts], sort_keys=True).encode()).hexdigest()
+
+
+def manual_key(row: Row) -> str:
+    return advisory_key(row).replace("advisory:", "manual:", 1)
+
+
+def legacy_key(name: str, command: str) -> str:
+    return "legacy:" + hashlib.sha256(json.dumps([name, command]).encode()).hexdigest()
+
+
+def legacy_name_key(name: str) -> str:
+    return "legacy-name:" + hashlib.sha256(name.encode()).hexdigest()
+
+
+def record_order(record: Dict[str, Any]) -> Tuple[int, float]:
+    return record.get("generation", 0), record.get("at", 0)
+
+
+def next_generation(data: Dict[str, Any]) -> int:
+    return max((r.get("generation", 0) for r in data.values()), default=0) + 1
+
+
+def name_record(name: str, data: Dict[str, Any]) -> Dict[str, Any]:
+    record = data.get(name) or {}
+    if record and not record.get("configuration") and not record.get("automatic_advisory") and not record.get("generation"):
+        return dict(record, generation=next_generation(data))
+    return record
+
+
+def legacy_fence(name: str, data: Dict[str, Any]) -> int:
+    previous = name_record(name, data)
+    current = previous.get("generation", 0) if not previous.get("configuration") and not previous.get("automatic_advisory") else 0
+    return max(current, (data.get(legacy_name_key(name)) or {}).get("generation", 0))
+
+
+def manual_record(row: Row, tested: Dict[str, Any]) -> Dict[str, Any]:
+    key = manual_key(row)
+    fence = legacy_fence(row.name, tested)
+    records = [r for r in (tested.get(key) or {}, name_record(row.name, tested),
+                           tested.get(legacy_key(row.name, command_hash(row))) or {})
+               if not r.get("automatic_advisory") and r.get("command") == command_hash(row)
+               and r.get("configuration", key) == key and r.get("generation", 0) >= fence]
+    return max(records, key=record_order, default={})
+
+
+def advisory_record(row: Row, tested: Dict[str, Any], version: Optional[str]) -> Dict[str, Any]:
+    fence = legacy_fence(row.name, tested)
+    records = [r for r in (manual_record(row, tested), tested.get(advisory_key(row)) or {})
+               if r.get("command") == command_hash(row) and r.get("generation", 0) >= fence]
+    record = max(records, key=record_order, default={})
+    if version is not None and record.get("checked_version", record.get("version")) != version:
+        return {}
+    if record.get("ok") and not version_ok(record.get("version", ""), row.opts.get("min-version", "")):
+        return {}
+    return record
+
+
 def tested_tool(row: Row, tested: Dict[str, Any], version: Optional[str] = None) -> Tuple[bool, str]:
-    record = tested.get(row.name)
-    if not record or not record.get("ok"):
+    record = manual_record(row, tested)
+    if row.opts.get("trusted") == "no":
+        record = advisory_record(row, tested, None) or record
+    legacy = tested.get(row.name) or {}
+    if not record and legacy.get("ok") and not legacy.get("automatic_advisory"):
+        if legacy.get("command") != command_hash(row) or legacy.get("configuration", manual_key(row)) != manual_key(row):
+            return False, "%s's row changed since `kit peer-review --test %s` passed; test it again" % (row.name, row.name)
+    if not record or not record.get("ok") or not version_ok(record.get("version", ""), row.opts.get("min-version", "")):
         return False, "`kit peer-review --test %s` has not passed on this host" % row.name
-    if record.get("command") != command_hash(row):
-        return False, "%s's row changed since `kit peer-review --test %s` passed; test it again" % (row.name, row.name)
     if version is not None and record.get("version", "") != version:
         return False, "%s is now version %r, not the tested %r; run `kit peer-review --test %s` again" % (
             row.name, version, record.get("version", ""), row.name)
@@ -478,15 +544,16 @@ def test_tool(row: Row, run: ToolRunner, folder: str) -> Dict[str, Any]:
     command it was asked to run did not reach this host's loopback address (network: "reached" fails; "blocked" when the tool says it
     tried and nothing arrived; "not tried" when it did not say so, which shows nothing about its commands)."""
     problems = []
+    version = ""
     probe = NetworkProbe()
     try:
         version = tool_version(row, run, folder)
         code, output = run(row.opts.get("run", ""), TEST_PROMPT % probe.url, folder, timeout_of(row))
     except subprocess.TimeoutExpired:
-        version, code, output = "", -1, ""
+        code, output = -1, ""
         problems.append("the tool ran past timeout=%gs and was stopped" % timeout_of(row))
     except OSError as exc:
-        version, code, output = "", -1, ""
+        code, output = -1, ""
         problems.append("the tool could not start (%s)" % (exc.strerror or exc))
     finally:
         reached = probe.reached()
@@ -495,11 +562,13 @@ def test_tool(row: Row, run: ToolRunner, folder: str) -> Dict[str, Any]:
         problems.append("a command the tool ran reached this host: a request arrived at %s, so its commands are not cut off; "
                         "tighten the row's sandbox or permissions" % probe.url)
     sid = session_from(output, row.opts.get("session", "json:session_id")) if code == 0 else ""
-    if code > 0:
+    if code != 0 and not problems:
         problems.append("the tool exited with %d" % code)
     if code == 0 and not sid:
         problems.append("no session id at %s in its output" % row.opts.get("session", "json:session_id"))
-    if not version_ok(version, row.opts.get("min-version", "")):
+    if row.opts.get("version") and not version:
+        problems.append("could not determine reviewer version")
+    elif not version_ok(version, row.opts.get("min-version", "")):
         problems.append("version %r is older than min-version %s" % (version, row.opts.get("min-version")))
     return {"ok": not problems, "problems": problems, "version": version, "session": sid[:SESSION_LIMIT],
             "command": command_hash(row), "at": time.time(), "network": network}
@@ -631,22 +700,121 @@ def tested_path(state_dir: str) -> str:
     return os.path.join(state_dir, "reviewers.json")
 
 
-def load_tested(state_dir: str) -> Dict[str, Any]:
+def valid_tested_record(record: Any) -> bool:
+    if not isinstance(record, dict) or type(record.get("ok")) is not bool:
+        return False
+    if not isinstance(record.get("command"), str) or not isinstance(record.get("version"), str):
+        return False
+    session = record.get("session", "")
+    if not isinstance(session, str) or (record["ok"] and not session):
+        return False
+    if not all(isinstance(record.get(key, ""), str) for key in ("configuration", "checked_version")):
+        return False
+    if type(record.get("automatic_advisory", False)) is not bool:
+        return False
+    generation = record.get("generation", 0)
+    if type(generation) is not int or generation < 0:
+        return False
+    at = record.get("at", 0)
+    problems = record.get("problems", [])
+    return (type(at) in (int, float) and float("-inf") < at < float("inf")
+            and isinstance(problems, list) and all(isinstance(p, str) for p in problems))
+
+
+def load_tested(state_dir: str, for_write: bool = False) -> Dict[str, Any]:
     try:
         with open(tested_path(state_dir)) as handle:
-            return json.load(handle)
-    except (OSError, ValueError):
+            data = json.load(handle)
+    except (FileNotFoundError, ValueError, RecursionError):
         return {}
+    except OSError:
+        if for_write:
+            raise
+        return {}
+    return {key: record for key, record in data.items() if valid_tested_record(record)} if isinstance(data, dict) else {}
 
 
-def save_tested(state_dir: str, name: str, result: Dict[str, Any]) -> None:
-    data = load_tested(state_dir)
-    data[name] = result
+@contextlib.contextmanager
+def tested_lock(state_dir: str):
     os.makedirs(state_dir, exist_ok=True)
+    with open(tested_path(state_dir) + ".lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def write_tested(state_dir: str, data: Dict[str, Any]) -> None:
     tmp = tested_path(state_dir) + ".tmp"
     with open(tmp, "w") as handle:
         json.dump(data, handle, indent=1, sort_keys=True)
     os.replace(tmp, tested_path(state_dir))
+
+
+def preserve_legacy(name: str, data: Dict[str, Any]) -> None:
+    previous = name_record(name, data)
+    if previous and not previous.get("configuration") and not previous.get("automatic_advisory"):
+        key = legacy_key(name, previous["command"])
+        if record_order(previous) >= record_order(data.get(key) or {}):
+            data[key] = previous
+        fence = legacy_name_key(name)
+        if record_order(previous) >= record_order(data.get(fence) or {}):
+            data[fence] = previous
+        data[name] = previous
+
+
+def save_tested(state_dir: str, name: str, result: Dict[str, Any], row: Optional[Row] = None) -> None:
+    with tested_lock(state_dir):
+        data = load_tested(state_dir, for_write=True)
+        if row is not None:
+            preserve_legacy(name, data)
+            result = dict(result, configuration=manual_key(row), generation=next_generation(data))
+            data[manual_key(row)] = result
+        data[name] = result
+        write_tested(state_dir, data)
+
+
+def reserve_advisory(row: Row, state_dir: str, version: str) -> Tuple[Dict[str, Any], bool]:
+    with tested_lock(state_dir):
+        data = load_tested(state_dir, for_write=True)
+        preserve_legacy(row.name, data)
+        existing = advisory_record(row, data, version)
+        if existing:
+            return existing, False
+        attempt = {"ok": False, "version": version, "checked_version": version, "command": command_hash(row),
+                   "at": time.time(), "automatic_advisory": True, "generation": next_generation(data),
+                   "problems": ["reviewer probe was interrupted or its result could not be saved; retry manually"]}
+        data[advisory_key(row)] = attempt
+        write_tested(state_dir, data)
+        return attempt, True
+
+
+def check_advisory(row: Row, run: ToolRunner, folder: str, state_dir: str) -> Dict[str, Any]:
+    key = advisory_key(row)
+    with open(os.path.join(state_dir, key.replace(":", "-") + ".lock"), "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            version = tool_version(row, run, folder)
+        except (OSError, subprocess.TimeoutExpired, UnicodeDecodeError):
+            version = ""
+        if not version:
+            return {"ok": False, "version": "", "problems": ["could not determine reviewer version"]}
+        attempt, should_probe = reserve_advisory(row, state_dir, version)
+        if not should_probe:
+            return attempt
+        try:
+            result = test_tool(row, run, folder)
+        except (OSError, UnicodeDecodeError):
+            result = {"ok": False, "version": version, "problems": ["reviewer probe could not finish"],
+                      "command": command_hash(row)}
+        if result.get("version") != version:
+            result["ok"] = False
+            result["problems"].append("the reviewer version changed during the probe from %r to %r" %
+                                      (version, result.get("version")))
+            result["version"] = version
+        result.update(checked_version=version, automatic_advisory=True, at=attempt["at"], generation=attempt["generation"])
+        save_tested(state_dir, key, result)
+        current = advisory_record(row, load_tested(state_dir), version)
+        return current or {"ok": False, "version": version, "at": time.time(),
+                           "problems": ["reviewer outcome changed during the probe; check the current version again"]}
 
 
 SAFE_PATH = "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"

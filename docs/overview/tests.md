@@ -1,8 +1,8 @@
 # tests
 
 covers: tests/
-fingerprint: tests/=378302fe2bc1beefb93459cc8fa4a6b6efb01fd9
-last-confirmed: feat-pr-workflow-release-13
+fingerprint: tests/=43e8ea46122591766b235a74d8f8757e077e0949
+last-confirmed: feat-auto-advisory-reviewer-readiness
 
 Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_CPUS` workers, else one per core), longest first by the last run's times in the git-ignored `tests/.test-times.json`. Most tests drive the real kit.pyz in a sandbox; small unit cases (such as `LayoutTest`, `FoldTest` and `NotesPropertyTest` in `test_overview_notes.py`) import `kit` directly.
 
@@ -18,7 +18,7 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 
 - `proofs/check_cache.py`: the `check cache` feature proof: on a sandbox with a 4-second project check, times a cold `kit check`, a re-run on the same code (reuses the pass), a 1-line edit (runs fresh), the edit undone (reuses the pass) and `--no-cache`. It gives kit a fake OS users file, so the Runner's own users, which never use the cache, get the same result.
 
-- `proofs/codex_peer_review.py`: the `Codex peer review` feature proof checks the CLI arguments and JSON parsing with a stand-in executable. The connection test on the Runner verifies the real login separately.
+- `proofs/codex_peer_review.py`: the `Codex peer review` feature proof checks the CLI arguments and JSON parsing with a stand-in executable. The connection test on the Runner verifies the real login separately. The stand-in CLI now demonstrates the automatic advisory probe, a cached repeat and a finished but non-trusted review.
 
 - `proofs/dashboard_open_anywhere.py`: the `dashboard open anywhere` feature proof, using the fakes in `proofs/remote_fakes.py`.
 
@@ -75,6 +75,8 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 - `props/to_fix_list.py`: the `to fix list` property row: items, ids, Owner ticks and a note's not-owed reason survive render and the readers, the open ids are what the agent owes, and a failed check keeps the reviewer items.
 
 - `run_tests.py`: the parallel test runner the `tests` check uses; one combined report and a nonzero exit on any failure. With `KIT_PICK_FILE` from `kit check` it runs only the picked tests and any test the kit does not know yet, and wraps each test in `kit_trace.begin` and `end` when the kit's trace hook is loaded.
+
+- `test_advisory_readiness.py`: a normal fake-GitHub poll with no PR runs the advisory connection probe once, shares cached configuration results, detects a changed version and publishes a visible failure without looping; an explicit retry recovers and an automatic result cannot qualify as trusted. The retry cases prove successful and failed outcomes survive another configuration’s manual test, timeout invalidates an earlier pass, a damaged readiness lock or malformed or excessively nested JSON cache does not stop a normal PR check or its status publication, a rollback probes the changed installation once and reuses its new result, and pre-upgrade manual certificates survive testing another configuration. A broken global cache write lock starts no connection probe on repeated polls or advisory version re-tests, persisted reservations prevent repetition after a failed result write, and a later manual retry wins over an in-flight automatic probe. Unreadable cache records remain intact without a probe, and wall clock rollback cannot repeat calls or hide manual retries. Older Kit name-only writes invalidate earlier same-name certificates even if a failed test was overwritten, preserving other reviewer names and requiring a fresh manual test for trust. A manual retry for a new version supersedes an in-flight probe without a stale PASS, and the reserved version is reported if the executable changes during the probe.
 
 - `test_agent_wake.py`: the scheduled watcher: open item ids (never decided by words in an item's own text; generated texts parse back), the re-review key (ids and answers only), per-tool blocker clearing, an override reason only from after the head, claim host names that read back, a new Owner comment on the same head starts a new session and the same items never two, a stopped loop starts nothing, claims from other hosts (fresh, stale, done) and this host, the session cap; a session's input, environment, claims, time limit and broken claim; the branch worktree; the Claude allowlist, the scoped Codex command and login check, and the systemd and launchd schedules; `kit pr --title` lives in `test_kit_made_prs.py`; the evidence comment after a check with no proofs; the Runner's re-test after a tool's version changes; on a sandbox, the reviewer accepting a won't-fix (and its changes verdict no longer blocking, with no further review or round after later polls or an Owner tick), a rejected defer open again with its backlog item filed (no further review until a new answer, which is reviewed and accepted; none at all once the loop stops), another tool's ACCEPT not counting, a re-review waiting for the agent to go quiet, and the Owner's per-head override with a reason; notes owed until the tidy-up push (a notes-only review starts a session, notes on the next head are spare and wake nobody, a blocker there keeps the loop going), and no Gatekeeper PR for leftover notes after the merge.
 
