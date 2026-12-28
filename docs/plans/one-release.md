@@ -19,3 +19,7 @@ For example, if four repositories pass and the fifth has a failed check, the fou
 Release 14 still uses the existing one-way door after this PR merges. Each initial repository enrollment and each host bootstrap needs its existing Owner or administrator approval. Until then the defaults stay manual.
 
 Exercise the path with fake GitHub, signed local repositories and temporary host fixtures. Include an altered approval, failed publication, moved target, duplicate run, restart after partial success, changed artifact, unrelated file, missing certificate, blocked review, failed setup and unauthorized host. No live tag, installation, privileged command or paid reviewer is part of the proof.
+
+## Proposed recovery model
+
+Model two approvals, one moving source tip, five independent pin states and two host receipts. Allow a crash between each GitHub write and the next observation. Explore reordered polls, failed jobs and retries. Assert that only the approved tag can be recovered, a stale request cannot hide it, each project takes only its approved bytes after review, and neither host reports success before all five pins and its own jobs verify. Check that retries reach both healthy hosts once failures clear. The PR lifecycle model covers individual merges only.

@@ -52,9 +52,14 @@ def probe(machine, gh, policy):
         raise
     if Path(RECEIPT).is_file() and Path(RECEIPT).read_text() == plan.identity:
         require(launcher.own_checksum(LAUNCHER) == plan.checksum, "previously installed release was rolled back")
-        gh.upsert_comment(source, issue, marker, marker + "\n%s verified on %s. All %d certified pins, launcher checksum and scheduled jobs passed." %
+        try:
+            reconcile_jobs(repair=False)
+        except (OSError, errors.KitError, subprocess.CalledProcessError):
+            gh.upsert_comment(source, issue, marker, marker + "\n%s scheduled jobs need repair on %s." % (plan.tag, machine.name()))
+        else:
+            gh.upsert_comment(source, issue, marker, marker + "\n%s verified on %s. All %d certified pins, launcher checksum and scheduled jobs passed." %
                           (plan.tag, machine.name(), len(plan.repos)))
-        return {}
+            return {}
     if Path(RECEIPT + ".failed").is_file() and Path(RECEIPT + ".failed").read_text() == plan.identity:
         gh.upsert_comment(source, issue, marker, marker + "\n%s setup failed on %s. Check the administrator job log." %
                           (plan.tag, machine.name()))
@@ -79,7 +84,7 @@ def confirm(policy, machine, record):
     return plan
 
 
-def reconcile_jobs():
+def reconcile_jobs(repair=True):
     system = hostsetup.host_os("auto", host.DEFAULT_USERS)
     files, commands = system.job_files(system.python)
     for path, text in files.items():
@@ -88,18 +93,20 @@ def reconcile_jobs():
             raise errors.KitError("release: administrator must review changed job " + path)
     for path, text in files.items():
         if not os.path.exists(path):
+            require(repair, "missing job " + path)
             with open(path, "x") as file:
                 file.write(text)
-    if system.name == "linux":
+    if repair and system.name == "linux":
         hostsetup.run_commands(hostsetup.Step("enable the enrolled timers", commands))
     for name, _, schedule in hostsetup.JOBS:
         if system.name == "macos":
             label = hostsetup.LABEL + "." + name
             check = ["/bin/launchctl", "print", "system/" + label]
-            if subprocess.run(check, capture_output=True).returncode:
+            if repair and subprocess.run(check, capture_output=True).returncode:
                 subprocess.run(["/bin/launchctl", "bootstrap", "system", "/Library/LaunchDaemons/" + label + ".plist"], check=True)
         else:
             check = ["systemctl", "is-active", "--quiet", "kit-" + name + (".service" if schedule == "always" else ".timer")]
+            subprocess.run(["systemctl", "is-enabled", "--quiet", check[-1]], check=True)
         subprocess.run(check, check=True, stdout=subprocess.DEVNULL)
 
 
@@ -108,6 +115,7 @@ def apply(plan, data, installed, receipt, setup):
     previous = Path(installed).read_bytes()
     if Path(receipt).exists() and Path(receipt).read_text() == plan.identity:
         require(previous == data, "launcher changed after installation. Check for an administrator rollback")
+        setup()
         return
     require(previous == data or 0 < rollout.upgrade.release_number(launcher.version_of(previous)) <
             rollout.upgrade.release_number(plan.tag), "automatic downgrades are disabled")

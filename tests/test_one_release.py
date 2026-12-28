@@ -83,11 +83,55 @@ class ApprovalTest(unittest.TestCase):
             setup.side_effect = None
             apply(data)
             apply(data)
-            self.assertEqual(setup.call_count, 2)
+            self.assertEqual(setup.call_count, 3)
             self.assertEqual(installed.read_bytes(), data)
             installed.write_bytes(old)
             with self.assertRaises(errors.KitError):
                 apply(data)
+
+
+    def test_both_hosts_wait_for_the_fifth_pin_and_recover(self):
+        repos = tuple("org/" + name for name in "abcde")
+        data = Path(pyz("release-2")).read_bytes()
+        plan = self.plan._replace(source=repos[0], repos=repos, hosts=("mac", "thinkpad"), checksum=lockfile.checksum(data))
+        policy = load_text("role owner github=owner\noption release-source org/a\noption release-hosts mac,thinkpad\n"
+                           "option release-repos " + ",".join(repos))
+        machine = mock.Mock()
+        machine.repos.return_value = [type("Repo", (), {"name": repo}) for repo in repos]
+        workspaces = {repo: mock.Mock(repo=repo) for repo in repos}
+        for ws in workspaces.values():
+            ws.pin_commit.return_value = ws.tip.return_value
+            ws.settings_at.return_value = policy
+        merged = set(repos[:-1])
+        def pin(folder, tip, state, repo):
+            return dict(version=plan.tag if repo in merged else "release-1", checksum=plan.checksum), data
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(rollout, "certified"), \
+                mock.patch.object(runner, "Workspace", side_effect=lambda repo, *_: workspaces[repo]), \
+                mock.patch.object(runner, "pinned_kit", side_effect=pin), mock.patch.object(releasehost.launcher, "install_bytes",
+                    wraps=releasehost.launcher.install_bytes) as install:
+            for name in plan.hosts:
+                machine.name.return_value = name
+                with self.assertRaisesRegex(errors.KitError, "org/e still awaits"):
+                    releasehost.checked_pins(machine, None, policy, plan)
+            merged.add(repos[-1])
+            for name in plan.hosts:
+                machine.name.return_value = name
+                installed = Path(folder, name)
+                installed.write_bytes(Path(pyz("release-1")).read_bytes())
+                job = Path(folder, name + ".timer")
+                system = mock.Mock()
+                system.name = "linux"
+                system.job_files.return_value = ({str(job): "fixture"}, [])
+                with mock.patch.object(releasehost.hostsetup, "host_os", return_value=system), \
+                        mock.patch.object(releasehost.hostsetup, "run_commands"), mock.patch.object(releasehost.subprocess, "run"):
+                    for _ in range(2):
+                        releasehost.checked_pins(machine, None, policy, plan)
+                        releasehost.apply(plan, data, str(installed), str(installed)+".receipt", releasehost.reconcile_jobs)
+                        self.assertEqual(job.read_text(), "fixture")
+                    job.write_text("unexpected")
+                    with self.assertRaises(errors.KitError):
+                        releasehost.reconcile_jobs(repair=False)
+            self.assertEqual(install.call_count, 2)
 
 
 class RoundTripTest(SandboxTest):
@@ -129,10 +173,18 @@ printf '%s' '{"session_id":"fresh","result":"## Implementation review\\nOK\\n## 
             with mock.patch.object(gh, "create_tag", side_effect=errors.KitError("offline")):
                 with self.assertRaises(errors.KitError):
                     runner.release_tags(ws, policy, tip)
-            self.assertTrue(runner.release_tags(ws, policy, tip)[0]["created"])
+            with mock.patch.object(gh, "add_comment", side_effect=errors.KitError("lost result")):
+                with self.assertRaises(errors.KitError):
+                    runner.release_tags(ws, policy, tip)
+            with mock.patch.object(ws, "pin_commit", return_value="f"*40):
+                self.assertTrue(rollout.tag_approved(ws, policy, gh.list_comments(REPO, issue), issue, "f"*40)[0]["ok"])
             self.assertEqual(runner.release_tags(ws, policy, tip), [])
             plan = rollout.published(gh, policy, machine, REPO)
             self.assertEqual(plan.identity, identity)
+            stale = plan._replace(commit="b"*40, tag="release-3")
+            sb.fake("agent").add_comment(REPO, issue, stale.request())
+            sb.fake("owner").add_comment(REPO, issue, "kit door yes " + stale.identity)
+            self.assertEqual(rollout.published(gh, policy, machine, REPO), plan)
             git(["fetch", "upstream", "tag", plan.tag], sb.agent)
             releases = FakeReleases()
             dist = os.path.join(sb.dir, "dist")
@@ -176,7 +228,15 @@ printf '%s' '{"session_id":"fresh","result":"## Implementation review\\nOK\\n## 
                 with mock.patch.object(gh, "reviews", return_value=[dict(user="owner", state="CHANGES_REQUESTED")]):
                     with self.assertRaisesRegex(errors.KitError, "Owner review"):
                         runner.merge(ws, pin["number"])
+                with mock.patch.object(runner, "advisory_readiness", return_value=[dict(ok=False)]):
+                    with self.assertRaisesRegex(errors.KitError, "readiness"):
+                        runner.merge(ws, pin["number"])
+                for failure in (dict(checked=[dict(pr=pin["number"], ok=False)]), dict(failed_children=[pin["number"]])):
+                    rollout.report(ws, plan, policy, dict(release_pin=opened, merged=[], **failure))
+                    self.assertIn("blocked", gh.list_comments(REPO, issue)[-1]["body"])
                 runner.merge(ws, pin["number"])
+                rollout.report(ws, plan, policy, dict(release_pin="pinned"))
+                self.assertIn("merged", gh.list_comments(REPO, issue)[-1]["body"])
                 self.assertEqual(rollout.pin(ws, policy, plan), "pinned")
                 record = releasehost.probe(machine, gh, policy)
                 self.assertEqual(record["tag"], plan.tag)
@@ -185,10 +245,13 @@ printf '%s' '{"session_id":"fresh","result":"## Implementation review\\nOK\\n## 
                 Path(installed).write_bytes(Path(sb.kit).read_bytes())
                 with mock.patch.object(releasehost, "RECEIPT", receipt), mock.patch.object(releasehost, "LAUNCHER", installed):
                     releasehost.apply(plan, data, installed, receipt, lambda: None)
-                    self.assertEqual(releasehost.probe(machine, gh, policy), {})
+                    with mock.patch.object(releasehost, "reconcile_jobs", side_effect=[OSError("disabled"), None]):
+                        self.assertTrue(releasehost.probe(machine, gh, policy))
+                        self.assertIn("need repair", gh.list_comments(REPO, issue)[-1]["body"])
+                        self.assertEqual(releasehost.probe(machine, gh, policy), {})
                     self.assertIn("verified on wsl-a", gh.list_comments(REPO, issue)[-1]["body"])
             agent = sb.fake("agent")
-            request = agent.find_comment(REPO, issue, rollout.MARKER, "agent")
+            request = agent.find_comment(REPO, issue, rollout.MARKER + plan.identity, "agent")
             agent.edit_own_comment(REPO, request["id"], request["body"].split("\n", 1)[1])
             with self.assertRaisesRegex(errors.KitError, "original rollout approval"):
                 publish_release.door_record(gh, REPO, policy, plan.tag, tip)

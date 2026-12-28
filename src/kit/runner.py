@@ -1178,6 +1178,7 @@ def merge(ws: Workspace, number: int, settings: Optional[Settings] = None, recor
     if found:
         raise errors.KitError("kit merge refuses PR #%d (hard block, not approvable):\n%s" % (number, secretguard.report(found)))
     if release_pin:
+        rollout.require(all(r["ok"] for r in advisory_readiness(ws, settings, base)), "reviewer readiness failed")
         latest = gh.get_pr(ws.repo, number)
         rollout.require(latest["state"] == "open" and latest["head_sha"] == pr["head_sha"]
                         and latest["base"] == ws.target, "pin changed during verification")
@@ -1332,7 +1333,7 @@ def check_prs_at_once(repo: str, numbers: List[int], merge_ready: bool, at_once:
             found = last_json_line(text)
             del running[number]
             if found is None or proc.returncode:
-                found = dict(found or {}, error="the check of PR #%d exited with %d" % (number, proc.returncode))
+                found = dict(found or {}, pr=number, error="the check of PR #%d exited with %d" % (number, proc.returncode))
             results[number] = found
         if running:
             time.sleep(0.2)
@@ -1401,7 +1402,9 @@ def poll(repo: str, host: hostmod.Host, gh: Optional[github.GitHub] = None, judg
                 summary.setdefault(name, []).extend(child[name])
         if child.get("error"):
             summary.setdefault("errors", []).append(child["error"])
-    if plan and summary.get("release_pin") != "pinned":
+            if plan:
+                summary.setdefault("failed_children", []).append(child.get("pr"))
+    if plan:
         try:
             rollout.report(ws, plan, settings, summary)
         except (OSError, errors.KitError) as exc:

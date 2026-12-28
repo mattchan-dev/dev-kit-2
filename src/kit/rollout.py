@@ -115,26 +115,27 @@ def tag_approved(ws, settings, comments, issue, tip):
     if settings.option("release-source") != ws.repo:
         return []
     for plan, request_id, approval_id in authorized(settings, comments):
-        if plan.commit != tip:
-            continue
         if any(c["author"] == ws.gh.login and doors.TAG_RESULT.search(c["body"]) and
                doors.TAG_RESULT.search(c["body"])["request"] == str(request_id) for c in comments):
-            return []
-        require(ws.pin_commit() == tip, "source outside the trusted pin history")
-        certified(ws.git_dir, ws.repo, tip)
+            continue
         tags = doors.release_numbers(ws.gh.list_tags(ws.repo, "release-"))
         intent = "<!-- kit:release-start %d %d -->" % (request_id, approval_id)
         started = any(c["author"] == ws.gh.login and not c.get("edited") and c["body"] == intent for c in comments)
         latest = tags[-1] if tags else 0
         number = upgrade.release_number(plan.tag)
-        require(number == latest + 1 or (number == latest and started and
-                remote_ref(ws.gh, ws.repo, "refs/tags/" + plan.tag) == tip), "tag already exists or is out of order")
-        require(remote_ref(ws.gh, ws.repo, "refs/heads/main") == tip, "main moved before tagging")
-        if not started:
-            ws.gh.add_comment(ws.repo, issue, intent)
-        if number > latest:
+        if started and number == latest and remote_ref(ws.gh, ws.repo, "refs/tags/" + plan.tag) == plan.commit:
+            certified(ws.git_dir, ws.repo, plan.commit)
+        else:
+            if plan.commit != tip:
+                continue
+            require(number == latest + 1, "tag already exists or is out of order")
+            require(ws.pin_commit() == tip, "source outside the trusted pin history")
+            certified(ws.git_dir, ws.repo, tip)
+            require(remote_ref(ws.gh, ws.repo, "refs/heads/main") == tip, "main moved before tagging")
+            if not started:
+                ws.gh.add_comment(ws.repo, issue, intent)
             ws.gh.create_tag(ws.repo, plan.tag, tip)
-        decision = dict(request=request_id, used=approval_id, tag=plan.tag, commit=tip, ok=True, why="exact release approval")
+        decision = dict(request=request_id, used=approval_id, tag=plan.tag, commit=plan.commit, ok=True, why="exact release approval")
         ws.gh.add_comment(ws.repo, issue, doors.tag_result_text(decision))
         return [decision]
     return []
@@ -159,7 +160,7 @@ def published(gh, settings, host, repo):
         require(repo in plan.repos and host.name() in plan.hosts, "target outside approved scope")
         marker = "<!-- kit:tag-result %d %d created -->" % (request_id, approval_id)
         if not any(c["author"] == gh.login and not c.get("edited") and c["body"].startswith(marker) for c in comments):
-            return None
+            continue
         numbers = doors.release_numbers(gh.list_tags(source, "release-"))
         if not numbers or upgrade.release_number(plan.tag) != numbers[-1]:
             return None
@@ -280,20 +281,20 @@ def report(ws, plan, settings, summary):
     problem = isinstance(status, dict)
     if not status:
         return
-    if not problem:
+    if status == "pinned":
+        status = "Verified on main."
+    elif not problem:
         number = int(status.split("#")[1])
-        failed = any(r["pr"] == number and not r["ok"] for r in summary.get("prs", []))
+        failed = any(r["pr"] == number and not r["ok"] for r in summary.get("checked", []))
         waiting = any(r["pr"] == number for r in summary.get("waiting", []))
-        if not (failed or waiting or number in summary["merged"]):
+        problem = failed or waiting or number in summary.get("failed_children", [])
+        if not problem and number not in summary["merged"]:
             return
-        problem = failed or waiting
         status = "[PR #%d](https://github.com/%s/pull/%d)" % (number, ws.repo, number)
     else:
         status = "Check publication, reviewer readiness and the Runner log."
     issue = ws.gh.find_issue(plan.source, doors.ISSUE_TITLE, [settings.role_login("agent"), settings.role_login("owner")])
     marker = "<!-- kit:release-repo %s %s -->" % (plan.identity, ws.repo)
-    previous = ws.gh.find_comment(plan.source, issue, marker, ws.gh.login)
-    if previous or problem:
-        result = "blocked" if problem else "merged"
-        ws.gh.upsert_comment(plan.source, issue, marker, "%s\n%s for %s is %s. %s" %
-                             (marker, plan.tag, ws.repo, result, status))
+    result = "blocked" if problem else "merged"
+    ws.gh.upsert_comment(plan.source, issue, marker, "%s\n%s for %s is %s. %s" %
+                         (marker, plan.tag, ws.repo, result, status))
