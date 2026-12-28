@@ -10,12 +10,15 @@ class NotFound(errors.KitError):
     pass
 
 
-def complete_page(gh, path, key):
-    response = gh._call("GET", path + "?per_page=100")
-    rows = response[key]
-    if not isinstance(rows, list) or len(rows) != response["total_count"]:
-        raise errors.KitError("incomplete " + key)
-    return rows
+def observed_installations(gh, org):
+    response = gh._call("GET", "/orgs/%s/installations?per_page=100" % org)
+    rows = response["installations"]
+    if not isinstance(rows, list):
+        raise errors.KitError("invalid installations")
+    yield from rows
+    total = response.get("total_count")
+    if type(total) is not int or len(rows) != total:
+        raise errors.KitError("incomplete installations")
 
 
 def bypass_mode(ruleset, app_id):
@@ -127,7 +130,7 @@ UNAVAILABLE = (errors.KitError, ValueError, KeyError, TypeError, AttributeError)
 
 def writers(gh, repo, suffix):
     org = repo.split("/")[0]
-    for app in complete_page(gh, "/orgs/%s/installations" % org, "installations"):
+    for app in observed_installations(gh, org):
         name = "unknown installation"
         try:
             if isinstance(app["app_slug"], str) and app["app_slug"].strip():

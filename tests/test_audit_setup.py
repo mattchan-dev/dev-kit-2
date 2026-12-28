@@ -176,6 +176,23 @@ class AuditTest(unittest.TestCase):
         self.check_access(False, "writer")
         self.check_access(False, "unverified")
 
+    def test_partial_installation_page_keeps_known_writer_but_blocks_release(self):
+        from kit import settings
+        policy = settings.load_text("role owner github=owner\noption release-source org/kit\noption release-repos org/kit,org/app\n")
+        self.responses["/repos/org/app/branches/main"] = {"protected": False}
+        gh = github.RealGitHub(None, "gate[bot]")
+        gh._call = self.read
+        rows = [self.app] + [dict(app_slug="reader", permissions={"contents": "read"})] * 99
+        self.responses["/orgs/org/installations"] = dict(total_count=101, installations=rows)
+        with patch.object(audit, "host_credentials", return_value=[]):
+            report = audit.run(["org/app"], policy, None, gh)
+        report["repos"]["org/kit"] = []
+        audit.release_warning(report, policy, gh, [])
+        self.assertFalse(report["ok"])
+        self.assertIn("editor[bot] can write directly", report["warning"])
+        self.assertIn("incomplete installations", report["warning"])
+        self.assertNotIn("command", report)
+
     def test_malformed_installations_never_hide_another_writer(self):
         from kit import settings
         policy = settings.load_text("role owner github=owner\noption release-source org/kit\noption release-repos org/kit,org/app\n")
