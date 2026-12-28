@@ -7,6 +7,7 @@ Newest first. Each PR adds a file in `changelog.d/` with `kit changelog add`; th
 - Every git call the kit makes, except the Runner user's own fetch, goes through gitutil, so running git as another user covers them; a secret scan whose git fails now stops instead of passing; kit github protect reads tag patterns one way and stops when the default branch is unknown
 - Merge ready PRs while other checks run, explain changes with evidence and focus follow-up reviews.
 - Check advisory reviewer readiness automatically without manual host commands
+- Move to dev-kit release-13 for faster merges and clearer PR reviews
 
 ## 2026-12-26
 
