@@ -176,4 +176,6 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 
 - `verify.sh`: runs `verify.py`; the `verify` row names it, so `kit verify -- <scenario>` reaches the driver.
 
-- `test_one_release.py` and `proofs/one_release.py` exercise an approved release, pin and host update using a local GitHub fixture.
+- `test_one_release.py`: exercises an approved release, pin and host update using a local GitHub fixture.
+
+- `proofs/one_release.py`: saves the release simulation log as evidence.

@@ -2,13 +2,12 @@
 import fcntl
 import json
 import os
-import pwd
 import subprocess
 import sys
 import urllib.request
 from pathlib import Path
 
-from kit import errors, host, hostsetup, launcher, lockfile, rollout, runner, settings
+from kit import errors, host, hostsetup, launcher, lockfile, osusers, rollout, runner, settings
 from kit.rollout import require
 
 BOOTSTRAP = "/etc/kit/release.pyz"
@@ -127,7 +126,7 @@ def apply(plan, data, installed, receipt, setup):
 
 
 def tick():
-    require(os.geteuid() == 0 and sys.flags.isolated and sys.flags.no_site and os.path.abspath(sys.argv[0]) == BOOTSTRAP,
+    require(osusers.FAKE_ENV not in os.environ and osusers.is_admin() and sys.flags.isolated and sys.flags.no_site and os.path.abspath(sys.argv[0]) == BOOTSTRAP,
             "use the enrolled, isolated bootstrap")
     os.environ.clear()
     os.environ.update(PATH="/usr/bin:/bin:/usr/sbin:/sbin", HOME="/var/root", KIT_HOST_CONFIG="/etc/kit/host")
@@ -136,13 +135,13 @@ def tick():
         require(info.st_uid == 0 and not info.st_mode & 0o022 and not os.path.islink(path), "unsafe bootstrap path " + path)
     machine, policy = host.load(), settings.load(POLICY)
     require(machine.users() == host.DEFAULT_USERS, "nonstandard service users need manual setup")
-    account = pwd.getpwnam(host.DEFAULT_USERS["gatekeeper"])
-    require(account.pw_uid != 0, "Gatekeeper must be unprivileged")
+    account = osusers.entry(host.DEFAULT_USERS["gatekeeper"])
+    require(account and account.uid != 0, "Gatekeeper must be unprivileged")
     with open(BOOTSTRAP, "rb") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         child = subprocess.run([sys.executable, "-I", "-S", BOOTSTRAP, "host", "release-probe"],
-                               cwd="/", user=account.pw_uid, group=account.pw_gid, extra_groups=[],
-                               env=dict(os.environ, HOME=account.pw_dir, USER=account.pw_name, LOGNAME=account.pw_name),
+                               cwd="/", user=account.uid, group=account.gid, extra_groups=[],
+                               env=dict(os.environ, HOME=account.home, USER=account.name, LOGNAME=account.name),
                                capture_output=True, text=True, timeout=300)
         require(child.returncode == 0, "waiting for certified pins or a working Gatekeeper probe")
         record = json.loads(child.stdout)
