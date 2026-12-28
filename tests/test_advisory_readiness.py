@@ -70,6 +70,24 @@ class ReadinessTest(SandboxTest):
         published = json.loads(git(["show", "refs/kit/status:status.json"], self.sb.base))
         self.assertEqual(result["reviewer_readiness"], published["last_poll"]["reviewer_readiness"])
 
+    def test_malformed_cache_records_are_recovered_without_stopping_pr_checks(self):
+        self.sb.poll()
+        row = review.reviewers(load_text(self.extra_settings))[0]
+        state = Path(next(iter(self.sb.hosts.values()))).parent / "state"
+        path = Path(review.tested_path(str(state)))
+        path.write_text(json.dumps({"codex": ["not a record"], review.advisory_key(row):
+                                    {"ok": True, "command": review.command_hash(row), "version": "1.0",
+                                     "at": "bad timestamp", "problems": "bad problems"}}))
+        self.sb.branch("normal-pr")
+        self.sb.commit({"app/util.py": "answer = 42\n"}, "Add normal helper")
+        number = self.sb.open_pr("Add normal helper")
+        result = self.sb.poll()
+        self.assertTrue(result["reviewer_readiness"][0]["ok"])
+        self.assertEqual(result["checked"], [{"pr": number, "ok": True}])
+        published = json.loads(git(["show", "refs/kit/status:status.json"], self.sb.base))
+        self.assertEqual(result["reviewer_readiness"], published["last_poll"]["reviewer_readiness"])
+        self.assertNotIn("codex", review.load_tested(str(state)))
+
 
 class CacheTest(unittest.TestCase):
     def test_auto_readiness_is_not_a_trusted_certificate_and_never_crosses_configuration(self):
@@ -148,3 +166,34 @@ class CacheTest(unittest.TestCase):
             review.save_tested(folder, row.name, result, row=row)
             self.assertFalse(review.check_advisory(row, ready, folder, folder)["ok"])
             self.assertFalse(review.tested_tool(row, review.load_tested(folder), "1.0")[0])
+
+
+    def test_pre_upgrade_manual_certificate_survives_testing_another_command(self):
+        with tempfile.TemporaryDirectory() as folder:
+            def row(command, trusted):
+                return Row("reviewer", ["codex"], {"run": command, "version": "version", "trusted": trusted}, 1, "kit-settings")
+            def run(command, prompt, cwd, timeout):
+                return (0, "1.0") if command == "version" else (0, '{"session_id":"s","result":"OK"}')
+            a, b = row("old-command", "yes"), row("new-command", "no")
+            review.save_tested(folder, a.name, review.test_tool(a, run, folder))
+            self.assertTrue(review.is_trusted(a, review.load_tested(folder), "1.0")[0])
+            review.save_tested(folder, b.name, review.test_tool(b, run, folder), row=b)
+            records = review.load_tested(folder)
+            self.assertTrue(review.is_trusted(a, records, "1.0")[0])
+            self.assertTrue(review.tested_tool(b, records, "1.0")[0])
+            self.assertFalse(review.is_trusted(row("other-command", "yes"), records, "1.0")[0])
+            self.assertFalse(review.is_trusted(a, records, "2.0")[0])
+
+    def test_malformed_cache_shape_and_field_types_are_not_certificates(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(review.tested_path(folder))
+            valid = {"ok": True, "command": "hash", "version": "1.0", "session": "s", "at": 1.0, "problems": []}
+            path.write_text("[]")
+            self.assertEqual(review.load_tested(folder), {})
+            broken = {"list": ["not a record"], "no-version": {"ok": True, "command": "hash"},
+                      "not-bool": dict(valid, ok="true"), "no-session": dict(valid, session=""),
+                      "bad-time": dict(valid, at="yesterday"),
+                      "bad-problems": dict(valid, problems=[{}]), "nan": dict(valid, at=float("nan")),
+                      "flag": dict(valid, automatic_advisory="no"), "valid": valid}
+            path.write_text(json.dumps(broken))
+            self.assertEqual(review.load_tested(folder), {"valid": valid})

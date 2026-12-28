@@ -432,9 +432,14 @@ def manual_key(row: Row) -> str:
     return advisory_key(row).replace("advisory:", "manual:", 1)
 
 
+def legacy_key(name: str, command: str) -> str:
+    return "legacy:" + hashlib.sha256(json.dumps([name, command]).encode()).hexdigest()
+
+
 def manual_record(row: Row, tested: Dict[str, Any]) -> Dict[str, Any]:
     key = manual_key(row)
-    records = [r for r in (tested.get(key) or {}, tested.get(row.name) or {})
+    records = [r for r in (tested.get(key) or {}, tested.get(row.name) or {},
+                           tested.get(legacy_key(row.name, command_hash(row))) or {})
                if not r.get("automatic_advisory") and r.get("command") == command_hash(row)
                and r.get("configuration", key) == key]
     return max(records, key=lambda r: r.get("at", 0), default={})
@@ -667,12 +672,31 @@ def tested_path(state_dir: str) -> str:
     return os.path.join(state_dir, "reviewers.json")
 
 
+def valid_tested_record(record: Any) -> bool:
+    if not isinstance(record, dict) or type(record.get("ok")) is not bool:
+        return False
+    if not isinstance(record.get("command"), str) or not isinstance(record.get("version"), str):
+        return False
+    session = record.get("session", "")
+    if not isinstance(session, str) or (record["ok"] and not session):
+        return False
+    if not all(isinstance(record.get(key, ""), str) for key in ("configuration", "checked_version")):
+        return False
+    if type(record.get("automatic_advisory", False)) is not bool:
+        return False
+    at = record.get("at", 0)
+    problems = record.get("problems", [])
+    return (type(at) in (int, float) and float("-inf") < at < float("inf")
+            and isinstance(problems, list) and all(isinstance(p, str) for p in problems))
+
+
 def load_tested(state_dir: str) -> Dict[str, Any]:
     try:
         with open(tested_path(state_dir)) as handle:
-            return json.load(handle)
+            data = json.load(handle)
     except (OSError, ValueError):
         return {}
+    return {key: record for key, record in data.items() if valid_tested_record(record)} if isinstance(data, dict) else {}
 
 
 def save_tested(state_dir: str, name: str, result: Dict[str, Any], row: Optional[Row] = None) -> None:
@@ -681,6 +705,12 @@ def save_tested(state_dir: str, name: str, result: Dict[str, Any], row: Optional
         fcntl.flock(lock, fcntl.LOCK_EX)
         data = load_tested(state_dir)
         if row is not None:
+            previous = data.get(name) or {}
+            if previous and not previous.get("configuration") and not previous.get("automatic_advisory"):
+                key = legacy_key(name, previous["command"])
+                old = data.get(key) or {}
+                if previous.get("at", 0) >= old.get("at", 0):
+                    data[key] = previous
             result = dict(result, configuration=manual_key(row))
             data[manual_key(row)] = result
         data[name] = result
