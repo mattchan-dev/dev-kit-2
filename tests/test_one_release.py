@@ -55,18 +55,19 @@ class ApprovalTest(unittest.TestCase):
             confirm(dict(response, user={"login": "agent"}))
         with self.assertRaises(errors.KitError):
             confirm(commit="d"*40)
-        for withdrawn in (True, False):
+        for change in ("approval", "tag", "pin"):
             state = [response, {"object": {"sha": self.plan.commit}}, {"tag_name": self.plan.tag}]
             def download(plan):
-                if withdrawn:
+                if change == "approval":
                     state[0] = dict(response, body="withdrawn")
-                else:
+                elif change == "tag":
                     state[2] = {"tag_name": "release-3"}
                 return b"fixture"
             with mock.patch.object(releasehost, "public", side_effect=lambda _, path: state[0 if "issues" in path else 1 if "git/ref" in path else 2]), \
+                    mock.patch.object(releasehost, "enrolled_probe", return_value={} if change == "pin" else record), \
                     mock.patch.object(rollout, "artifact", side_effect=download), mock.patch.object(releasehost, "apply") as apply:
                 with self.assertRaises(errors.KitError):
-                    releasehost.install_approved(POLICY, machine, record, self.plan)
+                    releasehost.install_approved(POLICY, machine, record, self.plan, None)
                 apply.assert_not_called()
         machine.name.return_value = "unknown"
         with self.assertRaises(errors.KitError):
@@ -212,6 +213,12 @@ printf '%s' '{"session_id":"fresh","result":"## Implementation review\\nOK\\n## 
                     runner.release_tags(ws, policy, tip)
                 create.assert_not_called()
             owner.add_comment(REPO, issue, "kit door yes " + identity)
+            with mock.patch.object(gh, "add_comment", wraps=post) as intent, \
+                    mock.patch.object(rollout, "remote_ref", side_effect=lambda *_: "f"*40 if intent.called else tip), \
+                    mock.patch.object(gh, "create_tag") as create:
+                with self.assertRaisesRegex(errors.KitError, "main moved"):
+                    runner.release_tags(ws, policy, tip)
+                create.assert_not_called()
             with mock.patch.object(gh, "create_tag", side_effect=errors.KitError("offline")):
                 with self.assertRaises(errors.KitError):
                     runner.release_tags(ws, policy, tip)

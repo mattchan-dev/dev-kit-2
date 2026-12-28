@@ -134,11 +134,11 @@ def tag_approved(ws, settings, comments, issue, tip):
             require(number == latest + 1, "tag already exists or is out of order")
             require(ws.pin_commit() == tip, "source outside the trusted pin history")
             certified(ws.git_dir, ws.repo, tip)
-            require(remote_ref(ws.gh, ws.repo, "refs/heads/main") == tip, "main moved before tagging")
             if not started:
                 ws.gh.add_comment(ws.repo, issue, intent)
             fresh = ws.gh.list_comments(ws.repo, issue)
             require((plan, request_id, approval_id) in authorized(settings, fresh), "release approval withdrawn")
+            require(remote_ref(ws.gh, ws.repo, "refs/heads/main") == tip, "main moved before tagging")
             ws.gh.create_tag(ws.repo, plan.tag, tip)
         decision = dict(request=request_id, used=approval_id, tag=plan.tag, commit=plan.commit, ok=True, why="exact release approval")
         ws.gh.add_comment(ws.repo, issue, doors.tag_result_text(decision))

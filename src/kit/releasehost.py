@@ -195,9 +195,19 @@ def apply(plan, data, installed, receipt, setup):
     recover(installed, receipt)
 
 
-def install_approved(policy, machine, record, plan):
+def enrolled_probe(account):
+    child = subprocess.run([sys.executable, "-I", "-S", BOOTSTRAP, "host", "release-probe"],
+                           cwd="/", user=account.uid, group=account.gid, extra_groups=[],
+                           env=dict(os.environ, HOME=account.home, USER=account.name, LOGNAME=account.name),
+                           capture_output=True, text=True, timeout=300)
+    require(child.returncode == 0, "waiting for certified pins or a working Gatekeeper probe")
+    return json.loads(child.stdout)
+
+
+def install_approved(policy, machine, record, plan, account):
     confirm(policy, machine, record)
     data = rollout.artifact(plan)
+    require(enrolled_probe(account) == record, "release eligibility changed during download")
     require(confirm(policy, machine, record) == plan, "release changed during download")
     apply(plan, data, LAUNCHER, RECEIPT, reconcile_jobs)
 
@@ -217,16 +227,11 @@ def tick():
     with open(BOOTSTRAP, "rb") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         recover(LAUNCHER, RECEIPT)
-        child = subprocess.run([sys.executable, "-I", "-S", BOOTSTRAP, "host", "release-probe"],
-                               cwd="/", user=account.uid, group=account.gid, extra_groups=[],
-                               env=dict(os.environ, HOME=account.home, USER=account.name, LOGNAME=account.name),
-                               capture_output=True, text=True, timeout=300)
-        require(child.returncode == 0, "waiting for certified pins or a working Gatekeeper probe")
-        record = json.loads(child.stdout)
+        record = enrolled_probe(account)
         if record:
             plan = rollout.Release.from_settings(policy, record["commit"], record["tag"], record["checksum"])
             try:
-                install_approved(policy, machine, record, plan)
+                install_approved(policy, machine, record, plan, account)
             except Exception:
                 Path(RECEIPT + ".failed").write_text(plan.identity)
                 raise
