@@ -64,11 +64,13 @@ class ApprovalTest(unittest.TestCase):
                     state[2] = {"tag_name": "release-3"}
                 return b"fixture"
             with mock.patch.object(releasehost, "public", side_effect=lambda _, path: state[0 if "issues" in path else 1 if "git/ref" in path else 2]), \
+                    tempfile.TemporaryDirectory() as folder, mock.patch.object(releasehost, "RECEIPT", str(Path(folder, "receipt"))), \
                     mock.patch.object(releasehost, "enrolled_probe", return_value={} if change == "pin" else record), \
                     mock.patch.object(rollout, "artifact", side_effect=download), mock.patch.object(releasehost, "apply") as apply:
                 with self.assertRaises(errors.KitError):
                     releasehost.install_approved(POLICY, machine, record, self.plan, None)
                 apply.assert_not_called()
+                self.assertFalse(Path(folder, "receipt.failed").exists())
         machine.name.return_value = "unknown"
         with self.assertRaises(errors.KitError):
             confirm()

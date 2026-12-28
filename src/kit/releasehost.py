@@ -21,7 +21,7 @@ def checked_pins(machine, gh, policy, plan):
     require(machine.name() in plan.hosts and sorted(row.name for row in machine.repos()) == list(plan.repos),
             "registered hosts or repositories differ from the approved release")
     for repo in plan.repos:
-        ws = runner.Workspace(repo, gh, machine)
+        ws = runner.Workspace(repo, gh, machine, target="main")
         ws.fetch()
         tip = ws.tip()
         rollout.certified(ws.git_dir, repo, tip)
@@ -209,7 +209,12 @@ def install_approved(policy, machine, record, plan, account):
     data = rollout.artifact(plan)
     require(enrolled_probe(account) == record, "release eligibility changed during download")
     require(confirm(policy, machine, record) == plan, "release changed during download")
-    apply(plan, data, LAUNCHER, RECEIPT, reconcile_jobs)
+    try:
+        apply(plan, data, LAUNCHER, RECEIPT, reconcile_jobs)
+    except Exception:
+        Path(RECEIPT + ".failed").write_text(plan.identity)
+        raise
+    Path(RECEIPT + ".failed").unlink(missing_ok=True)
 
 
 def tick():
@@ -230,8 +235,4 @@ def tick():
         record = enrolled_probe(account)
         if record:
             plan = rollout.Release.from_settings(policy, record["commit"], record["tag"], record["checksum"])
-            try:
-                install_approved(policy, machine, record, plan, account)
-            except Exception:
-                Path(RECEIPT + ".failed").write_text(plan.identity)
-                raise
+            install_approved(policy, machine, record, plan, account)
