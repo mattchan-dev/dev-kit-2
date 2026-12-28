@@ -710,7 +710,8 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
     fix = to_fix_state(ws, pr, record, done, settings)
     if done and fix["stopped"]:
         return done
-    pairs = tofix.settling_pairs(fix["items"], fix["answers"], done)
+    release_pin = rollout.is_pin_pr(ws, settings, pr)
+    pairs = tofix.settling_pairs(fix["items"], fix["answers"], done, release_pin=release_pin)
     answers = answers_key(pairs)
     if done and len(done) >= len(rows) and all(r.get("answers", "") == answers for r in done):
         return done
@@ -730,6 +731,8 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
         review.write_packet(packet, diff, rules_text(ws, base), evidence, pr.get("body") or "",
                             history + agent_answers(ws, pr["number"], settings.role_login("agent")), guide,
                             author_evidence_text(ws, pr, settings), changes)
+        if release_pin and changes is not None:
+            pr = dict(pr, pin_follow_up=True)
         tested = review.load_tested(ws.host.state_dir())
         for row in rows:
             if row.name in finished:
