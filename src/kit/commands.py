@@ -548,7 +548,9 @@ def cmd_audit(args) -> int:
             auditmod.release_warning(report, policy, gh)
         except auditmod.UNAVAILABLE:
             report.pop("command", None)
-            report.pop("warning", None)
+            report.pop("acknowledgment", None)
+            if report.get("warning"):
+                report["warning"] += " Owner acknowledgment could not be verified."
     auditmod.save(host, report, scoped=bool(args.repo))
     if args.json:
         with open(args.json, "w") as handle:

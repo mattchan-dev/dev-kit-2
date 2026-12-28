@@ -179,6 +179,27 @@ class AuditTest(unittest.TestCase):
         self.read = changed
         self.check_access(False, "effective main rules changed")
 
+    def test_failed_comment_lookup_keeps_warning_and_blocks_health(self):
+        from kit import automation, commands, settings
+        machine = Mock()
+        policy = settings.load_text("role owner github=owner\noption release-source org/kit\noption release-repos org/kit,org/app\n")
+        writer = dict(kind="app", name="writer", permission=appaccess.DIRECT, scope="snapshot", role="unexpected")
+        report = dict(ok=False, repos={"org/kit": [], "org/app": [writer]})
+        with tempfile.TemporaryDirectory() as folder, patch.object(commands.hostmod, "load", return_value=machine), \
+                patch.object(commands.github, "for_role") as session, patch.object(commands.runner, "Workspace") as workspace, \
+                patch.object(audit, "run", return_value=report), redirect_stdout(io.StringIO()) as output:
+            machine.state_dir.return_value = folder
+            machine.repos.return_value = [Mock(), Mock()]
+            workspace.return_value.settings_at.return_value = policy
+            session.return_value.find_issue.return_value = 1
+            session.return_value.list_comments.side_effect = errors.KitError("HTTP 403")
+            self.assertEqual(cli.main(["audit", "--all", "--scheduled"]), 1)
+            saved = json.loads(Path(folder, "audit.json").read_text())
+            self.assertIn("writer can write directly", saved["warning"])
+            self.assertIn("could not be verified", output.getvalue())
+            self.assertNotIn("acknowledgment", saved)
+            self.assertFalse(automation.audit_detail(saved, 0)[0])
+
     def test_scoped_audit_keeps_full_warning_and_merge_block(self):
         from kit import automation, commands, dashboard
         machine = Mock()
@@ -237,6 +258,8 @@ class AuditTest(unittest.TestCase):
             return result
         replies = [dict(author="owner", id=7, edited=False, body=report([])["command"])]
         self.assertEqual(report(replies)["acknowledgment"], 7)
+        with patch.dict(self.detail, updated_at="2026-01-01T01:00:00Z"):
+            self.assertEqual(report(replies)["acknowledgment"], 7)
         for change in (dict(id=9), dict(permissions={"contents": "write", "issues": "write"})):
             with patch.dict(self.app, change):
                 self.assertNotIn("acknowledgment", report(replies))

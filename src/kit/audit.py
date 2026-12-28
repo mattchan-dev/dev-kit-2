@@ -124,6 +124,8 @@ def render(report: Dict[str, object]) -> str:
     if report.get("warning"):
         if report.get("acknowledgment"):
             return "Known risk: " + report["warning"]
+        if not report.get("command"):
+            return "FLAG " + report["warning"]
         return "FLAG " + report["warning"] + "\nOwner may acknowledge in the release issue with " + report["command"]
     lines = []
     for repo, rows in report["repos"].items():
