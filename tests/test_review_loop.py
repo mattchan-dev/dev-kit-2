@@ -855,15 +855,18 @@ class ReviewContinuityTest(ReviewBase):
         self.trust_tools()
         sb = self.sb
         number = self.pr({"app/util.py": "X = 1\n"}, "Check units")
-        sb.fake("agent").add_comment("org/app", number, "kit answer aaaaaaaa: see report B")
+        owner = sb.fake("owner")
+        comment = owner.add_comment("org/app", number, "Which report?")
+        request = tofix.item_id("owner", "comment:%s" % comment)
+        sb.fake("agent").add_comment("org/app", number, "kit answer %s: see report B\nkit answer aaaaaaaa: unknown" % request)
         with open(self.tool + ".env", "w") as handle:
             handle.write("""
 grep -q 'see report B' history.md || exit 1
+grep -q 'unknown' history.md && exit 1
 FAKE_NOTE='\\nBLOCKER: check retry\\nSHOULD-FIX: show units'
 FAKE_VERDICT=changes
 """)
         sb.poll()
-        owner = sb.fake("owner")
         listing = owner.find_comment("org/app", number, tofix.MARKER)
         issue = tofix.item_id("blocker", owner.get_pr("org/app", number)["head_sha"] + ":test", "check retry")
         self.assertIn(issue, listing["body"])
