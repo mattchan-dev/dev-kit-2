@@ -189,7 +189,9 @@ def cmd_peer_review(args) -> int:
             key = runner.review_key(pr, base)
             ws.update_state(lambda fresh: runner.save_reviews(fresh, key, []))
         results = runner.peer_review(ws, pr, record, settings, tool_runner, isolated)
-        if results and ws.gh.get_pr(ws.repo, args.pr)["head_sha"] == pr["head_sha"]:
+        if results:
+            if not runner.current_review_target(ws, pr, base):
+                raise errors.KitError("review target or active host changed, so the review was not published")
             runner.publish_review(ws, pr, results)
     print(review.render(results, pr["head_sha"]))
     return 0

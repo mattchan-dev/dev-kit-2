@@ -730,7 +730,7 @@ def record_decisions(result: Dict[str, Any], prior: Dict[str, Any]) -> None:
             history.append("%s at %s: %s (%s)" % (item, result["head"][:10], previous.pop(item), tofix.short(match[2])))
     for item in result.get("accepted_answers", []):
         answer = result.get("answered", {}).get(item)
-        if item in previous and answer and item not in result.get("rejected_answers", {}):
+        if item in previous and previous[item] not in current and answer and item not in result.get("rejected_answers", {}):
             history.append("%s at %s: %s (accepted: %s)" % (item, result["head"][:10], previous[item], tofix.short(answer)))
     result["omitted"] = prior.get("omitted", False)
     budget = review.TEXT_LIMIT
@@ -743,18 +743,21 @@ def record_decisions(result: Dict[str, Any], prior: Dict[str, Any]) -> None:
     result["decisions"] = history
 
 
-def review_history(prior: Dict[str, Any], answers: Dict[str, str]) -> str:
+def review_history(prior: Dict[str, Any], answers: Dict[str, str], ticks: Optional[Dict[str, bool]] = None) -> str:
     lines = ["Previous review by %s at %s" % (prior["tool"], prior["head"]),
              "Checked: " + prior.get("coverage", "unspecified"), "Settled decisions (context only)"]
     if prior.get("omitted"):
         lines.append("Older settled decisions omitted.")
     lines.extend(prior.get("decisions", []))
-    lines.append("Open findings and author answers")
+    open_lines = ["Open findings and author answers"]
     for item, text in review_findings(prior).items():
-        lines.append("- %s %s" % (item, text))
+        if ticks and ticks.get(item):
+            lines.append("Owner cleared %s on the earlier revision: %s" % (item, text))
+            continue
+        open_lines.append("- %s %s" % (item, text))
         if item in answers:
-            lines.append("  Author: " + answers[item])
-    return "\n".join(lines) + "\n"
+            open_lines.append("  Author: " + answers[item])
+    return "\n".join(lines + open_lines) + "\n"
 
 
 QUESTION_WAIT = 600
@@ -838,17 +841,19 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
         if clarification:
             changes = ""
             replies = replies_for(fix["items"], row.name)
-            history = review_history(prior, {k: v or "No usable reply before the deadline." for k, v in replies.items()})
+            evidence_replies = {k: v or "No usable reply before the deadline." for k, v in replies.items()}
+            history = review_history(prior, evidence_replies, fix["ticks"])
         elif changes is None:
             earlier = ws.gh.find_comment(ws.repo, pr["number"], tofix.MARKER, ws.gh.login)
             may_ask = first_pass and not earlier and not prior
             history = "Full review: no comparable local result. Prior discussion is context only.\n"
             if earlier and earlier["author"] == ws.gh.login:
-                history += earlier["body"] + agent_answers(ws, pr["number"], settings.role_login("agent"))
+                history += earlier["body"]
+            history += agent_answers(ws, pr["number"], settings.role_login("agent"))
         else:
-            history = review_history(prior, fix["answers"])
+            history = review_history(prior, fix["answers"], fix["ticks"])
             for item in fix["items"]:
-                if item["tag"] == "owner":
+                if item["tag"] == "owner" and not fix["ticks"].get(item["id"]):
                     history += "Owner request: %s\n" % item["text"]
         packet = runas.shared_dir("kit-review-")
         try:
@@ -863,9 +868,7 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
             if result.get("questions"):
                 result["question_scope"] = "%s:%s:%s" % (ws.repo, pr["number"], result["at"])
             if clarification:
-                latest = ws.gh.get_pr(ws.repo, pr["number"])
-                if (latest["state"] != "open" or latest["head_sha"] != pr["head_sha"]
-                        or latest.get("base_sha", base) != base or not active_host(ws)):
+                if not current_review_target(ws, pr, base):
                     return done
                 refreshed = to_fix_state(ws, pr, record, done, settings)
                 if replies_for(refreshed["items"], row.name) != replies:
@@ -886,6 +889,15 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
         finally:
             shutil.rmtree(packet, ignore_errors=True)
     return results
+
+
+def current_review_target(ws: Workspace, pr: Dict[str, Any], base: str) -> Optional[Dict[str, Any]]:
+    """Recheck the live candidate and host after a potentially long review."""
+    current = ws.gh.get_pr(ws.repo, pr["number"])
+    if (current["state"] != "open" or current["head_sha"] != pr["head_sha"]
+            or current.get("base") != pr.get("base") or current.get("base_sha") != base or not active_host(ws)):
+        return None
+    return current
 
 
 def publish_review(ws: Workspace, pr: Dict[str, Any], results: List[Dict[str, Any]]) -> None:
@@ -1660,9 +1672,8 @@ def check_pr(ws: Workspace, host: hostmod.Host, number: int, merge_ready: bool) 
         elif record.get("ok") and review.reviewers(settings):
             runner_fn, isolated = reviewer_setup(host, gh)
             reviews = peer_review(ws, pr, record, settings, runner_fn, isolated)
-        current = gh.get_pr(repo, number)
-        if (current["head_sha"] != pr["head_sha"] or current["state"] != "open"
-                or current.get("base_sha", base) != base or not active_host(ws)):
+        current = current_review_target(ws, pr, base)
+        if not current:
             return summary
         if reviews:
             publish_review(ws, pr, reviews)
