@@ -189,5 +189,7 @@ def cmd_peer_review(args) -> int:
             key = runner.review_key(pr, base)
             ws.update_state(lambda fresh: fresh.get("reviews", {}).pop(key, None))
         results = runner.peer_review(ws, pr, record, settings, tool_runner, isolated)
+        if results and ws.gh.get_pr(ws.repo, args.pr)["head_sha"] == pr["head_sha"]:
+            runner.publish_review(ws, pr, results)
     print(review.render(results, pr["head_sha"]))
     return 0

@@ -28,6 +28,38 @@ def record(results=None):
 
 
 class FindingsTest(unittest.TestCase):
+    def test_a_decision_requires_a_known_item_and_a_completed_review(self):
+        previous = {"head": "a" * 40, "tool": "test", "finished": True,
+                    "findings": [{"tag": "blocker", "text": "lost retry"}, {"tag": "note", "text": "units"}]}
+        issue = tofix.item_id("blocker", previous["head"] + ":test", "lost retry")
+        current = dict(previous, head="b" * 40, findings=previous["findings"][1:],
+                       text="CHECKED: retry log\nRESOLVED: %s: second attempt recorded\nRESOLVED: 12345678: bogus" % issue)
+        runner.record_decisions(current, previous)
+        history = runner.review_history(current, {})
+        self.assertIn("retry log", history)
+        self.assertIn("second attempt recorded", history)
+        self.assertIn("units", history)
+        self.assertNotIn("bogus", history)
+        self.assertNotIn("RESOLVED", history)
+        self.assertNotIn("lost retry", history.split("Open findings")[-1])
+        restarted = dict(current, head="c" * 40, text="")
+        runner.record_decisions(restarted, current)
+        self.assertEqual(restarted["decisions"], current["decisions"])
+        failed = dict(current, finished=False, decisions=[])
+        runner.record_decisions(failed, previous)
+        self.assertFalse(failed["decisions"])
+        self.assertEqual(current["findings"], previous["findings"][1:])
+
+    def test_closed_history_is_bounded_but_open_items_are_never_dropped(self):
+        previous = {"decisions": ["a" * 400] * 30}
+        current = {"finished": True, "tool": "t", "head": "h", "findings":
+                   [{"tag": "blocker", "text": str(i) + ("a" * 300)} for i in range(30)]}
+        runner.record_decisions(current, previous)
+        self.assertLessEqual(sum(map(len, current["decisions"])), review.TEXT_LIMIT)
+        history = runner.review_history(current, {})
+        self.assertIn("omitted", history)
+        self.assertEqual(history.count("blocker"), 30)
+
     def test_first_pass_groups_related_fixes_and_follow_up_keeps_the_full_pr_in_scope(self):
         pr = {"number": 1, "title": "t"}
         first, later = review.prompt(pr), review.prompt(pr, follow_up=True)
@@ -71,6 +103,7 @@ class FindingsTest(unittest.TestCase):
             self.assertIsNone(runner.changes_since_review(workspace, pr, "moved", [prior]))
             self.assertIsNone(runner.changes_since_review(workspace, pr, "main", [dict(prior, verdict="")]))
             self.assertIsNone(runner.changes_since_review(workspace, pr, "main", [dict(prior, finished=False)]))
+            self.assertIsNone(runner.changes_since_review(workspace, pr, "main", [dict(prior, decisions=[None])]))
             self.assertIsNone(runner.changes_since_review(workspace, pr, "main", [dict(prior, head="a" * 40)]))
             git(["commit", "--allow-empty", "-qm", "later"], repo)
             later = git(["rev-parse", "HEAD"], repo)
@@ -241,6 +274,44 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(watch.sweep(gh, "r", self.folder, "agent", "/", lambda job: started.append(job["body"]), gatekeeper=GATEKEEPER), [1])
         self.assertIn("`aaaaaaaa`", started[0])
         self.assertEqual(watch.sweep(gh, "r", self.folder, "agent", "/", lambda job: started.append(job["body"]), gatekeeper=GATEKEEPER), [])
+
+
+class ReviewContinuityTest(ReviewBase):
+    def test_a_restart_keeps_each_reviewers_decisions_and_restores_a_missing_comment(self):
+        self.trust_tools()
+        sb = self.sb
+        self.reviewer_says(verdict="changes", note="\\nBLOCKER: missing retry\\nSHOULD-FIX: show units")
+        number = self.pr({"app/util.py": "X = 1\n"}, "Try again")
+        sb.poll()
+        gh = sb.fake("kit-gatekeeper[bot]")
+        head = gh.get_pr("org/app", number)["head_sha"]
+        issue = tofix.item_id("blocker", head + ":test", "missing retry")
+        self.reviewer_says(verdict="changes", note="\\nRESOLVED: %s: retry log verified\\nSHOULD-FIX: show units" % issue)
+        sb.commit({"app/util.py": "X = 2\n"}, "Add retry")
+        sb.open_pr("Try again")
+        sb.poll()
+        marker = gh.find_comment("org/app", number, review.MARKER)
+        self.assertIn("retry log verified", marker["body"])
+        gh.edit_own_comment("org/app", marker["id"], "publication interrupted")
+        self.reviewer_says(verdict="changes", note="unexpected repeat call")
+        sb.poll()
+        self.assertEqual(self.review_comment(number), marker["body"])
+        with open(self.tool + ".env", "w") as handle:
+            handle.write("""
+grep -q 'show units' history.md || exit 1
+if grep -q 'Previous review by test ' history.md; then
+    grep -q 'retry log verified' history.md || exit 1
+    FAKE_NOTE='test remembered retry'
+else
+    grep -q 'retry log verified' history.md && exit 1
+    FAKE_NOTE='other independent'
+fi
+""")
+        sb.commit({"app/util.py": "X = 3\n"}, "Another edit")
+        sb.open_pr("Try again")
+        sb.poll()
+        self.assertIn("test remembered retry", self.review_comment(number))
+        self.assertIn("other independent", self.review_comment(number))
 
 
 class LoopSandboxTest(ReviewBase):

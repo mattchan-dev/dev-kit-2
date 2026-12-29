@@ -166,7 +166,7 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 
 - `test_review_hardening.py`: release 3's unit cases (yes rules, verdict parser, trust, the live test's network probe, process-group timeout, both-way host check, Agent token, /tmp drop folders, launchd log path).
 
-- `test_review_loop.py`: the review loop (first and follow-up reviews, fallback to the full PR, findings, Owner comments only, answers, ticks, `kit pr --watch` reading only the Gatekeeper's list, the scheduled watcher, the round limit).
+- `test_review_loop.py`: the review loop (independent reviewer histories, restarting after a lost comment, first and follow-up reviews, fallback to the full PR, findings, Owner comments only, answers, ticks, `kit pr --watch` reading only the Gatekeeper's list, the scheduled watcher, the round limit).
 
 - `test_rules.py`: small rule cases.
 
