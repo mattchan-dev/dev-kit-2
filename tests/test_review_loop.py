@@ -418,7 +418,8 @@ class ClarificationTest(unittest.TestCase):
         self.assertEqual(question([reply, late])["answer"], "sample B")
         self.assertFalse(question([late])["answer"])
         fallback = {"findings": [{"tag": "blocker", "text": "missing sample"}]}
-        decision = dict(request=result, replies=runner.replies_for(result, [reply], AGENT), finished=True,
+        decision = dict(head="a", tool="one", base="b", request=result,
+                        replies=runner.replies_for(result, [reply], AGENT), finished=True,
                         without_replies=fallback)
         key = runner.review_key({"number": 1, "head_sha": "a"}, "b")
         ws = SimpleNamespace(load_state=lambda: {"question_reviews": {key: [decision]}})
@@ -428,6 +429,11 @@ class ClarificationTest(unittest.TestCase):
             self.assertFalse(runner.verify_replies([decision], invalid, AGENT)[0]["finished"])
             self.assertEqual(runner.earlier_reviews(ws, latest, "b", invalid, AGENT)[0]["findings"], fallback["findings"])
         self.assertTrue(runner.earlier_reviews(ws, latest, "b", [reply], AGENT)[0]["finished"])
+        for head in ("second", "third"):
+            later = dict(head=head, tool="one", base="b", finished=True, request=result, replies=decision["replies"])
+            runner.record_decisions(later, decision)
+            self.assertEqual(runner.verify_replies([later], [], AGENT)[0]["findings"], fallback["findings"])
+            decision = later
         for change in ({"base": "c"}, {"tool": "two"}, {"head": "d"}):
             self.assertFalse(question([reply], **change)["answer"])
         for change in ({"author": "stranger"}, {"edited": True}, {"tampered": True}):
@@ -602,7 +608,13 @@ FAKE_NOTE='title accepted'
     def test_withdrawn_evidence_reopens_the_blocker_on_a_push_before_the_next_poll(self):
         self.withdraw_evidence(push_before_poll=True)
 
-    def withdraw_evidence(self, push_before_poll):
+    def test_withdrawal_blocks_both_merges_and_reopens_the_finding_after_an_intervening_review(self):
+        self.withdraw_evidence(push_before_poll=True, intervening_review=True)
+
+    def test_withdrawal_rechecks_the_intervening_commit_without_reasking_an_old_question(self):
+        self.withdraw_evidence(push_before_poll=False, intervening_review=True)
+
+    def withdraw_evidence(self, push_before_poll, intervening_review=False):
         self.trust_tools()
         sb = self.sb
         self.reviewer_says(verdict="awaiting evidence",
@@ -624,14 +636,27 @@ FAKE_VERDICT=changes
 """)
         sb.poll()
         gh.add_comment("org/app", number, "\n".join("kit answer %s: units are volts" % i for i in open_items()))
+        if intervening_review:
+            sb.commit({"app/extra.py": "Z = 3\n"}, "Additional file")
+            sb.open_pr("Retry the right findings")
+            with open(self.tool + ".env", "w") as handle:
+                handle.write("""
+grep -q 'confirmed in report B' history.md && grep -q 'extra.py' changes.patch || exit 1
+FAKE_NOTE='accepted intervening change'
+""")
+            self.assertTrue(sb.poll()["checked"])
+            self.assertEqual(self.review_comment(number).count("accepted intervening change"), 2)
         data = json.loads(read_text(sb.state))
         data["comments"] = [c for c in data["comments"] if c["id"] != evidence]
         with open(sb.state, "w") as handle:
             json.dump(data, handle)
+        if intervening_review:
+            sb.approve(number)
+            self.assert_merge_blocked(number, "evidence behind a review changed")
         if push_before_poll:
             sb.commit({"app/other.py": "Y = 2\n"}, "Unrelated edit")
             sb.open_pr("Retry the right findings")
-        else:
+        elif not intervening_review:
             sb.approve(number)
         with open(self.tool + ".env", "w") as handle:
             handle.write("""
@@ -639,12 +664,18 @@ grep -q 'verified the header in source' history.md || exit 1
 sed -n '/Open findings/,$p' history.md | grep -q 'wrong header' && exit 1
 sed -n '/Open findings/,$p' history.md | grep -q 'blocker: missing sample' || exit 1
 grep -q 'confirmed in report B' history.md && exit 1
-grep -q 'other.py' diff.patch || grep -q 'No usable reply' history.md || exit 1
+grep -q 'extra.py' diff.patch || grep -q 'other.py' diff.patch || grep -q 'No usable reply' history.md || exit 1
+if grep -q 'extra.py' diff.patch; then
+    test ! -e changes.patch || exit 1
+fi
 if grep -q 'units mismatch' history.md && grep -q 'units are volts' history.md; then
     FAKE_NOTE='\\nBLOCKER: units mismatch'
     FAKE_VERDICT=changes
 fi
 """)
+        if intervening_review and not push_before_poll:
+            self.interrupt_reviewer(number, "other")
+            self.assert_merge_blocked(number, "still checking")
         result = sb.poll()
         self.assertFalse(result["merged"])
         self.assertEqual(len(result["checked"]), int(push_before_poll))

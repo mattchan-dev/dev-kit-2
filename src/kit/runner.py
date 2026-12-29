@@ -834,8 +834,13 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
         if done != stored:
             ws.update_state(lambda state: save_reviews(state, key, done))
         return done
-    done = [dict(r["request"], retry=True, **decision_context(r)) if r.get("request") and not r.get("finished")
-            else r for r in done]
+    for index, result in enumerate(done):
+        request = result.get("request")
+        if request and not result.get("finished"):
+            if request["head"] == result["head"]:
+                done[index] = dict(request, retry=True, **decision_context(result))
+            else:
+                done[index] = dict(result, replacing=True)
     fix = to_fix_state(ws, pr, record, done, settings, comments)
     pending = {r["tool"] for r in done if r.get("questions")}
     replacing = {r["tool"] for r in done if r.get("replacing")}
@@ -882,6 +887,7 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
         policy = review.command_hash(row)
         clarification = row.name in pending and prior.get("policy") == policy
         changes = changes_since_review(ws, pr, base, [prior]) if prior.get("policy") == policy else None
+        context = prior
         may_ask = False
         if clarification:
             changes = ""
@@ -895,8 +901,10 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
             if earlier and earlier["author"] == ws.gh.login:
                 history += earlier["body"]
             history += agent_answers(ws, pr["number"], settings.role_login("agent"))
+            context = {}
             if prior.get("without_replies") and prior.get("policy") == policy:
-                history += "\n" + review_history(prior, fix["answers"], fix["ticks"])
+                context = dict(prior, **prior["without_replies"])
+                history += "\n" + review_history(context, fix["answers"], fix["ticks"])
         else:
             history = review_history(prior, fix["answers"], fix["ticks"])
         if changes is not None:
@@ -922,14 +930,16 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
                     return done
                 fields = ("tool", "policy", "head", "base", "at", "questions", "question_scope", "asked_at", "retry")
                 result.update(clarification=True, request={k: prior[k] for k in fields if k in prior}, replies=replies)
-            elif changes == "" and prior.get("request") and prior["head"] == pr["head_sha"]:
+            elif changes is not None and prior.get("request"):
                 result.update(clarification=True, request=prior["request"], replies=prior["replies"])
+            elif not result.get("finished") and prior.get("replacing") and prior.get("request"):
+                result.update(clarification=True, request=dict(prior["request"], retry=True), replies=prior["replies"])
             if result.get("request") and not result.get("finished"):
-                result.update(decision_context(prior))
+                result.update(decision_context(context))
                 if "without_replies" in prior:
                     result["without_replies"] = prior["without_replies"]
             result.update(policy=policy, answers=answers, answered=dict(pairs), **({"retest": note} if note else {}))
-            record_decisions(result, prior if changes is not None else {})
+            record_decisions(result, context)
             if guide_problem:
                 result["guide_problem"] = guide_problem
             results.append(result)
