@@ -57,6 +57,7 @@ SUFFIXES = tuple((name, re.compile(start + r"(?P<value>(?:(?! — ).)*?)" + end 
 OPEN_LINE = re.compile(r"^Open for the agent: (?P<count>\d+)", re.M)
 HEAD_LINE = "head `%s`"
 STOPPED_LINE = "Loop stopped: the Owner decides."
+QUESTION_LINE = "Awaiting evidence. Reply with"
 TEXT_LIMIT = 400
 ADVICE = ", advice only"
 EARLIER = ", earlier head"
@@ -105,6 +106,10 @@ def collect(record: Dict[str, Any], reviews: List[Dict[str, Any]], comments: Lis
         for finding in done.get("findings") or []:
             if finding.get("tag") in review.FINDING_TAGS:
                 add(finding["tag"], raised, finding["text"], "%s:%s" % (done.get("head"), done.get("tool")), trusted, done.get("tool", ""))
+        if current:
+            for text in done.get("questions", []):
+                add("question", raised, text, "%s:%s:%s:%s" % (base, head, done["tool"], done.get("question_scope", "")),
+                    tool=done["tool"])
     approvals = [r.get("submitted_at") or 0.0 for r in pr_reviews if owner and r.get("user") == owner and r.get("state") == "APPROVED"]
     approved_at = max(approvals) if approvals else None
     for comment in comments:
@@ -121,6 +126,7 @@ def collect(record: Dict[str, Any], reviews: List[Dict[str, Any]], comments: Lis
         if owner and done.get("user") == owner and done.get("state") == "CHANGES_REQUESTED":
             add("owner", "Owner request-changes review", done.get("body") or "changes requested (no text)", "review:%s" % done.get("id"))
     answers = agent_answers(comments, agent)
+    replies = agent_answers([c for c in comments if not c.get("edited")], agent) if any(r.get("questions") for r in current) else {}
     accepted: Dict[tuple, str] = {}
     rejected: Dict[tuple, tuple] = {}
     for done in review.current(reviews, head, base):
@@ -131,7 +137,7 @@ def collect(record: Dict[str, Any], reviews: List[Dict[str, Any]], comments: Lis
             for found, why in (done.get("rejected_answers") or {}).items():
                 rejected[(tool, found)] = (why, seen.get(found))
     for item in items:
-        item["answer"] = answers.get(item["id"], "")
+        item["answer"] = (replies if item["tag"] == "question" else answers).get(item["id"], "")
         if spare and item["tag"] == "note":
             item["spare"] = spare
         if item["answer"] and SETTLING.match(item["answer"]) and item["tag"] in ("blocker", "should-fix"):
@@ -176,7 +182,7 @@ def open_for_agent(items: List[Dict[str, Any]], ticks: Dict[str, bool]) -> List[
 def only_notes(reviews: List[Dict[str, Any]]) -> bool:
     """True when these reviews of one head raised at least one note and no blocker, should-fix or challenge."""
     tags = [finding.get("tag") for done in reviews for finding in done.get("findings") or []]
-    return "note" in tags and all(tag == "note" for tag in tags)
+    return "note" in tags and all(tag == "note" for tag in tags) and not any(r.get("questions") for r in reviews)
 
 
 def spare_reason(head: str, tidy_head: str, round_number: int, limit: int, by_agent: bool = True) -> str:
@@ -197,10 +203,13 @@ def render(items: List[Dict[str, Any]], ticks: Dict[str, bool], head: str, round
         remaining = "1 item still needs" if len(owed) == 1 else "%d items still need" % len(owed)
         lines += ["**Round limit reached (%d). %s a decision.** Automatic follow-up has stopped. "
                   "The Owner decides whether to continue. A new push starts another check and review." % (limit, remaining), ""]
-    elif owed:
+    elif any(item["tag"] != "question" for item in owed):
         lines += ["Agent: check related cases and test the fixes together before one push. "
                   "Keep fixes within this PR’s scope. Explain unrelated requests with `kit answer` "
                   "and leave that work out of this PR.", ""]
+    if any(i["tag"] == "question" for i in items):
+        lines.append(QUESTION_LINE + " `kit answer <id> \"<fact and evidence for this revision>\"`. "
+                     "Answer together in one comment. An evidence-only reply needs no push.\n")
     if not items:
         lines.append("Nothing to fix.")
     for item in items:

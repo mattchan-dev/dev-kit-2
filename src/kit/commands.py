@@ -322,7 +322,7 @@ def cmd_pr(args) -> int:
     return watch.exit_code(found)
 
 
-@command("answer", "Answer items of your PR's To fix list in one comment (\"fixed in <sha>\", \"defer: reason\" with a backlog item, or \"won't fix: reason\")",
+@command("answer", "Reply in one comment with evidence for a question, \"fixed in <sha>\", \"defer: reason\" or \"won't fix: reason\"",
          "kit answer 1a2b3c4d \"won't fix: the old name is part of the public API\" 5e6f7a8b \"fixed in 1234abc\"",
          [opt("id", help="the item's id from the To fix list"), opt("text", help="your answer"),
           opt("more", nargs="*", help="more items: id answer id answer ... (answer every item of a push in one call)"),
@@ -352,7 +352,7 @@ def cmd_answer(args) -> int:
     box = gh.find_comment(repo, number, preflight.SIGN_OFF_MARKER, gatekeeper) if gatekeeper else None
     link = ["", "[Sign-off box](%s)" % preflight.sign_off_url(repo, number, box["id"])] if box else []
     gh.add_comment(repo, number, "\n".join(lines + link))
-    print("answered %s on PR #%d in one comment; the Runner shows it in the To fix list on its next poll"
+    print("answered %s on PR #%d in one comment; the Runner reads it on its next poll"
           % (", ".join(item for item, _ in pairs), number))
     return 0
 

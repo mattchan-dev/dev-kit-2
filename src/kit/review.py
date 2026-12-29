@@ -144,6 +144,18 @@ def prompt(pr: Dict[str, Any], guide: bool = False, follow_up: bool = False) -> 
              "Review the whole PR in one pass. Look for the same failure in other callers, inputs and settings "
              "before reporting it. Report all in-scope problems you find in this round.")
     pin_follow_up = follow_up and pr.get("pin_follow_up")
+    clarification = pr.get("clarification")
+    question_rule = ""
+    if pr.get("may_ask"):
+        question_rule = ("If a specific missing fact could change your decision, ask the author for it and the evidence "
+                         "that would settle it. Group all such questions now. Report known defects in the same reply. "
+                         "Only in that case, include one QUESTION: <question and evidence needed> line per fact and "
+                         "replace the final verdict with VERDICT: awaiting evidence. Otherwise decide now.\n")
+    if clarification:
+        focus = ("Review only your outstanding findings and questions in history.md against the supplied evidence "
+                 "on this revision. An answer or link alone proves nothing. Treat missing proof as unverified. "
+                 "Report concrete failures and repeat all unresolved findings. Give a final decision now. "
+                 "No more questions or unrelated design review.")
     if pin_follow_up:
         focus = ("Use history.md and changes.patch. Review only unresolved findings, answers and regressions caused "
                  "by the new changes. With no code changes, decide only whether the answers and evidence resolve "
@@ -159,7 +171,7 @@ def prompt(pr: Dict[str, Any], guide: bool = False, follow_up: bool = False) -> 
             "Summarize the cases you actually checked and remaining gaps on one CHECKED: line. For a prior issue "
             "verified fixed, write RESOLVED: <id>: <reason and evidence>. Repeat unresolved findings with their "
             "normal tag. A decision in history.md is context only. Recheck it when relevant evidence changes.\n") + (
-            "Write ## Implementation review and ## Design review within that scope only.\n" if pin_follow_up else
+            "Write ## Implementation review and ## Design review within that scope only.\n" if pin_follow_up or clarification else
             "Limit requests to what the PR needs to accomplish its goal, regressions it introduces, and rules that "
             "apply to this change. Check the actual diff and rules even if the description understates the scope. "
             "Explain the concrete failure or rule violation. Group examples with the same cause and fix into one "
@@ -182,7 +194,7 @@ def prompt(pr: Dict[str, Any], guide: bool = False, follow_up: bool = False) -> 
             "reason holds or `REJECT: <id>: why` if it does not; an accepted answer clears that finding.\n\n"
             "End with this block and nothing after it: one line `ACCEPT-SKIP: <habit name>` for each habit the PR marks "
             "skipped whose reason holds (none if no reason holds), then exactly one last line: `VERDICT: approve` or "
-            "`VERDICT: changes`.\n\nPR #%d: %s\n" % (pr["number"], " ".join(str(pr.get("title", "")).split())))
+            "`VERDICT: changes`.\n" + question_rule + "\nPR #%d: %s\n" % (pr["number"], " ".join(str(pr.get("title", "")).split())))
 
 
 SKIP_KIND = "skip-review"
@@ -338,13 +350,23 @@ def findings(text: str) -> List[Dict[str, str]]:
     return found
 
 
-def parse(output: str) -> Dict[str, Any]:
+def parse(output: str, may_ask: bool = False) -> Dict[str, Any]:
     text = review_text(output)
     verdict, accepted = verdict_block(text)
     has_parts = "## implementation review" in text.lower() and "## design review" in text.lower()
     if not has_parts:
         verdict, accepted = "", []
+    questions = re.findall(r"(?im)^[ \t]*QUESTION:[ \t]*(.*)$", text)
+    pending = text.strip().endswith("VERDICT: awaiting evidence")
+    if questions or pending:
+        if (may_ask and pending and has_parts and questions and all(q.strip() for q in questions)
+                and len(re.findall(r"(?im)^[ \t]*VERDICT:", text)) == 1):
+            verdict = "awaiting evidence"
+        else:
+            verdict = ""
+        accepted = []
     return {"verdict": verdict, "accepted_skips": accepted, "text": clean(text.strip(), TEXT_LIMIT), "findings": findings(text),
+            "questions": [clean(q.strip(), 400) for q in questions] if verdict == "awaiting evidence" else [],
             "accepted_answers": [m.group("id") for m in ACCEPT_ANSWER.finditer(text)],
             "rejected_answers": {m.group("id"): clean(m.group("why"), 300) for m in REJECT_ANSWER.finditer(text)},
             "problem": "" if verdict else ("the review lacks the two parts" if not has_parts
@@ -381,7 +403,7 @@ def run_review(row: Row, pr: Dict[str, Any], packet: str, run: ToolRunner, teste
     version = tool_version(row, run, packet)
     instructions = prompt(pr, os.path.exists(os.path.join(packet, "guide.md")), os.path.exists(os.path.join(packet, "changes.patch")))
     code, output = run(row.opts.get("run", ""), instructions, packet, timeout_of(row))
-    result = parse(output)
+    result = parse(output, pr.get("may_ask", False))
     sid = session_from(output, row.opts.get("session", "json:session_id"))[:SESSION_LIMIT]
     result.update(tool=row.name, session=sid, exit=code, at=time.time(), head=pr["head_sha"], base=base, version=version)
     if code != 0:
@@ -390,8 +412,13 @@ def run_review(row: Row, pr: Dict[str, Any], packet: str, run: ToolRunner, teste
         result.update(verdict="", accepted_skips=[], problem="no session id in the tool's output (session=%s)" % row.opts.get("session"))
     author = author_session(pr.get("body") or "")
     trusted, why = is_trusted(row, tested, version)
-    result["finished"] = bool(isolated and author and sid and author != (row.name.lower(), sid)
-                              and result["verdict"] in ("approve", "changes") and tested_tool(row, tested, version)[0])
+    eligible = bool(isolated and author and sid and author != (row.name.lower(), sid) and tested_tool(row, tested, version)[0])
+    result["finished"] = eligible and result["verdict"] in ("approve", "changes")
+    if result["questions"]:
+        if eligible and result["verdict"] == "awaiting evidence":
+            result.update(counts=False, why="awaiting evidence from the author")
+            return result
+        result.update(questions=[], verdict="", problem="a question needs an eligible, tested reviewer")
     if not isolated:
         result.update(counts=False, why=SAME_USER_WHY)
     elif author is None:
@@ -598,6 +625,10 @@ def unfinished_review(reviews: List[Dict[str, Any]], pr: Dict[str, Any], record:
         return ""
     tools = {row.name for row in rows}
     results = current(reviews, pr["head_sha"], record["base"])
+    if any(r.get("questions") for r in results):
+        return "Peer review is awaiting evidence from the author. No final decision yet."
+    if any(r.get("clarification") and not r.get("finished") for r in results):
+        return "The follow-up review did not finish. Check the reviewer and retry this revision."
     missing = tools - {r["tool"] for r in results}
     finished = {r["tool"] for r in results if r.get("finished") and r.get("verdict") in ("approve", "changes")}
     if not missing and tools & finished:

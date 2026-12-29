@@ -12,6 +12,7 @@ from harness import git
 from test_doors_review import ReviewBase
 
 from kit import preflight, review, runner, tofix, watch
+from kit.settings import load_text
 
 
 def read_text(path: str) -> str:
@@ -274,6 +275,98 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(watch.sweep(gh, "r", self.folder, "agent", "/", lambda job: started.append(job["body"]), gatekeeper=GATEKEEPER), [1])
         self.assertIn("`aaaaaaaa`", started[0])
         self.assertEqual(watch.sweep(gh, "r", self.folder, "agent", "/", lambda job: started.append(job["body"]), gatekeeper=GATEKEEPER), [])
+
+
+class ClarificationTest(unittest.TestCase):
+    def test_first_review_gets_only_the_bounded_target_diagram(self):
+        source = "# title\n```mermaid\ngraph LR\nA-->B\n```\nother content"
+        ws = SimpleNamespace(show=lambda base, path: source if (base, path) == ("target", "README.md") else None)
+        excerpt = runner.review_reference(ws, "target")
+        self.assertIn("A-->B", excerpt)
+        self.assertNotIn("other content", excerpt)
+        self.assertIn("unverified", runner.review_reference(ws, "elsewhere"))
+        source = source.replace("graph LR", "x" * review.TEXT_LIMIT)
+        self.assertIn("unverified", runner.review_reference(ws, "target"))
+
+    def test_a_question_needs_an_explicit_intermediate_result_and_cannot_approve(self):
+        body = "## Implementation review\nQUESTION: Where is the report?\n## Design review\n"
+        pending = body + "VERDICT: awaiting evidence"
+        self.assertEqual(review.parse(pending, True)["questions"], ["Where is the report?"])
+        for invalid in (body + "VERDICT: approve", pending + "\nVERDICT: changes",
+                        pending.replace("QUESTION:", "Question "), pending.replace("Where is the report?", "")):
+            self.assertFalse(review.parse(invalid, True)["verdict"])
+        self.assertFalse(review.parse(pending)["verdict"])
+        settings = load_text('reviewer one run="a"\nreviewer two run="b"\n')
+        done = dict(tool="one", head="a", base="b", finished=True, verdict="approve")
+        other = dict(done, tool="two", finished=False, verdict="", questions=["Where?"])
+        def problem():
+            return review.unfinished_review([done, other], {"head_sha": "a", "number": 1}, {"base": "b"}, settings)
+        self.assertIn("awaiting evidence", problem())
+        other.update(questions=[], clarification=True)
+        self.assertIn("did not finish", problem())
+        other.update(finished=True, verdict="changes")
+        self.assertFalse(problem())
+
+    def test_the_deadline_covers_partial_replies_and_never_slides(self):
+        result = {"tool": "one", "at": 100, "questions": ["Which sample?"]}
+        item = {"tag": "question", "answer": ""}
+        fix = {"items": [item], "last_answer": 400}
+        self.assertTrue(runner.waiting_for_answers([result], fix, 50, 699))
+        self.assertFalse(runner.waiting_for_answers([result], fix, 50, 700))
+        item["answer"] = "Sample B"
+        self.assertTrue(runner.waiting_for_answers([result], fix, 50, 420))
+        self.assertFalse(runner.waiting_for_answers([result], fix, 50, 450))
+
+    def test_only_unedited_replies_to_this_reviewers_question_on_this_candidate_apply(self):
+        result = {"head": "a", "base": "b", "tool": "one", "questions": ["Which sample?"]}
+        def question(comments, **changes):
+            candidate = dict(result, **changes)
+            return tofix.collect({"pr_head": candidate["head"], "base": candidate["base"]},
+                                 [candidate], comments, [], OWNER, AGENT)[0]
+        ident = question([])["id"]
+        reply = {"author": AGENT, "body": "kit answer %s: sample B" % ident}
+        self.assertEqual(question([reply, reply])["answer"], "sample B")
+        for change in ({"base": "c"}, {"tool": "two"}, {"head": "d"}):
+            self.assertFalse(question([reply], **change)["answer"])
+        for change in ({"author": "stranger"}, {"edited": True}, {"tampered": True}):
+            self.assertFalse(question([dict(reply, **change)])["answer"])
+
+
+class QuestionSandboxTest(ReviewBase):
+    def more_reviewers(self):
+        return "option answer-quiet-seconds 0\n"
+
+    def test_only_the_asking_reviewer_returns_and_the_full_check_is_not_repeated(self):
+        sb = self.sb
+        self.trust_tools()
+        with open(self.tool + ".env", "w") as handle:
+            handle.write("""
+echo call >> "$0.calls"
+if grep -q 'Which sample' history.md; then
+    grep -q 'sample B' history.md || exit 1
+    grep -q 'No code changes' changes.patch || exit 1
+    FAKE_NOTE='verified sample B'
+elif [ "$(wc -l < "$0.calls" | tr -d ' ')" = 1 ]; then
+    FAKE_NOTE='\\nQUESTION: Which sample was used?'
+    FAKE_VERDICT='awaiting evidence'
+fi
+""")
+        self.addCleanup(os.unlink, self.tool + ".calls")
+        number = self.pr({"app/util.py": "X = 1\n"}, "Choose sample")
+        first = sb.poll()
+        self.assertEqual(len(first["checked"]), 1)
+        body = sb.fake("x").find_comment("org/app", number, tofix.MARKER)["body"]
+        ids = tofix.open_ids(body)
+        self.assertEqual(len(ids), 1, body)
+        sb.approve(number)
+        self.assertFalse(sb.poll()["merged"])
+        sb.kit_run(["answer", ids[0], "sample B in the existing report"], sb.agent, "agent")
+        final = sb.poll()
+        self.assertFalse(final["checked"])
+        self.assertIn("verified sample B", self.review_comment(number))
+        self.assertEqual(len(read_text(self.tool + ".calls").splitlines()), 3)
+        sb.poll()
+        self.assertEqual(len(read_text(self.tool + ".calls").splitlines()), 3)
 
 
 class ReviewContinuityTest(ReviewBase):

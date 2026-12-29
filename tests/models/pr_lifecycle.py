@@ -31,7 +31,8 @@ from typing import Any, Dict, FrozenSet, Iterator, List, NamedTuple, Optional, T
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "src"))
 
-from kit import preflight, runner, tofix
+from kit import preflight, review, runner, tofix
+from kit.settings import load_text
 
 OWNER, AGENT, REPO, NUMBER, TOOL = "owner", "agent", "org/app", 1, "claude"
 MAX_HEAD, MAX_MAIN, LIMIT = 2, 1, 3
@@ -39,6 +40,8 @@ OWNER_FILE = ("owner-file", "owner-only file changed: kit-settings")
 FINDINGS = {"none": (), "blocker": (("blocker", "handle an empty list"),), "should-fix": (("should-fix", "name the helper"),),
             "note": (("note", "say why in the docstring"),)}
 POLLS_OPEN_PRS_ONLY = True
+ASKING = (("question", "Which report?"),)
+REVIEW_SETTINGS = load_text('reviewer claude run="fixture"\n')
 INVARIANTS = ["certified", "reviewed", "locked", "cleared", "once", "approval", "carry", "no-revert", "loop-ends", "tidy-once"]
 
 
@@ -70,6 +73,9 @@ def stored(state: State) -> Dict[str, List[Dict[str, Any]]]:
 
 
 def review_list(head: int, main: int, findings: Tuple[Tuple[str, str], ...]) -> List[Dict[str, Any]]:
+    if findings == ASKING:
+        return [{"tool": TOOL, "head": sha("h", head), "base": sha("m", main), "counts": False,
+                 "finished": False, "questions": [ASKING[0][1]], "verdict": "awaiting evidence"}]
     return [{"tool": TOOL, "head": sha("h", head), "base": sha("m", main), "counts": True,
              "verdict": "changes" if findings else "approve", "findings": [{"tag": tag, "text": text} for tag, text in findings]}]
 
@@ -130,6 +136,10 @@ def gate(state: State, old_carry: bool) -> bool:
     a blocking To fix item, a sign-off line still waiting."""
     if verdict(state) is not True or (state.head, state.main) not in dict(state.reviews):
         return False
+    if dict(state.reviews)[state.head, state.main] == ASKING:
+        pending = review_list(state.head, state.main, ASKING)
+        if review.unfinished_review(pending, pr_of(state), {"base": sha("m", state.main)}, REVIEW_SETTINGS):
+            return False
     approved = runner.owner_approved(GitHub(state), REPO, pr_of(state), OWNER)
     if not approved:
         return False
@@ -184,6 +194,10 @@ def steps(state: State, old_carry: bool) -> Iterator[Tuple[str, State]]:
     elif verdict(state) is True:
         if (state.head, state.main) not in dict(state.reviews):
             yield "poll: review finishes", state._replace(reviews=state.reviews + (((state.head, state.main), ()),))
+            if state.head == 0 and state.main == 0:
+                yield "poll: ask once", state._replace(reviews=(((0, 0), ASKING),))
+        elif dict(state.reviews)[state.head, state.main] == ASKING:
+            yield "poll: assess reply or timeout", state._replace(reviews=(((0, 0), ()),))
         if state.approved == state.head or gate(state, old_carry):
             for job in ("poll", "merge-ready"):
                 yield job + ": lock", state._replace(merger=(job, state.head, state.main))
@@ -209,7 +223,7 @@ def broken(before: State, step: str, after: State, old_carry: bool) -> List[str]
         head, main = after.merged[-1]
         if (head, main, True) not in before.verdicts:
             found.append("certified")
-        if (head, main) not in dict(before.reviews):
+        if (head, main) not in dict(before.reviews) or dict(before.reviews)[head, main] == ASKING:
             found.append("reviewed")
         if not before.merger or before.merger[1:] != (before.head, before.main):
             found.append("locked")
@@ -224,7 +238,10 @@ def broken(before: State, step: str, after: State, old_carry: bool) -> List[str]
     if step == "poll: check fails":
         key, findings = last_findings(after)
         listed = {item["id"] for item in fix_state(after, old_carry)["items"]}
-        if any(ident not in listed for ident in finding_ids(key, findings)):
+        if findings == ASKING:
+            if any(item["tag"] == "question" for item in fix_state(after, old_carry)["items"]):
+                found.append("carry")
+        elif any(ident not in listed for ident in finding_ids(key, findings)):
             found.append("carry")
     if step == "auto-revert":
         found.append("no-revert")

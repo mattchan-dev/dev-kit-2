@@ -14,6 +14,7 @@ from kit import tofix
 
 OWNER, AGENT, BOT, STRANGER = "owner", "agent", "kit-gatekeeper[bot]", "stranger"
 RAISED = {"check": ["Runner full check"], "owner": ["Owner comment", "Owner request-changes review"],
+          "question": ["reviewer codex" + tofix.ADVICE],
           "blocker": ["reviewer claude", "reviewer codex" + tofix.ADVICE], "should-fix": ["reviewer claude", "reviewer agy" + tofix.ADVICE],
           "note": ["reviewer claude", "reviewer claude" + tofix.EARLIER]}
 TOOLS = ["claude", "codex", "agy"]

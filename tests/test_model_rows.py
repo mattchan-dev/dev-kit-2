@@ -76,8 +76,8 @@ class ModelRowTest(unittest.TestCase):
             tree = ast.parse(handle.read())
         imported = {"src/kit/%s.py" % alias.name for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)
                     and node.module == "kit" for alias in node.names}
-        self.assertEqual(imported, {"src/kit/preflight.py", "src/kit/runner.py", "src/kit/tofix.py"})
-        self.assertEqual(set(row.list_opt("covers")), imported | {"src/kit/github.py", "src/kit/review.py"})
+        self.assertEqual(imported, {"src/kit/preflight.py", "src/kit/runner.py", "src/kit/tofix.py", "src/kit/review.py"})
+        self.assertEqual(set(row.list_opt("covers")), imported | {"src/kit/github.py"})
         self.assertEqual(proofs.touched_features(kit_settings_text(), kit_settings_text(), ["./src/kit/github.py"]),
                          {"runner pr lifecycle": proofs.MODELLED_WHY})
 
@@ -129,8 +129,10 @@ class LifecycleModelTest(unittest.TestCase):
             return dict(pr_lifecycle.steps(state, False))[name]
         approved = step(pr_lifecycle.START, "Owner approves")
         pending = step(approved, "poll: pass saved before review")
+        asking = step(pending, "poll: ask once")
         ready = step(pending, "poll: review finishes")
         for job in ("poll", "merge-ready"):
+            self.assertEqual(step(step(asking, job + ": lock"), job + ": release"), asking)
             self.assertEqual(step(step(pending, job + ": lock"), job + ": release"), pending)
             locked = step(ready, job + ": lock")
             self.assertFalse(any(name.endswith(": lock") for name, _ in pr_lifecycle.steps(locked, False)))

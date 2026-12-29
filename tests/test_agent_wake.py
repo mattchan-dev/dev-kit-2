@@ -64,6 +64,15 @@ def pr(number, head=HEAD, author=AGENT):
 
 
 class OpenIdsTest(unittest.TestCase):
+    def test_a_question_wakes_once_and_an_answer_waits_for_the_final_result(self):
+        gh = FakeGh([pr(1)], {1: listing([item("abc12345", "question")])})
+        body = watch.results_for(gh, "org/app", 1, HEAD, GATEKEEPER)
+        self.assertEqual(tofix.open_ids(body), ["abc12345"])
+        gh.lists[1] = listing([item("abc12345", "question", "log attached")])
+        self.assertIsNone(watch.results_for(gh, "org/app", 1, HEAD, GATEKEEPER))
+        gh.lists[1] = listing([])
+        self.assertEqual(watch.results_for(gh, "org/app", 1, HEAD, GATEKEEPER), gh.lists[1])
+
     def test_only_unticked_unanswered_items_that_are_not_spare_notes(self):
         body = listing([item("aaaaaaaa"), item("bbbbbbbb", answer="won't fix: no"), item("cccccccc", tag="note"),
                         item("dddddddd", tag="blocker"), item("eeeeeeee"),

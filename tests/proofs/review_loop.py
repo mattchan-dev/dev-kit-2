@@ -13,6 +13,35 @@ from test_doors_review import FAKE_REVIEWER
 from kit import preflight, review, tofix
 
 
+def demonstrate_reply(sb, tool, log):
+    with open(tool + ".env", "w") as handle:
+        handle.write("""
+if grep -q 'sample B' history.md && grep -q 'Which sample' history.md; then
+    FAKE_NOTE='verified report for sample B'
+else
+    FAKE_NOTE='\\nQUESTION: Which sample does the report use?'
+    FAKE_VERDICT='awaiting evidence'
+fi
+""")
+    sb.branch("sample")
+    sb.commit({"app/report.py": "sample = 'B'\n"}, "Choose the report sample")
+    number = sb.open_pr("Identify the sample")
+    gh = sb.fake("x")
+    head = gh.get_pr("org/app", number)["head_sha"]
+    first = sb.poll()
+    body = gh.find_comment("org/app", number, tofix.MARKER)["body"]
+    log += ["== One clarification on the same revision", body]
+    ids = tofix.open_ids(body)
+    if len(ids) != 1 or "**question**" not in body:
+        return False
+    sb.kit_run(["answer", ids[0], "sample B in app/report.py"], sb.agent, "agent")
+    final = sb.poll()
+    verdict = gh.find_comment("org/app", number, review.MARKER)["body"]
+    log += ["Full checks before and after the reply: %d and %d" % (len(first["checked"]), len(final["checked"])), verdict]
+    return (len(first["checked"]) == 1 and not final["checked"] and head == gh.get_pr("org/app", number)["head_sha"]
+            and "verified report for sample B" in verdict and "VERDICT: approve" in verdict)
+
+
 def main() -> int:
     out_dir = os.environ.get("KIT_EVIDENCE_DIR") or os.getcwd()
     os.makedirs(out_dir, exist_ok=True)
@@ -21,7 +50,8 @@ def main() -> int:
         handle.write(FAKE_REVIEWER)
     with open(tool + ".env", "w") as handle:
         handle.write("FAKE_SESSION='fresh-1'\nFAKE_VERDICT='changes'\nFAKE_NOTE='\\nBLOCKER: handle an empty list\\nNOTE: nice and small'\n")
-    sb = Sandbox(extra_settings='reviewer  claude  run="sh %s"  session=json:session_id  trusted=yes\noption review-rounds 2\n' % tool)
+    sb = Sandbox(extra_settings='reviewer  claude  run="sh %s"  session=json:session_id  trusted=yes\n'
+                 'option review-rounds 2\noption answer-quiet-seconds 0\n' % tool)
     log = []
     ok = False
     try:
@@ -78,6 +108,7 @@ fi
               and "a decision" in watch.stdout and "The Owner decides whether to continue" in watch.stdout
               and "Delete app/main.py" not in watch.stdout and "Round limit reached" in watch.stdout
               and "review loop stopped after 2 rounds" in box and "Peer review: 2 rounds" in box)
+        ok = demonstrate_reply(sb, tool, log) and ok
         log.append("RESULT: %s" % ("works" if ok else "FAILS"))
     finally:
         sb.cleanup()

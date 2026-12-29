@@ -45,7 +45,9 @@ CLAUDE_TOOLS = ["Read", "Edit", "Write", "Glob", "Grep", "Bash(git:*)", "Bash(ki
 AGENT_PROMPT = (
     "You were started by `kit watch` because a PR you wrote has new items on its To fix list. The PR, its branch and "
     "the list are below; this folder is a worktree of that branch. Read AGENTS.md first and follow it. You want this PR "
-    "to merge, so settle every item. A BLOCKER must be fixed, or answered with `kit answer <id> \"defer: <reason>\"` (it "
+    "to merge, so settle every item. For a question give the fact and supporting evidence for this revision, "
+    "or explain what is unknown. For evidence alone, send one kit answer and stop without a commit or push. "
+    "A BLOCKER must be fixed, or answered with `kit answer <id> \"defer: <reason>\"` (it "
     "files a backlog item) or `kit answer <id> \"won't fix: <reason>\"` with a reason the reviewer will accept; until the "
     "reviewer accepts it or the Owner ticks it, it still blocks the merge. A rejected answer means fix it or give a "
     "better reason. Fix a SHOULD-FIX by default, or defer or decline it with a reason. Fix each NOTE in this PR too "
@@ -95,6 +97,8 @@ def results_for(gh, repo: str, number: int, head: str, gatekeeper: str) -> Optio
         return None
     comment = gh.find_comment(repo, number, tofix.MARKER, gatekeeper)
     if comment and tofix.is_for_head(comment["body"], head):
+        if "\n" + tofix.QUESTION_LINE in comment["body"] and tofix.open_count(comment["body"]) == 0:
+            return None
         return comment["body"]
     return None
 

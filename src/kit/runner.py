@@ -697,7 +697,7 @@ def changes_since_review(ws: Workspace, pr: Dict[str, Any], base: str, previous:
 
 
 def review_findings(result: Dict[str, Any]) -> Dict[str, str]:
-    if not result.get("findings"):
+    if not result.get("findings") and not result.get("questions"):
         return {}
     items = tofix.collect({"pr_head": result["head"], "base": result.get("base")}, [result], [], [], "", "")
     return {item["id"]: "%s: %s" % (item["tag"], item["text"]) for item in items}
@@ -746,6 +746,30 @@ def review_history(prior: Dict[str, Any], answers: Dict[str, str]) -> str:
     return "\n".join(lines) + "\n"
 
 
+QUESTION_WAIT = 600
+
+
+def waiting_for_answers(done: List[Dict[str, Any]], fix: Dict[str, Any], quiet: float, now: float) -> bool:
+    """Bound the entire batch by its original review timestamps, including after a restart."""
+    asked = max((r.get("asked_at", r["at"]) for r in done if r.get("questions")), default=0)
+    if not asked or now >= asked + QUESTION_WAIT:
+        return False
+    return any(not item["answer"] for item in fix["items"] if item["tag"] == "question") or now < fix["last_answer"] + quiet
+
+
+def review_reference(ws: Workspace, base: str) -> str:
+    """Keep the approved diagram available even when the PR leaves it untouched."""
+    readme = ws.show(base, "README.md") or ""
+    diagram = re.search(r"^```mermaid[^\n]*\n.*?^```\s*$", readme, re.M | re.S)
+    if not diagram or len(diagram[0]) > review.TEXT_LIMIT:
+        return "\nREADME diagram unavailable or too large. Treat its accuracy as unverified.\n"
+    return "\nREADME diagram on the target (apply any proposed edits from diff.patch):\n" + diagram[0] + "\n"
+
+
+def replies_for(items: List[Dict[str, Any]], reviewer: str) -> Dict[str, str]:
+    return {item["id"]: item["answer"] for item in items if item["tool"] == reviewer}
+
+
 def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], settings: Settings,
                 tool_runner: review.ToolRunner, isolated: bool = True) -> List[Dict[str, Any]]:
     """Run every reviewer row on a PR that passed its full check (once per PR head and target tip, and again on the
@@ -759,22 +783,35 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
     key = review_key(pr, base)
     done = reviews_for(ws, pr, base)
     fix = to_fix_state(ws, pr, record, done, settings)
-    if done and fix["stopped"]:
+    pending = {r["tool"] for r in done if r.get("questions")}
+    complete_batch = len(done) == len(rows)
+    if pending and complete_batch:
+        if waiting_for_answers(done, fix, tofix.answer_quiet(settings), time.time()):
+            return done
+        count_round(ws, pr, pr["head_sha"] + "#questions")
+    elif done and fix["stopped"]:
         return done
     release_pin = rollout.is_pin_pr(ws, settings, pr)
     pairs = tofix.settling_pairs(fix["items"], fix["answers"], done, release_pin=release_pin)
     answers = answers_key(pairs)
-    if done and len(done) >= len(rows) and all(r.get("answers", "") == answers for r in done):
+    if not pending and complete_batch and all(r.get("answers", "") == answers for r in done):
         return done
-    if done and any(r.get("answers", "") != answers for r in done) and time.time() - fix["last_answer"] < tofix.answer_quiet(settings):
+    if not pending and any(r.get("answers", "") != answers for r in done) and time.time() - fix["last_answer"] < tofix.answer_quiet(settings):
         return done
-    results = [r for r in done if r.get("answers", "") == answers]
-    if answers and len(results) < len(done):
+    if pending:
+        results = [r for r in done if not complete_batch or r["tool"] not in pending]
+    else:
+        results = [r for r in done if r.get("answers", "") == answers]
+    if not pending and answers and len(results) < len(done):
         count_round(ws, pr, "%s#%s" % (pr["head_sha"], answers))
     finished = {r.get("tool") for r in results}
     guide, guide_problem = review_guide(ws, base)
     diff = gitutil.run(["diff", "%s...%s" % (base, pr["head_sha"])], cwd=ws.git_dir).stdout
-    previous = {r["tool"]: r for r in earlier_reviews(ws, pr, base) + done}
+    earlier_results = earlier_reviews(ws, pr, base)
+    previous = {r["tool"]: r for r in earlier_results + done}
+    first_pass = (not release_pin and not earlier_results and fix["round"] == 1 and fix["limit"] > 1
+                  and bool(settings.role_login("agent"))
+                  and github.same_login(pr.get("author", ""), settings.role_login("agent")))
     evidence = render_evidence(ws, record) if record.get("proofs") else "No feature proofs ran.\n"
     author_evidence = author_evidence_text(ws, pr, settings)
     rules = rules_text(ws, base)
@@ -784,9 +821,16 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
             continue
         prior = previous.get(row.name, {})
         policy = review.command_hash(row)
+        clarification = row.name in pending and prior.get("policy") == policy
         changes = changes_since_review(ws, pr, base, [prior]) if prior.get("policy") == policy else None
-        if changes is None:
+        may_ask = False
+        if clarification:
+            changes = ""
+            replies = replies_for(fix["items"], row.name)
+            history = review_history(prior, {k: v or "No usable reply before the deadline." for k, v in replies.items()})
+        elif changes is None:
             earlier = ws.gh.find_comment(ws.repo, pr["number"], tofix.MARKER, ws.gh.login)
+            may_ask = first_pass and not earlier and not prior
             history = "Full review: no comparable local result. Prior discussion is context only.\n"
             if earlier and earlier["author"] == ws.gh.login:
                 history += earlier["body"] + agent_answers(ws, pr["number"], settings.role_login("agent"))
@@ -797,18 +841,37 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
                     history += "Owner request: %s\n" % item["text"]
         packet = runas.shared_dir("kit-review-")
         try:
-            review.write_packet(packet, diff, rules, evidence, pr.get("body") or "", history, guide, author_evidence, changes)
+            reference = review_reference(ws, base) if changes is None and not release_pin else ""
+            review.write_packet(packet, diff, rules + reference, evidence, pr.get("body") or "", history, guide, author_evidence, changes)
             note = retest_if_new_version(ws, row, tool_runner, packet, tested) if isolated else ""
             if note:
                 tested = review.load_tested(ws.host.state_dir())
-            request = dict(pr, pin_follow_up=release_pin and changes is not None)
+            request = dict(pr, pin_follow_up=release_pin and changes is not None, may_ask=may_ask,
+                           clarification=clarification)
             result = review.safe_review(row, request, packet, tool_runner, tested, isolated, base)
+            if result.get("questions"):
+                result["question_scope"] = "%s:%s:%s" % (ws.repo, pr["number"], result["at"])
+            if clarification:
+                latest = ws.gh.get_pr(ws.repo, pr["number"])
+                if (latest["state"] != "open" or latest["head_sha"] != pr["head_sha"]
+                        or latest.get("base_sha", base) != base or not active_host(ws)):
+                    return done
+                refreshed = to_fix_state(ws, pr, record, done, settings)
+                if replies_for(refreshed["items"], row.name) != replies:
+                    result = review.failed_review(row, pr, base, "the evidence reply changed during review")
+                result["clarification"] = True
+                result["replies"] = replies
             result.update(policy=policy, answers=answers, answered=dict(pairs), **({"retest": note} if note else {}))
             record_decisions(result, prior if changes is not None else {})
             if guide_problem:
                 result["guide_problem"] = guide_problem
             results.append(result)
-            ws.update_state(lambda state: state.setdefault("reviews", {}).__setitem__(key, list(results)))
+            saved = results + [r for r in done if r.get("questions") and not any(x["tool"] == r["tool"] for x in results)]
+            if len(saved) == len(rows):
+                for answer in saved:
+                    if answer.get("questions"):
+                        answer.setdefault("asked_at", time.time())
+            ws.update_state(lambda state: state.setdefault("reviews", {}).__setitem__(key, saved))
         finally:
             shutil.rmtree(packet, ignore_errors=True)
     return results
