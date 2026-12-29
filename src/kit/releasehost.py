@@ -122,6 +122,12 @@ def check_mac_dashboard(output, restarted):
     pid = re.search(r"^\s*pid = ([1-9][0-9]*)$", output, re.M)
     require(pid and re.search(r"^\s*state = running$", output, re.M), "dashboard is not running")
     process = pid[1]
+
+    def verify_listener():
+        listener = subprocess.run(["/usr/sbin/lsof", "-nP", "-a", "-p", process, "-iTCP@127.0.0.1:8765", "-sTCP:LISTEN", "-t"],
+                                  capture_output=True, check=True, timeout=5)
+        require(listener.stdout.strip() == process.encode(), "dashboard process does not own the listener")
+
     try:
         if restarted:
             elapsed = subprocess.run(["/bin/ps", "-p", process, "-o", "etime="], check=True, capture_output=True,
@@ -131,13 +137,12 @@ def check_mac_dashboard(output, restarted):
             days, hours, minutes, seconds = map(int, match.groups("0"))
             require(((days * 24 + hours) * 60 + minutes) * 60 + seconds >= dashboard.HAND_OVER_RETRY_SECONDS,
                     "dashboard restarted recently, waiting for a stable handover")
+        verify_listener()
         reply = subprocess.run(["/usr/bin/curl", "-q", "--noproxy", "*", "--silent", "--max-time", "3",
                                 "--max-filesize", "64", "--write-out", "\n%{http_code}", "http://127.0.0.1:8765/"],
                                capture_output=True, check=True, timeout=5)
         require(reply.stdout == b"token needed\n403", "dashboard did not return its authentication challenge")
-        listener = subprocess.run(["/usr/sbin/lsof", "-nP", "-a", "-p", process, "-iTCP@127.0.0.1:8765", "-sTCP:LISTEN", "-t"],
-                                  capture_output=True, check=True, timeout=5)
-        require(listener.stdout.strip() == process.encode(), "dashboard process does not own the listener")
+        verify_listener()
     except (OSError, subprocess.SubprocessError) as exc:
         raise errors.KitError("release: dashboard failed its local health check") from exc
 
@@ -147,7 +152,8 @@ def check_execution(system, name, check):
         output = subprocess.run(check, check=True, capture_output=True, text=True).stdout
         last = re.search(r"^\s*last exit (?:code|status) = (.+)$", output, re.M)
         status = last[1].strip() if last else None
-        restarted = name == "dashboard" and status == str(dashboard.PIN_CHANGED_EXIT)
+        code = re.fullmatch(r"([0-9]+)(?::\s*\S.*)?", status or "")
+        restarted = name == "dashboard" and code is not None and code[1] == str(dashboard.PIN_CHANGED_EXIT)
         require((restarted or status in (None, "0", "(never exited)")) and "last terminating signal =" not in output,
                 name + " failed on its last execution")
         if name == "dashboard":
