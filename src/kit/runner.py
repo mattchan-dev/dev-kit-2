@@ -970,8 +970,9 @@ def refresh_marks(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], rev
     found.review_round = review_round(ws, pr) if found.reviews else None
     if found.one_way_rows:
         found.doors = marks.door_requests(ws.gh, ws.repo, settings, ws.git_dir, base, head)
-    habits = preflight.habits_from(ws.show(base, "PREFLIGHT.md"))
-    new_body = marks.rewrite_body(body, habits, marks.compute(found), marks.hints(found))
+    policy = ws.show(base, "PREFLIGHT.md")
+    new_body = marks.rewrite_body(body, preflight.habits_from(policy), marks.compute(found), marks.hints(found),
+                                  evidence_only_pr=preflight.evidence_only(policy))
     if new_body != body:
         ws.gh.update_pr(ws.repo, pr["number"], body=new_body)
         pr["body"] = new_body

@@ -12,7 +12,7 @@ from typing import Callable, Dict, List, Optional, Set
 
 from kit import (checkcache, doors, errors, fixproof, generate, gitutil, lessons, nocomments, overview, picktests, preflight, proofs, queues,
                  review, rules, secretguard)
-from kit.settings import Row, Settings, parse_rows
+from kit.settings import Row, Settings, load_text, parse_rows
 
 BUILTIN = ("settings", "secrets", "rules", "comments", "overview", "docs", "commits", "preflight", "proofs")
 DEFAULT_LEVELS = [
@@ -211,8 +211,11 @@ def run_builtin(name: str, ctx: Context) -> Result:
         lines += ["to-do (listed in kit-todo, fix before the deadline): " + v.text() for v in tolerated]
     elif name == "comments":
         ok = True
-        if not nocomments.is_on(ctx.settings):
-            lines.append("off: `option %s on` in kit-settings turns it on" % nocomments.OPTION)
+        target = ctx.settings
+        if ctx.working and ctx.base:
+            target = load_text(gitutil.show(ctx.base, "kit-settings", cwd=ctx.root) or "")
+        if not nocomments.is_on(target):
+            lines.append("off: `option %s off` in kit-settings disables this check" % nocomments.OPTION)
         elif ctx.base:
             lines += nocomments.find(ctx.root, ctx.base, None if ctx.working else ctx.edit_head)
             ok = not lines
@@ -268,7 +271,8 @@ def run_builtin(name: str, ctx: Context) -> Result:
             ok, advisory = True, True
             lines.append("no PR body yet; the preflight list is checked when `kit pr` opens the PR")
         else:
-            problems = preflight.check_body(ctx.pr_body, preflight.habits_from(ctx.preflight_text))
+            problems = preflight.check_body(ctx.pr_body, preflight.habits_from(ctx.preflight_text),
+                                            evidence_only_pr=preflight.evidence_only(ctx.preflight_text))
             if ctx.touched is not None:
                 problems += preflight.unnamed_feature_proof(ctx.pr_body, {n: w for n, w in ctx.touched.items()
                                                                            if w != proofs.NAMED_WHY})

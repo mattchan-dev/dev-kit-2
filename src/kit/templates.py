@@ -71,7 +71,7 @@ option   backlog-prefix  B
 # option   quick-check  runner
 # option   review-rounds  3    (review loop: after this many pushes with open To fix items, the Owner decides)
 # fix-proof checks  run="sh {{file}}"  files=tests/check_*.sh   (habit 2: a changed test that fails on main and passes on the PR)
-# option   no-comments  on     (the comment check: a new code comment fails it, and it sets the "No comments" mark)
+# option   no-comments  off    (Owner exception to the default check for new code comments)
 """
 
 AGENTS_MD = """# Agent rules

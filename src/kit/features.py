@@ -106,10 +106,6 @@ FEATURES: List[Feature] = [
             "The agent fixes To fix items on its own; after this many rounds the kit stops waking it and hands the PR to "
             "you.", "option   review-rounds  3", option_on("review-rounds"),
             always("without it the loop has no stop")),
-    Feature("no-comments", "No code comments",
-            "Fails the check when a change adds code comments; names and docstrings carry the meaning instead.",
-            "option   no-comments  on", option_on("no-comments"),
-            never("a style choice; say yes only if you want it")),
     Feature("feature-proofs", "Feature proofs",
             "A feature row runs a script that uses the feature like a person would and saves screenshots or logs; the "
             "Runner posts them on each PR that touches it.", "", lambda s: bool(kinds(s, "feature")), fits_proofs,

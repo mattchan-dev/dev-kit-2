@@ -86,7 +86,7 @@ def cmd_check(args) -> int:
     base = args.base or default_base(root, settings.targets()[0])
     body = open(args.pr_body, encoding="utf-8").read() if args.pr_body else None
     ctx = checks.Context(root, settings, base=base, pr_body=body, role=role, working=True, all_files=args.all,
-                         preflight_text=open(os.path.join(root, "PREFLIGHT.md")).read() if os.path.isfile(os.path.join(root, "PREFLIGHT.md")) else None)
+                         preflight_text=gitutil.show(base or "HEAD", "PREFLIGHT.md", cwd=root) if body is not None else None)
     cache_off = checkcache.disabled_reason(role, args.no_cache)
     use_cache = not cache_off and args.level not in ("full-check", "nightly")
     if cache_off and args.level not in ("full-check", "nightly"):
@@ -505,8 +505,12 @@ def cmd_marks(args) -> int:
     except errors.KitError:
         gh, repo = None, ""
     found = prcmd.preview(root, base, gh, repo)
-    habits = preflight.habits_from(gitutil.show(base, "PREFLIGHT.md", cwd=root))
-    print(marks.render(habits, marks.compute(found), marks.hints(found)))
+    policy = gitutil.show(base, "PREFLIGHT.md", cwd=root)
+    habits = preflight.habits_from(policy)
+    facts = marks.compute(found)
+    if preflight.evidence_only(policy):
+        habits = preflight.pr_habits(habits, facts)
+    print(marks.render(habits, facts, marks.hints(found)))
     return 0
 
 

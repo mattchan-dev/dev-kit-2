@@ -6,9 +6,9 @@ import subprocess
 import tempfile
 import unittest
 
-from harness import Sandbox, git
+from harness import SandboxTest, git
 
-from kit import doors, generate, marks, nocomments, preflight
+from kit import doors, generate, marks, nocomments, preflight, settings
 
 OLD_HABITS = ["Design first", "Every correction becomes a check", "Feature proof with evidence", "Peer review (fresh session)",
               "Doors", "No comments", "Clean up old patterns", "Property tests where useful",
@@ -75,6 +75,27 @@ class HabitListTest(unittest.TestCase):
         finally:
             subprocess.run(["rm", "-rf", root])
 
+    def test_ordinary_pr_omits_only_routine_prompts_and_keeps_exceptions(self):
+        self.assertTrue(preflight.evidence_only(preflight.preflight_md()))
+        self.assertFalse(preflight.evidence_only(None))
+        self.assertFalse(preflight.evidence_only("# Preflight: good habits\n"))
+        facts = marks.compute(evidence(feature_rows=1, comments_on=True, reviewer_rows=1))
+        visible = preflight.pr_habits(NEW_HABITS, facts)
+        body = marks.section(visible, facts, [])
+        self.assertEqual(preflight.check_body(body, NEW_HABITS, evidence_only_pr=True), [])
+        self.assertEqual(len(preflight.check_body(body, NEW_HABITS)), 5)
+        self.assertEqual(preflight.pr_habits(OLD_HABITS, {}), OLD_HABITS)
+        self.assertIn("Project rule", preflight.check_body(body, NEW_HABITS + ["Project rule"], evidence_only_pr=True)[0])
+        self.assertNotIn("yours", marks.render(visible, facts, []))
+        for habit in ("Plan and design first", "Every correction becomes a check", "Clean up old patterns",
+                      "Ban what is easy to misuse", "Script the chore"):
+            self.assertNotIn(habit, body)
+            for status in ("skipped", "waived"):
+                edited = body + "\n- %s: %s" % (habit, status)
+                self.assertIn("without a reason", preflight.check_body(edited, NEW_HABITS, evidence_only_pr=True)[0])
+                updated = marks.rewrite_body(edited + ": special case", NEW_HABITS, facts, [], evidence_only_pr=True)
+                self.assertEqual(preflight.sign_off_items(updated, NEW_HABITS, [], [])[0][1], "%s: %s: special case" % (habit, status))
+
     def test_replace_section_keeps_what_follows(self):
         body = "summary\n\n## Preflight\n\n- old line\n\n## Notes\n\nkeep me\n"
         new = preflight.replace_section(body, "## Preflight\n\n- new line")
@@ -85,7 +106,7 @@ class HabitListTest(unittest.TestCase):
 class MarkRulesTest(unittest.TestCase):
     def test_plan_applied_only_with_a_plan_file(self):
         self.assertEqual(marks.plan_mark(evidence(plans=["docs/plans/a.md"])), ("applied", "kit: plan docs/plans/a.md"))
-        self.assertIsNone(marks.plan_mark(evidence()), "no plan: the agent writes the design line")
+        self.assertIsNone(marks.plan_mark(evidence()), "no plan must not earn an applied mark")
 
     def test_feature_proof_needs_passing_proofs_and_evidence_on_the_pr(self):
         passing = [{"kind": "feature", "feature": "sign in", "ok": True}]
@@ -113,7 +134,10 @@ class MarkRulesTest(unittest.TestCase):
         self.assertEqual(marks.doors_mark(evidence(one_way_rows=1, doors=None))[0], "skipped")
 
     def test_comments_property_formal_verify_and_thin_rules(self):
-        self.assertIsNone(marks.comments_mark(evidence()))
+        self.assertTrue(nocomments.is_on(settings.load_text("")))
+        self.assertTrue(nocomments.is_on(settings.load_text("option no-comments on")))
+        self.assertFalse(nocomments.is_on(settings.load_text("option no-comments off")))
+        self.assertEqual(marks.comments_mark(evidence(comments_on=False)), ("not used", "kit: the target sets option no-comments off"))
         self.assertEqual(marks.comments_mark(evidence(comments_on=True))[0], "applied")
         self.assertEqual(marks.comments_mark(evidence(comments_on=True, comment_problems=["a.py:3: new comment"]))[0], "skipped")
         prop = [{"kind": "property", "feature": "round trip", "ok": True}]
@@ -148,9 +172,9 @@ class MarkRulesTest(unittest.TestCase):
         self.assertEqual(decided[marks.CLEANUP], ("skipped", "nothing old"))
 
     def test_hints_do_not_read_as_marks(self):
-        hint_lines = marks.hints(evidence(lines_removed=12, files_with_removals=2, rule_rows_added=["forbid x in=a/"]))
-        text = marks.section(["Clean up old patterns"], {}, hint_lines)
-        self.assertIn("this PR removes 12 lines in 2 files", text)
+        hint_lines = marks.hints(evidence(parsers_added=["parse_name"]))
+        text = marks.section(NEW_HABITS, {}, hint_lines)
+        self.assertIn("consider a property row", text)
         self.assertEqual(preflight.parse_marks(text), {})
 
 
@@ -170,10 +194,9 @@ class RowHintTest(unittest.TestCase):
         covered = marks.row_hints(evidence(parsers_added=["decode"], property_rows=1, feature_rows_after=4, verify_rows_after=1))
         self.assertEqual(covered, {})
 
-    def test_no_plan_or_new_prose_rules_prompt_the_agent_for_its_reason(self):
+    def test_only_new_prose_needs_an_explanation(self):
+        self.assertEqual(marks.hints(evidence()), [])
         lines = marks.hints(evidence(prose_added=["AGENTS.md: always run the linter", "CLAUDE.md: never push on Friday"]))
-        self.assertIn("Plan and design first: this PR adds no plan in docs/plans/; write one line on the design and why no "
-                      "plan was needed", lines)
         self.assertIn("Keep written rules thin: this PR adds or rewrites 2 prose rule lines; say why each one cannot be a check", lines)
         quiet = " ".join(marks.hints(evidence(plans=["docs/plans/x.md"])))
         self.assertNotIn("Plan and design first", quiet)
@@ -300,6 +323,24 @@ class ReviewFixesTest(unittest.TestCase):
         self.assertIn('(named: feature "greets the user", feature "pays the bill")', reason)
         self.assertEqual(preflight.named_features("- %s: %s: %s" % (preflight.FEATURE_PROOF, status, reason)),
                          ["pays the bill", "greets the user"])
+
+    def test_a_property_or_model_never_substitutes_for_a_named_feature(self):
+        for kind in ("property", "model"):
+            other = {"kind": kind, "feature": "sensor", "ok": True}
+            feature = {"kind": "feature", "feature": "playground", "ok": True}
+            found = evidence(feature_rows=1, proof_kinds={"sensor": kind}, named=["playground", "sensor"],
+                             proofs=[other], evidence_posted=True)
+            self.assertEqual(marks.proof_mark(found)[0], "skipped")
+            alone = evidence(proof_kinds={"sensor": kind}, named=["sensor"], proofs=[other], evidence_posted=True)
+            self.assertEqual(marks.proof_mark(alone)[0], "skipped")
+            found.proofs.append(feature)
+            status, reason = marks.proof_mark(found)
+            self.assertEqual(status, "applied")
+            self.assertIn('%s "sensor"' % kind, reason)
+            self.assertNotIn('feature "sensor"', reason)
+            self.assertEqual(preflight.named_features("- %s: %s: %s" % (preflight.FEATURE_PROOF, status, reason)), found.named)
+            other["ok"] = False
+            self.assertEqual((marks.property_mark if kind == "property" else marks.formal_mark)(found)[0], "skipped")
 
     def test_an_old_target_list_gets_every_old_name_and_no_not_used(self):
         old = ["Design first", "Every correction becomes a check", "Doors", "Property tests where useful", "Plan first"]
@@ -435,14 +476,7 @@ MARKS = ["Every correction becomes a check: applied: tested", "Clean up old patt
          "No comments: applied: none added", "Plan and design first: applied: small change, design in the code"]
 
 
-class RunnerMarksTest(unittest.TestCase):
-    def setUp(self):
-        self.sb = Sandbox(extra_settings="option no-comments on\n")
-
-    def tearDown(self):
-        if not os.environ.get("KIT_KEEP_SANDBOX"):
-            self.sb.cleanup()
-
+class RunnerMarksTest(SandboxTest):
     def body(self, number):
         return self.sb.fake("x").get_pr("org/app", number)["body"]
 
@@ -500,6 +534,22 @@ class RunnerMarksTest(unittest.TestCase):
         self.assertNotIn("Nothing to sign off", box)
         self.assertIn("- [ ] Script the chore: skipped: nothing to script", box, "the body's skips are still listed")
 
+    def test_a_pr_cannot_disable_its_own_comment_check(self):
+        sb = self.sb
+        sb.branch("change-setting")
+        with open(os.path.join(sb.agent, "kit-settings")) as handle:
+            changed = handle.read() + "option no-comments off\n"
+        sb.commit({"kit-settings": changed, "app/util.py": "X = 1  # explain\n"}, "Try to disable the check")
+        local = sb.kit_run(["check", "--level", "instant"], sb.agent, "agent", check=False)
+        self.assertNotEqual(local.returncode, 0)
+        self.assertIn("app/util.py:1: new comment", local.stdout)
+        number = sb.open_pr("Change setting", marks=["Feature proof with evidence: skipped: no feature"])
+        self.assertIn("comment check found 1 new comment", self.body(number))
+        self.assertEqual(sb.poll()["checked"], [{"pr": number, "ok": False}])
+        status = sb.fake("x").find_comment("org/app", number, "<!-- kit:status -->")["body"]
+        self.assertIn("FAIL **comments**", status)
+        self.assertIn("app/util.py:1: new comment", status)
+
     def test_a_new_comment_fails_the_instant_check_and_skips_the_mark(self):
         sb = self.sb
         sb.branch("commented")
@@ -510,6 +560,19 @@ class RunnerMarksTest(unittest.TestCase):
         out = sb.kit_run(["marks"], sb.agent, "agent").stdout
         self.assertIn("No comments", out)
         self.assertIn("skipped: kit: the comment check found 1 new comment", out)
+
+
+class TargetCommentExceptionTest(SandboxTest):
+    extra_settings = "option no-comments off\n"
+
+    def test_a_comment_only_change_passes_under_the_target_exception(self):
+        sb = self.sb
+        sb.branch("explanation")
+        sb.commit({"app/main.py": "print('hello')  # explain\n"}, "Explain the greeting")
+        number = sb.open_pr("Explain the greeting", marks=["Feature proof with evidence: skipped: no behavior change"])
+        self.assertEqual(sb.poll()["checked"], [{"pr": number, "ok": True}])
+        body = sb.fake("x").get_pr("org/app", number)["body"]
+        self.assertIn("No comments: not used: kit: the target sets option no-comments off", body)
 
 
 if __name__ == "__main__":

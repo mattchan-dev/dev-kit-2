@@ -6,6 +6,7 @@ Newest first. Each PR adds a file in `changelog.d/` with `kit changelog add`; th
 
 - Reviewers can pick up earlier decisions after a restart, so authors can avoid explaining the same fix again.
 - Keep Mac updates from rolling back when a healthy dashboard restarts after a Kit version change.
+- Show PR evidence and exceptions, check new comments by default and distinguish properties from feature proofs.
 
 ## 2026-12-28
 

@@ -1,6 +1,6 @@
 """PREFLIGHT.md habits, the preflight list in each PR body, and the sign-off box.
 
-Every PR marks each habit **applied**, **not used** (a fact the kit states, see kit.marks), **skipped** with a reason,
+PRs report evidence and exceptions. Marks are **applied**, **not used** (a fact the kit states, see kit.marks), **skipped** with a reason,
 or **waived** (the Owner approves). A skip needs the Owner's tick, like a waiver; "not used" never reaches the Owner; a
 trusted peer reviewer that agrees (`ACCEPT-SKIP:`) only adds a note beside the line. Old lists (14 habits, with
 "Design first", "Plan first" and "Doors") still parse: those names map onto the merged and renamed habits.
@@ -70,10 +70,13 @@ def with_sign_off_link(body: str, url: str) -> str:
     return "%s**Owner:** [sign-off box](%s)\n\n%s" % (SIGN_OFF_LINK_MARKER, url, split_sign_off_link(body)[1])
 
 
+EVIDENCE_HEADING = "# Preflight: evidence and exceptions"
+
+
 def preflight_md() -> str:
-    lines = ["# Preflight: good habits", "",
-             "Kit-managed and owner-only. Every PR marks each habit **applied**, **not used**, **skipped** with a reason, "
-             "or **waived**; the kit sets the marks it can prove and `kit marks` says why.", ""]
+    lines = [EVIDENCE_HEADING, "",
+             "Kit-managed and owner-only. On ordinary PRs, show what changed and the evidence. Kit reports what it can check, "
+             "including **not used**. Mark exceptions **skipped** or **waived** with a reason. One-way requests still mark every habit.", ""]
     for number, (name, text) in enumerate(HABITS, 1):
         lines.append("%d. **%s:** %s" % (number, name, text))
     return "\n".join(lines) + "\n"
@@ -142,7 +145,7 @@ def parse_marks(body: str) -> Dict[str, Tuple[str, str]]:
 
 
 FEATURE_PROOF = "Feature proof with evidence"
-NAMED_FEATURE = re.compile(r'feature "([^"]+)"')
+NAMED_FEATURE = re.compile(r'(?:feature|property|model) "([^"]+)"')
 
 
 def named_features(body: str) -> List[str]:
@@ -172,9 +175,26 @@ def unnamed_feature_proof(body: str, touched: Dict[str, str]) -> List[str]:
     return []
 
 
-def check_body(body: str, habits: List[str]) -> List[str]:
+GUIDANCE = {norm(name) for name in ("Plan and design first", "Every correction becomes a check", "Clean up old patterns",
+                                     "Ban what is easy to misuse", "Script the chore")}
+
+
+def evidence_only(text: Optional[str]) -> bool:
+    return (text or "").startswith(EVIDENCE_HEADING + "\n")
+
+
+def pr_habits(habits: List[str], marks: Dict[str, Tuple[str, str]]) -> List[str]:
+    """Keep reported facts and exceptions, custom requirements and the old split Plan/Design checklist."""
+    if len(unique_habits(habits)) != len(habits):
+        return habits
+    return [name for name in habits if norm(name) not in GUIDANCE or norm(name) in marks]
+
+
+def check_body(body: str, habits: List[str], evidence_only_pr: bool = False) -> List[str]:
     """Problems with the preflight list: missing habits, and skips or waivers without a reason."""
     marks = parse_marks(body)
+    if evidence_only_pr:
+        habits = pr_habits(habits, marks)
     problems = []
     for habit in unique_habits(habits):
         mark = marks.get(norm(habit))

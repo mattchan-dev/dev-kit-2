@@ -1,8 +1,8 @@
 # tests
 
 covers: tests/
-fingerprint: tests/=bfc54f82ef622a2ea23426b179a368faf6bb7bf5
-last-confirmed: fix-mac-dashboard-restart
+fingerprint: tests/=58ba6959456e1b5706f67604767468e8a9fe78c2
+last-confirmed: feat-evidence-first-preflight
 
 Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_CPUS` workers, else one per core), longest first by the last run's times in the git-ignored `tests/.test-times.json`. Most tests drive the real kit.pyz in a sandbox; small unit cases (such as `LayoutTest`, `FoldTest` and `NotesPropertyTest` in `test_overview_notes.py`) import `kit` directly.
 
@@ -62,7 +62,7 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 
 - `proofs/runner_quick_check.py`: the `quick check on the Runner` feature proof: `kit install --quick-check runner` writes no GitHub workflow, and on a sandbox with that option a PR that breaks a quick-check rule is held by the Runner while a clean one merges.
 
-- `proofs/scripted_marks.py`: the `scripted marks` feature proof: the kit sets the marks it can prove, the agent types over one, and the Runner writes it back and keeps the sign-off box in step. Runs on the verify driver.
+- `proofs/scripted_marks.py`: opens an ordinary PR without declarations, selects a feature and a property, and checks that the Runner restores its results and sends an explicit exception to the Owner.
 
 - `proofs/skip_review.py`: the `skip review` feature proof: with `skip-review in=app/experiments/`, a PR inside it merges on the Owner's approval with no review while a trusted reviewer would block, and a PR with a file outside it is held.
 
@@ -128,7 +128,7 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 
 - `test_layout.py`: the ported layout cases.
 
-- `test_marks.py`: scripted marks: the 13 habits and old 14-line lists, "not used", each mark rule, the "consider a row" hints, the comment check, the Runner writing its lines back and keeping the sign-off box current, and the review round count in the box and the Peer review mark.
+- `test_marks.py`: covers ordinary and legacy checklists, required evidence, hints, default comment checks, project exceptions, PR rewrites and Owner sign-off.
 
 - `test_merge_gate.py`: the To fix merge gate (Owner items, trusted blockers, the Owner's tick override, an Owner comment after approval still holds the merge).
 
