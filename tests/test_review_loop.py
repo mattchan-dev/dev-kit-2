@@ -55,6 +55,15 @@ class FindingsTest(unittest.TestCase):
                 reviewcmd.cmd_peer_review(args)
             publish.assert_not_called()
 
+    def test_poll_reports_a_moved_base_even_when_it_moves_before_publication(self):
+        ws = MagicMock(target="main")
+        pr = dict(number=3, head_sha="head", state="open", base="main")
+        ws.gh.get_pr.return_value = dict(pr, base_sha="moved")
+        summary = {}
+        self.assertIsNone(runner.current_review_target(ws, pr, "old", summary))
+        self.assertEqual(summary["waiting"][0]["pr"], 3)
+        self.assertIn("main moved", summary["waiting"][0]["why"])
+
     def test_a_decision_requires_a_known_item_and_a_completed_review(self):
         previous = {"head": "a" * 40, "tool": "test", "finished": True,
                     "findings": [{"tag": "blocker", "text": "lost retry"}, {"tag": "note", "text": "units"}]}

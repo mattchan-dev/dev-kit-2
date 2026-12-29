@@ -818,11 +818,17 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
     return results
 
 
-def current_review_target(ws: Workspace, pr: Dict[str, Any], base: str) -> Optional[Dict[str, Any]]:
+def current_review_target(ws: Workspace, pr: Dict[str, Any], base: str,
+                          summary: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
     """Recheck the live candidate and host after a potentially long review."""
     current = ws.gh.get_pr(ws.repo, pr["number"])
-    if (current["state"] != "open" or current["head_sha"] != pr["head_sha"]
-            or current.get("base") != pr.get("base") or current.get("base_sha") != base or not active_host(ws)):
+    if current["state"] != "open" or current["head_sha"] != pr["head_sha"] or current.get("base") != pr.get("base"):
+        return None
+    if current.get("base_sha") != base:
+        if summary is not None:
+            summary.setdefault("waiting", []).append({"pr": pr["number"], "why": "%s moved, recheck next poll" % ws.target})
+        return None
+    if not active_host(ws):
         return None
     return current
 
@@ -1598,7 +1604,7 @@ def check_pr(ws: Workspace, host: hostmod.Host, number: int, merge_ready: bool) 
         elif record.get("ok") and review.reviewers(settings):
             runner_fn, isolated = reviewer_setup(host, gh)
             reviews = peer_review(ws, pr, record, settings, runner_fn, isolated)
-        current = current_review_target(ws, pr, base)
+        current = current_review_target(ws, pr, base, summary)
         if not current:
             return summary
         if reviews:
