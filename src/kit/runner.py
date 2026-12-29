@@ -856,7 +856,7 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
             changes = ""
             replies = replies_for(prior, comments, agent)
             evidence_replies = {k: v["text"] if v else "No usable reply before the deadline." for k, v in replies.items()}
-            history = review_history(prior, evidence_replies, fix["ticks"])
+            history = review_history(prior, {**fix["answers"], **evidence_replies}, fix["ticks"])
         elif changes is None:
             earlier = ws.gh.find_comment(ws.repo, pr["number"], tofix.MARKER, ws.gh.login)
             may_ask = first_pass and not earlier and not prior
@@ -866,6 +866,7 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
             history += agent_answers(ws, pr["number"], settings.role_login("agent"))
         else:
             history = review_history(prior, fix["answers"], fix["ticks"])
+        if changes is not None:
             for item in fix["items"]:
                 if item["tag"] == "owner" and not fix["ticks"].get(item["id"]):
                     history += "Owner request %s: %s\n" % (item["id"], item["text"])
@@ -887,6 +888,8 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
                 if not current_review_target(ws, pr, base):
                     return done
                 result.update(clarification=True, request=prior, replies=replies)
+            elif changes == "" and prior.get("request") and prior["head"] == pr["head_sha"]:
+                result.update(clarification=True, request=prior["request"], replies=prior["replies"])
             result.update(policy=policy, answers=answers, answered=dict(pairs), **({"retest": note} if note else {}))
             record_decisions(result, prior if changes is not None else {})
             if guide_problem:

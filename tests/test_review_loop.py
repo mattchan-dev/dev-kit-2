@@ -403,7 +403,48 @@ class ClarificationTest(unittest.TestCase):
 
 class QuestionSandboxTest(ReviewBase):
     def more_reviewers(self):
-        return "option answer-quiet-seconds 0\n"
+        return "option answer-quiet-seconds 0\noption review-rounds 4\n"
+
+    def test_ordinary_answers_and_evidence_survive_another_review_on_the_same_head(self):
+        self.trust_tools()
+        sb = self.sb
+        self.reviewer_says(verdict="awaiting evidence", note="\\nBLOCKER: check units\\nQUESTION: Which report?")
+        number = self.pr({"app/util.py": "X = 1\n"}, "Check report")
+        gh = sb.fake("agent")
+        def items():
+            body = gh.find_comment("org/app", number, tofix.MARKER)["body"]
+            return [part for part in map(tofix.parse_line, body.splitlines()) if part]
+        sb.poll()
+        responses = {"question": "report B", "blocker": "units are millimetres"}
+        evidence = gh.add_comment("org/app", number, "\n".join("kit answer %s: %s" % (i["id"], responses[i["tag"]])
+                                                            for i in items()))
+        with open(self.tool + ".env", "w") as handle:
+            handle.write("""
+grep -q 'report B' history.md && grep -q 'units are millimetres' history.md || exit 1
+FAKE_NOTE='\\nSHOULD-FIX: clarify the title'
+FAKE_VERDICT=changes
+""")
+        self.assertFalse(sb.poll()["checked"])
+        remaining = items()
+        self.assertEqual([i["tag"] for i in remaining], ["should-fix", "should-fix"])
+        gh.add_comment("org/app", number, "\n".join("kit answer %s: won't fix: standard title" % i["id"] for i in remaining))
+        self.reviewer_says(verdict="approve", note="title accepted")
+        self.assertFalse(sb.poll()["checked"])
+        self.assertEqual(self.review_comment(number).count("title accepted"), 2)
+        data = json.loads(read_text(sb.state))
+        data["comments"] = [c for c in data["comments"] if c["id"] != evidence]
+        with open(sb.state, "w") as handle:
+            json.dump(data, handle)
+        sb.approve(number)
+        self.assert_changed_evidence_blocks_merge(number)
+
+    def assert_changed_evidence_blocks_merge(self, number):
+        sb = self.sb
+        actor = "kit-gatekeeper[bot]"
+        auto = sb.kit_run(["runner", "merge-ready", "--repo", "org/app"], sb.dir, actor)
+        manual = sb.kit_run(["merge", "--repo", "org/app", "--pr", str(number)], sb.dir, actor, check=False)
+        self.assertIn("evidence behind a review changed", auto.stdout)
+        self.assertIn("evidence behind a review changed", manual.stderr)
 
     def test_one_failed_reassessment_retries_without_reasking_or_rechecking(self):
         self.trust_tools()
@@ -432,6 +473,35 @@ esac
         self.assertEqual(len(read_text(self.tool + ".calls").splitlines()), 4)
         self.assertEqual(retry["merged"], [number])
 
+    def test_failed_clarification_with_another_reviewers_note_does_not_start_tidy_up(self):
+        self.trust_tools()
+        sb = self.sb
+        with open(self.tool + ".env", "w") as handle:
+            handle.write("""
+echo call >> "$0.calls"
+case "$(wc -l < "$0.calls" | tr -d ' ')" in
+    1) FAKE_NOTE='\\nQUESTION: Which report?'; FAKE_VERDICT='awaiting evidence' ;;
+    3) exit 1 ;;
+    4) FAKE_NOTE='\\nBLOCKER: report missing'; FAKE_VERDICT=changes ;;
+    *) FAKE_NOTE='\\nNOTE: units' ;;
+esac
+""")
+        self.addCleanup(os.unlink, self.tool + ".calls")
+        number = self.pr({"app/util.py": "X = 1\n"}, "Check notes")
+        gh = sb.fake("agent")
+        def listing():
+            return gh.find_comment("org/app", number, tofix.MARKER)["body"]
+        sb.poll()
+        question = next(line.split("`")[1] for line in listing().splitlines() if "**question**" in line)
+        gh.add_comment("org/app", number, "kit answer %s: see report B" % question)
+        sb.poll()
+        sb.poll()
+        self.assertIn("report missing", listing())
+        sb.commit({"app/report.py": "X = 2\n"}, "Supply report")
+        sb.open_pr("Check notes")
+        sb.poll()
+        self.assertEqual(tofix.open_count(listing()), 2, listing())
+
     def test_a_changed_reply_after_two_reviews_prevents_merge_until_reassessed(self):
         self.trust_tools()
         sb = self.sb
@@ -447,11 +517,7 @@ esac
         self.assertEqual(self.review_comment(number).count("checked report B"), 2)
         gh.edit_comment(first, "kit answer %s: replacement report" % ids[0])
         sb.approve(number)
-        actor = "kit-gatekeeper[bot]"
-        auto = sb.kit_run(["runner", "merge-ready", "--repo", "org/app"], sb.dir, actor)
-        manual = sb.kit_run(["merge", "--repo", "org/app", "--pr", str(number)], sb.dir, actor, check=False)
-        self.assertIn("evidence behind a review changed", auto.stdout)
-        self.assertIn("evidence behind a review changed", manual.stderr)
+        self.assert_changed_evidence_blocks_merge(number)
         with open(self.tool + ".env", "w") as handle:
             handle.write("""
 grep -q 'No usable reply' history.md || exit 1

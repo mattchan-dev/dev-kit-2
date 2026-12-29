@@ -184,8 +184,10 @@ def open_for_agent(items: List[Dict[str, Any]], ticks: Dict[str, bool]) -> List[
 
 def only_notes(reviews: List[Dict[str, Any]]) -> bool:
     """True when these reviews of one head raised at least one note and no blocker, should-fix or challenge."""
+    if any(r.get("questions") or (r.get("clarification") and not r.get("finished")) for r in reviews):
+        return False
     tags = [finding.get("tag") for done in reviews for finding in done.get("findings") or []]
-    return "note" in tags and all(tag == "note" for tag in tags) and not any(r.get("questions") for r in reviews)
+    return "note" in tags and all(tag == "note" for tag in tags)
 
 
 def spare_reason(head: str, tidy_head: str, round_number: int, limit: int, by_agent: bool = True) -> str:
