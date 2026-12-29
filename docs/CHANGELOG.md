@@ -2,6 +2,10 @@
 
 Newest first. Each PR adds a file in `changelog.d/` with `kit changelog add`; the runner folds them in here.
 
+## 2026-12-29
+
+- Reviewers can pick up earlier decisions after a restart, so authors can avoid explaining the same fix again.
+
 ## 2026-12-28
 
 - Upgrade the project to Kit 14

@@ -1,8 +1,8 @@
 # tests
 
 covers: tests/
-fingerprint: tests/=1a6a7fda15e3abdc261efa31a46b3113e18481f6
-last-confirmed: fix-release-probe-json
+fingerprint: tests/=430fbbaf50a5fba700f93694aec7c71a22d2dae0
+last-confirmed: feat-reviewer-continuity
 
 Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_CPUS` workers, else one per core), longest first by the last run's times in the git-ignored `tests/.test-times.json`. Most tests drive the real kit.pyz in a sandbox; small unit cases (such as `LayoutTest`, `FoldTest` and `NotesPropertyTest` in `test_overview_notes.py`) import `kit` directly.
 
@@ -166,7 +166,7 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 
 - `test_review_hardening.py`: release 3's unit cases (yes rules, verdict parser, trust, the live test's network probe, process-group timeout, both-way host check, Agent token, /tmp drop folders, launchd log path).
 
-- `test_review_loop.py`: the review loop (first and follow-up reviews, fallback to the full PR, findings, Owner comments only, answers, ticks, `kit pr --watch` reading only the Gatekeeper's list, the scheduled watcher, the round limit).
+- `test_review_loop.py`: the review loop (independent reviewer histories, restarting after a lost comment, first and follow-up reviews, fallback to the full PR, findings, Owner comments only, answers, ticks, `kit pr --watch` reading only the Gatekeeper's list, the scheduled watcher, the round limit).
 
 - `test_rules.py`: small rule cases.
 

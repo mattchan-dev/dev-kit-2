@@ -678,6 +678,9 @@ def rules_text(ws: Workspace, base: str) -> str:
 def changes_since_review(ws: Workspace, pr: Dict[str, Any], base: str, previous: List[Dict[str, Any]]) -> Optional[str]:
     """None requests a full review. An empty patch means the reviewer can focus on answers."""
     if not previous or any(r.get("base") != base or not r.get("finished") or r.get("verdict") not in ("approve", "changes")
+                           or not isinstance(r.get("head"), str) or not re.fullmatch("[0-9a-f]{40}", r["head"])
+                           or not isinstance(r.get("decisions", []), list)
+                           or not all(isinstance(line, str) for line in r.get("decisions", []))
                            for r in previous):
         return None
     before, head = previous[0]["head"], pr["head_sha"]
@@ -693,6 +696,59 @@ def changes_since_review(ws: Workspace, pr: Dict[str, Any], base: str, previous:
     return result.stdout if result.returncode == 0 else None
 
 
+def review_findings(result: Dict[str, Any]) -> Dict[str, str]:
+    if not result.get("findings"):
+        return {}
+    items = tofix.collect({"pr_head": result["head"], "base": result.get("base")}, [result], [], [], "", "")
+    return {item["id"]: "%s: %s" % (item["tag"], item["text"]) for item in items}
+
+
+def record_decisions(result: Dict[str, Any], prior: Dict[str, Any]) -> None:
+    """Carry only explicit, attributable decisions. These notes are never inputs to merge or sign-off."""
+    if not result.get("finished"):
+        return
+    history = list(prior.get("decisions", []))
+    previous = review_findings(prior)
+    current = set(review_findings(result).values())
+    for line in result.get("text", "").splitlines():
+        if line.startswith("CHECKED: "):
+            result["coverage"] = tofix.short(line[9:])
+        match = re.fullmatch(r"RESOLVED: ([0-9a-f]{8}): (.+)", line)
+        if match and match[1] in previous and previous[match[1]] not in current:
+            item = match[1]
+            history.append("%s at %s: %s (%s)" % (item, result["head"][:10], previous.pop(item), tofix.short(match[2])))
+    for item in result.get("accepted_answers", []):
+        answer = result.get("answered", {}).get(item)
+        if item in previous and previous[item] not in current and answer and item not in result.get("rejected_answers", {}):
+            history.append("%s at %s: %s (accepted: %s)" % (item, result["head"][:10], previous[item], tofix.short(answer)))
+    result["omitted"] = prior.get("omitted", False)
+    budget = review.TEXT_LIMIT
+    for index in reversed(range(len(history))):
+        budget -= len(history[index]) + 1
+        if budget < 0:
+            history = history[index + 1:]
+            result["omitted"] = True
+            break
+    result["decisions"] = history
+
+
+def review_history(prior: Dict[str, Any], answers: Dict[str, str], ticks: Optional[Dict[str, bool]] = None) -> str:
+    lines = ["Previous review by %s at %s" % (prior["tool"], prior["head"]),
+             "Checked: " + prior.get("coverage", "unspecified"), "Settled decisions (context only)"]
+    if prior.get("omitted"):
+        lines.append("Older settled decisions omitted.")
+    lines.extend(prior.get("decisions", []))
+    open_lines = ["Open findings and author answers"]
+    for item, text in review_findings(prior).items():
+        if ticks and ticks.get(item):
+            lines.append("Owner cleared %s on the earlier revision: %s" % (item, text))
+            continue
+        open_lines.append("- %s %s" % (item, text))
+        if item in answers:
+            open_lines.append("  Author: " + answers[item])
+    return "\n".join(lines + open_lines) + "\n"
+
+
 def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], settings: Settings,
                 tool_runner: review.ToolRunner, isolated: bool = True) -> List[Dict[str, Any]]:
     """Run every reviewer row on a PR that passed its full check (once per PR head and target tip, and again on the
@@ -705,8 +761,6 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
     base = record["base"]
     key = review_key(pr, base)
     done = reviews_for(ws, pr, base)
-    earlier = ws.gh.find_comment(ws.repo, pr["number"], tofix.MARKER, ws.gh.login)
-    history = earlier["body"] if earlier and earlier["author"] == ws.gh.login else ""
     fix = to_fix_state(ws, pr, record, done, settings)
     if done and fix["stopped"]:
         return done
@@ -722,36 +776,69 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
         count_round(ws, pr, "%s#%s" % (pr["head_sha"], answers))
     finished = {r.get("tool") for r in results}
     guide, guide_problem = review_guide(ws, base)
-    packet = runas.shared_dir("kit-review-")
-    try:
-        diff = gitutil.run(["diff", "%s...%s" % (base, pr["head_sha"])], cwd=ws.git_dir).stdout
-        previous = done if len(done) == len(rows) else earlier_reviews(ws, pr, base)
-        changes = changes_since_review(ws, pr, base, previous) if len(previous) == len(rows) else None
-        evidence = render_evidence(ws, record) if record.get("proofs") else "No feature proofs ran.\n"
-        review.write_packet(packet, diff, rules_text(ws, base), evidence, pr.get("body") or "",
-                            history + agent_answers(ws, pr["number"], settings.role_login("agent")), guide,
-                            author_evidence_text(ws, pr, settings), changes)
-        if release_pin and changes is not None:
-            pr = dict(pr, pin_follow_up=True)
-        tested = review.load_tested(ws.host.state_dir())
-        for row in rows:
-            if row.name in finished:
-                continue
+    diff = gitutil.run(["diff", "%s...%s" % (base, pr["head_sha"])], cwd=ws.git_dir).stdout
+    previous = {r["tool"]: r for r in earlier_reviews(ws, pr, base) + done}
+    evidence = render_evidence(ws, record) if record.get("proofs") else "No feature proofs ran.\n"
+    author_evidence = author_evidence_text(ws, pr, settings)
+    rules = rules_text(ws, base)
+    tested = review.load_tested(ws.host.state_dir())
+    for row in rows:
+        if row.name in finished:
+            continue
+        prior = previous.get(row.name, {})
+        policy = review.command_hash(row)
+        changes = changes_since_review(ws, pr, base, [prior]) if prior.get("policy") == policy else None
+        if changes is None:
+            earlier = ws.gh.find_comment(ws.repo, pr["number"], tofix.MARKER, ws.gh.login)
+            history = "Full review: no comparable local result. Prior discussion is context only.\n"
+            if earlier and earlier["author"] == ws.gh.login:
+                history += earlier["body"]
+            history += agent_answers(ws, pr["number"], settings.role_login("agent"))
+        else:
+            history = review_history(prior, fix["answers"], fix["ticks"])
+            for item in fix["items"]:
+                if item["tag"] == "owner" and not fix["ticks"].get(item["id"]):
+                    history += "Owner request %s: %s\n" % (item["id"], item["text"])
+                    if item["answer"]:
+                        history += "  Author: %s\n" % item["answer"]
+        packet = runas.shared_dir("kit-review-")
+        try:
+            review.write_packet(packet, diff, rules, evidence, pr.get("body") or "", history, guide, author_evidence, changes)
             note = retest_if_new_version(ws, row, tool_runner, packet, tested) if isolated else ""
             if note:
                 tested = review.load_tested(ws.host.state_dir())
-            result = review.safe_review(row, pr, packet, tool_runner, tested, isolated, base)
-            result.update(answers=answers, answered=dict(pairs), **({"retest": note} if note else {}))
+            request = dict(pr, pin_follow_up=release_pin and changes is not None)
+            result = review.safe_review(row, request, packet, tool_runner, tested, isolated, base)
+            result.update(policy=policy, answers=answers, answered=dict(pairs), **({"retest": note} if note else {}))
+            record_decisions(result, prior if changes is not None else {})
             if guide_problem:
                 result["guide_problem"] = guide_problem
             results.append(result)
             ws.update_state(lambda state: state.setdefault("reviews", {}).__setitem__(key, list(results)))
-    finally:
-        shutil.rmtree(packet, ignore_errors=True)
-    if tofix.only_notes(results):
+        finally:
+            shutil.rmtree(packet, ignore_errors=True)
+    return results
+
+
+def current_review_target(ws: Workspace, pr: Dict[str, Any], base: str,
+                          summary: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
+    """Recheck the live candidate and host after a potentially long review."""
+    current = ws.gh.get_pr(ws.repo, pr["number"])
+    if current["state"] != "open" or current["head_sha"] != pr["head_sha"] or current.get("base") != pr.get("base"):
+        return None
+    if current.get("base_sha") != base:
+        if summary is not None:
+            summary.setdefault("waiting", []).append({"pr": pr["number"], "why": "%s moved, recheck next poll" % ws.target})
+        return None
+    if not active_host(ws):
+        return None
+    return current
+
+
+def publish_review(ws: Workspace, pr: Dict[str, Any], results: List[Dict[str, Any]]) -> None:
+    if tofix.only_notes(results) and not tidy_head(ws, pr):
         ws.update_state(lambda state: state.setdefault("tidy", {}).setdefault(str(pr["number"]), pr["head_sha"]))
     ws.gh.upsert_comment(ws.repo, pr["number"], review.MARKER, review.render(results, pr["head_sha"]))
-    return results
 
 
 def review_guide(ws: Workspace, base: str) -> Tuple[Optional[str], str]:
@@ -1519,9 +1606,11 @@ def check_pr(ws: Workspace, host: hostmod.Host, number: int, merge_ready: bool) 
         elif record.get("ok") and review.reviewers(settings):
             runner_fn, isolated = reviewer_setup(host, gh)
             reviews = peer_review(ws, pr, record, settings, runner_fn, isolated)
-        current = gh.get_pr(repo, number)
-        if current["head_sha"] != pr["head_sha"] or current["state"] != "open":
+        current = current_review_target(ws, pr, base, summary)
+        if not current:
             return summary
+        if reviews:
+            publish_review(ws, pr, reviews)
         pr["body"] = current.get("body") or ""
         if not record.get("review_skipped") or comments is None:
             comments = pr_comments(ws, number)

@@ -7,11 +7,12 @@ import tempfile
 import time
 import unittest
 from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
 from harness import git
 from test_doors_review import ReviewBase
 
-from kit import preflight, review, runner, tofix, watch
+from kit import errors, preflight, review, reviewcmd, runner, tofix, watch
 
 
 def read_text(path: str) -> str:
@@ -28,6 +29,73 @@ def record(results=None):
 
 
 class FindingsTest(unittest.TestCase):
+    def test_repeating_an_accepted_finding_keeps_it_out_of_settled_decisions(self):
+        prior = dict(head="a", tool="one", findings=[dict(tag="blocker", text="lost retry")])
+        issue = next(iter(runner.review_findings(prior)))
+        result = dict(prior, head="b", finished=True, accepted_answers=[issue], answered={issue: "defer: next release"})
+        runner.record_decisions(result, prior)
+        self.assertEqual(result["decisions"], [])
+        result["findings"] = []
+        runner.record_decisions(result, prior)
+        self.assertIn("accepted: defer", result["decisions"][0])
+
+    def test_manual_review_does_not_publish_after_the_target_changes(self):
+        ws = MagicMock()
+        ws.tip.return_value = "base"
+        ws.load_state.return_value = {"verdicts": {"1:base:head": {"ok": True}}}
+        pr = dict(number=1, state="open", head_sha="head", base="main", base_sha="base")
+        ws.gh.get_pr.side_effect = [pr, dict(pr, base_sha="moved")]
+        args = SimpleNamespace(pr=1, test=None, again=False)
+        with patch.object(reviewcmd, "_workspace", return_value=(MagicMock(), ws)), \
+                patch.object(runner, "pr_lock"), patch.object(runner, "active_host", return_value=True), \
+                patch.object(runner, "reviewer_setup", return_value=(None, True)), \
+                patch.object(runner, "peer_review", return_value=[{"tool": "one"}]), \
+                patch.object(runner, "publish_review") as publish:
+            with self.assertRaisesRegex(errors.KitError, "not published"):
+                reviewcmd.cmd_peer_review(args)
+            publish.assert_not_called()
+
+    def test_poll_reports_a_moved_base_even_when_it_moves_before_publication(self):
+        ws = MagicMock(target="main")
+        pr = dict(number=3, head_sha="head", state="open", base="main")
+        ws.gh.get_pr.return_value = dict(pr, base_sha="moved")
+        summary = {}
+        self.assertIsNone(runner.current_review_target(ws, pr, "old", summary))
+        self.assertEqual(summary["waiting"][0]["pr"], 3)
+        self.assertIn("main moved", summary["waiting"][0]["why"])
+
+    def test_a_decision_requires_a_known_item_and_a_completed_review(self):
+        previous = {"head": "a" * 40, "tool": "test", "finished": True,
+                    "findings": [{"tag": "blocker", "text": "lost retry"}, {"tag": "note", "text": "units"}]}
+        issue = tofix.item_id("blocker", previous["head"] + ":test", "lost retry")
+        current = dict(previous, head="b" * 40, findings=previous["findings"][1:],
+                       text="CHECKED: retry log\nRESOLVED: %s: second attempt recorded\nRESOLVED: 12345678: bogus" % issue)
+        runner.record_decisions(current, previous)
+        history = runner.review_history(current, {})
+        self.assertIn("retry log", history)
+        self.assertIn("second attempt recorded", history)
+        self.assertIn("units", history)
+        self.assertNotIn("bogus", history)
+        self.assertNotIn("RESOLVED", history)
+        self.assertNotIn("lost retry", history.split("Open findings")[-1])
+        restarted = dict(current, head="c" * 40, text="")
+        runner.record_decisions(restarted, current)
+        self.assertEqual(restarted["decisions"], current["decisions"])
+        failed = dict(current, finished=False, decisions=[])
+        runner.record_decisions(failed, previous)
+        self.assertFalse(failed["decisions"])
+        self.assertEqual(current["findings"], previous["findings"][1:])
+
+    def test_closed_history_is_bounded_but_open_items_are_never_dropped(self):
+        previous = {"decisions": ["a" * 400] * 30}
+        current = {"finished": True, "tool": "t", "head": "h", "findings":
+                   [{"tag": "blocker", "text": str(i) + ("a" * 300)} for i in range(30)]}
+        runner.record_decisions(current, previous)
+        self.assertLessEqual(sum(map(len, current["decisions"])), review.TEXT_LIMIT)
+        history = runner.review_history(current, {})
+        self.assertIn("omitted", history)
+        self.assertEqual(history.count("blocker"), 30)
+
     def test_first_pass_groups_related_fixes_and_follow_up_keeps_the_full_pr_in_scope(self):
         pr = {"number": 1, "title": "t"}
         first, later = review.prompt(pr), review.prompt(pr, follow_up=True)
@@ -71,6 +139,7 @@ class FindingsTest(unittest.TestCase):
             self.assertIsNone(runner.changes_since_review(workspace, pr, "moved", [prior]))
             self.assertIsNone(runner.changes_since_review(workspace, pr, "main", [dict(prior, verdict="")]))
             self.assertIsNone(runner.changes_since_review(workspace, pr, "main", [dict(prior, finished=False)]))
+            self.assertIsNone(runner.changes_since_review(workspace, pr, "main", [dict(prior, decisions=[None])]))
             self.assertIsNone(runner.changes_since_review(workspace, pr, "main", [dict(prior, head="a" * 40)]))
             git(["commit", "--allow-empty", "-qm", "later"], repo)
             later = git(["rev-parse", "HEAD"], repo)
@@ -241,6 +310,86 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(watch.sweep(gh, "r", self.folder, "agent", "/", lambda job: started.append(job["body"]), gatekeeper=GATEKEEPER), [1])
         self.assertIn("`aaaaaaaa`", started[0])
         self.assertEqual(watch.sweep(gh, "r", self.folder, "agent", "/", lambda job: started.append(job["body"]), gatekeeper=GATEKEEPER), [])
+
+
+class ReviewContinuityTest(ReviewBase):
+    def test_full_review_gets_answers_without_a_list_and_follow_up_respects_owner_ticks(self):
+        self.trust_tools()
+        sb = self.sb
+        number = self.pr({"app/util.py": "X = 1\n"}, "Check units")
+        sb.fake("agent").add_comment("org/app", number, "kit answer aaaaaaaa: see report B")
+        with open(self.tool + ".env", "w") as handle:
+            handle.write("""
+grep -q 'see report B' history.md || exit 1
+FAKE_NOTE='\\nBLOCKER: check retry\\nSHOULD-FIX: show units'
+FAKE_VERDICT=changes
+""")
+        sb.poll()
+        owner = sb.fake("owner")
+        listing = owner.find_comment("org/app", number, tofix.MARKER)
+        issue = tofix.item_id("blocker", owner.get_pr("org/app", number)["head_sha"] + ":test", "check retry")
+        self.assertIn(issue, listing["body"])
+        owner.edit_comment(listing["id"], listing["body"].replace("[ ] `" + issue, "[x] `" + issue))
+        comment = owner.add_comment("org/app", number, "Which units?")
+        request = tofix.item_id("owner", "comment:%s" % comment)
+        sb.kit_run(["answer", request, "millimetres in report B"], sb.agent, "agent")
+        with open(self.tool + ".env", "w") as handle:
+            handle.write("""
+grep -Fq 'Owner request %s: Which units?' history.md || exit 1
+grep -Fq 'Author: millimetres in report B' history.md || exit 1
+open=$(sed -n '/^Open findings/,$p' history.md)
+echo "$open" | grep -q 'show units' || exit 1
+if grep -q 'Previous review by test ' history.md; then
+    grep -q 'Owner cleared' history.md || exit 1
+    echo "$open" | grep -q 'check retry' && exit 1
+    FAKE_NOTE='one outstanding'
+else
+    echo "$open" | grep -q 'check retry' || exit 1
+    FAKE_NOTE='both outstanding'
+fi
+""" % request)
+        sb.commit({"app/util.py": "X = 2\n"}, "Add units")
+        sb.open_pr("Check units")
+        sb.poll()
+        body = self.review_comment(number)
+        self.assertIn("one outstanding", body)
+        self.assertIn("both outstanding", body)
+
+    def test_a_restart_keeps_each_reviewers_decisions_and_restores_a_missing_comment(self):
+        self.trust_tools()
+        sb = self.sb
+        self.reviewer_says(verdict="changes", note="\\nBLOCKER: missing retry\\nSHOULD-FIX: show units")
+        number = self.pr({"app/util.py": "X = 1\n"}, "Try again")
+        sb.poll()
+        gh = sb.fake("kit-gatekeeper[bot]")
+        head = gh.get_pr("org/app", number)["head_sha"]
+        issue = tofix.item_id("blocker", head + ":test", "missing retry")
+        self.reviewer_says(verdict="changes", note="\\nRESOLVED: %s: retry log verified\\nSHOULD-FIX: show units" % issue)
+        sb.commit({"app/util.py": "X = 2\n"}, "Add retry")
+        sb.open_pr("Try again")
+        sb.poll()
+        marker = gh.find_comment("org/app", number, review.MARKER)
+        self.assertIn("retry log verified", marker["body"])
+        gh.edit_own_comment("org/app", marker["id"], "publication interrupted")
+        self.reviewer_says(verdict="changes", note="unexpected repeat call")
+        sb.poll()
+        self.assertEqual(self.review_comment(number), marker["body"])
+        with open(self.tool + ".env", "w") as handle:
+            handle.write("""
+grep -q 'show units' history.md || exit 1
+if grep -q 'Previous review by test ' history.md; then
+    grep -q 'retry log verified' history.md || exit 1
+    FAKE_NOTE='test remembered retry'
+else
+    grep -q 'retry log verified' history.md && exit 1
+    FAKE_NOTE='other independent'
+fi
+""")
+        sb.commit({"app/util.py": "X = 3\n"}, "Another edit")
+        sb.open_pr("Try again")
+        sb.poll()
+        self.assertIn("test remembered retry", self.review_comment(number))
+        self.assertIn("other independent", self.review_comment(number))
 
 
 class LoopSandboxTest(ReviewBase):
