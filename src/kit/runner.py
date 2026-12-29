@@ -628,12 +628,12 @@ def reviews_for(ws: Workspace, pr: Dict[str, Any], base: str) -> List[Dict[str, 
 
 
 def save_reviews(state: Dict[str, Any], key: str, results: List[Dict[str, Any]]) -> None:
-    """Older versions cannot validate clarification evidence. They must review those revisions themselves."""
+    """Older versions must reassess evidence-dependent or interrupted reviews themselves."""
     for section in ("reviews", "question_reviews"):
         state.get(section, {}).pop(key, None)
     if results:
-        has_questions = any(r.get("questions") or r.get("clarification") for r in results)
-        state.setdefault("question_reviews" if has_questions else "reviews", {})[key] = results
+        needs_reassessment = any(r.get("questions") or r.get("clarification") or r.get("replacing") for r in results)
+        state.setdefault("question_reviews" if needs_reassessment else "reviews", {})[key] = results
 
 
 def reviewer_setup(host: hostmod.Host, gh: github.GitHub) -> Tuple[review.ToolRunner, bool]:
@@ -909,8 +909,7 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
                 result["guide_problem"] = guide_problem
             results.append(result)
             finished.add(row.name)
-            saved = results + [r if r.get("questions") else dict(r, replacing=True) for r in done
-                               if r["tool"] not in finished and (r.get("questions") or r.get("request"))]
+            saved = results + [dict(r, replacing=True) for r in done if r["tool"] not in finished]
             if len(saved) == len(rows):
                 asked_at = time.time()
                 for answer in saved:

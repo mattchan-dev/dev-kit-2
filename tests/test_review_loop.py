@@ -331,7 +331,7 @@ class ClarificationTest(unittest.TestCase):
         ws = SimpleNamespace(load_state=lambda: state)
         done = dict(tool="one", head="h", base="b", verdict="approve", finished=True, at=10)
         for waiting in (dict(questions=["Which report?"]), dict(clarification=True, finished=False),
-                        dict(clarification=True, finished=True)):
+                        dict(clarification=True, finished=True), dict(replacing=True, finished=True)):
             batch = [done, dict(waiting, tool="two", head="h", base="b", at=11)]
             runner.save_reviews(state, key, batch)
             self.assertNotIn(key, state.get("reviews", {}))
@@ -413,6 +413,65 @@ class QuestionSandboxTest(ReviewBase):
     def more_reviewers(self):
         return "option answer-quiet-seconds 0\noption review-rounds 4\n"
 
+    def interrupt_second_reviewer(self, number):
+        sb = self.sb
+        actor = "kit-gatekeeper[bot]"
+        with patch.dict(os.environ, sb.env(actor), clear=True):
+            ws = runner.Workspace("org/app", sb.fake(actor), host.load())
+            pr = ws.gh.get_pr(ws.repo, number)
+            base = ws.tip()
+            record = ws.load_state()["verdicts"][runner.review_key(pr, base)]
+            settings = ws.settings_at(base)
+            run, isolated = runner.reviewer_setup(ws.host, ws.gh)
+            original = review.safe_review
+            def interrupt(row, *args):
+                if row.name == "other":
+                    raise InterruptedError()
+                return original(row, *args)
+            with patch.object(review, "safe_review", interrupt), self.assertRaises(InterruptedError):
+                runner.peer_review(ws, pr, record, settings, run, isolated)
+            self.assertTrue(review.unfinished_review(runner.reviews_for(ws, pr, base), pr, record, settings))
+
+    def test_mixed_review_resumes_a_blocker_and_its_answer_on_the_last_round(self):
+        self.trust_tools()
+        sb = self.sb
+        with open(self.tool + ".env", "w") as handle:
+            handle.write("""
+echo call >> "$0.calls"
+case "$(wc -l < "$0.calls" | tr -d ' ')" in
+    1) FAKE_NOTE='\\nQUESTION: Which report?'; FAKE_VERDICT='awaiting evidence' ;;
+    2) FAKE_NOTE='\\nBLOCKER: check voltage'; FAKE_VERDICT=changes ;;
+    3) grep -q 'report B' history.md || exit 1 ;;
+    5) FAKE_NOTE='\\nBLOCKER: check voltage'; FAKE_VERDICT=changes ;;
+esac
+""")
+        self.addCleanup(os.unlink, self.tool + ".calls")
+        number = self.pr({"app/util.py": "X = 1\n"}, "Interrupted mixed reviews")
+        gh = sb.fake("agent")
+        sb.poll()
+        body = gh.find_comment("org/app", number, tofix.MARKER)["body"]
+        ids = {i["tag"]: i["id"] for i in map(tofix.parse_line, body.splitlines()) if i}
+        gh.add_comment("org/app", number, "kit answer %s: report B" % ids["question"])
+        sb.poll()
+        gh.add_comment("org/app", number, "kit answer %s: won't fix: see measurements" % ids["blocker"])
+        sb.poll()
+        gh.add_comment("org/app", number, "kit answer %s: won't fix: measured five volts" % ids["blocker"])
+        self.reviewer_says(verdict="changes", note="\\nSHOULD-FIX: open detail")
+        self.interrupt_second_reviewer(number)
+        sb.approve(number)
+        self.assert_merge_blocked(number, "still checking")
+        with open(self.tool + ".env", "w") as handle:
+            handle.write("""
+grep -q 'Previous review by other ' history.md && grep -q 'blocker: check voltage' history.md || exit 1
+grep -q 'measured five volts' history.md || exit 1
+FAKE_NOTE='voltage checked'
+""")
+        result = sb.poll()
+        self.assertFalse(result["merged"] or result["checked"])
+        self.assertIn("voltage checked", self.review_comment(number))
+        self.assertIn("open detail", self.review_comment(number))
+        self.assertIn("Round 4 of 4", gh.find_comment("org/app", number, tofix.MARKER)["body"])
+
     def test_ordinary_answers_and_evidence_survive_another_review_on_the_same_head(self):
         self.trust_tools()
         sb = self.sb
@@ -439,22 +498,7 @@ FAKE_VERDICT=changes
         self.assertEqual([i["tag"] for i in remaining], ["should-fix", "should-fix"])
         gh.add_comment("org/app", number, "\n".join("kit answer %s: won't fix: standard title" % i["id"] for i in remaining))
         self.reviewer_says(verdict="approve", note="title accepted")
-        actor = "kit-gatekeeper[bot]"
-        with patch.dict(os.environ, sb.env(actor), clear=True):
-            ws = runner.Workspace("org/app", sb.fake(actor), host.load())
-            pr = ws.gh.get_pr(ws.repo, number)
-            base = ws.tip()
-            record = ws.load_state()["verdicts"][runner.review_key(pr, base)]
-            settings = ws.settings_at(base)
-            run, isolated = runner.reviewer_setup(ws.host, ws.gh)
-            original = review.safe_review
-            def interrupt(row, *args):
-                if row.name == "other":
-                    raise InterruptedError()
-                return original(row, *args)
-            with patch.object(review, "safe_review", interrupt), self.assertRaises(InterruptedError):
-                runner.peer_review(ws, pr, record, settings, run, isolated)
-            self.assertTrue(review.unfinished_review(runner.reviews_for(ws, pr, base), pr, record, settings))
+        self.interrupt_second_reviewer(number)
         with open(self.tool + ".env", "w") as handle:
             handle.write("""
 grep -q 'Previous review by other ' history.md && grep -q 'standard title' history.md || exit 1
