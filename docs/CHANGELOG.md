@@ -7,6 +7,7 @@ Newest first. Each PR adds a file in `changelog.d/` with `kit changelog add`; th
 - Upgrade the project to Kit 14
 - Show which GitHub Apps can bypass main protection and use the installed Kit during host setup from any folder.
 - Let reviewers reconsider evidence on automatic Kit upgrades without reopening unrelated questions.
+- Keep a warning about missing GitHub push history from interrupting automatic Kit updates.
 
 ## 2026-12-27
 

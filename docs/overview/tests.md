@@ -1,8 +1,8 @@
 # tests
 
 covers: tests/
-fingerprint: tests/=e54b7f06fadc191aa40be518316bcc563776fa73
-last-confirmed: fix-pin-review-answers
+fingerprint: tests/=1a6a7fda15e3abdc261efa31a46b3113e18481f6
+last-confirmed: fix-release-probe-json
 
 Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_CPUS` workers, else one per core), longest first by the last run's times in the git-ignored `tests/.test-times.json`. Most tests drive the real kit.pyz in a sandbox; small unit cases (such as `LayoutTest`, `FoldTest` and `NotesPropertyTest` in `test_overview_notes.py`) import `kit` directly.
 
@@ -138,7 +138,7 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 
 - `test_new_feature_proof.py`: the Runner judges the author's posted proof of a feature row new in the PR without running it: the author-summary line, each way a run does not count, the Feature proof mark and its skip reason, the reviewer prompt, and a sandbox PR adding a row (fresh run applied, stale run skipped).
 
-- `test_one_release.py`: exercises an approved release, pin and host update using a local GitHub fixture. An advisory reviewer requests checksum evidence, checks the answer on the same commit and approves. A later poll starts no extra round.
+- `test_one_release.py`: exercises an approved release, pin and host update using a local GitHub fixture. An advisory reviewer requests checksum evidence, checks the answer on the same commit and approves. A later poll starts no extra round. The probe tests cover noisy subprocesses and missing, malformed or oversized results.
 
 - `test_osusers.py`: fails if any module asks the machine for OS users directly (`import pwd`, `from pwd import ...`, `os.geteuid`, `from os import geteuid`), and checks that a fake file owned by someone else or writable by others is refused; a broken record (null, a number, a text or negative uid, an empty home) or a file of the wrong shape is a plain error for every lookup; `harness.fake_os_users` writes it mode 600 whatever the umask.
 
