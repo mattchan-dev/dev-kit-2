@@ -7,11 +7,12 @@ import tempfile
 import time
 import unittest
 from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
 from harness import git
 from test_doors_review import ReviewBase
 
-from kit import preflight, review, runner, tofix, watch
+from kit import errors, preflight, review, reviewcmd, runner, tofix, watch
 
 
 def read_text(path: str) -> str:
@@ -28,6 +29,32 @@ def record(results=None):
 
 
 class FindingsTest(unittest.TestCase):
+    def test_repeating_an_accepted_finding_keeps_it_out_of_settled_decisions(self):
+        prior = dict(head="a", tool="one", findings=[dict(tag="blocker", text="lost retry")])
+        issue = next(iter(runner.review_findings(prior)))
+        result = dict(prior, head="b", finished=True, accepted_answers=[issue], answered={issue: "defer: next release"})
+        runner.record_decisions(result, prior)
+        self.assertEqual(result["decisions"], [])
+        result["findings"] = []
+        runner.record_decisions(result, prior)
+        self.assertIn("accepted: defer", result["decisions"][0])
+
+    def test_manual_review_does_not_publish_after_the_target_changes(self):
+        ws = MagicMock()
+        ws.tip.return_value = "base"
+        ws.load_state.return_value = {"verdicts": {"1:base:head": {"ok": True}}}
+        pr = dict(number=1, state="open", head_sha="head", base="main", base_sha="base")
+        ws.gh.get_pr.side_effect = [pr, dict(pr, base_sha="moved")]
+        args = SimpleNamespace(pr=1, test=None, again=False)
+        with patch.object(reviewcmd, "_workspace", return_value=(MagicMock(), ws)), \
+                patch.object(runner, "pr_lock"), patch.object(runner, "active_host", return_value=True), \
+                patch.object(runner, "reviewer_setup", return_value=(None, True)), \
+                patch.object(runner, "peer_review", return_value=[{"tool": "one"}]), \
+                patch.object(runner, "publish_review") as publish:
+            with self.assertRaisesRegex(errors.KitError, "not published"):
+                reviewcmd.cmd_peer_review(args)
+            publish.assert_not_called()
+
     def test_a_decision_requires_a_known_item_and_a_completed_review(self):
         previous = {"head": "a" * 40, "tool": "test", "finished": True,
                     "findings": [{"tag": "blocker", "text": "lost retry"}, {"tag": "note", "text": "units"}]}
@@ -277,6 +304,43 @@ class WatchTest(unittest.TestCase):
 
 
 class ReviewContinuityTest(ReviewBase):
+    def test_full_review_gets_answers_without_a_list_and_follow_up_respects_owner_ticks(self):
+        self.trust_tools()
+        sb = self.sb
+        number = self.pr({"app/util.py": "X = 1\n"}, "Check units")
+        sb.fake("agent").add_comment("org/app", number, "kit answer aaaaaaaa: see report B")
+        with open(self.tool + ".env", "w") as handle:
+            handle.write("""
+grep -q 'see report B' history.md || exit 1
+FAKE_NOTE='\\nBLOCKER: check retry\\nSHOULD-FIX: show units'
+FAKE_VERDICT=changes
+""")
+        sb.poll()
+        owner = sb.fake("owner")
+        listing = owner.find_comment("org/app", number, tofix.MARKER)
+        issue = tofix.item_id("blocker", owner.get_pr("org/app", number)["head_sha"] + ":test", "check retry")
+        self.assertIn(issue, listing["body"])
+        owner.edit_comment(listing["id"], listing["body"].replace("[ ] `" + issue, "[x] `" + issue))
+        with open(self.tool + ".env", "w") as handle:
+            handle.write("""
+open=$(sed -n '/^Open findings/,$p' history.md)
+echo "$open" | grep -q 'show units' || exit 1
+if grep -q 'Previous review by test ' history.md; then
+    grep -q 'Owner cleared' history.md || exit 1
+    echo "$open" | grep -q 'check retry' && exit 1
+    FAKE_NOTE='one outstanding'
+else
+    echo "$open" | grep -q 'check retry' || exit 1
+    FAKE_NOTE='both outstanding'
+fi
+""")
+        sb.commit({"app/util.py": "X = 2\n"}, "Add units")
+        sb.open_pr("Check units")
+        sb.poll()
+        body = self.review_comment(number)
+        self.assertIn("one outstanding", body)
+        self.assertIn("both outstanding", body)
+
     def test_a_restart_keeps_each_reviewers_decisions_and_restores_a_missing_comment(self):
         self.trust_tools()
         sb = self.sb
