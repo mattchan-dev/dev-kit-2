@@ -413,7 +413,7 @@ class QuestionSandboxTest(ReviewBase):
     def more_reviewers(self):
         return "option answer-quiet-seconds 0\noption review-rounds 4\n"
 
-    def interrupt_second_reviewer(self, number):
+    def interrupt_reviewer(self, number, reviewer):
         sb = self.sb
         actor = "kit-gatekeeper[bot]"
         with patch.dict(os.environ, sb.env(actor), clear=True):
@@ -425,7 +425,7 @@ class QuestionSandboxTest(ReviewBase):
             run, isolated = runner.reviewer_setup(ws.host, ws.gh)
             original = review.safe_review
             def interrupt(row, *args):
-                if row.name == "other":
+                if row.name == reviewer:
                     raise InterruptedError()
                 return original(row, *args)
             with patch.object(review, "safe_review", interrupt), self.assertRaises(InterruptedError):
@@ -442,6 +442,7 @@ case "$(wc -l < "$0.calls" | tr -d ' ')" in
     1) FAKE_NOTE='\\nQUESTION: Which report?'; FAKE_VERDICT='awaiting evidence' ;;
     2) FAKE_NOTE='\\nBLOCKER: check voltage'; FAKE_VERDICT=changes ;;
     3) grep -q 'report B' history.md || exit 1 ;;
+    4) FAKE_NOTE='\\nSHOULD-FIX: open detail'; FAKE_VERDICT=changes ;;
     5) FAKE_NOTE='\\nBLOCKER: check voltage'; FAKE_VERDICT=changes ;;
 esac
 """)
@@ -457,8 +458,10 @@ esac
         sb.poll()
         gh.add_comment("org/app", number, "kit answer %s: won't fix: measured five volts" % ids["blocker"])
         self.reviewer_says(verdict="changes", note="\\nSHOULD-FIX: open detail")
-        self.interrupt_second_reviewer(number)
+        self.interrupt_reviewer(number, "test")
         sb.approve(number)
+        self.assert_merge_blocked(number, "still checking")
+        self.interrupt_reviewer(number, "other")
         self.assert_merge_blocked(number, "still checking")
         with open(self.tool + ".env", "w") as handle:
             handle.write("""
@@ -498,7 +501,7 @@ FAKE_VERDICT=changes
         self.assertEqual([i["tag"] for i in remaining], ["should-fix", "should-fix"])
         gh.add_comment("org/app", number, "\n".join("kit answer %s: won't fix: standard title" % i["id"] for i in remaining))
         self.reviewer_says(verdict="approve", note="title accepted")
-        self.interrupt_second_reviewer(number)
+        self.interrupt_reviewer(number, "other")
         with open(self.tool + ".env", "w") as handle:
             handle.write("""
 grep -q 'Previous review by other ' history.md && grep -q 'standard title' history.md || exit 1

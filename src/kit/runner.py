@@ -826,7 +826,6 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
     if pending and complete_batch:
         if waiting_for_answers(done, fix, tofix.answer_quiet(settings), time.time()):
             return done
-        count_round(ws, pr, pr["head_sha"] + "#questions")
     elif done and fix["stopped"] and not replacing:
         return done
     release_pin = rollout.is_pin_pr(ws, settings, pr)
@@ -840,9 +839,14 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
         results = [r for r in done if r["tool"] not in replacing and (not complete_batch or r["tool"] not in pending)]
     else:
         results = [r for r in done if r["tool"] not in replacing and r.get("answers", "") == answers]
-    if not pending and answers and len(results) < len(done):
-        count_round(ws, pr, "%s#%s" % (pr["head_sha"], answers))
     finished = {r.get("tool") for r in results}
+    outstanding = {r["tool"]: dict(r, replacing=True) for r in done if r["tool"] not in finished}
+    if outstanding:
+        def start_replacements(state: Dict[str, Any]) -> None:
+            save_reviews(state, key, results + list(outstanding.values()))
+            if not replacing and (pending or answers):
+                count_round(state, pr, pr["head_sha"] + "#" + ("questions" if pending else answers))
+        ws.update_state(start_replacements)
     guide, guide_problem = review_guide(ws, base)
     diff = gitutil.run(["diff", "%s...%s" % (base, pr["head_sha"])], cwd=ws.git_dir).stdout
     earlier_results = earlier_reviews(ws, pr, base)
@@ -909,7 +913,8 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
                 result["guide_problem"] = guide_problem
             results.append(result)
             finished.add(row.name)
-            saved = results + [dict(r, replacing=True) for r in done if r["tool"] not in finished]
+            outstanding.pop(row.name, None)
+            saved = results + list(outstanding.values())
             if len(saved) == len(rows):
                 asked_at = time.time()
                 for answer in saved:
@@ -1189,18 +1194,16 @@ def post_to_fix(ws: Workspace, pr: Dict[str, Any], state: Dict[str, Any]) -> Non
                          tofix.render(state["items"], state["ticks"], pr["head_sha"], state["round"], state["limit"], state["stopped"]))
 
 
-def count_round(ws: Workspace, pr: Dict[str, Any], entry: str = "", seen: Optional[float] = None) -> None:
+def count_round(state: Dict[str, Any], pr: Dict[str, Any], entry: str = "", seen: Optional[float] = None) -> None:
     """A new head is a round; so is a new review of the same head after the agent's answers (entry head#answers).
     For a new head, also keep when the Runner first saw it (`seen`), which an Owner override reason must follow."""
     entry = entry or pr["head_sha"]
 
-    def change(state: Dict[str, Any]) -> None:
-        heads = state.setdefault("rounds", {}).setdefault(str(pr["number"]), [])
-        if entry not in heads:
-            heads.append(entry)
-        if seen is not None:
-            state.setdefault("head_seen", {}).setdefault(str(pr["number"]), {}).setdefault(pr["head_sha"], seen)
-    ws.update_state(change)
+    heads = state.setdefault("rounds", {}).setdefault(str(pr["number"]), [])
+    if entry not in heads:
+        heads.append(entry)
+    if seen is not None:
+        state.setdefault("head_seen", {}).setdefault(str(pr["number"]), {}).setdefault(pr["head_sha"], seen)
 
 
 def head_seen(ws: Workspace, pr: Dict[str, Any]) -> float:
@@ -1698,9 +1701,10 @@ def check_pr(ws: Workspace, host: hostmod.Host, number: int, merge_ready: bool) 
             seen = time.time()
             same_user = host.row("runner").get("mode") == "same-user"
             record = supervise(ws, pr, base, settings, None if same_user else host.users().get("runner"))
-            fresh = record
-            ws.update_state(lambda state: state.setdefault("verdicts", {}).__setitem__(key, fresh))
-            count_round(ws, pr, seen=seen)
+            def save_initial_check(state: Dict[str, Any]) -> None:
+                state.setdefault("verdicts", {})[key] = record
+                count_round(state, pr, seen=seen)
+            ws.update_state(save_initial_check)
             post_comments(gh, repo, pr, record, ws)
             checked = {"pr": number, "ok": record["ok"]}
             if needs_update(record):

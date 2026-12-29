@@ -233,7 +233,7 @@ def render(items: List[Dict[str, Any]], ticks: Dict[str, bool], head: str, round
 
 def plain(text: str) -> str:
     """Free text as a list line shows it: " — " is kept for the kit's own suffixes, so they always read back."""
-    return (text or "").replace(" — ", " - ")
+    return re.sub(r"(?<!\S)—(?!\S)", "-", text or "")
 
 
 def blocks_merge(item: Dict[str, Any]) -> bool:

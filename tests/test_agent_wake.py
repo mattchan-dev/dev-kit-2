@@ -64,6 +64,14 @@ def pr(number, head=HEAD, author=AGENT):
 
 
 class OpenIdsTest(unittest.TestCase):
+    def test_adjacent_dashes_in_an_answer_do_not_reopen_the_item(self):
+        for tag in ("check", "question"):
+            for answer in ("--&gt; — — ✅", "— — samples", "see — — — log", "a—b"):
+                body = listing([item("2f570bdc", tag, answer)])
+                self.assertEqual(tofix.open_count(body), 0)
+                self.assertEqual(tofix.open_ids(body), [], answer)
+        self.assertEqual(tofix.plain("a—b"), "a—b")
+
     def test_a_partial_reply_does_not_wake_the_author_twice_for_the_same_questions(self):
         batch = [item("abc12345", "question"), item("def11111", "question")]
         gh = FakeGh([pr(1)], {1: listing(batch)})
