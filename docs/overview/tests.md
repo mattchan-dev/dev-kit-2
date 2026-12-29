@@ -62,7 +62,7 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 
 - `proofs/runner_quick_check.py`: the `quick check on the Runner` feature proof: `kit install --quick-check runner` writes no GitHub workflow, and on a sandbox with that option a PR that breaks a quick-check rule is held by the Runner while a clean one merges.
 
-- `proofs/scripted_marks.py` opens an ordinary PR without declarations, selects a feature and a property, and checks that the Runner restores its results and sends an explicit exception to the Owner.
+- `proofs/scripted_marks.py`: opens an ordinary PR without declarations, selects a feature and a property, and checks that the Runner restores its results and sends an explicit exception to the Owner.
 
 - `proofs/skip_review.py`: the `skip review` feature proof: with `skip-review in=app/experiments/`, a PR inside it merges on the Owner's approval with no review while a trusted reviewer would block, and a PR with a file outside it is held.
 
@@ -128,7 +128,7 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 
 - `test_layout.py`: the ported layout cases.
 
-- `test_marks.py` covers ordinary and legacy checklists, required evidence, hints, default comment checks, project exceptions, PR rewrites and Owner sign-off.
+- `test_marks.py`: covers ordinary and legacy checklists, required evidence, hints, default comment checks, project exceptions, PR rewrites and Owner sign-off.
 
 - `test_merge_gate.py`: the To fix merge gate (Owner items, trusted blockers, the Owner's tick override, an Owner comment after approval still holds the merge).
 

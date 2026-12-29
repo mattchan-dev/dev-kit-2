@@ -62,7 +62,7 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.8
 
 - `kit/lockfile.py`: `kit.lock`: kit checksum and each host's public key.
 
-- `kit/marks.py` computes the facts shown by `kit marks`, `kit pr` and the Runner. It keeps named features, properties and models distinct across revisions. It suggests useful checks and asks about added prose rules. The Runner checks posted evidence for new feature rows.
+- `kit/marks.py`: computes the facts shown by `kit marks`, `kit pr` and the Runner. It keeps named features, properties and models distinct across revisions. It suggests useful checks and asks about added prose rules. The Runner checks posted evidence for new feature rows.
 
 - `kit/migrate.py`: what `kit install` does with content that is already there: tickets, the backlog table, a hand-written overview, an undated changelog and 1.x settings files move, relative links follow, and the rest is named in the notes; it holds the `Plan` that the dry run and the real run share.
 
