@@ -794,6 +794,10 @@ def verify_replies(results: List[Dict[str, Any]], comments: List[Dict[str, Any]]
             for r in results]
 
 
+def decision_context(result: Dict[str, Any]) -> Dict[str, Any]:
+    return {key: result[key] for key in ("findings", "coverage", "decisions", "omitted") if key in result}
+
+
 def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], settings: Settings,
                 tool_runner: review.ToolRunner, isolated: bool = True) -> List[Dict[str, Any]]:
     """Run every reviewer row on a PR that passed its full check (once per PR head and target tip, and again on the
@@ -807,9 +811,14 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
     key = review_key(pr, base)
     agent = settings.role_login("agent")
     comments = pr_comments(ws, pr["number"])
-    done = verify_replies(reviews_for(ws, pr, base), comments, agent)
-    done = [dict(r["request"], retry=True) if r.get("request") and not r.get("finished")
-            and not r["request"].get("retry") else r for r in done]
+    stored = reviews_for(ws, pr, base)
+    done = verify_replies(stored, comments, agent)
+    if any(r.get("request", {}).get("retry") and not r.get("finished") for r in done):
+        if done != stored:
+            ws.update_state(lambda state: save_reviews(state, key, done))
+        return done
+    done = [dict(r["request"], retry=True, **decision_context(r)) if r.get("request") and not r.get("finished")
+            else r for r in done]
     fix = to_fix_state(ws, pr, record, done, settings, comments)
     pending = {r["tool"] for r in done if r.get("questions")}
     replacing = {r["tool"] for r in done if r.get("replacing")}
@@ -888,13 +897,12 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
             if clarification:
                 if not current_review_target(ws, pr, base):
                     return done
-                result.update(clarification=True, request=prior, replies=replies)
+                fields = ("tool", "policy", "head", "base", "at", "questions", "question_scope", "asked_at", "retry")
+                result.update(clarification=True, request={k: prior[k] for k in fields if k in prior}, replies=replies)
             elif changes == "" and prior.get("request") and prior["head"] == pr["head_sha"]:
                 result.update(clarification=True, request=prior["request"], replies=prior["replies"])
-            if result.get("request") and result.get("findings"):
-                retry_findings = list(result["request"].get("findings", []))
-                retry_findings.extend(f for f in result["findings"] if f not in retry_findings)
-                result["request"] = dict(result["request"], findings=retry_findings)
+            if result.get("request") and not result.get("finished"):
+                result.update(decision_context(prior))
             result.update(policy=policy, answers=answers, answered=dict(pairs), **({"retest": note} if note else {}))
             record_decisions(result, prior if changes is not None else {})
             if guide_problem:

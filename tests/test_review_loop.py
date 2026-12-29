@@ -318,6 +318,12 @@ class WatchTest(unittest.TestCase):
 
 
 class ClarificationTest(unittest.TestCase):
+    def test_decisions_keep_open_findings_and_coverage_separate_from_request_and_verdict(self):
+        context = dict(findings=[dict(tag="blocker", text="units")], decisions=["header verified"],
+                       coverage="samples", omitted=False)
+        result = dict(context, verdict="approve", counts=True, request={"questions": ["Which report?"]})
+        self.assertEqual(runner.decision_context(result), context)
+
     def test_an_older_runner_cannot_count_the_other_reviewer_while_one_is_waiting(self):
         pr = {"number": 1, "head_sha": "h"}
         key = runner.review_key(pr, "b")
@@ -461,33 +467,42 @@ FAKE_NOTE='title accepted'
         with open(sb.state, "w") as handle:
             json.dump(data, handle)
         sb.approve(number)
-        self.assert_changed_evidence_blocks_merge(number)
+        self.assert_merge_blocked(number, "evidence behind a review changed")
 
-    def assert_changed_evidence_blocks_merge(self, number):
+    def assert_merge_blocked(self, number, reason):
         sb = self.sb
         actor = "kit-gatekeeper[bot]"
         auto = sb.kit_run(["runner", "merge-ready", "--repo", "org/app"], sb.dir, actor)
         manual = sb.kit_run(["merge", "--repo", "org/app", "--pr", str(number)], sb.dir, actor, check=False)
-        self.assertIn("evidence behind a review changed", auto.stdout)
-        self.assertIn("evidence behind a review changed", manual.stderr)
+        self.assertIn(reason, auto.stdout)
+        self.assertIn(reason, manual.stderr)
 
     def test_evidence_retry_keeps_a_new_blocker_and_its_answer(self):
         self.trust_tools()
         sb = self.sb
-        self.reviewer_says(verdict="awaiting evidence", note="\\nQUESTION: Which report?")
+        self.reviewer_says(verdict="awaiting evidence", note="\\nBLOCKER: wrong header\\nQUESTION: Which report?")
         number = self.pr({"app/util.py": "X = 1\n"}, "Retry the right findings")
         gh = sb.fake("agent")
         def open_items():
             return tofix.open_ids(gh.find_comment("org/app", number, tofix.MARKER)["body"])
         sb.poll()
-        evidence = gh.add_comment("org/app", number, "\n".join("kit answer %s: report B" % i for i in open_items()))
-        self.reviewer_says(verdict="changes", note="\\nBLOCKER: units mismatch")
+        questions = [line.split("`")[1] for line in gh.find_comment("org/app", number, tofix.MARKER)["body"].splitlines()
+                     if "**question**" in line]
+        evidence = gh.add_comment("org/app", number, "\n".join("kit answer %s: report B" % i for i in questions))
+        with open(self.tool + ".env", "w") as handle:
+            handle.write("""
+header=$(awk '/blocker: wrong header/ {print $2}' history.md)
+FAKE_NOTE="\\\\nRESOLVED: $header: verified the header in source\\\\nBLOCKER: units mismatch"
+FAKE_VERDICT=changes
+""")
         sb.poll()
         gh.add_comment("org/app", number, "\n".join("kit answer %s: units are volts" % i for i in open_items()))
         gh.edit_comment(evidence, "withdrawn")
         sb.approve(number)
         with open(self.tool + ".env", "w") as handle:
             handle.write("""
+grep -q 'verified the header in source' history.md || exit 1
+sed -n '/Open findings/,$p' history.md | grep -q 'wrong header' && exit 1
 if grep -q 'units mismatch' history.md && grep -q 'units are volts' history.md && grep -q 'No usable reply' history.md; then
     FAKE_NOTE='\\nBLOCKER: units mismatch'
     FAKE_VERDICT=changes
@@ -496,6 +511,36 @@ fi
         result = sb.poll()
         self.assertFalse(result["merged"] or result["checked"])
         self.assertEqual(self.review_comment(number).count("units mismatch"), 2)
+
+    def test_exhausted_retry_stays_unfinished_after_an_answer_to_another_reviewer(self):
+        self.trust_tools()
+        sb = self.sb
+        with open(self.tool + ".env", "w") as handle:
+            handle.write("""
+echo call >> "$0.calls"
+case "$(wc -l < "$0.calls" | tr -d ' ')" in
+    1) FAKE_NOTE='\\nQUESTION: Which report?'; FAKE_VERDICT='awaiting evidence' ;;
+    2) FAKE_NOTE='\\nSHOULD-FIX: change the heading'; FAKE_VERDICT=changes ;;
+    *) grep -q 'Previous review by other ' history.md || exit 1 ;;
+esac
+""")
+        self.addCleanup(os.unlink, self.tool + ".calls")
+        number = self.pr({"app/util.py": "X = 1\n"}, "Failed twice")
+        gh = sb.fake("agent")
+        sb.poll()
+        body = gh.find_comment("org/app", number, tofix.MARKER)["body"]
+        ids = {i["tag"]: i["id"] for i in map(tofix.parse_line, body.splitlines()) if i}
+        gh.add_comment("org/app", number, "kit answer %s: report B" % ids["question"])
+        sb.poll()
+        sb.poll()
+        gh.add_comment("org/app", number, "kit answer %s: won't fix: standard heading" % ids["should-fix"])
+        sb.poll()
+        sb.approve(number)
+        self.assert_merge_blocked(number, "follow-up review did not finish")
+        self.assertEqual(len(read_text(self.tool + ".calls").splitlines()), 4)
+        self.reviewer_says(verdict="approve", note="explicit recovery")
+        sb.kit_run(["peer-review", "--pr", str(number), "--again", "--repo", "org/app"], sb.dir, "kit-gatekeeper[bot]")
+        self.assertEqual(self.review_comment(number).count("explicit recovery"), 2)
 
     def test_one_failed_reassessment_retries_without_reasking_or_rechecking(self):
         self.trust_tools()
@@ -568,7 +613,7 @@ esac
         self.assertEqual(self.review_comment(number).count("checked report B"), 2)
         gh.edit_comment(first, "kit answer %s: replacement report" % ids[0])
         sb.approve(number)
-        self.assert_changed_evidence_blocks_merge(number)
+        self.assert_merge_blocked(number, "evidence behind a review changed")
         with open(self.tool + ".env", "w") as handle:
             handle.write("""
 grep -q 'No usable reply' history.md || exit 1
