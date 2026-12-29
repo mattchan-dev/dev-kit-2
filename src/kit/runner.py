@@ -812,24 +812,25 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
             and not r["request"].get("retry") else r for r in done]
     fix = to_fix_state(ws, pr, record, done, settings, comments)
     pending = {r["tool"] for r in done if r.get("questions")}
+    replacing = {r["tool"] for r in done if r.get("replacing")}
     complete_batch = len(done) == len(rows)
     if pending and complete_batch:
         if waiting_for_answers(done, fix, tofix.answer_quiet(settings), time.time()):
             return done
         count_round(ws, pr, pr["head_sha"] + "#questions")
-    elif done and fix["stopped"]:
+    elif done and fix["stopped"] and not replacing:
         return done
     release_pin = rollout.is_pin_pr(ws, settings, pr)
     pairs = tofix.settling_pairs(fix["items"], fix["answers"], done, release_pin=release_pin)
     answers = answers_key(pairs)
-    if not pending and complete_batch and all(r.get("answers", "") == answers for r in done):
+    if not pending and not replacing and complete_batch and all(r.get("answers", "") == answers for r in done):
         return done
     if not pending and any(r.get("answers", "") != answers for r in done) and time.time() - fix["last_answer"] < tofix.answer_quiet(settings):
         return done
     if pending:
-        results = [r for r in done if not complete_batch or r["tool"] not in pending]
+        results = [r for r in done if r["tool"] not in replacing and (not complete_batch or r["tool"] not in pending)]
     else:
-        results = [r for r in done if r.get("answers", "") == answers]
+        results = [r for r in done if r["tool"] not in replacing and r.get("answers", "") == answers]
     if not pending and answers and len(results) < len(done):
         count_round(ws, pr, "%s#%s" % (pr["head_sha"], answers))
     finished = {r.get("tool") for r in results}
@@ -890,12 +891,18 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
                 result.update(clarification=True, request=prior, replies=replies)
             elif changes == "" and prior.get("request") and prior["head"] == pr["head_sha"]:
                 result.update(clarification=True, request=prior["request"], replies=prior["replies"])
+            if result.get("request") and result.get("findings"):
+                retry_findings = list(result["request"].get("findings", []))
+                retry_findings.extend(f for f in result["findings"] if f not in retry_findings)
+                result["request"] = dict(result["request"], findings=retry_findings)
             result.update(policy=policy, answers=answers, answered=dict(pairs), **({"retest": note} if note else {}))
             record_decisions(result, prior if changes is not None else {})
             if guide_problem:
                 result["guide_problem"] = guide_problem
             results.append(result)
-            saved = results + [r for r in done if r.get("questions") and not any(x["tool"] == r["tool"] for x in results)]
+            finished.add(row.name)
+            saved = results + [r if r.get("questions") else dict(r, replacing=True) for r in done
+                               if r["tool"] not in finished and (r.get("questions") or r.get("request"))]
             if len(saved) == len(rows):
                 asked_at = time.time()
                 for answer in saved:

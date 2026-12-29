@@ -12,7 +12,7 @@ from unittest.mock import MagicMock, patch
 from harness import git
 from test_doors_review import ReviewBase
 
-from kit import errors, preflight, review, reviewcmd, runner, tofix, watch
+from kit import errors, host, preflight, review, reviewcmd, runner, tofix, watch
 from kit.settings import load_text
 
 
@@ -368,6 +368,8 @@ class ClarificationTest(unittest.TestCase):
         self.assertIn("did not finish", problem())
         other.update(finished=True, verdict="changes")
         self.assertFalse(problem())
+        other.update(replacing=True)
+        self.assertIn("still checking", problem())
 
     def test_the_deadline_covers_partial_replies_and_never_slides(self):
         result = {"tool": "one", "at": 100, "questions": ["Which sample?"]}
@@ -416,8 +418,10 @@ class QuestionSandboxTest(ReviewBase):
             return [part for part in map(tofix.parse_line, body.splitlines()) if part]
         sb.poll()
         responses = {"question": "report B", "blocker": "units are millimetres"}
-        evidence = gh.add_comment("org/app", number, "\n".join("kit answer %s: %s" % (i["id"], responses[i["tag"]])
-                                                            for i in items()))
+        for item in items():
+            comment = gh.add_comment("org/app", number, "kit answer %s: %s" % (item["id"], responses[item["tag"]]))
+            if item["tag"] == "question":
+                last_evidence = comment
         with open(self.tool + ".env", "w") as handle:
             handle.write("""
 grep -q 'report B' history.md && grep -q 'units are millimetres' history.md || exit 1
@@ -429,10 +433,31 @@ FAKE_VERDICT=changes
         self.assertEqual([i["tag"] for i in remaining], ["should-fix", "should-fix"])
         gh.add_comment("org/app", number, "\n".join("kit answer %s: won't fix: standard title" % i["id"] for i in remaining))
         self.reviewer_says(verdict="approve", note="title accepted")
+        actor = "kit-gatekeeper[bot]"
+        with patch.dict(os.environ, sb.env(actor), clear=True):
+            ws = runner.Workspace("org/app", sb.fake(actor), host.load())
+            pr = ws.gh.get_pr(ws.repo, number)
+            base = ws.tip()
+            record = ws.load_state()["verdicts"][runner.review_key(pr, base)]
+            settings = ws.settings_at(base)
+            run, isolated = runner.reviewer_setup(ws.host, ws.gh)
+            original = review.safe_review
+            def interrupt(row, *args):
+                if row.name == "other":
+                    raise InterruptedError()
+                return original(row, *args)
+            with patch.object(review, "safe_review", interrupt), self.assertRaises(InterruptedError):
+                runner.peer_review(ws, pr, record, settings, run, isolated)
+            self.assertTrue(review.unfinished_review(runner.reviews_for(ws, pr, base), pr, record, settings))
+        with open(self.tool + ".env", "w") as handle:
+            handle.write("""
+grep -q 'Previous review by other ' history.md && grep -q 'standard title' history.md || exit 1
+FAKE_NOTE='title accepted'
+""")
         self.assertFalse(sb.poll()["checked"])
         self.assertEqual(self.review_comment(number).count("title accepted"), 2)
         data = json.loads(read_text(sb.state))
-        data["comments"] = [c for c in data["comments"] if c["id"] != evidence]
+        data["comments"] = [c for c in data["comments"] if c["id"] != last_evidence]
         with open(sb.state, "w") as handle:
             json.dump(data, handle)
         sb.approve(number)
@@ -445,6 +470,32 @@ FAKE_VERDICT=changes
         manual = sb.kit_run(["merge", "--repo", "org/app", "--pr", str(number)], sb.dir, actor, check=False)
         self.assertIn("evidence behind a review changed", auto.stdout)
         self.assertIn("evidence behind a review changed", manual.stderr)
+
+    def test_evidence_retry_keeps_a_new_blocker_and_its_answer(self):
+        self.trust_tools()
+        sb = self.sb
+        self.reviewer_says(verdict="awaiting evidence", note="\\nQUESTION: Which report?")
+        number = self.pr({"app/util.py": "X = 1\n"}, "Retry the right findings")
+        gh = sb.fake("agent")
+        def open_items():
+            return tofix.open_ids(gh.find_comment("org/app", number, tofix.MARKER)["body"])
+        sb.poll()
+        evidence = gh.add_comment("org/app", number, "\n".join("kit answer %s: report B" % i for i in open_items()))
+        self.reviewer_says(verdict="changes", note="\\nBLOCKER: units mismatch")
+        sb.poll()
+        gh.add_comment("org/app", number, "\n".join("kit answer %s: units are volts" % i for i in open_items()))
+        gh.edit_comment(evidence, "withdrawn")
+        sb.approve(number)
+        with open(self.tool + ".env", "w") as handle:
+            handle.write("""
+if grep -q 'units mismatch' history.md && grep -q 'units are volts' history.md && grep -q 'No usable reply' history.md; then
+    FAKE_NOTE='\\nBLOCKER: units mismatch'
+    FAKE_VERDICT=changes
+fi
+""")
+        result = sb.poll()
+        self.assertFalse(result["merged"] or result["checked"])
+        self.assertEqual(self.review_comment(number).count("units mismatch"), 2)
 
     def test_one_failed_reassessment_retries_without_reasking_or_rechecking(self):
         self.trust_tools()

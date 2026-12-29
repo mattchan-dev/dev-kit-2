@@ -628,6 +628,8 @@ def unfinished_review(reviews: List[Dict[str, Any]], pr: Dict[str, Any], record:
     results = current(reviews, pr["head_sha"], record["base"])
     if any(r.get("questions") for r in results):
         return "Peer review is awaiting evidence from the author. No final decision yet."
+    if any(r.get("replacing") for r in results):
+        return "Peer review is still checking the author's answers."
     if any(r.get("clarification") and not r.get("finished") for r in results):
         return "The follow-up review did not finish. Check the reviewer and retry this revision."
     missing = tools - {r["tool"] for r in results}
