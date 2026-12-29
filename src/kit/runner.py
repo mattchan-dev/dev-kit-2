@@ -866,7 +866,7 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
         ws.update_state(start_replacements)
     guide, guide_problem = review_guide(ws, base)
     diff = gitutil.run(["diff", "%s...%s" % (base, pr["head_sha"])], cwd=ws.git_dir).stdout
-    earlier_results = earlier_reviews(ws, pr, base)
+    earlier_results = earlier_reviews(ws, pr, base, comments, agent)
     previous = {r["tool"]: r for r in earlier_results + done}
     first_pass = (not release_pin and not earlier_results and fix["round"] == 1 and fix["limit"] > 1
                   and bool(settings.role_login("agent"))
@@ -895,6 +895,8 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
             if earlier and earlier["author"] == ws.gh.login:
                 history += earlier["body"]
             history += agent_answers(ws, pr["number"], settings.role_login("agent"))
+            if prior.get("without_replies") and prior.get("policy") == policy:
+                history += "\n" + review_history(prior, fix["answers"], fix["ticks"])
         else:
             history = review_history(prior, fix["answers"], fix["ticks"])
         if changes is not None:
@@ -1138,7 +1140,8 @@ def to_fix_state(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], revi
     round_number = review_round(ws, pr)
     limit = tofix.rounds_limit(settings)
     items = tofix.collect(record, reviews, comments, gh.reviews(ws.repo, number), owner, settings.role_login("agent"),
-                          [] if record.get("review_skipped") else earlier_reviews(ws, pr, record.get("base", "")),
+                          [] if record.get("review_skipped") else earlier_reviews(
+                              ws, pr, record.get("base", ""), comments, settings.role_login("agent")),
                           tofix.spare_reason(pr["head_sha"], tidy_head(ws, pr), round_number, limit,
                                              github.same_login(pr.get("author", ""), settings.role_login("agent"))))
     existing = gh.find_comment(ws.repo, number, tofix.MARKER, gh.login)
@@ -1181,14 +1184,16 @@ def sign_off_ticks(gh: github.GitHub, repo: str, number: int, owner: str) -> Dic
     return preflight.owner_ticks(gh.comment_revisions(repo, comment["id"]), owner) if comment else {}
 
 
-def earlier_reviews(ws: Workspace, pr: Dict[str, Any], base: str) -> List[Dict[str, Any]]:
+def earlier_reviews(ws: Workspace, pr: Dict[str, Any], base: str,
+                    comments: Optional[List[Dict[str, Any]]] = None, agent: str = "") -> List[Dict[str, Any]]:
     """The stored reviews of the last other head (or target tip) of this PR the Runner reviewed, skipping heads stored
     with no review, so failed checks in a row still carry the items."""
     current = review_key(pr, base)
     state = ws.load_state()
     stored = {**state.get("question_reviews", {}), **state.get("reviews", {})}
     found = [done for key, done in stored.items() if key.startswith("%d:" % pr["number"]) and key != current and done]
-    return max(reversed(found), key=lambda batch: max(r.get("at", 0) for r in batch), default=[])
+    latest = max(reversed(found), key=lambda batch: max(r.get("at", 0) for r in batch), default=[])
+    return verify_replies(latest, comments or [], agent)
 
 
 def tidy_head(ws: Workspace, pr: Dict[str, Any]) -> str:
