@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import urllib.request
 from pathlib import Path
 
@@ -213,12 +214,22 @@ def apply(plan, data, installed, receipt, setup):
 
 
 def enrolled_probe(account):
-    child = subprocess.run([sys.executable, "-I", "-S", BOOTSTRAP, "host", "release-probe"],
-                           cwd="/", user=account.uid, group=account.gid, extra_groups=[],
-                           env=dict(os.environ, HOME=account.home, USER=account.name, LOGNAME=account.name),
-                           capture_output=True, text=True, timeout=300)
-    require(child.returncode == 0, "waiting for certified pins or a working Gatekeeper probe")
-    return json.loads(child.stdout)
+    with tempfile.TemporaryFile() as result:
+        descriptor = result.fileno()
+        child = subprocess.run([sys.executable, "-I", "-S", BOOTSTRAP, "host", "release-probe", "--result-fd", str(descriptor)],
+                               cwd="/", user=account.uid, group=account.gid, extra_groups=[], pass_fds=(descriptor,),
+                               env=dict(os.environ, HOME=account.home, USER=account.name, LOGNAME=account.name),
+                               stdout=subprocess.DEVNULL, timeout=300)
+        require(child.returncode == 0, "waiting for certified pins or a working Gatekeeper probe")
+        result.seek(0)
+        payload = result.read(4097)
+    require(len(payload) <= 4096, "oversized Gatekeeper release result")
+    try:
+        record = json.loads(payload)
+    except (ValueError, RecursionError) as exc:
+        raise errors.KitError("missing or invalid Gatekeeper release result") from exc
+    require(isinstance(record, dict), "expected a Gatekeeper release object")
+    return record
 
 
 def install_approved(policy, machine, record, plan, account):

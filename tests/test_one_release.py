@@ -5,10 +5,12 @@ import json
 import os
 import shutil
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 from harness import SandboxTest, git, pyz
@@ -43,6 +45,59 @@ class ProbeOutputTest(unittest.TestCase):
                 self.assertEqual(commands.cli.main(["host", "release-probe"]), 0)
             self.assertEqual(json.loads(output.getvalue()), record)
             self.assertIn(warning, diagnostics.getvalue())
+
+    def test_console_descriptors_are_rejected_before_checking_pins(self):
+        machine = mock.Mock()
+        machine.role_of_current_user.return_value = "gatekeeper"
+        with mock.patch.object(host, "load", return_value=machine):
+            for descriptor in (0, 1, 2):
+                with self.assertRaisesRegex(errors.KitError, "separate descriptor"):
+                    commands.cmd_release_probe(mock.Mock(result_fd=descriptor))
+
+    def run_child(self, script):
+        account = SimpleNamespace(uid=501, gid=502, home="/", name="test-gatekeeper")
+        run = subprocess.run
+
+        def as_test_user(args, **options):
+            self.assertEqual(options.pop("user"), account.uid)
+            self.assertEqual(options.pop("group"), account.gid)
+            self.assertEqual(options.pop("extra_groups"), [])
+            return run(args, stderr=subprocess.PIPE, **options)
+
+        with tempfile.TemporaryDirectory() as folder:
+            child = Path(folder, "probe.py")
+            child.write_text("import os, sys\nsys.path.insert(0, %r)\n" % str(Path(commands.__file__).resolve().parents[1]) + script)
+            with mock.patch.object(releasehost, "BOOTSTRAP", str(child)), mock.patch.object(subprocess, "run", as_test_user):
+                return releasehost.enrolled_probe(account)
+
+    def test_private_result_survives_noise_from_other_programs(self):
+        script = """
+import subprocess
+from unittest import mock
+from kit import commands, releasehost
+
+def probe(*args):
+    if os.get_inheritable(int(sys.argv[-1])):
+        raise RuntimeError("child tools could inherit the result descriptor")
+    print("checking pins")
+    subprocess.run([sys.executable, "-c", 'print(123)'], check=True)
+    return expected
+
+machine = mock.Mock()
+machine.role_of_current_user.return_value = "gatekeeper"
+with mock.patch.object(commands.hostmod, "load", return_value=machine), mock.patch.object(commands, "load"), \\
+        mock.patch.object(commands.github, "for_role"), mock.patch.object(releasehost, "probe", probe):
+    status = commands.cli.main(sys.argv[1:])
+print('{"tag":"release-999"}')
+sys.exit(status)
+"""
+        for record in ({"tag": "release-2"}, {}):
+            self.assertEqual(self.run_child("expected = %r\n" % record + script), record)
+
+    def test_invalid_result_never_falls_back_to_console_json(self):
+        for payload, status in ((b"", 0), (b"warning", 0), (b"{}{}", 0), (b"[]", 0), (b" " * 4096 + b"{}", 0), (b"{}", 1)):
+            with self.subTest(size=len(payload), status=status), self.assertRaises(errors.KitError):
+                self.run_child("print('{}')\nos.write(int(sys.argv[-1]), %r)\nsys.exit(%d)" % (payload, status))
 
 
 class ApprovalTest(unittest.TestCase):

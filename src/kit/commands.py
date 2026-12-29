@@ -713,15 +713,23 @@ def cmd_release(args) -> int:
 
 
 @command("host release-probe", "Gatekeeper: verify the approved release and each certified pin",
-         "kit host release-probe", runnable_example=False)
+         "kit host release-probe", [opt("--result-fd", type=int, help=argparse.SUPPRESS)], runnable_example=False)
 def cmd_release_probe(args) -> int:
     from kit import releasehost
     machine = hostmod.load()
     if machine.role_of_current_user() != "gatekeeper":
         raise errors.KitError("release probe requires the Gatekeeper")
+    if args.result_fd is not None:
+        if args.result_fd < 3:
+            raise errors.KitError("the release result needs a separate descriptor")
+        os.set_inheritable(args.result_fd, False)
     with contextlib.redirect_stdout(sys.stderr):
         record = releasehost.probe(machine, github.for_role("gatekeeper", machine.github()), load(releasehost.POLICY))
-    print(json.dumps(record))
+    if args.result_fd is None:
+        print(json.dumps(record))
+    else:
+        with os.fdopen(args.result_fd, "w", encoding="utf-8") as result:
+            json.dump(record, result)
     return 0
 
 
