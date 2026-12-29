@@ -377,6 +377,27 @@ class ClarificationTest(unittest.TestCase):
         other.update(replacing=True)
         self.assertIn("still checking", problem())
 
+    def test_full_reviews_only_get_replies_to_known_ordinary_items_on_this_pr(self):
+        prior = dict(head="h", base="b", tool="one", questions=["Which sample?"],
+                     findings=[{"tag": "blocker", "text": "check units"}])
+        other = dict(prior, head="elsewhere")
+        ws = SimpleNamespace(load_state=lambda: {"question_reviews": {"1:b:h": [prior]},
+                                                "reviews": {"11:b:elsewhere": [other]}})
+        batches = runner.review_batches(ws, 1)
+        items = tofix.collect({"pr_head": "h", "base": "b"}, [prior], [], [], OWNER, AGENT)
+        ordinary, question = items
+        question["answer"] = "withdrawn sample"
+        ordinary["answer"] = "old units"
+        listing = tofix.render(items, {}, "h", 1, 4, False)
+        answers = {ordinary["id"]: "verified units", question["id"]: "late sample",
+                   next(iter(runner.review_findings(other))): "another PR"}
+        for body, stored in ((listing, {}), ("", batches), (listing, batches)):
+            history = runner.full_review_history(body, {"items": [], "answers": answers}, stored)
+            self.assertIn("verified units", history)
+            self.assertNotIn("sample", history)
+            self.assertNotIn("old units", history)
+            self.assertNotIn("another PR", history)
+
     def test_the_deadline_covers_partial_replies_and_never_slides(self):
         result = {"tool": "one", "at": 100, "questions": ["Which sample?"]}
         item = {"tag": "question", "answer": ""}
@@ -650,6 +671,8 @@ FAKE_NOTE='accepted intervening change'
         data["comments"] = [c for c in data["comments"] if c["id"] != evidence]
         with open(sb.state, "w") as handle:
             json.dump(data, handle)
+        with patch.object(time, "time", return_value=time.time() + 700):
+            gh.add_comment("org/app", number, "\n".join("kit answer %s: late replacement" % i for i in questions))
         if intervening_review:
             sb.approve(number)
             self.assert_merge_blocked(number, "evidence behind a review changed")
@@ -663,7 +686,7 @@ FAKE_NOTE='accepted intervening change'
 grep -q 'verified the header in source' history.md || exit 1
 sed -n '/Open findings/,$p' history.md | grep -q 'wrong header' && exit 1
 sed -n '/Open findings/,$p' history.md | grep -q 'blocker: missing sample' || exit 1
-grep -q 'confirmed in report B' history.md && exit 1
+grep -Eq 'report B|late replacement' history.md && exit 1
 grep -q 'extra.py' diff.patch || grep -q 'other.py' diff.patch || grep -q 'No usable reply' history.md || exit 1
 if grep -q 'extra.py' diff.patch; then
     test ! -e changes.patch || exit 1

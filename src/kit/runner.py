@@ -895,12 +895,10 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
             evidence_replies = {k: v["text"] if v else "No usable reply before the deadline." for k, v in replies.items()}
             history = review_history(prior, {**fix["answers"], **evidence_replies}, fix["ticks"])
         elif changes is None:
-            earlier = ws.gh.find_comment(ws.repo, pr["number"], tofix.MARKER, ws.gh.login)
+            earlier = next((c["body"] for c in reversed(comments) if c.get("author") == ws.gh.login
+                            and github.starts_with_marker(c.get("body"), tofix.MARKER)), "")
             may_ask = first_pass and not earlier and not prior
-            history = "Full review: no comparable local result. Prior discussion is context only.\n"
-            if earlier and earlier["author"] == ws.gh.login:
-                history += earlier["body"]
-            history += agent_answers(ws, pr["number"], settings.role_login("agent"))
+            history = full_review_history(earlier, fix, review_batches(ws, pr["number"]))
             context = {}
             if prior.get("without_replies") and prior.get("policy") == policy:
                 context = dict(prior, **prior["without_replies"])
@@ -994,16 +992,22 @@ def review_guide(ws: Workspace, base: str) -> Tuple[Optional[str], str]:
     return text, ""
 
 
-def agent_answers(ws: Workspace, number: int, agent: str) -> str:
-    """Every `kit answer` line the Agent posted on the PR, for the reviewer: an answer posted right before a push is
-    not in the To fix list yet when the new head is reviewed."""
-    if not agent:
-        return ""
-    lines = []
-    for comment in doors.mark_tampered(ws.gh, ws.repo, ws.gh.list_comments(ws.repo, number)):
-        if comment.get("author") == agent and not comment.get("tampered"):
-            lines += ["- `%s`: %s" % (m.group("id"), tofix.short(m.group("text"))) for m in tofix.ANSWER.finditer(comment.get("body") or "")]
-    return ("\n\n### The author's answers posted on the PR (latest last)\n\n" + "\n".join(lines) + "\n") if lines else ""
+def full_review_history(listing: str, fix: Dict[str, Any], batches: Dict[str, List[Dict[str, Any]]]) -> str:
+    """Only known ordinary items can carry answers here. Evidence goes through replies_for exclusively."""
+    lines = ["Full review: no comparable local result. Prior discussion is context only."]
+    ordinary = review.FINDING_TAGS + ("check", "owner")
+    known = {item["id"] for item in fix["items"] if item["tag"] in ordinary}
+    for line in listing.splitlines():
+        item = tofix.parse_line(line)
+        if item and item["tag"] in ordinary:
+            lines.append(line.partition(" — ")[0])
+            known.add(item["id"])
+    if fix["answers"]:
+        for batch in batches.values():
+            for result in batch:
+                known.update(key for key, text in review_findings(result).items() if not text.startswith("question: "))
+        lines.extend("- `%s`: %s" % (key, answer) for key, answer in fix["answers"].items() if key in known)
+    return "\n".join(lines) + "\n"
 
 
 def answers_key(pairs: List[Tuple[str, str]]) -> str:
@@ -1194,14 +1198,18 @@ def sign_off_ticks(gh: github.GitHub, repo: str, number: int, owner: str) -> Dic
     return preflight.owner_ticks(gh.comment_revisions(repo, comment["id"]), owner) if comment else {}
 
 
+def review_batches(ws: Workspace, number: int) -> Dict[str, List[Dict[str, Any]]]:
+    state = ws.load_state()
+    stored = {**state.get("question_reviews", {}), **state.get("reviews", {})}
+    return {key: batch for key, batch in stored.items() if key.startswith("%d:" % number) and batch}
+
+
 def earlier_reviews(ws: Workspace, pr: Dict[str, Any], base: str,
                     comments: Optional[List[Dict[str, Any]]] = None, agent: str = "") -> List[Dict[str, Any]]:
     """The stored reviews of the last other head (or target tip) of this PR the Runner reviewed, skipping heads stored
     with no review, so failed checks in a row still carry the items."""
     current = review_key(pr, base)
-    state = ws.load_state()
-    stored = {**state.get("question_reviews", {}), **state.get("reviews", {})}
-    found = [done for key, done in stored.items() if key.startswith("%d:" % pr["number"]) and key != current and done]
+    found = [done for key, done in review_batches(ws, pr["number"]).items() if key != current]
     latest = max(reversed(found), key=lambda batch: max(r.get("at", 0) for r in batch), default=[])
     return verify_replies(latest, comments or [], agent)
 
