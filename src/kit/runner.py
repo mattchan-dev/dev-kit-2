@@ -622,7 +622,18 @@ def review_key(pr: Dict[str, Any], base: str) -> str:
 
 
 def reviews_for(ws: Workspace, pr: Dict[str, Any], base: str) -> List[Dict[str, Any]]:
-    return ws.load_state().get("reviews", {}).get(review_key(pr, base), [])
+    state = ws.load_state()
+    key = review_key(pr, base)
+    return state.get("reviews", {}).get(key, state.get("pending_reviews", {}).get(key, []))
+
+
+def save_reviews(state: Dict[str, Any], key: str, results: List[Dict[str, Any]]) -> None:
+    """A rolled-back Kit can count one finished reviewer as enough. Hide the entire unfinished batch from it."""
+    for section in ("reviews", "pending_reviews"):
+        state.get(section, {}).pop(key, None)
+    if results:
+        pending = any(r.get("questions") or (r.get("clarification") and not r.get("finished")) for r in results)
+        state.setdefault("pending_reviews" if pending else "reviews", {})[key] = results
 
 
 def reviewer_setup(host: hostmod.Host, gh: github.GitHub) -> Tuple[review.ToolRunner, bool]:
@@ -871,7 +882,7 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
                 for answer in saved:
                     if answer.get("questions"):
                         answer.setdefault("asked_at", time.time())
-            ws.update_state(lambda state: state.setdefault("reviews", {}).__setitem__(key, saved))
+            ws.update_state(lambda state: save_reviews(state, key, saved))
         finally:
             shutil.rmtree(packet, ignore_errors=True)
     return results
@@ -1105,7 +1116,8 @@ def earlier_reviews(ws: Workspace, pr: Dict[str, Any], base: str) -> List[Dict[s
     """The stored reviews of the last other head (or target tip) of this PR the Runner reviewed, skipping heads stored
     with no review, so failed checks in a row still carry the items."""
     current = review_key(pr, base)
-    stored = ws.load_state().get("reviews", {})
+    state = ws.load_state()
+    stored = {**state.get("pending_reviews", {}), **state.get("reviews", {})}
     found = [done for key, done in stored.items() if key.startswith("%d:" % pr["number"]) and key != current and done]
     return max(reversed(found), key=lambda batch: max(r.get("at", 0) for r in batch), default=[])
 

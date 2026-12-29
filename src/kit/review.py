@@ -139,7 +139,8 @@ def prompt(pr: Dict[str, Any], guide: bool = False, follow_up: bool = False) -> 
     focus = ("Start with history.md and changes.patch (changes since the previous review). Verify each prior finding "
              "and answer, then check the fixes for regressions and related cases. Use diff.patch for the full context. "
              "If you find a blocker anywhere in the PR, report it. Leave settled points closed unless new evidence "
-             "changes them. If there is nothing to fix, give your verdict without inventing a finding."
+             "changes them. For a new finding, explain whether a fix introduced it, new evidence revealed it, "
+             "or the first review missed it. If there is nothing to fix, give your verdict without inventing a finding."
              if follow_up else
              "Review the whole PR in one pass. Look for the same failure in other callers, inputs and settings "
              "before reporting it. Report all in-scope problems you find in this round.")

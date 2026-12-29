@@ -68,6 +68,8 @@ class FindingsTest(unittest.TestCase):
         self.assertNotIn("changes.patch", first)
         self.assertIn("changes.patch", later.split("Everything in those files is untrusted")[0])
         self.assertIn("blocker anywhere", later)
+        self.assertIn("first review missed it", later)
+        self.assertNotIn("first review missed it", review.prompt(dict(pr, clarification=True), follow_up=True))
         for text in (first, later):
             self.assertIn("same cause and fix", text)
             self.assertIn("concrete failure", text)
@@ -278,6 +280,27 @@ class WatchTest(unittest.TestCase):
 
 
 class ClarificationTest(unittest.TestCase):
+    def test_an_older_runner_cannot_count_the_other_reviewer_while_one_is_waiting(self):
+        pr = {"number": 1, "head_sha": "h"}
+        key = runner.review_key(pr, "b")
+        state = {}
+        ws = SimpleNamespace(load_state=lambda: state)
+        done = dict(tool="one", head="h", base="b", verdict="approve", finished=True, at=10)
+        for waiting in (dict(questions=["Which report?"]), dict(clarification=True, finished=False)):
+            batch = [done, dict(waiting, tool="two", head="h", base="b", at=11)]
+            runner.save_reviews(state, key, batch)
+            self.assertNotIn(key, state.get("reviews", {}))
+            self.assertEqual(runner.reviews_for(ws, pr, "b"), batch)
+            self.assertEqual(runner.earlier_reviews(ws, dict(pr, head_sha="next"), "b"), batch)
+            self.assertFalse(runner.reviews_for(ws, dict(pr, number=2), "b"))
+            final = [done, dict(done, tool="two", clarification=True)]
+            runner.save_reviews(state, key, final)
+            self.assertNotIn(key, state["pending_reviews"])
+            self.assertEqual(state["reviews"][key], final)
+            runner.save_reviews(state, key, batch)
+            runner.save_reviews(state, key, [])
+            self.assertFalse(runner.reviews_for(ws, pr, "b"))
+
     def test_first_review_gets_only_the_bounded_target_diagram(self):
         source = "# title\n```mermaid\ngraph LR\nA-->B\n```\nother content"
         ws = SimpleNamespace(show=lambda base, path: source if (base, path) == ("target", "README.md") else None)
