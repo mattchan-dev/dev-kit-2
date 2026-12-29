@@ -719,6 +719,7 @@ def record_decisions(result: Dict[str, Any], prior: Dict[str, Any]) -> None:
     if not result.get("finished"):
         return
     history = list(prior.get("decisions", []))
+    independent = set()
     previous = review_findings(prior)
     current = set(review_findings(result).values())
     for line in result.get("text", "").splitlines():
@@ -727,6 +728,8 @@ def record_decisions(result: Dict[str, Any], prior: Dict[str, Any]) -> None:
         match = re.fullmatch(r"RESOLVED: ([0-9a-f]{8}): (.+)", line)
         if match and match[1] in previous and previous[match[1]] not in current:
             item = match[1]
+            if match[2].startswith("[independent] "):
+                independent.add(item)
             history.append("%s at %s: %s (%s)" % (item, result["head"][:10], previous.pop(item), tofix.short(match[2])))
     for item in result.get("accepted_answers", []):
         answer = result.get("answered", {}).get(item)
@@ -741,6 +744,16 @@ def record_decisions(result: Dict[str, Any], prior: Dict[str, Any]) -> None:
             result["omitted"] = True
             break
     result["decisions"] = history
+    if any(result.get("replies", {}).values()):
+        before = prior.get("without_replies", prior)
+        findings = list(result.get("findings", []))
+        for finding in before.get("findings", []):
+            ident = tofix.item_id(finding["tag"], prior["head"] + ":" + prior["tool"], finding["text"])
+            if ident not in independent and finding not in findings:
+                findings.append(finding)
+        decisions = [line for line in history if line in before.get("decisions", []) or line.partition(" ")[0] in independent]
+        result["without_replies"] = dict(findings=findings, coverage=before.get("coverage", "unspecified"),
+                                         omitted=result["omitted"], decisions=decisions)
 
 
 def review_history(prior: Dict[str, Any], answers: Dict[str, str], ticks: Optional[Dict[str, bool]] = None) -> str:
@@ -792,7 +805,8 @@ def stale_evidence(result: Dict[str, Any], comments: List[Dict[str, Any]], agent
 def verify_replies(results: List[Dict[str, Any]], comments: List[Dict[str, Any]], agent: str) -> List[Dict[str, Any]]:
     """Withdraw a verdict if its supporting comment changed while any reviewer was working."""
     return [dict(r, finished=False, counts=False, verdict="", text="", accepted_skips=[], accepted_answers=[],
-                 why="the evidence reply changed during review") if stale_evidence(r, comments, agent) else r
+                 why="the evidence reply changed during review", **r.get("without_replies", {}))
+            if stale_evidence(r, comments, agent) else r
             for r in results]
 
 
@@ -814,6 +828,7 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
     agent = settings.role_login("agent")
     comments = pr_comments(ws, pr["number"])
     stored = reviews_for(ws, pr, base)
+    mark_questions_published(ws, pr, stored, comments)
     done = verify_replies(stored, comments, agent)
     if any(r.get("request", {}).get("retry") and not r.get("finished") for r in done):
         if done != stored:
@@ -909,6 +924,8 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
                 result.update(clarification=True, request=prior["request"], replies=prior["replies"])
             if result.get("request") and not result.get("finished"):
                 result.update(decision_context(prior))
+                if "without_replies" in prior:
+                    result["without_replies"] = prior["without_replies"]
             result.update(policy=policy, answers=answers, answered=dict(pairs), **({"retest": note} if note else {}))
             record_decisions(result, prior if changes is not None else {})
             if guide_problem:
@@ -1186,18 +1203,35 @@ def review_round(ws: Workspace, pr: Dict[str, Any]) -> int:
     return mine[-1] + 1 if mine else max(1, len(heads))
 
 
-def post_to_fix(ws: Workspace, pr: Dict[str, Any], state: Dict[str, Any],
-                reviews: List[Dict[str, Any]], comments: List[Dict[str, Any]]) -> None:
-    body = tofix.render(state["items"], state["ticks"], pr["head_sha"], state["round"], state["limit"], state["stopped"])
-    comment_id = ws.gh.upsert_comment(ws.repo, pr["number"], tofix.MARKER, body)
+def mark_questions_published(ws: Workspace, pr: Dict[str, Any], reviews: List[Dict[str, Any]],
+                             comments: Optional[List[Dict[str, Any]]] = None) -> None:
+    """Recover a lost acknowledgment only from the Gatekeeper's original list for this exact batch."""
     unpublished = [r for r in reviews if r.get("questions") and not r.get("asked_at")]
-    if unpublished:
-        published = next((c["created_at"] for c in comments if c.get("id") == comment_id and not c.get("edited")
-                          and c.get("author") == ws.gh.login and c.get("body") == body), time.time())
-        for result in unpublished:
-            result["asked_at"] = published
-        key = review_key(pr, unpublished[0]["base"])
-        ws.update_state(lambda saved: save_reviews(saved, key, reviews))
+    if not unpublished:
+        return
+    published = time.time()
+    if comments is not None:
+        questions = {key for r in unpublished for key, text in review_findings(r).items() if text.startswith("question: ")}
+        for comment in comments:
+            body = comment.get("body") or ""
+            if (comment.get("author") != ws.gh.login or comment.get("edited") or comment.get("tampered")
+                    or not body.startswith(tofix.MARKER) or not tofix.is_for_head(body, pr["head_sha"])):
+                continue
+            if questions == {i["id"] for i in map(tofix.parse_line, body.splitlines()) if i and i["tag"] == "question"}:
+                published = comment["created_at"]
+                break
+        else:
+            return
+    for result in unpublished:
+        result["asked_at"] = published
+    key = review_key(pr, unpublished[0]["base"])
+    ws.update_state(lambda saved: save_reviews(saved, key, reviews))
+
+
+def post_to_fix(ws: Workspace, pr: Dict[str, Any], state: Dict[str, Any], reviews: List[Dict[str, Any]]) -> None:
+    body = tofix.render(state["items"], state["ticks"], pr["head_sha"], state["round"], state["limit"], state["stopped"])
+    ws.gh.upsert_comment(ws.repo, pr["number"], tofix.MARKER, body)
+    mark_questions_published(ws, pr, reviews)
 
 
 def count_round(state: Dict[str, Any], pr: Dict[str, Any], entry: str = "", seen: Optional[float] = None) -> None:
@@ -1734,7 +1768,7 @@ def check_pr(ws: Workspace, host: hostmod.Host, number: int, merge_ready: bool) 
             comments = pr_comments(ws, number)
         refresh_marks(ws, pr, record, reviews, settings)
         fix = to_fix_state(ws, pr, record, reviews, settings, comments)
-        post_to_fix(ws, pr, fix, reviews, comments)
+        post_to_fix(ws, pr, fix, reviews)
         post_sign_off(gh, repo, pr, record, settings.role_login("owner"), reviews,
                       tofix.loop_sign_off(fix) + review_extra(pr, record, reviews, settings, fix),
                       results=proofs.runner_results(repo, gh.login, number, record, comments) or "No Runner results are available for this revision.",

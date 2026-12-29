@@ -389,6 +389,22 @@ class ClarificationTest(unittest.TestCase):
         self.assertTrue(runner.waiting_for_answers([result], fix, 50, 420))
         self.assertFalse(runner.waiting_for_answers([result], fix, 50, 450))
 
+    def test_only_the_original_gatekeeper_question_batch_can_restore_the_deadline(self):
+        ws = SimpleNamespace(gh=SimpleNamespace(login=GATEKEEPER), update_state=MagicMock())
+        pr = dict(number=12, head_sha="a" * 40)
+        pending = dict(head=pr["head_sha"], base="b", tool="one", questions=["Which sample?", "What units?"])
+        items = tofix.collect({"pr_head": pending["head"], "base": "b"}, [pending], [], [], OWNER, AGENT)
+        body = tofix.render(items, {}, pending["head"], 1, 4, False)
+        original = dict(author=GATEKEEPER, body=body, created_at=101)
+        for invalid in (dict(original, author=AGENT), dict(original, edited=True), dict(original, tampered=True),
+                        dict(original, body=body.replace(items[0]["id"], "deadbeef"))):
+            runner.mark_questions_published(ws, pr, [pending], [invalid])
+            self.assertNotIn("asked_at", pending)
+        runner.mark_questions_published(ws, pr, [pending], [original])
+        runner.mark_questions_published(ws, pr, [pending], [dict(original, created_at=999)])
+        self.assertEqual(pending["asked_at"], 101)
+        ws.update_state.assert_called_once()
+
     def test_only_unedited_replies_to_this_reviewers_question_on_this_candidate_apply(self):
         result = {"head": "a", "base": "b", "tool": "one", "questions": ["Which sample?"], "asked_at": 10}
         def question(comments, **changes):
@@ -443,14 +459,24 @@ class QuestionSandboxTest(ReviewBase):
             self.assertEqual(len(ids), 2)
             published = next(c["created_at"] for c in gh.list_comments(ws.repo, number) if c["id"] == listing["id"])
             pr = gh.get_pr(ws.repo, number)
+            sb.fake("agent").add_comment(ws.repo, number, "\n".join("kit answer %s: report B" % i for i in ids))
+            sb.fake("owner").add_comment(ws.repo, number, "Check the table too")
+            with open(self.tool + ".env", "w") as handle:
+                handle.write("""
+grep -q 'report B' history.md && grep -q 'Check the table too' history.md || exit 1
+grep -q 'late report' history.md && exit 1
+FAKE_NOTE='answered after restart'
+""")
+            with patch.object(runner, "time", wraps=time) as clock:
+                clock.time.return_value = published + 700
+                with patch.object(time, "time", return_value=published + 650):
+                    sb.fake("agent").add_comment(ws.repo, number, "kit answer %s: late report" % ids[0])
+                self.assertFalse(runner.check_pr(ws, ws.host, number, False)["checked"])
             for _ in range(2):
                 self.assertFalse(sb.poll()["checked"])
                 reviews = runner.reviews_for(ws, pr, ws.tip())
-                self.assertEqual([r["asked_at"] for r in reviews], [published, published])
-            sb.fake("agent").add_comment(ws.repo, number, "\n".join("kit answer %s: report B" % i for i in ids))
-            self.reviewer_says(verdict="approve", note="answered after restart")
-            self.assertFalse(sb.poll()["checked"])
-            self.assertEqual(self.review_comment(number).count("answered after restart"), 2)
+                self.assertEqual(self.review_comment(number).count("answered after restart"), 2)
+                self.assertEqual([r["request"]["asked_at"] for r in reviews], [published, published])
 
     def interrupt_reviewer(self, number, reviewer):
         sb = self.sb
@@ -566,7 +592,8 @@ FAKE_NOTE='title accepted'
     def test_evidence_retry_keeps_a_new_blocker_and_its_answer(self):
         self.trust_tools()
         sb = self.sb
-        self.reviewer_says(verdict="awaiting evidence", note="\\nBLOCKER: wrong header\\nQUESTION: Which report?")
+        self.reviewer_says(verdict="awaiting evidence",
+                           note="\\nBLOCKER: wrong header\\nBLOCKER: missing sample\\nQUESTION: Which report?")
         number = self.pr({"app/util.py": "X = 1\n"}, "Retry the right findings")
         gh = sb.fake("agent")
         def open_items():
@@ -578,17 +605,23 @@ FAKE_NOTE='title accepted'
         with open(self.tool + ".env", "w") as handle:
             handle.write("""
 header=$(awk '/blocker: wrong header/ {print $2}' history.md)
-FAKE_NOTE="\\\\nRESOLVED: $header: verified the header in source\\\\nBLOCKER: units mismatch"
+sample=$(awk '/blocker: missing sample/ {print $2}' history.md)
+FAKE_NOTE="\\\\nRESOLVED: $header: [independent] verified the header in source\\\\nRESOLVED: $sample: confirmed in report B\\\\nBLOCKER: units mismatch"
 FAKE_VERDICT=changes
 """)
         sb.poll()
         gh.add_comment("org/app", number, "\n".join("kit answer %s: units are volts" % i for i in open_items()))
-        gh.edit_comment(evidence, "withdrawn")
+        data = json.loads(read_text(sb.state))
+        data["comments"] = [c for c in data["comments"] if c["id"] != evidence]
+        with open(sb.state, "w") as handle:
+            json.dump(data, handle)
         sb.approve(number)
         with open(self.tool + ".env", "w") as handle:
             handle.write("""
 grep -q 'verified the header in source' history.md || exit 1
 sed -n '/Open findings/,$p' history.md | grep -q 'wrong header' && exit 1
+sed -n '/Open findings/,$p' history.md | grep -q 'blocker: missing sample' || exit 1
+grep -q 'confirmed in report B' history.md && exit 1
 if grep -q 'units mismatch' history.md && grep -q 'units are volts' history.md && grep -q 'No usable reply' history.md; then
     FAKE_NOTE='\\nBLOCKER: units mismatch'
     FAKE_VERDICT=changes
