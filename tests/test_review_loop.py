@@ -45,15 +45,17 @@ class FindingsTest(unittest.TestCase):
         ws.tip.return_value = "base"
         ws.load_state.return_value = {"verdicts": {"1:base:head": {"ok": True}}}
         pr = dict(number=1, state="open", head_sha="head", base="main", base_sha="base")
-        ws.gh.get_pr.side_effect = [pr, dict(pr, base_sha="moved")]
         args = SimpleNamespace(pr=1, test=None, again=False)
         with patch.object(reviewcmd, "_workspace", return_value=(MagicMock(), ws)), \
-                patch.object(runner, "pr_lock"), patch.object(runner, "active_host", return_value=True), \
+                patch.object(runner, "pr_lock"), patch.object(runner, "active_host") as active, \
                 patch.object(runner, "reviewer_setup", return_value=(None, True)), \
                 patch.object(runner, "peer_review", return_value=[{"tool": "one"}]), \
                 patch.object(runner, "publish_review") as publish:
-            with self.assertRaisesRegex(errors.KitError, "not published"):
-                reviewcmd.cmd_peer_review(args)
+            for changed in (dict(base_sha="moved"), dict(state="closed"), dict(head_sha="new"), {}):
+                active.return_value = bool(changed)
+                ws.gh.get_pr.side_effect = [pr, dict(pr, **changed)]
+                with self.assertRaisesRegex(errors.KitError, "not published"):
+                    reviewcmd.cmd_peer_review(args)
             publish.assert_not_called()
 
     def test_a_decision_requires_a_known_item_and_a_completed_review(self):
@@ -313,16 +315,17 @@ class ClarificationTest(unittest.TestCase):
         state = {}
         ws = SimpleNamespace(load_state=lambda: state)
         done = dict(tool="one", head="h", base="b", verdict="approve", finished=True, at=10)
-        for waiting in (dict(questions=["Which report?"]), dict(clarification=True, finished=False)):
+        for waiting in (dict(questions=["Which report?"]), dict(clarification=True, finished=False),
+                        dict(clarification=True, finished=True)):
             batch = [done, dict(waiting, tool="two", head="h", base="b", at=11)]
             runner.save_reviews(state, key, batch)
             self.assertNotIn(key, state.get("reviews", {}))
             self.assertEqual(runner.reviews_for(ws, pr, "b"), batch)
             self.assertEqual(runner.earlier_reviews(ws, dict(pr, head_sha="next"), "b"), batch)
             self.assertFalse(runner.reviews_for(ws, dict(pr, number=2), "b"))
-            final = [done, dict(done, tool="two", clarification=True)]
+            final = [done, dict(done, tool="two")]
             runner.save_reviews(state, key, final)
-            self.assertNotIn(key, state["pending_reviews"])
+            self.assertNotIn(key, state["question_reviews"])
             self.assertEqual(state["reviews"][key], final)
             runner.save_reviews(state, key, batch)
             runner.save_reviews(state, key, [])
@@ -368,14 +371,21 @@ class ClarificationTest(unittest.TestCase):
         self.assertFalse(runner.waiting_for_answers([result], fix, 50, 450))
 
     def test_only_unedited_replies_to_this_reviewers_question_on_this_candidate_apply(self):
-        result = {"head": "a", "base": "b", "tool": "one", "questions": ["Which sample?"]}
+        result = {"head": "a", "base": "b", "tool": "one", "questions": ["Which sample?"], "asked_at": 10}
         def question(comments, **changes):
             candidate = dict(result, **changes)
             return tofix.collect({"pr_head": candidate["head"], "base": candidate["base"]},
                                  [candidate], comments, [], OWNER, AGENT)[0]
         ident = question([])["id"]
-        reply = {"author": AGENT, "body": "kit answer %s: sample B" % ident}
+        reply = {"author": AGENT, "body": "kit answer %s: sample B" % ident, "id": 1, "created_at": 610}
         self.assertEqual(question([reply, reply])["answer"], "sample B")
+        late = dict(reply, id=2, created_at=611, body="kit answer %s: sample C" % ident)
+        self.assertEqual(question([reply, late])["answer"], "sample B")
+        self.assertFalse(question([late])["answer"])
+        decision = dict(request=result, replies=runner.replies_for(result, [reply], AGENT), finished=True)
+        self.assertFalse(runner.stale_evidence(decision, [reply, late], AGENT))
+        for invalid in ([], [dict(reply, edited=True)], [dict(reply, id=2)]):
+            self.assertFalse(runner.verify_replies([decision], invalid, AGENT)[0]["finished"])
         for change in ({"base": "c"}, {"tool": "two"}, {"head": "d"}):
             self.assertFalse(question([reply], **change)["answer"])
         for change in ({"author": "stranger"}, {"edited": True}, {"tampered": True}):
@@ -385,6 +395,64 @@ class ClarificationTest(unittest.TestCase):
 class QuestionSandboxTest(ReviewBase):
     def more_reviewers(self):
         return "option answer-quiet-seconds 0\n"
+
+    def test_one_failed_reassessment_retries_without_reasking_or_rechecking(self):
+        self.trust_tools()
+        sb = self.sb
+        with open(self.tool + ".env", "w") as handle:
+            handle.write("""
+echo call >> "$0.calls"
+case "$(wc -l < "$0.calls" | tr -d ' ')" in
+    1) FAKE_NOTE='\\nQUESTION: Which report?'; FAKE_VERDICT='awaiting evidence' ;;
+    3) exit 1 ;;
+    4) grep -q 'report B' history.md || exit 1; FAKE_NOTE='verified on retry' ;;
+esac
+""")
+        self.addCleanup(os.unlink, self.tool + ".calls")
+        number = self.pr({"app/util.py": "X = 1\n"}, "Retry review")
+        sb.poll()
+        gh = sb.fake("agent")
+        listing = gh.find_comment("org/app", number, tofix.MARKER)
+        gh.add_comment("org/app", number, "kit answer %s: report B" % tofix.open_ids(listing["body"])[0])
+        sb.approve(number)
+        first = sb.poll()
+        self.assertFalse(first["merged"] or first["checked"])
+        retry = sb.poll()
+        self.assertFalse(retry["checked"])
+        self.assertIn("verified on retry", self.review_comment(number))
+        self.assertEqual(len(read_text(self.tool + ".calls").splitlines()), 4)
+        self.assertEqual(retry["merged"], [number])
+
+    def test_a_changed_reply_after_two_reviews_prevents_merge_until_reassessed(self):
+        self.trust_tools()
+        sb = self.sb
+        self.reviewer_says(verdict="awaiting evidence", note="\\nQUESTION: Which report?")
+        number = self.pr({"app/util.py": "X = 1\n"}, "Recheck replies")
+        sb.poll()
+        gh = sb.fake("agent")
+        ids = tofix.open_ids(gh.find_comment("org/app", number, tofix.MARKER)["body"])
+        self.assertEqual(len(ids), 2)
+        first, _ = [gh.add_comment("org/app", number, "kit answer %s: report B" % ident) for ident in ids]
+        self.reviewer_says(verdict="approve", note="checked report B")
+        self.assertFalse(sb.poll()["checked"])
+        self.assertEqual(self.review_comment(number).count("checked report B"), 2)
+        gh.edit_comment(first, "kit answer %s: replacement report" % ids[0])
+        sb.approve(number)
+        actor = "kit-gatekeeper[bot]"
+        auto = sb.kit_run(["runner", "merge-ready", "--repo", "org/app"], sb.dir, actor)
+        manual = sb.kit_run(["merge", "--repo", "org/app", "--pr", str(number)], sb.dir, actor, check=False)
+        self.assertIn("evidence behind a review changed", auto.stdout)
+        self.assertIn("evidence behind a review changed", manual.stderr)
+        with open(self.tool + ".env", "w") as handle:
+            handle.write("""
+grep -q 'No usable reply' history.md || exit 1
+FAKE_NOTE='\\nBLOCKER: required report is missing'
+FAKE_VERDICT=changes
+""")
+        result = sb.poll()
+        self.assertFalse(result["merged"] or result["checked"])
+        self.assertEqual(self.review_comment(number).count("checked report B"), 1)
+        self.assertIn("required report is missing", self.review_comment(number))
 
     def test_only_the_asking_reviewer_returns_and_the_full_check_is_not_repeated(self):
         sb = self.sb

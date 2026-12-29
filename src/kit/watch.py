@@ -257,7 +257,7 @@ def sweep(gh, repo: str, folder: str, command: str, cwd: str, start: Optional[Ca
         if not body or not tofix.open_count(body):
             continue
         ids = tofix.open_ids(body)
-        key = wake_key(head, ids)
+        key = wake_key(head, tofix.open_ids(body, whole_question_batch=True))
         if os.path.exists(started_path(folder, number, key)) or alive(folder, number) or number in live:
             continue
         if claimed_elsewhere(gh, repo, number, me, limit_s):

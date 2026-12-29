@@ -58,6 +58,7 @@ OPEN_LINE = re.compile(r"^Open for the agent: (?P<count>\d+)", re.M)
 HEAD_LINE = "head `%s`"
 STOPPED_LINE = "Loop stopped: the Owner decides."
 QUESTION_LINE = "Awaiting evidence. Reply with"
+QUESTION_WAIT = 600
 TEXT_LIMIT = 400
 ADVICE = ", advice only"
 EARLIER = ", earlier head"
@@ -126,7 +127,8 @@ def collect(record: Dict[str, Any], reviews: List[Dict[str, Any]], comments: Lis
         if owner and done.get("user") == owner and done.get("state") == "CHANGES_REQUESTED":
             add("owner", "Owner request-changes review", done.get("body") or "changes requested (no text)", "review:%s" % done.get("id"))
     answers = agent_answers(comments, agent)
-    replies = agent_answers([c for c in comments if not c.get("edited")], agent) if any(r.get("questions") for r in current) else {}
+    batch = [r for r in current if r.get("questions")]
+    replies = evidence_replies(comments, agent, batch[0].get("asked_at", 0)) if batch else {}
     accepted: Dict[tuple, str] = {}
     rejected: Dict[tuple, tuple] = {}
     for done in review.current(reviews, head, base):
@@ -137,7 +139,8 @@ def collect(record: Dict[str, Any], reviews: List[Dict[str, Any]], comments: Lis
             for found, why in (done.get("rejected_answers") or {}).items():
                 rejected[(tool, found)] = (why, seen.get(found))
     for item in items:
-        item["answer"] = (replies if item["tag"] == "question" else answers).get(item["id"], "")
+        item["answer"] = (replies.get(item["id"], {}).get("text", "") if item["tag"] == "question"
+                          else answers.get(item["id"], ""))
         if spare and item["tag"] == "note":
             item["spare"] = spare
         if item["answer"] and SETTLING.match(item["answer"]) and item["tag"] in ("blocker", "should-fix"):
@@ -303,6 +306,19 @@ def parse_line(line: str) -> Optional[Dict[str, str]]:
     return parts
 
 
+def evidence_replies(comments: List[Dict[str, Any]], agent: str, asked_at: float) -> Dict[str, Dict[str, Any]]:
+    """Bind the displayed answer to the unedited author comment received before this batch expired."""
+    replies = {}
+    for comment in comments:
+        if (not agent or comment.get("author") != agent or comment.get("edited") or comment.get("tampered")
+                or not comment.get("id") or not asked_at
+                or not int(asked_at) <= comment.get("created_at", 0) <= asked_at + QUESTION_WAIT):
+            continue
+        for match in ANSWER.finditer(comment.get("body") or ""):
+            replies[match["id"]] = {"comment": comment.get("id"), "text": short(match["text"])}
+    return replies
+
+
 def agent_answers(comments: List[Dict[str, Any]], agent: str) -> Dict[str, str]:
     """{item id: the agent's latest `kit answer` text}."""
     answers: Dict[str, str] = {}
@@ -325,14 +341,17 @@ def settling_pairs(items: List[Dict[str, Any]], answers: Optional[Dict[str, str]
     return sorted((found_id, plain(text)) for found_id, text in found.items() if SETTLING.match(text))
 
 
-def open_ids(comment_body: str) -> List[str]:
+def open_ids(comment_body: str, *, whole_question_batch: bool = False) -> List[str]:
     """Ids of the items the list shows as still owed by the agent: not ticked, not a spare note, and not answered or the
     answer rejected (a rejected answer keeps its place on the line, so the re-review key does not move; its open id carries
-    a hash of the answer and reason, so each new rejection is a new wake)."""
+    a hash of the answer and reason, so each new rejection is a new wake). The watcher keys a batch on all
+    its questions so a partial reply does not start a second author session."""
     found = []
     for line in (comment_body or "").splitlines():
         parts = parse_line(line)
-        if parts and parts["mark"] == " " and not parts["spare"] and (not parts["answer"] or parts["rejected"]):
+        if parts and whole_question_batch and parts["tag"] == "question":
+            found.append(parts["id"])
+        elif parts and parts["mark"] == " " and not parts["spare"] and (not parts["answer"] or parts["rejected"]):
             found.append(parts["id"] + (":rejected:" + rejection_tag(parts) if parts["rejected"] else ""))
     return found
 

@@ -64,6 +64,20 @@ def pr(number, head=HEAD, author=AGENT):
 
 
 class OpenIdsTest(unittest.TestCase):
+    def test_a_partial_reply_does_not_wake_the_author_twice_for_the_same_questions(self):
+        batch = [item("abc12345", "question"), item("def11111", "question")]
+        gh = FakeGh([pr(1)], {1: listing(batch)})
+        with tempfile.TemporaryDirectory() as folder:
+            def sweep():
+                return watch.sweep(gh, "org/app", folder, "agent", "/", start=lambda job: None, gatekeeper=GATEKEEPER)
+            self.assertEqual(sweep(), [1])
+            batch[0]["answer"] = "report B"
+            gh.lists[1] = listing(batch)
+            self.assertEqual(tofix.open_ids(gh.lists[1]), ["def11111"])
+            self.assertEqual(sweep(), [])
+            gh.lists[1] = listing(batch + [item("abc12346")])
+            self.assertEqual(sweep(), [1])
+
     def test_a_question_wakes_once_and_an_answer_waits_for_the_final_result(self):
         gh = FakeGh([pr(1)], {1: listing([item("abc12345", "question")])})
         body = watch.results_for(gh, "org/app", 1, HEAD, GATEKEEPER)

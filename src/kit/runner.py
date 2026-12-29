@@ -624,16 +624,16 @@ def review_key(pr: Dict[str, Any], base: str) -> str:
 def reviews_for(ws: Workspace, pr: Dict[str, Any], base: str) -> List[Dict[str, Any]]:
     state = ws.load_state()
     key = review_key(pr, base)
-    return state.get("reviews", {}).get(key, state.get("pending_reviews", {}).get(key, []))
+    return state.get("reviews", {}).get(key, state.get("question_reviews", {}).get(key, []))
 
 
 def save_reviews(state: Dict[str, Any], key: str, results: List[Dict[str, Any]]) -> None:
-    """A rolled-back Kit can count one finished reviewer as enough. Hide the entire unfinished batch from it."""
-    for section in ("reviews", "pending_reviews"):
+    """Older versions cannot validate clarification evidence. They must review those revisions themselves."""
+    for section in ("reviews", "question_reviews"):
         state.get(section, {}).pop(key, None)
     if results:
-        pending = any(r.get("questions") or (r.get("clarification") and not r.get("finished")) for r in results)
-        state.setdefault("pending_reviews" if pending else "reviews", {})[key] = results
+        has_questions = any(r.get("questions") or r.get("clarification") for r in results)
+        state.setdefault("question_reviews" if has_questions else "reviews", {})[key] = results
 
 
 def reviewer_setup(host: hostmod.Host, gh: github.GitHub) -> Tuple[review.ToolRunner, bool]:
@@ -760,13 +760,10 @@ def review_history(prior: Dict[str, Any], answers: Dict[str, str], ticks: Option
     return "\n".join(lines + open_lines) + "\n"
 
 
-QUESTION_WAIT = 600
-
-
 def waiting_for_answers(done: List[Dict[str, Any]], fix: Dict[str, Any], quiet: float, now: float) -> bool:
     """Bound the entire batch by its original review timestamps, including after a restart."""
     asked = max((r.get("asked_at", r["at"]) for r in done if r.get("questions")), default=0)
-    if not asked or now >= asked + QUESTION_WAIT:
+    if not asked or now >= asked + tofix.QUESTION_WAIT or any(r.get("retry") for r in done):
         return False
     return any(not item["answer"] for item in fix["items"] if item["tag"] == "question") or now < fix["last_answer"] + quiet
 
@@ -780,8 +777,21 @@ def review_reference(ws: Workspace, base: str) -> str:
     return "\nREADME diagram on the target (apply any proposed edits from diff.patch):\n" + diagram[0] + "\n"
 
 
-def replies_for(items: List[Dict[str, Any]], reviewer: str) -> Dict[str, str]:
-    return {item["id"]: item["answer"] for item in items if item["tool"] == reviewer}
+def replies_for(request: Dict[str, Any], comments: List[Dict[str, Any]], agent: str) -> Dict[str, Any]:
+    replies = tofix.evidence_replies(comments, agent, request["asked_at"])
+    return {key: replies.get(key) for key, text in review_findings(request).items() if text.startswith("question: ")}
+
+
+def stale_evidence(result: Dict[str, Any], comments: List[Dict[str, Any]], agent: str) -> bool:
+    request = result.get("request")
+    return bool(request and result.get("replies") != replies_for(request, comments, agent))
+
+
+def verify_replies(results: List[Dict[str, Any]], comments: List[Dict[str, Any]], agent: str) -> List[Dict[str, Any]]:
+    """Withdraw a verdict if its supporting comment changed while any reviewer was working."""
+    return [dict(r, finished=False, counts=False, verdict="", text="", accepted_skips=[], accepted_answers=[],
+                 why="the evidence reply changed during review") if stale_evidence(r, comments, agent) else r
+            for r in results]
 
 
 def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], settings: Settings,
@@ -795,8 +805,12 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
         return []
     base = record["base"]
     key = review_key(pr, base)
-    done = reviews_for(ws, pr, base)
-    fix = to_fix_state(ws, pr, record, done, settings)
+    agent = settings.role_login("agent")
+    comments = pr_comments(ws, pr["number"])
+    done = verify_replies(reviews_for(ws, pr, base), comments, agent)
+    done = [dict(r["request"], retry=True) if r.get("request") and not r.get("finished")
+            and not r["request"].get("retry") else r for r in done]
+    fix = to_fix_state(ws, pr, record, done, settings, comments)
     pending = {r["tool"] for r in done if r.get("questions")}
     complete_batch = len(done) == len(rows)
     if pending and complete_batch:
@@ -840,8 +854,8 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
         may_ask = False
         if clarification:
             changes = ""
-            replies = replies_for(fix["items"], row.name)
-            evidence_replies = {k: v or "No usable reply before the deadline." for k, v in replies.items()}
+            replies = replies_for(prior, comments, agent)
+            evidence_replies = {k: v["text"] if v else "No usable reply before the deadline." for k, v in replies.items()}
             history = review_history(prior, evidence_replies, fix["ticks"])
         elif changes is None:
             earlier = ws.gh.find_comment(ws.repo, pr["number"], tofix.MARKER, ws.gh.login)
@@ -870,11 +884,7 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
             if clarification:
                 if not current_review_target(ws, pr, base):
                     return done
-                refreshed = to_fix_state(ws, pr, record, done, settings)
-                if replies_for(refreshed["items"], row.name) != replies:
-                    result = review.failed_review(row, pr, base, "the evidence reply changed during review")
-                result["clarification"] = True
-                result["replies"] = replies
+                result.update(clarification=True, request=prior, replies=replies)
             result.update(policy=policy, answers=answers, answered=dict(pairs), **({"retest": note} if note else {}))
             record_decisions(result, prior if changes is not None else {})
             if guide_problem:
@@ -882,9 +892,12 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
             results.append(result)
             saved = results + [r for r in done if r.get("questions") and not any(x["tool"] == r["tool"] for x in results)]
             if len(saved) == len(rows):
+                asked_at = time.time()
                 for answer in saved:
                     if answer.get("questions"):
-                        answer.setdefault("asked_at", time.time())
+                        answer.setdefault("asked_at", asked_at)
+                if len(results) == len(rows) and any(r.get("request") for r in saved):
+                    results = saved = verify_replies(saved, pr_comments(ws, pr["number"]), agent)
             ws.update_state(lambda state: save_reviews(state, key, saved))
         finally:
             shutil.rmtree(packet, ignore_errors=True)
@@ -1129,7 +1142,7 @@ def earlier_reviews(ws: Workspace, pr: Dict[str, Any], base: str) -> List[Dict[s
     with no review, so failed checks in a row still carry the items."""
     current = review_key(pr, base)
     state = ws.load_state()
-    stored = {**state.get("pending_reviews", {}), **state.get("reviews", {})}
+    stored = {**state.get("question_reviews", {}), **state.get("reviews", {})}
     found = [done for key, done in stored.items() if key.startswith("%d:" % pr["number"]) and key != current and done]
     return max(reversed(found), key=lambda batch: max(r.get("at", 0) for r in batch), default=[])
 
@@ -1343,6 +1356,10 @@ def merge(ws: Workspace, number: int, settings: Optional[Settings] = None, recor
         latest = gh.get_pr(ws.repo, number)
         rollout.require(latest["state"] == "open" and latest["head_sha"] == pr["head_sha"]
                         and latest["base"] == ws.target, "pin changed during verification")
+    if any(r.get("request") for r in reviews):
+        latest_comments = pr_comments(ws, number)
+        if any(stale_evidence(r, latest_comments, settings.role_login("agent")) for r in reviews):
+            raise errors.KitError("PR #%d: the evidence behind a review changed. Reassess before merging." % number)
     ws.push("%s:refs/heads/%s" % (commit, ws.target))
     if isinstance(gh, github.FakeGitHub):
         gh.close_pr(ws.repo, number, merged=True)
