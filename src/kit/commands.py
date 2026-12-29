@@ -1,5 +1,6 @@
 """The kit's commands. Each is registered once with its summary, a runnable example and its options."""
 import argparse
+import contextlib
 import getpass
 import json
 import os
@@ -718,7 +719,9 @@ def cmd_release_probe(args) -> int:
     machine = hostmod.load()
     if machine.role_of_current_user() != "gatekeeper":
         raise errors.KitError("release probe requires the Gatekeeper")
-    print(json.dumps(releasehost.probe(machine, github.for_role("gatekeeper", machine.github()), load(releasehost.POLICY))))
+    with contextlib.redirect_stdout(sys.stderr):
+        record = releasehost.probe(machine, github.for_role("gatekeeper", machine.github()), load(releasehost.POLICY))
+    print(json.dumps(record))
     return 0
 
 

@@ -1,4 +1,6 @@
 """Exercise the release with a local Agent, GitHub, Gatekeeper, reviewer and service fixture."""
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -10,7 +12,7 @@ from pathlib import Path
 from unittest import mock
 
 from harness import SandboxTest, git, pyz
-from kit import errors, host, lockfile, releasehost, rollout, runner, tofix
+from kit import commands, errors, host, lockfile, releasehost, rollout, runner, tofix
 from kit.settings import load_text
 from proofs.release_door import DOOR, python39_shim, scratch_files
 from verify import REPO, GATEKEEPER
@@ -21,6 +23,26 @@ option release-repos org/app
 option release-hosts wsl-a
 """
 POLICY = load_text("role owner github=owner\nrole agent github=agent\n" + OPTIONS + DOOR)
+
+
+class ProbeOutputTest(unittest.TestCase):
+    def test_pin_warning_does_not_pollute_the_updaters_json(self):
+        warning = "main: GitHub has no push record for the Owner override abc123"
+        machine = mock.Mock()
+        machine.role_of_current_user.return_value = "gatekeeper"
+
+        def noisy_probe(*args):
+            print(warning, flush=True)
+            return record
+
+        for record in ({"tag": "release-2"}, {}):
+            output, diagnostics = io.StringIO(), io.StringIO()
+            with mock.patch.object(host, "load", return_value=machine), mock.patch.object(commands, "load", return_value=POLICY), \
+                    mock.patch.object(commands.github, "for_role"), mock.patch.object(releasehost, "probe", noisy_probe), \
+                    contextlib.redirect_stdout(output), contextlib.redirect_stderr(diagnostics):
+                self.assertEqual(commands.cli.main(["host", "release-probe"]), 0)
+            self.assertEqual(json.loads(output.getvalue()), record)
+            self.assertIn(warning, diagnostics.getvalue())
 
 
 class ApprovalTest(unittest.TestCase):
