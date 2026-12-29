@@ -1,4 +1,4 @@
-"""The comment check (`option no-comments on`): new code comments in changed files fail it.
+"""The comment check (on by default): new code comments in changed files fail it.
 
 Only lines this change adds count, so old comments never block a PR; in the working tree, a new file that is not
 committed yet counts whole. Python is read with tokenize, so a `#` inside a string is not a comment. Other languages
@@ -26,7 +26,7 @@ CODING = re.compile(r"^#.*coding[:=]")
 
 
 def is_on(settings: Settings) -> bool:
-    return settings.option(OPTION) == "on"
+    return settings.option(OPTION) != "off"
 
 
 def is_pragma(comment: str) -> bool:

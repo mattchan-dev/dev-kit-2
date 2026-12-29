@@ -207,13 +207,16 @@ def introduction(title: str, summary: str, previous: str, description: Optional[
 def build_body(title: str, summary: str, session: str, plans: List[str], habits: List[str], previous: str,
                extra_marks: Optional[List[str]] = None, evidence: Optional[List[str]] = None,
                kit_marks: Optional[Dict[str, Tuple[str, str]]] = None, hint_lines: Optional[List[str]] = None,
-               kit_made: str = "", description: Optional[str] = None, technical_details: Optional[str] = None) -> str:
+               kit_made: str = "", description: Optional[str] = None, technical_details: Optional[str] = None,
+               evidence_only_pr: bool = False) -> str:
     """The PR body. Its first line is the summary (after the Runner's sign-off link, which an update keeps); an update
     without --summary keeps the open PR's own summary line."""
     agent_marks = preflight.kit_made(habits, kit_made) if kit_made else {}
     agent_marks.update(preflight.parse_marks(previous))
     agent_marks.update(preflight.parse_marks("\n".join("- " + m for m in extra_marks or [])))
     decided = marksmod.decide(agent_marks, kit_marks or {})
+    if evidence_only_pr:
+        habits = preflight.pr_habits(habits, decided)
     link, previous = preflight.split_sign_off_link(previous or "")
     intro = introduction(title, summary, previous, description, technical_details)
     parts = ([link, ""] if link else []) + [intro, "", session]
@@ -262,7 +265,7 @@ def run(root: str, settings: Settings, summary: str = "", title: str = "", sessi
         extra = sorted(p for p in edited if p not in (kit_made_paths or []) and not p.startswith(generate.CHANGELOG_DIR + "/"))
         if extra:
             raise errors.KitError("a PR the kit opens for itself may change only %s, but this branch also changes %s; open it with "
-                                  "`kit pr` and mark each habit yourself" % (", ".join(kit_made_paths or []) or "its changelog entry",
+                                  "`kit pr` and report the evidence and any exceptions" % (", ".join(kit_made_paths or []) or "its changelog entry",
                                                                              ", ".join(extra)))
     for area in generate.overview_areas(root):
         if area["file"] in edited:
@@ -287,7 +290,9 @@ def run(root: str, settings: Settings, summary: str = "", title: str = "", sessi
     title = title or summary.strip().split("\n")[0] or gitutil.out(["log", "--reverse", "--format=%s", "%s..HEAD" % base], cwd=root).split("\n")[0]
     if push:
         gitutil.run(["push", "-q", "-u", "origin", "HEAD:refs/heads/%s" % branch], cwd=root, env=gh.git_env())
-    habits = preflight.habits_from(gitutil.show(base, "PREFLIGHT.md", cwd=root))
+    policy = gitutil.show(base, "PREFLIGHT.md", cwd=root)
+    habits = preflight.habits_from(policy)
+    evidence_only_pr = not kit_made and preflight.evidence_only(policy)
     head = "%s:%s" % (gh.login, branch)
     existing = gh.find_pr(repo, head)
     drive = proofs.load_summary(root)
@@ -315,7 +320,7 @@ def run(root: str, settings: Settings, summary: str = "", title: str = "", sessi
             kit_marks[marksmod.PROOF] = (status, "%s: evidence %s" % (reason, evidence_link))
         body = build_body(title, summary, session_line(session, root if kit_made else ""), plans, habits, previous, marks,
                           proofs.body_section(drive, fresh, comment_url) + (note or []) + kit_lines, kit_marks, marksmod.hints(found), kit_made,
-                          description, technical_details)
+                          description, technical_details, evidence_only_pr)
         return proofs.with_runner_results(body, results) if results else body
 
     body = body_for()
@@ -328,5 +333,5 @@ def run(root: str, settings: Settings, summary: str = "", title: str = "", sessi
         error = str(evidence["error"])
         body = body_for(note=[error[:1].upper() + error[1:] + ". `kit pr` still opened the PR.", ""])
         open_or_update(gh, repo, head, targets[0], title, body, check_habits)
-    unmarked = preflight.check_body(body, habits)
+    unmarked = preflight.check_body(body, habits, evidence_only_pr=evidence_only_pr)
     return {"number": number, "repo": repo, "unmarked": unmarked, "updated": updated, "evidence": evidence_note(evidence)}

@@ -62,11 +62,11 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.8
 
 - `kit/lockfile.py`: `kit.lock`: kit checksum and each host's public key.
 
-- `kit/marks.py`: `kit marks`: every mark the kit proves from evidence (an applied Feature proof mark names each feature it proves, so the Runner keeps running the ones the author named); `kit pr` previews it, the Runner writes it into the PR body; it also hints "consider a ... row" when the diff shows a habit's trigger and no row covers it, asks for the design line when the PR adds no plan, and asks why each new prose rule cannot be a check. A feature row new in the PR counts from the author's proof once the Runner has checked it (`author_judged`); otherwise the line says why.
+- `kit/marks.py` computes the facts shown by `kit marks`, `kit pr` and the Runner. It keeps named features, properties and models distinct across revisions. It suggests useful checks and asks about added prose rules. The Runner checks posted evidence for new feature rows.
 
 - `kit/migrate.py`: what `kit install` does with content that is already there: tickets, the backlog table, a hand-written overview, an undated changelog and 1.x settings files move, relative links follow, and the rest is named in the notes; it holds the `Plan` that the dry run and the real run share.
 
-- `kit/nocomments.py`: the comment check (tool pragmas are not comments).
+- `kit/nocomments.py`: checks added code comments by default. It allows tool pragmas and respects an explicit `option no-comments off` on the target.
 
 - `kit/osusers.py`: the only place that looks up OS users, their homes and admin rights; `KIT_FAKE_OS_USERS` replaces the machine's answers in kit's own tests, and kit refuses that file unless the user running kit owns it and nobody else can write it; every fake user record is checked when the file is read and needs a whole-number uid and gid and a home.
 
@@ -78,7 +78,7 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.8
 
 - `kit/prcmd.py`: opens and updates PRs. The first line of `--summary` supplies the changelog entry and default title. Without a summary, a new PR takes the first commit's title. Only `--title` renames an open PR. Testing and evidence links to the author's published output and the Runner's comments for the current head and base. The sign-off link stays above the summary, ELI10 section from `--description` and optional `--technical-details`. Updates retain omitted sections. The Agent must have a commit first and creates changelog and overview commits under its own name. All PRs use `open_or_update`, which checks the preflight list for automated PRs. An upgrade can change only kit.pyz and kit.lock plus the changelog. The `--feature` flag runs the named proof and adds its mark. A fresh `kit test-drive` supplies the evidence ref on the fork and one `kit:author-evidence` comment.
 
-- `kit/preflight.py`: the PR body's sign-off link line, habit marks (read only from the PR body's preflight section), sign-off box (with a plain "Peer review: N rounds" line, never a tick box; optional `override` and `info` lines never hold the merge).
+- `kit/preflight.py`: the PR body's sign-off link line, ordinary PR results and exceptions, the full one-way checklist, sign-off box (with a plain "Peer review: N rounds" line, never a tick box; optional `override` and `info` lines never hold the merge).
 
 - `kit/proofcmd.py`: `kit test-drive` (touched features by default, `--all` for every one), `kit verify`, `kit flaky`, `kit report tests`, `kit report hotspots`, `kit ios ...` (release 2).
 

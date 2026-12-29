@@ -1,6 +1,6 @@
-# Preflight: good habits
+# Preflight: evidence and exceptions
 
-Kit-managed and owner-only. Every PR marks each habit **applied**, **not used**, **skipped** with a reason, or **waived**; the kit sets the marks it can prove and `kit marks` says why.
+Kit-managed and owner-only. On ordinary PRs, show what changed and the evidence. Kit reports what it can check, including **not used**. Mark exceptions **skipped** or **waived** with a reason. One-way requests still mark every habit.
 
 1. **Plan and design first:** make the mistake impossible in code or structure; a new feature, data or API change, one-way door or anything the Owner asks to plan starts with a plan in `docs/plans/`.
 2. **Every correction becomes a check:** a fix that could recur is covered by a test, lint or rule; a small change to an existing test counts the same as a new one.
