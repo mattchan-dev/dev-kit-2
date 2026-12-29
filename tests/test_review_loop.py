@@ -330,8 +330,13 @@ FAKE_VERDICT=changes
         issue = tofix.item_id("blocker", owner.get_pr("org/app", number)["head_sha"] + ":test", "check retry")
         self.assertIn(issue, listing["body"])
         owner.edit_comment(listing["id"], listing["body"].replace("[ ] `" + issue, "[x] `" + issue))
+        comment = owner.add_comment("org/app", number, "Which units?")
+        request = tofix.item_id("owner", "comment:%s" % comment)
+        sb.kit_run(["answer", request, "millimetres in report B"], sb.agent, "agent")
         with open(self.tool + ".env", "w") as handle:
             handle.write("""
+grep -Fq 'Owner request %s: Which units?' history.md || exit 1
+grep -Fq 'Author: millimetres in report B' history.md || exit 1
 open=$(sed -n '/^Open findings/,$p' history.md)
 echo "$open" | grep -q 'show units' || exit 1
 if grep -q 'Previous review by test ' history.md; then
@@ -342,7 +347,7 @@ else
     echo "$open" | grep -q 'check retry' || exit 1
     FAKE_NOTE='both outstanding'
 fi
-""")
+""" % request)
         sb.commit({"app/util.py": "X = 2\n"}, "Add units")
         sb.open_pr("Check units")
         sb.poll()

@@ -798,7 +798,9 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
             history = review_history(prior, fix["answers"], fix["ticks"])
             for item in fix["items"]:
                 if item["tag"] == "owner" and not fix["ticks"].get(item["id"]):
-                    history += "Owner request: %s\n" % item["text"]
+                    history += "Owner request %s: %s\n" % (item["id"], item["text"])
+                    if item["answer"]:
+                        history += "  Author: %s\n" % item["answer"]
         packet = runas.shared_dir("kit-review-")
         try:
             review.write_packet(packet, diff, rules, evidence, pr.get("body") or "", history, guide, author_evidence, changes)
