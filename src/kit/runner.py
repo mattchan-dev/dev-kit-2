@@ -868,7 +868,9 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
             history = review_history(prior, fix["answers"], fix["ticks"])
             for item in fix["items"]:
                 if item["tag"] == "owner" and not fix["ticks"].get(item["id"]):
-                    history += "Owner request: %s\n" % item["text"]
+                    history += "Owner request %s: %s\n" % (item["id"], item["text"])
+                    if item["answer"]:
+                        history += "  Author: %s\n" % item["answer"]
         packet = runas.shared_dir("kit-review-")
         try:
             reference = review_reference(ws, base) if changes is None and not release_pin else ""
@@ -904,11 +906,17 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
     return results
 
 
-def current_review_target(ws: Workspace, pr: Dict[str, Any], base: str) -> Optional[Dict[str, Any]]:
+def current_review_target(ws: Workspace, pr: Dict[str, Any], base: str,
+                          summary: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
     """Recheck the live candidate and host after a potentially long review."""
     current = ws.gh.get_pr(ws.repo, pr["number"])
-    if (current["state"] != "open" or current["head_sha"] != pr["head_sha"]
-            or current.get("base") != pr.get("base") or current.get("base_sha") != base or not active_host(ws)):
+    if current["state"] != "open" or current["head_sha"] != pr["head_sha"] or current.get("base") != pr.get("base"):
+        return None
+    if current.get("base_sha") != base:
+        if summary is not None:
+            summary.setdefault("waiting", []).append({"pr": pr["number"], "why": "%s moved, recheck next poll" % ws.target})
+        return None
+    if not active_host(ws):
         return None
     return current
 
@@ -1689,7 +1697,7 @@ def check_pr(ws: Workspace, host: hostmod.Host, number: int, merge_ready: bool) 
         elif record.get("ok") and review.reviewers(settings):
             runner_fn, isolated = reviewer_setup(host, gh)
             reviews = peer_review(ws, pr, record, settings, runner_fn, isolated)
-        current = current_review_target(ws, pr, base)
+        current = current_review_target(ws, pr, base, summary)
         if not current:
             return summary
         if reviews:
