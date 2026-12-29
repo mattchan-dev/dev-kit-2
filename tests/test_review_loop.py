@@ -381,6 +381,8 @@ class ClarificationTest(unittest.TestCase):
         result = {"tool": "one", "at": 100, "questions": ["Which sample?"]}
         item = {"tag": "question", "answer": ""}
         fix = {"items": [item], "last_answer": 400}
+        self.assertTrue(runner.waiting_for_answers([result], fix, 50, 1000))
+        result["asked_at"] = 100
         self.assertTrue(runner.waiting_for_answers([result], fix, 50, 699))
         self.assertFalse(runner.waiting_for_answers([result], fix, 50, 700))
         item["answer"] = "Sample B"
@@ -412,6 +414,43 @@ class ClarificationTest(unittest.TestCase):
 class QuestionSandboxTest(ReviewBase):
     def more_reviewers(self):
         return "option answer-quiet-seconds 0\noption review-rounds 4\n"
+
+    def test_answer_window_starts_with_publication_and_survives_a_lost_acknowledgment(self):
+        self.trust_tools()
+        self.reviewer_says(verdict="awaiting evidence", note="\\nQUESTION: Which report?")
+        sb = self.sb
+        sb.poll()
+        number = self.pr({"app/util.py": "X = 1\n"}, "Delayed publication")
+        actor = "kit-gatekeeper[bot]"
+        gh = sb.fake(actor)
+        with patch.dict(os.environ, sb.env(actor), clear=True):
+            ws = runner.Workspace("org/app", gh, host.load())
+            with patch.object(runner, "time", wraps=time) as clock, patch.object(review, "time", clock):
+                clock.time.return_value = time.time() - 700
+                with patch.object(runner, "post_to_fix", side_effect=InterruptedError), self.assertRaises(InterruptedError):
+                    runner.check_pr(ws, ws.host, number, False)
+            self.assertIsNone(gh.find_comment(ws.repo, number, tofix.MARKER))
+            post = gh.upsert_comment
+            def lose_acknowledgment(repo, pr, marker, body):
+                ident = post(repo, pr, marker, body)
+                if marker == tofix.MARKER:
+                    raise InterruptedError()
+                return ident
+            with patch.object(gh, "upsert_comment", lose_acknowledgment), self.assertRaises(InterruptedError):
+                runner.check_pr(ws, ws.host, number, False)
+            listing = gh.find_comment(ws.repo, number, tofix.MARKER)
+            ids = tofix.open_ids(listing["body"])
+            self.assertEqual(len(ids), 2)
+            published = next(c["created_at"] for c in gh.list_comments(ws.repo, number) if c["id"] == listing["id"])
+            pr = gh.get_pr(ws.repo, number)
+            for _ in range(2):
+                self.assertFalse(sb.poll()["checked"])
+                reviews = runner.reviews_for(ws, pr, ws.tip())
+                self.assertEqual([r["asked_at"] for r in reviews], [published, published])
+            sb.fake("agent").add_comment(ws.repo, number, "\n".join("kit answer %s: report B" % i for i in ids))
+            self.reviewer_says(verdict="approve", note="answered after restart")
+            self.assertFalse(sb.poll()["checked"])
+            self.assertEqual(self.review_comment(number).count("answered after restart"), 2)
 
     def interrupt_reviewer(self, number, reviewer):
         sb = self.sb

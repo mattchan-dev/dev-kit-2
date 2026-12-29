@@ -761,9 +761,11 @@ def review_history(prior: Dict[str, Any], answers: Dict[str, str], ticks: Option
 
 
 def waiting_for_answers(done: List[Dict[str, Any]], fix: Dict[str, Any], quiet: float, now: float) -> bool:
-    """Bound the entire batch by its original review timestamps, including after a restart."""
-    asked = max((r.get("asked_at", r["at"]) for r in done if r.get("questions")), default=0)
-    if not asked or now >= asked + tofix.QUESTION_WAIT or any(r.get("retry") for r in done):
+    """Give the author a full window from publication, even if the first post was interrupted."""
+    asked = max((r.get("asked_at", 0) for r in done if r.get("questions")), default=0)
+    if not asked:
+        return True
+    if now >= asked + tofix.QUESTION_WAIT or any(r.get("retry") for r in done):
         return False
     return any(not item["answer"] for item in fix["items"] if item["tag"] == "question") or now < fix["last_answer"] + quiet
 
@@ -915,13 +917,8 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
             finished.add(row.name)
             outstanding.pop(row.name, None)
             saved = results + list(outstanding.values())
-            if len(saved) == len(rows):
-                asked_at = time.time()
-                for answer in saved:
-                    if answer.get("questions"):
-                        answer.setdefault("asked_at", asked_at)
-                if len(results) == len(rows) and any(r.get("request") for r in saved):
-                    results = saved = verify_replies(saved, pr_comments(ws, pr["number"]), agent)
+            if len(results) == len(rows) and any(r.get("request") for r in saved):
+                results = saved = verify_replies(saved, pr_comments(ws, pr["number"]), agent)
             ws.update_state(lambda state: save_reviews(state, key, saved))
         finally:
             shutil.rmtree(packet, ignore_errors=True)
@@ -1189,9 +1186,18 @@ def review_round(ws: Workspace, pr: Dict[str, Any]) -> int:
     return mine[-1] + 1 if mine else max(1, len(heads))
 
 
-def post_to_fix(ws: Workspace, pr: Dict[str, Any], state: Dict[str, Any]) -> None:
-    ws.gh.upsert_comment(ws.repo, pr["number"], tofix.MARKER,
-                         tofix.render(state["items"], state["ticks"], pr["head_sha"], state["round"], state["limit"], state["stopped"]))
+def post_to_fix(ws: Workspace, pr: Dict[str, Any], state: Dict[str, Any],
+                reviews: List[Dict[str, Any]], comments: List[Dict[str, Any]]) -> None:
+    body = tofix.render(state["items"], state["ticks"], pr["head_sha"], state["round"], state["limit"], state["stopped"])
+    comment_id = ws.gh.upsert_comment(ws.repo, pr["number"], tofix.MARKER, body)
+    unpublished = [r for r in reviews if r.get("questions") and not r.get("asked_at")]
+    if unpublished:
+        published = next((c["created_at"] for c in comments if c.get("id") == comment_id and not c.get("edited")
+                          and c.get("author") == ws.gh.login and c.get("body") == body), time.time())
+        for result in unpublished:
+            result["asked_at"] = published
+        key = review_key(pr, unpublished[0]["base"])
+        ws.update_state(lambda saved: save_reviews(saved, key, reviews))
 
 
 def count_round(state: Dict[str, Any], pr: Dict[str, Any], entry: str = "", seen: Optional[float] = None) -> None:
@@ -1728,7 +1734,7 @@ def check_pr(ws: Workspace, host: hostmod.Host, number: int, merge_ready: bool) 
             comments = pr_comments(ws, number)
         refresh_marks(ws, pr, record, reviews, settings)
         fix = to_fix_state(ws, pr, record, reviews, settings, comments)
-        post_to_fix(ws, pr, fix)
+        post_to_fix(ws, pr, fix, reviews, comments)
         post_sign_off(gh, repo, pr, record, settings.role_login("owner"), reviews,
                       tofix.loop_sign_off(fix) + review_extra(pr, record, reviews, settings, fix),
                       results=proofs.runner_results(repo, gh.login, number, record, comments) or "No Runner results are available for this revision.",
