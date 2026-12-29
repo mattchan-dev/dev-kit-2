@@ -207,6 +207,80 @@ class ApprovalTest(unittest.TestCase):
                 apply(data)
 
 
+    def test_mac_dashboard_must_be_live_even_after_a_clean_exit(self):
+        for status in ("0", "(never exited)"):
+            job = "state = running\npid = 456\nlast exit code = " + status
+            listener = mock.Mock(stdout=b"456\n")
+            results = [mock.Mock(stdout=job), listener, mock.Mock(stdout=b"token needed\n403"), listener]
+            with mock.patch.object(releasehost.subprocess, "run", side_effect=results):
+                releasehost.check_execution("macos", "dashboard", ["fixture"])
+            with mock.patch.object(releasehost.subprocess, "run", return_value=mock.Mock(stdout=job.replace("running", "waiting"))):
+                with self.assertRaisesRegex(errors.KitError, "not running"):
+                    releasehost.check_execution("macos", "dashboard", ["fixture"])
+
+    def test_mac_dashboard_requires_a_stable_responding_replacement_after_pin_change(self):
+        running = "state = running\npid = 456\nlast exit code = 75\n"
+
+        def check(output=running, uptime="02:00", response=b"token needed\n403", before=b"456\n", after=b"456\n"):
+            owners = iter([before, after])
+            def probe(command, **kwargs):
+                if command == ["fixture"]:
+                    return mock.Mock(stdout=output)
+                if command[0] == "/bin/ps":
+                    self.assertIn("456", command)
+                    return mock.Mock(stdout=uptime)
+                if command[0] == "/usr/sbin/lsof":
+                    self.assertIn("456", command)
+                    self.assertIn("-iTCP@127.0.0.1:8765", command)
+                    return mock.Mock(stdout=next(owners))
+                self.assertEqual(command[0], "/usr/bin/curl")
+                self.assertEqual(command[-1], "http://127.0.0.1:8765/")
+                return mock.Mock(stdout=response)
+            with mock.patch.object(releasehost.subprocess, "run", side_effect=probe) as commands:
+                releasehost.check_execution("macos", "dashboard", ["fixture"])
+                self.assertEqual([Path(call.args[0][0]).name for call in commands.call_args_list],
+                                 ["fixture", "ps", "lsof", "curl", "lsof"])
+
+        for status in ("75", "75: EX_TEMPFAIL"):
+            job = running.replace("75", status)
+            check(job)
+            check(job.replace("code", "status"), "1-00:00:03")
+            for change in (dict(before=b"457\n"), dict(after=b"457\n"), dict(uptime="01:59"), dict(response=b"unrelated\n403")):
+                with self.subTest(status=status, change=change), self.assertRaises(errors.KitError):
+                    check(job, **change)
+            with mock.patch.object(releasehost.subprocess, "run", return_value=mock.Mock(stdout=job)), self.assertRaises(errors.KitError):
+                releasehost.check_execution("macos", "poll", ["fixture"])
+        for change in (dict(output=running.replace("running", "waiting")), dict(output=running.replace("pid = 456", "")),
+                       dict(output=running.replace("75", "1")), dict(output=running + "last terminating signal = 9"),
+                       dict(output=running.replace("75", "78: EX_CONFIG")), dict(output=running.replace("75", "750")),
+                       dict(uptime="unknown"), dict(response=b"token needed\n200")):
+            with self.subTest(change=change), self.assertRaises(errors.KitError):
+                check(**change)
+
+    def test_dashboard_timeout_rolls_back_and_a_healthy_retry_installs(self):
+        data = Path(pyz("release-2")).read_bytes()
+        plan = self.plan._replace(checksum=lockfile.checksum(data))
+        old = Path(pyz("release-1")).read_bytes()
+        running = mock.Mock(stdout="state = running\npid = 456\nlast exit code = 75: EX_TEMPFAIL")
+        uptime = mock.Mock(stdout="05:00")
+        listener = mock.Mock(stdout=b"456\n")
+        results = [running, uptime, listener, subprocess.TimeoutExpired("curl", 5),
+                   running, uptime, listener, mock.Mock(stdout=b"token needed\n403"), listener]
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(releasehost.subprocess, "run", side_effect=results):
+            installed, receipt = Path(folder, "launcher"), Path(folder, "receipt")
+            installed.write_bytes(old)
+
+            def verify_dashboard():
+                releasehost.check_execution("macos", "dashboard", ["fixture"])
+
+            with self.assertRaisesRegex(errors.KitError, "health check"):
+                releasehost.apply(plan, data, str(installed), str(receipt), verify_dashboard)
+            self.assertEqual(installed.read_bytes(), old)
+            self.assertFalse(receipt.exists())
+            releasehost.apply(plan, data, str(installed), str(receipt), verify_dashboard)
+            self.assertEqual(installed.read_bytes(), data)
+            self.assertEqual(receipt.read_text(), plan.identity)
+
     def test_failed_last_job_is_unhealthy_even_when_scheduled(self):
         for system, output in (("macos", "last exit code = 1"), ("linux", "exit-code")):
             with mock.patch.object(releasehost.subprocess, "run", return_value=mock.Mock(stdout=output)):

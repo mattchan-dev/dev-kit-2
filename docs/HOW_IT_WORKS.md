@@ -93,6 +93,8 @@ Some actions cost money or can't be taken back: publishing a release, a paid ser
 A kit release is one such door. After the Owner's yes, the release's tests run once more (the dashboard shows them), the Gatekeeper tags the release, and GitHub then builds kit.pyz and publishes it, but only if it is exactly the file the Owner said yes to. A tag made outside the door is published only when the Owner starts the publish by hand.
 For enrolled projects, `kit release` lists the exact build, projects and computers in one request. One yes lets each project take that build after its checks and reviews pass. Extra changes need separate approval. The computers wait for every project to finish before updating. See [one-time setup](setup/doors-and-review.md#one-approval-for-enrolled-projects).
 
+On a Mac, the dashboard exits with code 75 when the project switches Kit versions. The updater accepts that restart once the replacement has run for two minutes, owns the dashboard port and answers a local request. A failed check rolls back the launcher and the scheduled updater can retry. A Mac enrolled with release 16 needs an administrator to refresh its separate updater once. Updating the launcher alone leaves the old check in place.
+
 
 Every reviewer must approve an automatic Kit upgrade, even one who normally only gives advice. The proposal shows the checksum verified for both the published file and the copy in the project. If a reviewer asks for proof, the agent can answer without changing the file. Kit asks the reviewer to check only the outstanding concerns, the answers and any problems introduced by a new edit. The upgrade waits for approval.
 
