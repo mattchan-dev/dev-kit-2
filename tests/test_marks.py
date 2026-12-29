@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import unittest
 
-from harness import Sandbox, git
+from harness import SandboxTest, git
 
 from kit import doors, generate, marks, nocomments, preflight, settings
 
@@ -476,14 +476,7 @@ MARKS = ["Every correction becomes a check: applied: tested", "Clean up old patt
          "No comments: applied: none added", "Plan and design first: applied: small change, design in the code"]
 
 
-class RunnerMarksTest(unittest.TestCase):
-    def setUp(self):
-        self.sb = Sandbox()
-
-    def tearDown(self):
-        if not os.environ.get("KIT_KEEP_SANDBOX"):
-            self.sb.cleanup()
-
+class RunnerMarksTest(SandboxTest):
     def body(self, number):
         return self.sb.fake("x").get_pr("org/app", number)["body"]
 
@@ -553,6 +546,9 @@ class RunnerMarksTest(unittest.TestCase):
         number = sb.open_pr("Change setting", marks=["Feature proof with evidence: skipped: no feature"])
         self.assertIn("comment check found 1 new comment", self.body(number))
         self.assertEqual(sb.poll()["checked"], [{"pr": number, "ok": False}])
+        status = sb.fake("x").find_comment("org/app", number, "<!-- kit:status -->")["body"]
+        self.assertIn("FAIL **comments**", status)
+        self.assertIn("app/util.py:1: new comment", status)
 
     def test_a_new_comment_fails_the_instant_check_and_skips_the_mark(self):
         sb = self.sb
@@ -564,6 +560,19 @@ class RunnerMarksTest(unittest.TestCase):
         out = sb.kit_run(["marks"], sb.agent, "agent").stdout
         self.assertIn("No comments", out)
         self.assertIn("skipped: kit: the comment check found 1 new comment", out)
+
+
+class TargetCommentExceptionTest(SandboxTest):
+    extra_settings = "option no-comments off\n"
+
+    def test_a_comment_only_change_passes_under_the_target_exception(self):
+        sb = self.sb
+        sb.branch("explanation")
+        sb.commit({"app/main.py": "print('hello')  # explain\n"}, "Explain the greeting")
+        number = sb.open_pr("Explain the greeting", marks=["Feature proof with evidence: skipped: no behavior change"])
+        self.assertEqual(sb.poll()["checked"], [{"pr": number, "ok": True}])
+        body = sb.fake("x").get_pr("org/app", number)["body"]
+        self.assertIn("No comments: not used: kit: the target sets option no-comments off", body)
 
 
 if __name__ == "__main__":
