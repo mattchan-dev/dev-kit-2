@@ -6,6 +6,8 @@ last-confirmed: feat-evidence-first-preflight
 
 Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_CPUS` workers, else one per core), longest first by the last run's times in the git-ignored `tests/.test-times.json`. Most tests drive the real kit.pyz in a sandbox; small unit cases (such as `LayoutTest`, `FoldTest` and `NotesPropertyTest` in `test_overview_notes.py`) import `kit` directly.
 
+- `check_ci_workflows.rb`: GitHub’s Linux job uses Ruby’s YAML reader to check the automatic Linux and manual Mac test workflows. Run it locally with `ruby tests/check_ci_workflows.rb`.
+
 - `harness.py`: builds a sandbox per test: a fake GitHub (bare repos with a pre-receive hook that plays the ruleset and write access), the Owner's and the Agent's clones, and one or two Runner host configs with their own signing keys. The sandbox host config names users no real account has and the sandbox's kit gets none of the outer run's `KIT_*` variables and one heavy slot (a test that needs more passes `KIT_QUEUE_HEAVY_SLOTS`), so the suite gives the same result when the Runner's own user runs it (only `KIT_TRACE_DIR` and `KIT_TRACE_TEST` pass through, so picked tests learn what the sandbox's kit runs; `harness.outer_env` does the same for tests that start a kit outside a sandbox, and `harness.python_path` keeps the hook on a PYTHONPATH such a test sets; both come from `trace_env.py`); a test that needs OS users or admin rights takes them from `harness.fake_os_users` (only those users exist, admin only when asked), so it passes the same on the Mac, the ThinkPad, CI and cloud sessions; `harness.other_owner_bin` gives a git that refuses every repo as one another user owns and a sudo that runs git as the owner; tests that need `sudo -n -u nobody` fail on GitHub Actions and are reported as skipped where that user has no sudo (`require_sudo_nobody`).
 
 - `layout_cases.py`: the ported iOS layout cases used by `test_layout.py`.
@@ -93,8 +95,6 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 - `test_certified_pin.py`: hosts follow only a kit the gate let through: an uncertified matching kit.pyz/kit.lock pair is not followed (and the log says so), a certified pin change and an Owner override are, a certified merge on an uncertified pin does not adopt it, a swapped host key cannot vouch, the followed commit is cached.
 
 - `test_checkcache.py`: the check cache: the key (the kit's code hashed once per process), who never uses it, a check keyed on the tree left by the check before it, reuse on the same tree, fresh runs after an edit, a new file or a mode change, failures and tree-changing checks never saved, `cache=no`, corrupt entries, the private folder, the real index untouched. The sandbox runs use a fake OS users file, so the result does not depend on which user runs the tests.
-
-- `test_ci_workflows.py`: checks that PRs and main run the suite on Linux and that GitHub starts a Mac only on request.
 
 - `test_comment_upsert.py`: checks that an Agent comment quoting the sign-off tag gets no new box per poll, the box matching rules against a stubbed real GitHub, and the dedupe script's selection.
 

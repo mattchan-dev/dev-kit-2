@@ -13,6 +13,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - name: Check automatic Linux and manual macOS workflows
+        run: ruby tests/check_ci_workflows.rb
       - name: Python 3.9 (uv; setup-python has no 3.9 for this Ubuntu)
         uses: astral-sh/setup-uv@v6
       - run: uv python install 3.9 && echo "$(dirname "$(uv python find 3.9)")" >> "$GITHUB_PATH"
