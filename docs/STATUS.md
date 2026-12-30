@@ -53,7 +53,8 @@ Kit release: release-17
 
 - Plan: the Owner's dev-kit 2.0 plan (PLAN.md and APPENDIX.md, "Kit releases"); each release's "done when" is a test in `tests/`.
 - Branches: `main` = release 1. `release-2` = PR #3 to `main`. `release-3`, `release-4` stack on it in the fork `mattchantk-agent/dev-kit-2`; rebase each onto the one below after a merge (`git rebase --onto main <old base tip> release-3`).
-- Tests: Python 3.9 (`uv python install 3.9`), then `cd tests && python3.9 run_tests.py` (in parallel; no network, fake GitHub in a temp folder). CI (`kit ci`) runs the same.
+- With Python 3.9 (`uv python install 3.9`), run `cd tests && python3.9 run_tests.py`. The tests run in parallel against a local fake GitHub. GitHub runs them on Linux for PRs and pushes to `main`. For an extra Mac run, choose **Actions → Kit macOS tests (manual) → Run workflow**.
+- Prepare releases with `kit release` on the Mac so the full suite runs there before the Owner receives the approval request.
 - Build: `python3 scripts/build_pyz.py --version <name> --out kit.pyz` prints the sha256 for `kit.lock` (reproducible byte for byte). The committed `kit.pyz` stays the released kit until the Owner bumps it.
 - Commits: small, authored by the Agent account, no co-author trailers. Push after every step.
 
