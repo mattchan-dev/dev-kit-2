@@ -94,6 +94,8 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 
 - `test_checkcache.py`: the check cache: the key (the kit's code hashed once per process), who never uses it, a check keyed on the tree left by the check before it, reuse on the same tree, fresh runs after an edit, a new file or a mode change, failures and tree-changing checks never saved, `cache=no`, corrupt entries, the private folder, the real index untouched. The sandbox runs use a fake OS users file, so the result does not depend on which user runs the tests.
 
+- `test_ci_workflows.py`: checks that PRs and main run the suite on Linux and that GitHub starts a Mac only on request.
+
 - `test_comment_upsert.py`: checks that an Agent comment quoting the sign-off tag gets no new box per poll, the box matching rules against a stubbed real GitHub, and the dedupe script's selection.
 
 - `test_concurrent_builds.py`: twelve builds of one kit.pyz at once all succeed with one checksum and leave no temp file (forked test workers on Linux share `harness.BUILD_DIR`).
