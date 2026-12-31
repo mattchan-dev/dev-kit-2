@@ -11,6 +11,7 @@ from unittest import mock
 
 from harness import SandboxTest, git
 from test_doors_review import FAKE_REVIEWER
+from test_new_feature_proof import GREET, MAIN_ROWS
 
 from kit import automation, dashboard, errors, host, preflight, runner, scheduled
 from kit.settings import load_text
@@ -185,8 +186,8 @@ class AutoMergeTest(SandboxTest):
             handle.write(FAKE_REVIEWER)
         self.extra_settings = ('option   auto-merge  on\noption   auto-merge-min-prs  5\n'
                                'reviewer  test  run="sh %s"  session=json:session_id  trusted=yes\n' % self.tool)
-        self.extra_settings += 'feature "saves a note"  proof="true"\nmaintenance refresh run="echo ready > refresh.txt" every=daily\n'
-        self.extra_files = {"docs/GLOSSARY.md": "# Glossary\n\n- **saves a note**: keeps what the user typed.\n"}
+        self.extra_settings += MAIN_ROWS + 'maintenance refresh run="echo ready > refresh.txt" every=daily\n'
+        self.extra_files = {"tests/proofs/greet.sh": GREET, "docs/GLOSSARY.md": "# Glossary\n\n- **greets the user**: prints hello.\n"}
         super().setUp()
         seed_streak(self.sb, 4)
         self.sb.kit_run(["peer-review", "--test", "test", "--repo", "org/app"], self.sb.dir, "kit-gatekeeper[bot]")
@@ -199,7 +200,7 @@ class AutoMergeTest(SandboxTest):
         """Each PR fixes the one feature and names it, so no habit is skipped and nothing waits for the Owner."""
         self.sb.branch(name)
         self.sb.commit(files, "Change " + name)
-        marks = ['%s: applied: feature "saves a note"' % h if h == preflight.FEATURE_PROOF else "%s: applied" % h
+        marks = ['%s: applied: feature "greets the user"' % h if h == preflight.FEATURE_PROOF else "%s: applied" % h
                  for h, _ in preflight.HABITS if not h.startswith("Peer review")]
         return self.sb.open_pr("Change " + name, marks=marks)
 
@@ -240,6 +241,19 @@ class AutoMergeTest(SandboxTest):
         result = sb.poll()
         self.assertFalse(result["auto_merge"], "a one-way door was used without the Owner's yes")
         self.assertNotIn(third, result["merged"])
+
+    def test_passing_without_a_user_flow_still_needs_owner_sign_off(self):
+        sb = self.sb
+        sb.kit_run(["audit", "--repo", "org/app"], sb.dir, "kit-gatekeeper[bot]")
+        first = self.pr("one", {"app/one.py": "A = 1\n"})
+        sb.poll()
+        sb.approve(first)
+        self.assertIn(first, sb.poll()["merged"])
+        number = self.pr("missing", {"tests/proofs/greet.sh": "true\n"})
+        result = sb.poll()
+        self.assertTrue(result["auto_merge"], result)
+        self.assertNotIn(number, result["merged"])
+        self.assertIn("no published user flow", json.dumps(result["waiting"]))
 
     def test_owner_only_changes_never_auto_merge(self):
         sb = self.sb
