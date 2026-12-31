@@ -66,6 +66,7 @@ TEXT = (".log", ".txt", ".md", ".json", ".mmd")
 MAX_FILE = 5 * 1024 * 1024
 MAX_TOTAL = 20 * 1024 * 1024
 MAX_CAPTURES_PER_FEATURE = 256
+MAX_CAPTURES = 512
 EXCERPT_LINES = 20
 
 
@@ -384,10 +385,21 @@ def capture_path(path: str) -> bool:
     return os.path.basename(path) in ("journey.txt", "recipient.wav") or path.lower().endswith(IMAGE + VIDEO)
 
 
-def within_capture_limit(path: str, counts: Dict[str, int]) -> bool:
-    folder = path.split("/", 1)[0]
-    counts[folder] = counts.get(folder, 0) + 1
-    return counts[folder] <= MAX_CAPTURES_PER_FEATURE
+class CaptureBudget:
+    """One budget per evidence tree, shared across all feature folders. The summary is separate."""
+    def __init__(self):
+        self.counts: Dict[str, int] = {}
+        self.total = 0
+
+    def reserve(self, path: str) -> str:
+        folder = path.split("/", 1)[0]
+        if self.counts.get(folder, 0) >= MAX_CAPTURES_PER_FEATURE:
+            return "feature exceeds %d journey and media files" % MAX_CAPTURES_PER_FEATURE
+        if self.total >= MAX_CAPTURES:
+            return "evidence exceeds %d journey and media files" % MAX_CAPTURES
+        self.counts[folder] = self.counts.get(folder, 0) + 1
+        self.total += 1
+        return ""
 
 
 def file_info(path: str, data: bytes) -> Dict[str, Any]:
@@ -422,7 +434,7 @@ def collect(evidence_root: str, dest: Optional[str], folders: Optional[Iterable[
     With folders, only those top-level folders are copied (the proofs a test-drive summary names) and no top-level file."""
     files = []
     total = 0
-    counts: Dict[str, int] = {}
+    budget = CaptureBudget()
     only = set(folders) if folders is not None else None
     if not os.path.isdir(evidence_root):
         return files
@@ -448,8 +460,9 @@ def collect(evidence_root: str, dest: Optional[str], folders: Optional[Iterable[
             if name == "recipient.wav" and not valid_wav(raw):
                 files.append({"path": rel, "dropped": "not a WAV recording"})
                 continue
-            if capture_path(rel) and not within_capture_limit(rel, counts):
-                files.append({"path": rel, "dropped": "feature exceeds %d journey and media files" % MAX_CAPTURES_PER_FEATURE})
+            problem = budget.reserve(rel) if capture_path(rel) else ""
+            if problem:
+                files.append({"path": rel, "dropped": problem})
                 continue
             if total + len(raw) > MAX_TOTAL:
                 files.append({"path": rel, "dropped": "evidence folder is over its size cap"})
@@ -577,20 +590,24 @@ def new_feature_rows(base_settings: Optional[str], head_settings: Optional[str])
     return {name: _command(row) or "" for name, row in after.items() if row.kind == "feature" and name not in before}
 
 
-def published_captures(repo: str, commit: str) -> Dict[str, bytes]:
-    """Read only bounded regular blobs. Never check out a proof tree or follow links from it."""
+def published_captures(repo: str, commit: str, features: Iterable[str]) -> Dict[str, bytes]:
+    """Stream only expected folders. Bound blob reads and packet files even for tiny or empty blobs."""
     if not re.fullmatch(r"[0-9a-f]{40}", commit):
         return {}
+    folders = sorted({evidence_folder(name) for name in features})[:MAX_CAPTURES]
+    listing = ["-c", "core.quotePath=false", "ls-tree", "-rl", commit, "--", "summary.json"]
+    listing.extend(folder + "/" for folder in folders)
     captures = {}
-    counts: Dict[str, int] = {}
+    budget = CaptureBudget()
+    overflow = set()
     remaining = MAX_TOTAL
     try:
-        tree = gitutil.run_bytes(["ls-tree", "-rlz", commit], cwd=repo, private=True).stdout
-        for entry in tree.split(b"\0"):
-            if not entry.startswith(b"100644 blob "):
+        for entry in gitutil.private_lines(listing, cwd=repo):
+            if not entry.startswith("100644 blob "):
                 continue
-            meta, path = entry.decode().split("\t", 1)
-            if path != "summary.json" and not capture_path(path):
+            meta, path = entry.split("\t", 1)
+            folder = path.split("/", 1)[0]
+            if path != "summary.json" and (folder not in folders or not capture_path(path)):
                 continue
             if any(not part or part.startswith(".") or "\\" in part or not part.isprintable() for part in path.split("/")):
                 continue
@@ -598,7 +615,10 @@ def published_captures(repo: str, commit: str) -> Dict[str, bytes]:
             if int(size) > MAX_FILE:
                 continue
             if path != "summary.json":
-                if not within_capture_limit(path, counts) or int(size) > remaining:
+                if budget.reserve(path) or int(size) > remaining:
+                    overflow.add(folder)
+                    continue
+                if not int(size):
                     continue
                 remaining -= int(size)
             data = gitutil.run_bytes(["cat-file", "blob", blob], cwd=repo, private=True).stdout
@@ -606,8 +626,7 @@ def published_captures(repo: str, commit: str) -> Dict[str, bytes]:
                 captures[path] = data
     except (errors.KitError, OSError, ValueError):
         return {}
-    return {path: data for path, data in captures.items()
-            if counts.get(path.split("/", 1)[0], 0) <= MAX_CAPTURES_PER_FEATURE}
+    return {path: data for path, data in captures.items() if path.split("/", 1)[0] not in overflow}
 
 
 def verified_journeys(number: int, head: str, captures: Dict[str, bytes]) -> Dict[str, Tuple[str, str]]:
@@ -696,7 +715,8 @@ def publish_evidence(git_dir: str, number: int, evidence_root: str, results: Lis
         env = {"GIT_INDEX_FILE": index}
         git = ["--git-dir", repo, "--work-tree", dest]
         gitutil.run(git + ["add", "--", "."], cwd=dest, env=env)
-        staged = published_captures(git_dir, gitutil.out(git + ["write-tree"], cwd=dest, env=env))
+        staged_tree = gitutil.out(git + ["write-tree"], cwd=dest, env=env)
+        staged = published_captures(git_dir, staged_tree, [item["feature"] for item in results])
         for entry in files:
             if entry.get("digest") and (entry["path"] not in staged or
                                         hashlib.sha256(staged[entry["path"]]).hexdigest() != entry["digest"]):

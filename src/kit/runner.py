@@ -781,8 +781,11 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
     evidence = render_evidence(ws, record) if record.get("proofs") else "No feature proofs ran.\n"
     review_body = body_with_marks(ws, pr, record, settings)
     author_evidence = author_evidence_text(ws, pr, settings)
-    author_files = author_captures(ws, pr, proofs.read_author_summary(author_evidence))
-    runner_files = proofs.published_captures(ws.git_dir, (record.get("evidence") or {}).get("commit", ""))
+    expected = {row.name for row in settings.of("feature")}
+    expected.update(proofs.new_feature_rows(ws.show(base, "kit-settings"), ws.show(pr["head_sha"], "kit-settings")))
+    author_files = author_captures(ws, pr, proofs.read_author_summary(author_evidence), sorted(expected))
+    ran = [item["feature"] for item in record.get("proofs") or []]
+    runner_files = proofs.published_captures(ws.git_dir, (record.get("evidence") or {}).get("commit", ""), ran)
     rules = rules_text(ws, base)
     tested = review.load_tested(ws.host.state_dir())
     for row in rows:
@@ -922,7 +925,7 @@ def author_evidence_text(ws: Workspace, pr: Dict[str, Any], settings: Settings) 
     return comment["body"] if comment else ""
 
 
-def author_captures(ws: Workspace, pr: Dict[str, Any], summary: Optional[Dict[str, Any]]) -> Dict[str, bytes]:
+def author_captures(ws: Workspace, pr: Dict[str, Any], summary: Optional[Dict[str, Any]], features: List[str]) -> Dict[str, bytes]:
     """Read the PR's actual evidence ref on its head repository. Missing access earns no credit."""
     commit = (summary or {}).get("evidence_commit")
     if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit):
@@ -935,7 +938,7 @@ def author_captures(ws: Workspace, pr: Dict[str, Any], summary: Optional[Dict[st
                               cwd=ws.git_dir, env=ws.gh.git_env(), check=False)
         if fetched.returncode or gitutil.rev("FETCH_HEAD", cwd=ws.git_dir) != commit:
             return {}
-    return proofs.published_captures(ws.git_dir, commit)
+    return proofs.published_captures(ws.git_dir, commit, features)
 
 
 def judge_new_feature_rows(ws: Workspace, pr: Dict[str, Any], base: str, head: str,
@@ -951,7 +954,7 @@ def judge_new_feature_rows(ws: Workspace, pr: Dict[str, Any], base: str, head: s
         if gitutil.run(["merge-base", "--is-ancestor", commit, head], cwd=ws.git_dir, check=False).returncode != 0:
             return None
         return gitutil.changed_paths(commit, head, cwd=ws.git_dir)
-    captures = author_captures(ws, pr, summary)
+    captures = author_captures(ws, pr, summary, list(new_rows))
     verified = proofs.verified_journeys(pr["number"], (summary or {}).get("head", ""), captures)
     return proofs.judge_author_proofs(new_rows, summary, changed_since, verified)
 
