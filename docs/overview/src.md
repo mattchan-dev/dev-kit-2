@@ -78,7 +78,7 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.8
 
 - `kit/prcmd.py`: opens and updates PRs. The first line of `--summary` supplies the changelog entry and default title. Without a summary, a new PR takes the first commit's title. Only `--title` renames an open PR. Testing and evidence links to the author's published output and the Runner's comments for the current head and base. The sign-off link stays above the summary, ELI10 section from `--description` and optional `--technical-details`. Updates retain omitted sections. The Agent must have a commit first and creates changelog and overview commits under its own name. All PRs use `open_or_update`, which checks the preflight list for automated PRs. An upgrade can change only kit.pyz and kit.lock plus the changelog. The `--feature` flag runs the named proof and adds its mark. A fresh `kit test-drive` supplies the evidence ref on the fork and one `kit:author-evidence` comment.
 
-- `kit/preflight.py` renders pending checks, results, exceptions and the full one-way checklist. The sign-off box shows unresolved findings from `tofix.py`, replies and Runner evidence above the existing controls. Only the original sign-off items affect approval.
+- `kit/preflight.py`: pending checks, results, exceptions and the full one-way checklist. The sign-off box shows unresolved findings from `tofix.py`, replies and Runner evidence above the existing controls. Only the original sign-off items affect approval.
 
 - `kit/proofcmd.py`: `kit test-drive` (touched features by default, `--all` for every one), `kit verify`, `kit flaky`, `kit report tests`, `kit report hotspots`, `kit ios ...` (release 2).
 

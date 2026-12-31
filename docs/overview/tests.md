@@ -126,7 +126,7 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 
 - `test_install_migrates.py`: `kit install` on `old_repo.py` and other layouts: the overview, tickets, old table, changelog and settings files moved or kept, links that follow, kit-todo and check rows, what stops an install, a second install, the changelog fold with several entries on one date, and `allow=` on a forbid row.
 
-- `test_kit_made_prs.py` checks that generated PRs go through `prcmd.open_or_update`, distinguish pending checks from genuine skips, retain project requirements and show the release checksum.
+- `test_kit_made_prs.py`: checks that generated PRs go through `prcmd.open_or_update`, distinguish pending checks from genuine skips, retain project requirements and show the release checksum.
 
 - `test_layout.py`: the ported layout cases.
 
