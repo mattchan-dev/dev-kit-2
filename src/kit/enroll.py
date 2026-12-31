@@ -12,7 +12,12 @@ def read_main(folder, expected=None):
         raise errors.KitError("Missing Agent clone for %s. Run kit setup --role agent --repo %s." % (expected, expected))
     urls = gitutil.run(["config", "--null", "--get-all", "remote.upstream.url"], cwd=folder).stdout
     rollout.require(urls.count("\0") == 1, "expected one upstream URL in %s" % folder)
-    repo = prcmd.repo_from_url(urls[:-1])
+    url = urls[:-1]
+    effective = gitutil.run(["remote", "get-url", "--all", "upstream"], cwd=folder).stdout
+    rollout.require(effective == url + "\n" and re.fullmatch(r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)"
+                                                            + rollout.REPO + "/?", url),
+                    "expected an unmodified GitHub upstream in %s" % folder)
+    repo = prcmd.repo_from_url(url)
     rollout.require(re.fullmatch(rollout.REPO, repo) and (not expected or repo == expected),
                     "check the upstream repository in %s" % folder)
     gitutil.run(["fetch", "-q", "--no-tags", "upstream", "refs/heads/main:refs/remotes/upstream/main"], cwd=folder)

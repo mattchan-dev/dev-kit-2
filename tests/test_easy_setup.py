@@ -57,9 +57,8 @@ class EnrollmentTest(unittest.TestCase):
                 folder = root / name
                 folder.mkdir()
                 git(["init", "-q", "-b", "main"], folder)
-                upstream = "https://github.com/org/%s.git" % name
+                upstream = "git@github.com:org/%s.git" % name
                 git(["remote", "add", "upstream", upstream], folder)
-                git(["config", "url.%s.insteadOf" % folder.as_uri(), upstream], folder)
                 (folder / "kit-settings").write_text(self.roles + (self.old if name != "new" else ""))
                 keys = "host-key.first=a\n" if name == "d" else "host-key.first=a\nhost-key.second=b\nhost-key.third=c\n"
                 (folder / "kit.lock").write_text("version=release-19\nchecksum=fixture\n" + keys)
@@ -74,7 +73,8 @@ class EnrollmentTest(unittest.TestCase):
                     git(["commit", "-qm", "New main tip", "--allow-empty"], folder)
 
             def run(*args, ok=True):
-                env = dict(os.environ, PYTHONPATH=os.path.join(harness.ROOT, "src"), GIT_ALLOW_PROTOCOL="file")
+                env = dict(os.environ, PYTHONPATH=os.path.join(harness.ROOT, "src"), GIT_ALLOW_PROTOCOL="ssh",
+                           GIT_SSH_VARIANT="ssh", GIT_SSH_COMMAND="sh -c 'exec git upload-pack .'")
                 result = subprocess.run([sys.executable, "-m", "kit", "setup", "enroll", "--dir", directory, *args],
                                         env=env, cwd=root / "kit", capture_output=True, text=True)
                 self.assertEqual(result.returncode == 0, ok, result.stdout + result.stderr)
@@ -85,7 +85,16 @@ class EnrollmentTest(unittest.TestCase):
             git(["config", "remote.upstream.url", (root / "b").as_uri()], project)
             git(["config", "--add", "remote.upstream.url", "https://github.com/org/a.git"], project)
             self.assertIn("one upstream URL", run("--repo", "org/new", ok=False))
-            git(["config", "--replace-all", "remote.upstream.url", "https://github.com/org/a.git"], project)
+            git(["config", "--replace-all", "remote.upstream.url", url], project)
+            self.assertNotEqual(git(["rev-parse", "main"], project), git(["rev-parse", "main"], root / "b"))
+            redirect = "url.%s.insteadOf" % (root / "b").as_uri()
+            git(["config", redirect, url], project)
+            self.assertIn("unmodified GitHub upstream", run("--repo", "org/new", "--prepare", ok=False))
+            self.assertFalse(list(root.glob("*-pr-*")))
+            git(["config", "--unset", redirect], project)
+            git(["config", "remote.upstream.url", "https://othergithub.com/org/a.git"], project)
+            self.assertIn("unmodified GitHub upstream", run("--repo", "org/new", ok=False))
+            git(["config", "remote.upstream.url", url], project)
             self.assertEqual(git(["remote", "get-url", "upstream"], project), url)
             self.assertIn("org/new", run("--repo", "org/new"))
             self.assertFalse(list(root.glob("*-pr-*")))
