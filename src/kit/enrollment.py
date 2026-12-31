@@ -1,0 +1,284 @@
+"""Register one Kit-ready project on existing computers. Membership lives only on the computers."""
+import hashlib
+import json
+import re
+from pathlib import Path
+from typing import NamedTuple
+
+from kit import audit, doors, github, gitutil, hosts, launcher, lockfile, pinchain, review, rollout, settings
+from kit.rollout import require
+
+ISSUE = "enrollment-issue"
+INTENT = "<!-- kit:enroll-project -->\n"
+RECEIPT = "<!-- kit:enrolled "
+DIGEST = r"[0-9a-f]{64}"
+
+
+def intact(comment):
+    return comment.get("edited") is False and not comment.get("tampered")
+
+
+def app(policy):
+    return policy.role_login("gatekeeper", "app") + github.APP_SUFFIX
+
+
+def with_repos(policy, repos):
+    row = settings.Row("option", ["release-repos", ",".join(sorted(repos))], {}, 0, "Runner registration")
+    return settings.Settings([row] + policy.rows, policy.warnings)
+
+
+def check_identity(project, policy):
+    require(project.option("release-source") == policy.option("release-source")
+            and all(project.role_login(r) == policy.role_login(r) for r in ("agent", "owner"))
+            and app(project) == app(policy), "project release source or roles differ from this computer")
+
+
+def local_policy(machine, project):
+    """An enrolled row can extend only the administrator's original set, on an enabled computer."""
+    added = [row for row in machine.repos() if "enrolled" in row.opts]
+    if not added:
+        return project
+    from kit import releasehost
+    policy = settings.load(releasehost.POLICY)
+    require(policy.option(ISSUE).isdigit() and machine.name() in policy.option("release-hosts").split(",")
+            and all(re.fullmatch(DIGEST, row.opts["enrolled"]) and row.opts.get("target") == "main" for row in added),
+            "administrator enrollment required")
+    names = policy.option("release-repos").split(",") + [row.name for row in added]
+    require(len(set(n.lower() for n in names)) == len(names) and sorted(names) == sorted(r.name for r in machine.repos()),
+            "registered projects differ from local approval")
+    check_identity(project, policy)
+    return with_repos(policy, names)
+
+
+def receipt(policy, comment):
+    if intact(comment) and comment["author"] == app(policy) and comment["body"].startswith(RECEIPT):
+        fields = comment["body"].splitlines()[0].split()
+        require(len(fields) == 6 and fields[3] in policy.option("release-hosts").split(",")
+                and re.fullmatch(DIGEST, fields[2]) and fields[-1] == "-->", "invalid Runner report")
+        return fields[3], fields[2], fields[4]
+
+
+def confirmed(policy, comments, retry=None):
+    """The Agent can read receipts. Each Runner also checks the result against its own registration."""
+    names = policy.option("release-hosts").split(",")
+    reports = {}
+    approval = None
+    questions = set()
+    for comment in comments:
+        if not intact(comment):
+            continue
+        body = comment["body"]
+        if comment["author"] == app(policy) and body.startswith("### Register "):
+            questions.update(re.findall(r"^kit enroll yes (" + DIGEST + r")$", body, re.M))
+        if comment["author"] == policy.role_login("owner"):
+            match = re.fullmatch(r"kit enroll yes (" + DIGEST + r")(?:\nkit acknowledge release-audit " + DIGEST + ")?", body.strip())
+            if match and match[1] in questions:
+                approval = match[1]
+        report = receipt(policy, comment)
+        if report:
+            name, identity, projects = report
+            reports[name] = (identity, projects)
+    if retry:
+        require(all(retry.lower() not in projects.lower().split(",") for _, projects in reports.values()),
+                "project already registered on a Runner")
+        return policy
+    if not reports and not approval:
+        return policy
+    pending = [name for name in names if name not in reports or reports[name][0] != approval]
+    require(approval and not pending, "waiting for matching enrollment reports from " + ", ".join(pending))
+    require(len(set(reports.values())) == 1, "Runner project lists disagree")
+    return with_repos(policy, reports[names[0]][1].split(","))
+
+
+def check_scope(machine, project, comments):
+    policy = local_policy(machine, project)
+    requested = confirmed(policy, comments)
+    require(not (policy is requested and any("enrolled" in r.opts for r in machine.repos())),
+            "missing Runner enrollment reports")
+    require(sorted(policy.option("release-repos").split(",")) == sorted(requested.option("release-repos").split(",")),
+            "local registration differs from Runner reports")
+    return policy
+
+
+class Request(NamedTuple):
+    repo: str
+    commit: str
+    primary: str
+
+    def validate(self, policy):
+        require(re.fullmatch(rollout.REPO, self.repo) and self.repo.split("/")[0] == policy.option("release-source").split("/")[0]
+                and re.fullmatch("[0-9a-f]{40}", self.commit), "expected a main commit in the source organization")
+        require(re.fullmatch("[a-z0-9][a-z0-9-]*", self.primary) and self.primary in policy.option("release-hosts").split(","),
+                "choose an existing primary Runner")
+        return self
+
+    def body(self):
+        return INTENT + "Prepare %s at %s on %s." % self
+
+
+def latest(policy, comments):
+    return next((c for c in reversed(comments) if c["author"] == policy.role_login("agent")
+                 and c["body"].startswith(INTENT)), None)
+
+
+def propose(policy, gh, repo, primary):
+    source = policy.option("release-source")
+    agent, owner = policy.role_login("agent"), policy.role_login("owner")
+    require(agent == gh.login and owner and agent != owner and re.fullmatch(rollout.REPO, source), "use the configured Agent")
+    Request(repo, "0"*40, primary).validate(policy)
+    issue = gh.find_issue(source, doors.ISSUE_TITLE, [agent, owner])
+    require(issue, "the existing release issue is required")
+    comments = gh.list_comments(source, issue)
+    request = Request(repo, rollout.remote_ref(gh, repo, "refs/heads/main"), primary).validate(policy)
+    previous = latest(policy, comments)
+    if previous and intact(previous) and previous["body"] == request.body():
+        return "Existing enrollment request for %s at https://github.com/%s/issues/%d" % (repo, source, issue)
+    retry = previous and intact(previous) and read_request(previous, policy).repo == repo
+    scope = confirmed(policy, comments, retry=repo if retry else None)
+    require(repo.lower() not in scope.option("release-repos").lower().split(","), "project already registered")
+    gh.add_comment(source, issue, request.body())
+    return "Check the Runner's enrollment request for %s at https://github.com/%s/issues/%d" % (repo, source, issue)
+
+
+class Decision(NamedTuple):
+    source: str
+    issue: int
+    intent: int
+    project: Request
+    repos: list
+    computers: list
+    tag: str
+    checksum: str
+    warning: str
+    acknowledgment: str
+
+    @property
+    def identity(self):
+        return hashlib.sha256(json.dumps(self, separators=(",", ":")).encode()).hexdigest()
+
+    def answer(self):
+        return "kit enroll yes " + self.identity + ("\n" + self.acknowledgment if self.acknowledgment else "")
+
+    def question(self):
+        return ("### Register %s on %s\n\nPrimary Runner **%s**. Main commit %s.\n\n"
+                "Use the installed %s (%s). Include this project in future release requests alongside %s. "
+                "No existing project changes. This does not authorize a release.\n\n" %
+                (self.project.repo, ", ".join(self.computers), self.project.primary, self.project.commit,
+                 self.tag, self.checksum, ", ".join(self.repos))
+                + (self.warning + "\nAcknowledge this access for enrollment and verified Kit releases only.\n\n" if self.warning else "")
+                + "Reply once with the entire block. Wait for a registration report from each computer.\n\n```\n"
+                + self.answer() + "\n```")
+
+
+def read_request(intent, policy):
+    match = re.fullmatch(re.escape(INTENT) + r"Prepare (\S+) at (\S+) on (\S+)\.", intent["body"])
+    require(match and intact(intent), "invalid or edited enrollment request")
+    return Request(*match.groups()).validate(policy)
+
+
+def decision_for(policy, machine, intent, warning, acknowledgment):
+    from kit import releasehost
+    project = read_request(intent, policy)
+    names = sorted(r.name for r in machine.repos())
+    computers = sorted(policy.option("release-hosts").split(","))
+    source = policy.option("release-source")
+    require(sorted(policy.option("release-repos").split(",")) == names and source in names and machine.name() in computers
+            and project.repo.lower() not in {name.lower() for name in names}, "expected one new project on existing computers")
+    require(len({policy.role_login("agent").lower(), policy.role_login("owner").lower(), app(policy).lower()}) == 3
+            and policy.role_login("owner") and policy.role_login("agent") and policy.role_login("gatekeeper", "app"),
+            "check the administrator-approved identities")
+    data = Path(releasehost.LAUNCHER).read_bytes()
+    tag = launcher.version_of(data)
+    require(doors.RELEASE_TAG.fullmatch(tag), "expected an installed release")
+    return Decision(source, int(policy.option(ISSUE)), intent["id"], project, names, computers, tag,
+                    lockfile.checksum(data), warning, acknowledgment)
+
+
+def replies(decision, policy, comments):
+    question = next((c["id"] for c in comments if c["id"] > decision.intent and c["author"] == app(policy)
+                     and intact(c) and c["body"] == decision.question()), None)
+    approval = next((c["id"] for c in comments if question and c["id"] > question and c["author"] == policy.role_login("owner")
+                     and intact(c) and c["body"].strip() == decision.answer()), None)
+    return question, approval
+
+
+def check_project(machine, gh, policy, decision):
+    """Read Git objects as Gatekeeper. Never invoke new project tools or a project-supplied launcher."""
+    from kit import runner
+    project = decision.project
+    source = runner.Workspace(decision.source, gh, machine)
+    source.fetch()
+    trusted = source.host_keys(source.pin_commit())
+    ws = runner.Workspace(project.repo, gh, machine)
+    require(gitutil.out(["remote", "get-url", "--all", "origin"], cwd=ws.git_dir) == gh.clone_url(project.repo),
+            "unexpected enrollment remote")
+    ws.fetch()
+    tip = ws.tip()
+    require(tip == project.commit and ws.pin_commit() == tip, "project main moved or untrusted, request enrollment again")
+    if tip != pinchain.first_kit_commit(ws.git_dir, tip):
+        rollout.certified(ws.git_dir, project.repo, tip)
+    target = ws.settings_at(tip)
+    check_identity(target, policy)
+    require(target.option("repo", project.repo) == project.repo and "main" in target.targets()
+            and review.reviewers(target), "check project name, target and reviewer")
+    lock, data = runner.pinned_kit(ws.git_dir, tip, machine.state_dir(), project.repo)
+    require(lock.get("version") == decision.tag and lockfile.checksum(data) == decision.checksum,
+            "the project must pin the installed release")
+    keys = lockfile.host_keys(lock)
+    require(project.primary in keys and all(h in decision.computers and trusted.get(h) == k for h, k in keys.items()),
+            "use approved signing keys including the primary")
+    with ws.git_lock():
+        registry, _ = hosts.load(ws.git_dir, gh.git_env())
+    require(not registry["active"] or hosts.may_take_jobs(registry, project.primary), "different active Runner")
+    return hosts.may_take_jobs(registry, project.primary)
+
+
+def probe(machine, gh, policy):
+    """The existing scheduled unprivileged probe also prepares and rechecks enrollment."""
+    from kit import releasehost
+    source, issue = policy.option("release-source"), int(policy.option(ISSUE))
+    require(app(policy) == gh.login, "unexpected Gatekeeper")
+    comments = gh.list_comments(source, issue)
+    intent = latest(policy, comments)
+    if not intent or not intact(intent):
+        return None
+    project = read_request(intent, policy)
+    row = next((r for r in machine.repos() if r.name == project.repo), None)
+    if row:
+        if row.opts.get("enrolled"):
+            report(machine, gh, policy, project, row.opts["enrolled"], comments)
+        return None
+    tags = doors.release_numbers(gh.list_tags(source, "release-"))
+    if tags and launcher.version_of(Path(releasehost.LAUNCHER).read_bytes()) != "release-%d" % tags[-1]:
+        return None
+    names = policy.option("release-repos").split(",") + [project.repo]
+    access = audit.run(names, policy, machine, gh)
+    audit.release_warning(access, with_repos(policy, names), gh, [])
+    require(access["ok"] or access.get("command"), "enrollment blocked by permission audit")
+    decision = decision_for(policy, machine, intent, access.get("warning", ""), access.get("command", ""))
+    question, approval = replies(decision, policy, comments)
+    if not approval and (question or machine.name() != project.primary):
+        return None
+    active = check_project(machine, gh, policy, decision)
+    if not question:
+        gh.add_comment(source, issue, decision.question())
+        return None
+    if machine.name() != project.primary and not active:
+        return {}
+    releasehost.reconcile_jobs(repair=False)
+    return dict(enrollment=decision.identity, warning=decision.warning, acknowledgment=decision.acknowledgment,
+                question=question, approval=approval)
+
+
+def report(machine, gh, policy, project, identity, comments):
+    from kit import runner
+    name = machine.name()
+    marker = RECEIPT + "%s %s %s -->" % (identity, name, policy.option("release-repos"))
+    if any(c["author"] == gh.login and intact(c) and c["body"].startswith(marker) for c in comments):
+        return
+    ws = runner.Workspace(project.repo, gh, machine)
+    with ws.git_lock():
+        registry, _ = hosts.load(ws.git_dir, gh.git_env())
+    if name in registry["hosts"] and hosts.may_take_jobs(registry, project.primary):
+        gh.add_comment(policy.option("release-source"), int(policy.option(ISSUE)),
+                       marker + "\n%s registered %s. Primary Runner is %s." % (name, project.repo, project.primary))

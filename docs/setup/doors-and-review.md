@@ -44,7 +44,7 @@ Run `kit release` as the Agent in a clean worktree at the certified tip of the s
 
 The Runner tags the certified tip. GitHub Actions builds again and checks the artifact against the request. Each active Runner checks the download, opens a two-file PR, and applies the release approval only to that exact pin. Reviewers must finish and approve. Existing trusted review requirements still apply. The Runner also checks its own generated rules and status sections against a fresh render. A failed check, unexpected change or unresolved finding stops that pin. A moved base requires a new certificate.
 
-**Enrollment happens once, using the old process.** Publish the first capable version through the manual door below. Obtain Owner review for the initial pin and for the three matching options in each project's kit-settings. Use the exact release-source, release-repos and release-hosts values from the source. Only list repositories and host names suitable for the public release issue. All must share the Owner, Agent and Gatekeeper and use main. Every host must register all the listed projects. Keep both review and the existing tag protection enabled.
+**Initial setup.** Publish the first capable version through the manual door below. Obtain Owner review for the initial pin and for the three matching options in each initial project's kit-settings. Use the exact release-source, release-repos and release-hosts values from the source. Only list repositories and host names suitable for the public release issue. All must share the Owner, Agent and Gatekeeper and use main. Every host must register all the listed projects. Keep both review and the existing tag protection enabled.
 
 Once all initial pins merge, the administrator updates the launcher and applies host setup on each machine. For automatic updates an administrator must separately enroll a trusted copy of the verified bootstrap. No sudo rule is added.
 
@@ -52,6 +52,16 @@ Once all initial pins merge, the administrator updates the launcher and applies 
 - Schedule the fixed command `/usr/bin/python3 -I -S /etc/kit/release.pyz host release-update` as root every ten minutes using launchd on macOS or a systemd timer on Linux. Use the root-managed system Python with Python 3.9 or later. Review the frozen bootstrap separately before changing it. Never schedule the live launcher or a checkout as root.
 - The frozen bootstrap drops privileges for Git operations, checks every signed pin, verifies the public GitHub approval and tag, and checks the release download independently. It replaces only the launcher and reconciles its own scheduled jobs. Changed job definitions require administrator review. When setup fails it restores the previous launcher.
 - The existing issue records pin blockers and each host's verification. Wait for both host confirmations. A missing report means unverified. Check the Runner's last poll, the release workflow and the host scheduler log if progress stops. Rerun the failed publication job for the same tag, or let the next poll retry. Before a manual rollback, suspend the updater, close any pending pin PRs and use the normal kit upgrade rollback path. A closed release PR requires manual repair.
+
+### Add a project on existing Runners
+
+**Once per computer**, after upgrading the initial group, have the administrator review and refresh the frozen bootstrap as above. Keep its original project list. Add the matching `role gatekeeper app=...` row and `option enrollment-issue NUMBER` to `/etc/kit/release.policy`, using the public release issue number. The updater can now append a single verified project to `/etc/kit/host`. Adding a computer still needs administrator setup.
+
+**For each new project**, finish the current rollout first. The new project needs GitHub App access, the current Kit archive and lock, the selected Runner's trusted signing key, the same roles, a reviewer and `option release-source my-org/dev-kit-2` on main. Use the initial Owner-reviewed Kit installation commit or a certified merge. Leave every other project's settings alone.
+
+Run `kit setup enroll --repo my-org/my-app --primary mac` as the Agent from the Kit source worktree. The public issue will include the project name, commit, primary computer, other computers, current Kit checksum and any permission warning. Review those details before replying as Owner with the exact block. Only enroll projects trusted to run on these computers.
+
+Watch for a registration report from each computer. An offline computer retries on its scheduled run. The primary registers first. If main moved before registration, repeat the command for the new commit. If a computer has already registered and another cannot verify the same decision, have the administrator reconcile the registrations before releasing. The next `kit release` needs its own approval for the updated list. Earlier approvals keep their original scope.
 
 ### Releasing the kit (the release-tag door)
 

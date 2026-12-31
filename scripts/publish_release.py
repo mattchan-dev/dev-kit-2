@@ -120,7 +120,7 @@ def door_record(gh, repo: str, settings, tag: str, commit: str):
     if issue is None:
         return None
     comments = doors.mark_tampered(gh, repo, gh.list_comments(repo, issue))
-    from kit import rollout
+    from kit import enrollment, rollout
     for comment in comments:
         if comment["author"] != gatekeeper:
             continue
@@ -132,9 +132,12 @@ def door_record(gh, repo: str, settings, tag: str, commit: str):
         started = any(c["author"] == gatekeeper and c["body"] == intent for c in comments)
         if request and (started or request["body"].startswith(rollout.MARKER)):
             asked = doors.TAG_REQUEST.search(request["body"])
-            if asked and asked["tag"] == tag and not any(
+            if not asked or asked["tag"] != tag:
+                continue
+            scope = enrollment.confirmed(settings, comments[:comments.index(request)])
+            if not any(
                     plan.source == repo and plan.commit == commit and request_id == request["id"] and
-                    str(approval_id) == result["used"] for plan, request_id, approval_id in rollout.authorized(settings, comments)):
+                    str(approval_id) == result["used"] for plan, request_id, approval_id in rollout.authorized(scope, comments)):
                 refuse("the original rollout approval is missing or changed")
     return door_checksum(comments, tag, commit, owner, agent, gatekeeper)
 

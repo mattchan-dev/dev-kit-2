@@ -23,3 +23,12 @@ Exercise the path with fake GitHub, signed local repositories and temporary host
 ## Proposed recovery model
 
 Model two approvals, one moving source tip, five independent pin states and two host receipts. Allow a crash between each GitHub write and the next observation. Explore reordered polls, failed jobs and retries. Assert that only the approved tag can be recovered, a stale request cannot hide it, each project takes only its approved bytes after review, and neither host reports success before all five pins and its own jobs verify. Check that retries reach both healthy hosts once failures clear. The PR lifecycle model covers individual merges only.
+
+
+## Adding a project on existing computers
+
+Keep the initial administrator-approved list on each computer. Extend it with one registration per new project. The new project names its release source and trusts the selected signing key. No existing repository needs a policy change. A project’s registration permits future release requests only.
+
+Use the existing issue and frozen updater. The Agent names a project, main commit and primary Runner. Gatekeeper checks its pin, signers, identities and permissions. One Owner reply covers this registration and any specific access warning. Each administrator-enabled computer verifies the decision independently before adding one local row. Wait for matching reports from all computers before proposing the next exact release.
+
+Prove this with five existing projects and a sixth in disposable repositories. Check an offline host, changed permissions, a moved main, edited messages and duplicate runs. Verify no existing branch or PR changes, no prior authorization expands, and no repository code runs with administrator privileges.

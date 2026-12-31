@@ -74,6 +74,7 @@ def certified(folder, repo, commit):
 
 
 def request(root, settings, gh, tag, commit, checksum):
+    from kit import enrollment
     plan = Release.from_settings(settings, commit, tag, checksum)
     row = doors.door_rows(settings).get(doors.RELEASE_DOOR)
     require(row and doors.kind_of(row) == "one-way", "the release-tag door is not enabled")
@@ -82,9 +83,11 @@ def request(root, settings, gh, tag, commit, checksum):
             "run from the release source as the Agent")
     issue = gh.find_issue(plan.source, doors.ISSUE_TITLE, [agent, owner]) or gh.open_issue(
         plan.source, doors.ISSUE_TITLE, "Approve each exact release separately.")
+    comments = gh.list_comments(plan.source, issue)
+    plan = Release.from_settings(enrollment.confirmed(settings, comments), commit, tag, checksum)
     body = plan.request()
     if not any(c["author"] == agent and not c.get("edited") and c["body"] == body
-               for c in gh.list_comments(plan.source, issue)):
+               for c in comments):
         gh.add_comment(plan.source, issue, body)
     return "https://github.com/%s/issues/%d  Owner reply: kit door yes %s" % (plan.source, issue, plan.identity)
 
@@ -114,6 +117,8 @@ def authorized(settings, comments):
 def tag_approved(ws, settings, comments, issue, tip):
     if settings.option("release-source") != ws.repo:
         return []
+    from kit import enrollment
+    settings = enrollment.check_scope(ws.host, settings, comments)
     intents = {c["body"] for c in comments if c["author"] == ws.gh.login and not c.get("edited")}
     def started_first(item):
         return "<!-- kit:release-start %d %d -->" % item[1:] not in intents
@@ -137,6 +142,7 @@ def tag_approved(ws, settings, comments, issue, tip):
             if not started:
                 ws.gh.add_comment(ws.repo, issue, intent)
             fresh = ws.gh.list_comments(ws.repo, issue)
+            enrollment.check_scope(ws.host, settings, fresh)
             require((plan, request_id, approval_id) in authorized(settings, fresh), "release approval withdrawn")
             require(remote_ref(ws.gh, ws.repo, "refs/heads/main") == tip, "main moved before tagging")
             ws.gh.create_tag(ws.repo, plan.tag, tip)
@@ -152,6 +158,7 @@ def remote_ref(gh, repo, ref):
 
 
 def published(gh, settings, host, repo):
+    from kit import enrollment
     source = settings.option("release-source")
     if not source:
         return None
@@ -161,6 +168,7 @@ def published(gh, settings, host, repo):
     if not issue:
         return None
     comments = gh.list_comments(source, issue)
+    settings = enrollment.local_policy(host, settings)
     for plan, request_id, approval_id in authorized(settings, comments):
         require(repo in plan.repos and host.name() in plan.hosts, "target outside approved scope")
         marker = "<!-- kit:tag-result %d %d created -->" % (request_id, approval_id)
