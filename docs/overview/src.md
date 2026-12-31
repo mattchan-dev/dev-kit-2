@@ -32,6 +32,8 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.8
 
 - `kit/doors.py`: door rows, one-way or two-way (old word ask-first), with their locked command; the Owner's yes read from the "kit: door requests" issue; which release-tag requests the Gatekeeper may honour (release 3).
 
+- `kit/enroll.py`: previews one new project or host and prepares isolated policy edits for Owner review. No privileged operations.
+
 - `kit/features.py`: the optional features in one table (what each does, whether it fits this repo, the kit-settings line that turns it on) and the tour `kit install` ends with and `kit setup features` repeats.
 
 - `kit/fixproof.py`: habit 2's fix proof: the PR's changed test files run on main's code and on the PR.

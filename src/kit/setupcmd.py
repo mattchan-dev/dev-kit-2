@@ -353,6 +353,17 @@ def cmd_setup_status(args) -> int:
     return 1 if any(i.state == "missing" for i in items) else 0
 
 
+@command("setup enroll", "Preview adding one project or host to automatic releases from the release source Agent clone",
+         "kit setup enroll --repo my-org/my-app",
+         [opt("--repo"), opt("--host"), opt("--dir", default=AGENT_CLONES, help="folder containing the Agent clones"),
+          opt("--prepare", action="store_true", help="prepare kit-settings in separate PR worktrees without pushing")],
+         runnable_example=False)
+def cmd_setup_enroll(args) -> int:
+    from pathlib import Path
+    from kit import enroll
+    return enroll.enroll(Path(gitutil.toplevel()), Path(args.dir).expanduser().resolve(), args.repo, args.host, args.prepare)
+
+
 def yes_no(question: str, default: bool, assume: Optional[bool] = None) -> bool:
     if assume is not None:
         print("%s %s" % (question, "yes" if assume else "no"))

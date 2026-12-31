@@ -8,6 +8,7 @@ import contextlib
 import hashlib
 import io
 import os
+from pathlib import Path
 import re
 import shutil
 import stat
@@ -23,8 +24,86 @@ import harness
 from harness import SandboxTest, git, pyz
 from test_pinned_kit import pin
 
-from kit import (appcmd, checks, errors, features, github, gitutil, host as hostmod, hostsetup, installer, launcher, lockfile, overview, rules,
+from kit import (appcmd, checks, enroll, errors, features, github, gitutil, host as hostmod, hostsetup, installer, launcher, lockfile, overview, rules,
                  secretguard, setupcmd, watch)
+from kit.settings import load_text
+
+
+class EnrollmentTest(unittest.TestCase):
+    roles = ("role owner github=owner\nrole agent github=agent\nrole gatekeeper app=gate\n"
+             "target main\nreviewer local run=true\n")
+    old = ("option release-source org/kit\noption release-repos org/kit,org/a,org/b,org/c,org/d\n"
+           "option release-hosts first,second\n")
+
+    def test_only_the_requested_addition_is_allowed(self):
+        settings = load_text(self.roles + self.old)
+        options = {r.name: r.args[1] for r in settings.of("option")}
+        options["release-hosts"] += ",third"
+        original = self.roles + self.old
+        self.assertEqual(enroll.policy_text("org/a", original, settings, options, "third"),
+                         original.replace("first,second", "first,second,third"))
+        for invalid in (original.replace("github=owner", "github=other"), original.replace("reviewer local", "other local"),
+                        original.replace("first,second", "unknown"), original + self.old):
+            with self.assertRaises(errors.KitError):
+                enroll.policy_text("org/a", invalid, settings, options, "third")
+        with self.assertRaises(errors.KitError):
+            enroll.enroll(None, None, "org/../extra", None, False)
+
+    def test_sixth_project_new_host_and_retry_in_local_agent_clones(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            names = ["kit", "a", "b", "c", "d", "new"]
+            for name in names:
+                folder = root / name
+                folder.mkdir()
+                git(["init", "-q", "-b", "main"], folder)
+                upstream = "https://github.com/org/%s.git" % name
+                git(["remote", "add", "upstream", upstream], folder)
+                git(["config", "url.%s.insteadOf" % folder.as_uri(), upstream], folder)
+                (folder / "kit-settings").write_text(self.roles + (self.old if name != "new" else ""))
+                keys = "host-key.first=a\n" if name == "d" else "host-key.first=a\nhost-key.second=b\nhost-key.third=c\n"
+                (folder / "kit.lock").write_text("version=release-19\nchecksum=fixture\n" + keys)
+                git(["add", "kit.lock", "kit-settings"], folder)
+                git(["commit", "-qm", "Initial policy"], folder)
+
+            def run(*args, ok=True):
+                env = dict(os.environ, PYTHONPATH=os.path.join(harness.ROOT, "src"), GIT_ALLOW_PROTOCOL="file")
+                result = subprocess.run([sys.executable, "-m", "kit", "setup", "enroll", "--dir", directory, *args],
+                                        env=env, cwd=root / "kit", capture_output=True, text=True)
+                self.assertEqual(result.returncode == 0, ok, result.stdout + result.stderr)
+                return result.stdout + result.stderr
+
+            self.assertIn("org/new", run("--repo", "org/new"))
+            self.assertFalse(list(root.glob("*-pr-*")))
+            self.assertIn("cannot sign checks", run("--host", "unknown"))
+            self.assertFalse(list(root.glob("*-pr-*")))
+            blocked = root / "c-pr-enroll-org-new"
+            blocked.mkdir()
+            run("--repo", "org/new", "--prepare", ok=False)
+            blocked.rmdir()
+            for _ in range(2):
+                self.assertIn("Administrator", run("--repo", "org/new", "--prepare"))
+            self.assertEqual(len(list(root.glob("*-pr-*"))), 6)
+            prepared = root / "a-pr-enroll-org-new"
+            git(["commit", "-qm", "Proposed policy", "--", "kit-settings"], prepared)
+            self.assertIn("already committed", run("--repo", "org/new", "--prepare"))
+            for name in names:
+                work = root / (name + "-pr-enroll-org-new")
+                self.assertEqual(git(["diff", "--name-only", "upstream/main"], work), "kit-settings")
+                self.assertIn("org/d,org/new", (work / "kit-settings").read_text())
+                self.assertEqual(git(["status", "--porcelain"], root / name), "")
+            local = root / "kit-pr-enroll-org-new" / "kit-settings"
+            local.write_text("local edits")
+            run("--repo", "org/new", "--prepare", ok=False)
+            self.assertEqual(local.read_text(), "local edits")
+            run("--host", "third", "--prepare")
+            self.assertEqual(len(list(root.glob("*-pr-enroll-third"))), 5)
+            self.assertIn("first,second,third", (root / "kit-pr-enroll-third" / "kit-settings").read_text())
+            self.assertNotIn("host-key.third", (root / "d-pr-enroll-third" / "kit.lock").read_text())
+            last = root / "new"
+            (last / "kit.lock").write_text("version=release-19\nchecksum=fixture\nhost-key.first=conflict\n")
+            git(["commit", "-qm", "Different signing key", "--", "kit.lock"], last)
+            self.assertIn("conflicting key", run("--repo", "org/new", "--prepare", ok=False))
 
 
 class UpdateLauncherTest(SandboxTest):

@@ -20,7 +20,7 @@ New here, or not an engineer? Start with [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORK
 
 Set up:
 
-- A new machine or project: [docs/setup/start-here.md](docs/setup/start-here.md). One line per role, for example a Runner host: `curl -fsSL https://github.com/<kit-org>/dev-kit-2/releases/latest/download/install.sh | sh -s -- --role host --repo <org>/<repo>` (start-here has the agent and project lines); then `kit setup status` shows what is left.
+- [Set up a machine or project](docs/setup/start-here.md) or [add it to automatic updates](docs/setup/start-here.md#add-a-project-or-host-to-automatic-updates).
 - A project by hand: `python3 kit.pyz install --dry-run`, then without `--dry-run`. `python3 kit.pyz --help` lists every command.
 - GitHub org and Gatekeeper App: [docs/setup/github-app.md](docs/setup/github-app.md).
 - Doors and peer review: [docs/setup/doors-and-review.md](docs/setup/doors-and-review.md).
@@ -99,4 +99,4 @@ flowchart LR
     launcher -->|hands over| pinned
 ```
 
-On a Runner host, `/usr/local/lib/kit/kit.pyz` is a launcher. The poll, merge-ready, nightly, release run, maintenance and dashboard hand over to the kit each project's `kit.lock` pins on the newest commit the gate let through, so a new release needs no install there. A kit from before that rule is not handed over to. The sweep and the audit run the launcher itself, and `kit host check` says when to update it ([docs/setup/automation.md](docs/setup/automation.md)).
+The launcher runs the sweep and audit. Other jobs use the Kit version each project pins. See [which version runs each job](docs/setup/automation.md#scheduled-runs) and [how the launcher updates](docs/setup/start-here.md#a-new-kit-release-on-a-runner-host).

@@ -110,7 +110,7 @@ If apps can write directly to a private project's main branch, Kit groups projec
 | the second-opinion review, and starting the agent on new To fix items | ticking their own To fix items and a trusted reviewer's blockers, or overriding a completed review for one version with a reason |
 | keeping the To fix list and nudging the agent | saying yes to add the change |
 | stamping, adding, nightly tests, proposing to undo bad changes | saying yes to each risky action |
-| setting up a machine or a project, step by step (`kit setup`), and taking a new kit release on the Runner (`sudo kit host update-launcher`) | the few GitHub clicks only a person can make: the organization, the agent's account and token, creating and installing the Gatekeeper App, and the reviewer's login |
+| guiding setup and preparing [release enrollment changes](setup/start-here.md#add-a-project-or-host-to-automatic-updates) | creating accounts, granting access, approving policy changes and installing the host updater |
 
 ## Where to look
 

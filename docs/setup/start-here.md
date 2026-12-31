@@ -49,12 +49,17 @@ In a repo that already has docs or dev-kit 1.x, run `kit install --dry-run` firs
 
 To use no GitHub Actions minutes, run `kit install --quick-check runner`. It adds `option quick-check runner` to `kit-settings` and leaves the GitHub workflow out (or removes it). The Runner's full check includes the quick check; a PR just gets no answer while the Runner host is asleep. Once that is on main, run `kit github protect --repo <org>/<repo> --app-id <id> --apply`: it stops requiring the `quick-check` job and makes sure that only the App and admins can update main; if anyone else is on the bypass list of `protect-main`, or the list cannot be read, it changes nothing and says so. `kit setup status` checks the same afterwards; run it on the Runner host, which knows the App's id. That rule is what keeps unchecked work out, because no GitHub check guards main any more: without it, anyone with write access can merge past the Runner.
 
+## Add a project or host to automatic updates
+
+Use this after the first [automatic release setup](doors-and-review.md#one-approval-for-enrolled-projects). Finish any rollout first. Every project and host name will appear in the public release request. Confirm those names with the Owner.
+
+1. Set up the [project](#a-new-project) or [Runner host](#a-new-runner-host). Use the same Owner, Agent and Gatekeeper App, a reviewer and the same approved Kit version. Register every project on each host. Only grant signing access where needed. Check `kit host join --dry-run` and obtain Owner approval for each signing key change. An update host can verify another Runner's work without signing it.
+2. In the Agent clone of the release source, preview one addition. Run either `kit setup enroll --repo org/new-project` or `kit setup enroll --host new-host`. Kit fetches main in each Agent clone. Use `--dir <folder>` if the other clones are outside `~/kit-repos`.
+3. Review the printed lists. Repeat with `--prepare` to create a worktree per needed PR. Kit changes only the release options in `kit-settings`. Review each diff, commit that file, run `kit check` and `kit test-drive`, then use `kit pr` for normal Owner review. The same command reuses prepared worktrees. If a branch has advanced, inspect the existing PR before continuing.
+4. After the PRs merge, preview again. All projects should match. The administrator must review and update the matching policy on every host and [enroll any new updater](doors-and-review.md#one-approval-for-enrolled-projects). Verify the next approved release on each host. A preview alone cannot confirm host health.
+
 ## A new kit release on a Runner host
 
-Jobs follow the kit that `kit.lock` on main pins by themselves. Only the launcher (the sweep, the audit and your own `kit` command) needs a step: `kit host check` always prints where it stands, and
+For a Codex reviewer, confirm `kit peer-review --test codex --repo <org>/<repo>` has passed as Gatekeeper on the active Runner. For automatic updates, follow the [release issue and host confirmations](doors-and-review.md#one-approval-for-enrolled-projects).
 
-```sh
-sudo kit host update-launcher
-```
-
-copies the pinned kit from the poll's own clone, checks its sha256 against `kit.lock` and puts it in place. There is no download and no gh. It reads that clone as the gatekeeper user (`sudo -u`), never with git running as root on it. The trust rests on the gatekeeper picking the pin (from main, the gate's certified commits only), as it does for every job and as it did when you pasted the line its `kit host check` printed; the sha256 check against `kit.lock`, which comes from the same clone, catches a damaged copy, not a compromised gatekeeper. A launcher older than this command needs the by-hand line `kit host check` prints, once.
+For manual updates, wait for all pins to agree. Check `kit host check` and run `sudo kit host update-launcher`. The launcher comes from the poll's clone via Gatekeeper. The checksum detects copy errors and depends on a trusted pin. Preview job changes with `kit host setup`. An administrator applies them with `sudo kit host setup --apply` when needed.

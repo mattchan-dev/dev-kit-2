@@ -23,6 +23,10 @@ def main() -> int:
     out_dir = os.environ.get("KIT_EVIDENCE_DIR") or os.getcwd()
     os.makedirs(out_dir, exist_ok=True)
     log, checks = [], []
+    enrollment = subprocess.run([sys.executable, "-m", "unittest", "-v", "test_easy_setup.EnrollmentTest"],
+                                cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))), capture_output=True, text=True)
+    log += ["$ cd tests && python3 -m unittest -v test_easy_setup.EnrollmentTest", enrollment.stdout + enrollment.stderr]
+    checks.append(("preview, prepare and resume a sixth project and a new host in local clones", enrollment.returncode == 0))
     work = tempfile.mkdtemp()
 
     served = os.path.join(work, "served.pyz")

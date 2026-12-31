@@ -44,7 +44,7 @@ Run `kit release` as the Agent in a clean worktree at the certified tip of the s
 
 The Runner tags the certified tip. GitHub Actions builds again and checks the artifact against the request. Each active Runner checks the download, opens a two-file PR, and applies the release approval only to that exact pin. Reviewers must finish and approve. Existing trusted review requirements still apply. The Runner also checks its own generated rules and status sections against a fresh render. A failed check, unexpected change or unresolved finding stops that pin. A moved base requires a new certificate.
 
-**Enrollment happens once, using the old process.** Publish the first capable version through the manual door below. Obtain Owner review for the initial pin and for the three matching options in each project's kit-settings. Use the exact release-source, release-repos and release-hosts values from the source. Only list repositories and host names suitable for the public release issue. All must share the Owner, Agent and Gatekeeper and use main. Every host must register all the listed projects. Keep both review and the existing tag protection enabled.
+For the first rollout, publish a capable version through the manual door below. The Owner approves the initial pin and matching `release-source`, `release-repos` and `release-hosts` in each project. Keep review and tag protection enabled. For later additions, follow [the enrollment guide](start-here.md#add-a-project-or-host-to-automatic-updates).
 
 Once all initial pins merge, the administrator updates the launcher and applies host setup on each machine. For automatic updates an administrator must separately enroll a trusted copy of the verified bootstrap. No sudo rule is added.
 

@@ -10,7 +10,7 @@ The active host looks for a saved pass for the PR number, current target tip and
 
 A PR full check has one hour once it gets a heavy slot, shared by its check rows, retries and proofs. On expiry the Runner stops the command group and posts a failed check without signing a certificate. Waiting for a slot and the reviewer's own timeout are separate.
 
-Before upgrading a repo with a Codex reviewer, verify `kit peer-review --test codex --repo <org>/<repo>` on its active Runner as the Gatekeeper. After all repos are pinned, the Owner updates the launcher, previews `kit host setup` and applies it once per host with `sudo kit host setup --apply` to install the new job. Updating a launcher alone leaves the existing schedule in place. An older pin without this command gets a skip message. To run just one repo use `kit runner merge-ready --repo <org>/<repo>`.
+For one repo, run `kit runner merge-ready --repo <org>/<repo>`. Older pins without this command report a skip. See [host updates and enrollment](start-here.md#a-new-kit-release-on-a-runner-host) for reviewer readiness and job changes.
 
 Which kit runs them:
 
@@ -19,7 +19,7 @@ Which kit runs them:
 - A `kit.pyz` on main that does not match the checksum in `kit.lock`, a `kit.lock` with no checksum, or a pinned kit found neither on main nor in the host's release cache makes the job refuse for that repo; the other repos still run.
 - `kit audit` also always runs with the launcher: it is a security control too.
 - The dashboard service also runs as the gatekeeper user. It follows the first repo whose pinned kit can be run (so that repo decides its code for the whole host) and restarts itself into a new pin within a minute (it exits with code 75; launchd or systemd starts it again).
-- No job replaces the launcher: it is root-owned. `kit host check` warns when it is old and prints the line an admin runs to update it (none when the repos pin different kits, or when `kit.lock`'s version or checksum is not plain; read the release first, since main chose it). That line downloads into a fresh `mktemp -d` folder, checks the checksum, installs beside the launcher, checks that copy, then moves it into place.
+- The [administrator-installed updater](doors-and-review.md#one-approval-for-enrolled-projects) can replace the launcher after all approved pins pass. Ordinary jobs run without that authority.
 
 | Run | Command | When | Output |
 |---|---|---|---|
