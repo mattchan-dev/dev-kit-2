@@ -8,6 +8,7 @@ Newest first. Each PR adds a file in `changelog.d/` with `kit changelog add`; th
 - Reviewers see the latest test checklist before they review a PR.
 - The handoff points to current PRs, test results and release reports.
 - Show pending checks and unresolved findings before PR approval
+- Skip repeat nightly checks after a clean run and check every project weekly
 
 ## 2026-12-30
 
