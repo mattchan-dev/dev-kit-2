@@ -195,14 +195,16 @@ def open_policy(ws, decision, contents):
             ws.push(head + ":refs/heads/" + branch)
     exact(ws, p, head, contents)
     rules = ws.show(base, "PREFLIGHT.md")
-    body = prcmd.build_body(title, title, "session: kit:" + head, [], preflight.habits_from(rules), "",
+    habits = preflight.habits_from(rules)
+    if preflight.evidence_only(rules):
+        habits = preflight.pr_habits(habits, {})
+    body = prcmd.build_body(title, title, "session: kit:" + head, [], habits, "",
                             kit_made="release membership only, no project feature change",
-                            evidence_only_pr=preflight.evidence_only(rules),
                             description="Add one project to the shared list. Its primary Runner is %s. "
                                         "This changes only release options in kit-settings. No signing access changes." % p.primary,
                             technical_details="See the [exact enrollment decision](https://github.com/%s/issues/%d). "
                                               "Compare with git diff %s %s -- kit-settings." % (p.source, decision.issue, base, head))
-    return ws.gh.create_pr(ws.repo, branch, "main", title, body)
+    return prcmd.open_or_update(ws.gh, ws.repo, branch, "main", title, body, habits)[0]
 
 
 def approved_change(ws, pr, base):
