@@ -235,8 +235,7 @@ def pin(ws, settings, plan, readiness=()):
     require(not ws.gh.closed_branch(ws.repo, plan.branch), "release PR closed or rolled back. Owner decision required")
     if old:
         verify_branch(ws, base, old, plan)
-        artifact(plan)
-        return open_pin(ws, plan, old)
+        return open_pin(ws, plan, old, artifact(plan))
     updated = lock_after(ws.show(base, "kit.lock"), plan)
     data = artifact(plan)
     title = "Pin Kit to " + plan.tag
@@ -251,18 +250,28 @@ def pin(ws, settings, plan, readiness=()):
         gitutil.run(["commit", "-q", "-m", title], cwd=folder)
         head = gitutil.rev("HEAD", cwd=folder)
         ws.push(head + ":" + ref)
-    return open_pin(ws, plan, head)
+    return open_pin(ws, plan, head, data)
 
 
-def open_pin(ws, plan, head):
+def open_pin(ws, plan, head, download):
     title = "Pin Kit to " + plan.tag
+    committed = gitutil.show_bytes(head, "kit.pyz", cwd=ws.git_dir)
+    require(committed == download, "committed archive differs from the verified download")
+    url = f"https://github.com/{plan.source}/releases/download/{plan.tag}/kit.pyz"
+    digest = hashlib.sha256(download).hexdigest()
+    evidence = (
+        f"Kit verified the [download]({url}) against the approved SHA-256 and compared the committed file byte for byte. "
+        "Reproduce these results from a checkout containing this PR commit.\n\n"
+        "```console\n"
+        f"$ curl -fsSL {url} | shasum -a 256\n{digest}  -\n"
+        f"$ git show {head}:kit.pyz | shasum -a 256\n{digest}  -\n"
+        f"$ git show {head}:kit.lock | grep '^checksum='\nchecksum={plan.checksum}\n"
+        "```")
     habits = preflight.habits_from(ws.show(ws.tip(), "PREFLIGHT.md"))
     reason = "exact release pin, no project feature change"
     body = prcmd.build_body(title, title, "session: kit:" + head, [], habits, "", kit_made=reason,
                             description="Use %s for this project's checks. Only the Kit file and version record change." % plan.tag,
-                            technical_details="[Published kit.pyz](https://github.com/%s/releases/download/%s/kit.pyz) "
-                            "and kit.pyz at `%s` both verified against the approved SHA-256 `%s`."
-                            % (plan.source, plan.tag, head, plan.checksum))
+                            technical_details=evidence)
     number = prcmd.open_or_update(ws.gh, ws.repo, plan.branch, ws.target, title, body, habits)[0]
     return "PR #%d" % number
 

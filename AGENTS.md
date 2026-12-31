@@ -3,9 +3,9 @@
 The one rules file for every coding agent here (CLAUDE.md links to it; Gemini reads it through .gemini/settings.json).
 
 <!-- kit:kit -->
-## How to work here (kit-managed; kit release release-17)
+## How to work here (kit-managed; kit release release-18)
 
-Read in this order: this file, `docs/STATUS.md` (where things stand, next step), `PREFLIGHT.md` (the habits every plan and PR marks), then the plan your task links in `docs/plans/`.
+Read in this order: this file, `docs/STATUS.md` (where things stand, next step), `PREFLIGHT.md` (engineering guidance and exceptions), then the plan your task links in `docs/plans/`.
 
 - Work in an agent worktree, never in the Owner's main clone. Push your branch and open or update the PR without asking for permission.
 - Run `kit check` before you push (`kit check --level instant` for a few-second check). Only the Runner's full check earns a pass certificate.

@@ -1,8 +1,8 @@
 # tests
 
 covers: tests/
-fingerprint: tests/=58ba6959456e1b5706f67604767468e8a9fe78c2
-last-confirmed: feat-evidence-first-preflight
+fingerprint: tests/=26d732eee0bf358d778fddaf264b52a5fa014920
+last-confirmed: fix-release-review-base
 
 Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_CPUS` workers, else one per core), longest first by the last run's times in the git-ignored `tests/.test-times.json`. Most tests drive the real kit.pyz in a sandbox; small unit cases (such as `LayoutTest`, `FoldTest` and `NotesPropertyTest` in `test_overview_notes.py`) import `kit` directly.
 
@@ -138,7 +138,7 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 
 - `test_new_feature_proof.py`: the Runner judges the author's posted proof of a feature row new in the PR without running it: the author-summary line, each way a run does not count, the Feature proof mark and its skip reason, the reviewer prompt, and a sandbox PR adding a row (fresh run applied, stale run skipped).
 
-- `test_one_release.py`: exercises an approved release, pin and host update using a local GitHub fixture. An advisory reviewer requests checksum evidence, checks the answer on the same commit and approves. A later poll starts no extra round. The probe tests cover noisy subprocesses and missing, malformed or oversized results. A Mac dashboard timeout rolls back the launcher and a healthy retry completes the update.
+- `test_one_release.py`: exercises an approved release, pin and host update using a local GitHub fixture. It checks the checksum commands and results on the pin PR. Even when GitHub reports an old base commit, the reviewer’s question appears and the same commit gets a follow-up review after the answer. A later poll starts no extra round. The probe tests cover noisy subprocesses and missing, malformed or oversized results. A Mac dashboard timeout rolls back the launcher and a healthy retry completes the update.
 
 - `test_osusers.py`: fails if any module asks the machine for OS users directly (`import pwd`, `from pwd import ...`, `os.geteuid`, `from os import geteuid`), and checks that a fake file owned by someone else or writable by others is refused; a broken record (null, a number, a text or negative uid, an empty home) or a file of the wrong shape is a plain error for every lookup; `harness.fake_os_users` writes it mode 600 whatever the umask.
 

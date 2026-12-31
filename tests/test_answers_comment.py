@@ -1,6 +1,7 @@
 """One comment per `kit answer` call, holding every answer of a push and ending with a link to the sign-off box; the
 PR body starts with that link."""
 import unittest
+from unittest.mock import patch
 
 from harness import Sandbox
 
@@ -44,23 +45,22 @@ class SignOffLinkTest(unittest.TestCase):
                 return 42
 
             def get_pr(self, repo, number):
-                return {"number": number, "body": self.body, "head_sha": "head", "base_sha": self.base}
+                return {"number": number, "body": self.body, "head_sha": "head", "base": "main", "base_sha": "stale"}
 
             def update_pr(self, repo, number, title=None, body=None):
                 self.body = body
 
         gh = StubGitHub()
-        gh.base = "first"
-        pr = {"number": 7, "body": "Summary\n"}
+        pr = {"number": 7, "body": "Summary\n", "base": "main"}
         runner.post_sign_off(gh, REPO, pr, {"sign_off": []}, "owner")
         self.assertTrue(gh.body.startswith(preflight.SIGN_OFF_LINK_MARKER), gh.body)
         self.assertIn("Script the chore: applied: added after the poll read the PR", gh.body)
         self.assertEqual(pr["body"], gh.body)
         record = {"sign_off": [], "pr_head": "head", "base": "first"}
-        runner.post_sign_off(gh, REPO, pr, record, "owner", results="First result")
-        self.assertIn("First result", gh.body)
-        gh.base = "next"
-        runner.post_sign_off(gh, REPO, pr, record, "owner", results="First result")
+        with patch.object(runner.rollout, "remote_ref", side_effect=["first", "next"]):
+            runner.post_sign_off(gh, REPO, pr, record, "owner", results="First result")
+            self.assertIn("First result", gh.body)
+            runner.post_sign_off(gh, REPO, pr, record, "owner", results="First result")
         self.assertNotIn("First result", gh.body)
         self.assertIn("pending", gh.body)
 
