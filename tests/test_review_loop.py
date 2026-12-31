@@ -193,6 +193,16 @@ class CollectTest(unittest.TestCase):
             self.assertEqual("tidy this" in tofix.approval_concerns(items, {}), visible)
             self.assertEqual(bool(tofix.open_for_agent(items, {})), visible)
 
+    def test_sign_off_matches_the_to_fix_list_for_a_reopened_note(self):
+        note = dict(tag="note", id="abcdef01", raised="reviewer", text="check units",
+                    answer="already in metres", rejected="still reads feet")
+        self.assertEqual(tofix.open_for_agent([note], {}), [note])
+        concerns = tofix.approval_concerns([note], {})
+        for detail in ("check units", "already in metres", "still reads feet"):
+            self.assertIn(detail, concerns)
+        self.assertEqual(tofix.approval_concerns([note], {"abcdef01": True}), "")
+        self.assertEqual(tofix.approval_concerns([dict(note, spare=tofix.SPARE_TIDIED)], {}), "")
+
     def test_sign_off_distinguishes_rejection_from_acceptance_and_omits_answered_notes(self):
         finding = dict(tag="should-fix", id="abcdef01", raised="reviewer", text="units", answer="old data")
         rejected = dict(finding, rejected="new data too")

@@ -174,15 +174,16 @@ def open_for_agent(items: List[Dict[str, Any]], ticks: Dict[str, bool]) -> List[
 
 
 def approval_concerns(items: List[Dict[str, Any]], ticks: Dict[str, bool]) -> str:
-    """An author reply ends the reminder, but cannot verify a fix."""
+    """Show notes while owed. A reply alone cannot verify a fix for other findings."""
     def quote(text: str) -> str:
         return "`" + short(text).replace("`", "'") + "`"
 
+    owed = {item["id"] for item in open_for_agent(items, ticks)}
     lines = []
     for item in items:
-        if ticks.get(item["id"]) or item.get("accepted") or item.get("spare"):
+        if ticks.get(item["id"]) or item.get("accepted"):
             continue
-        if item["tag"] == "note" and item["answer"]:
+        if item["tag"] == "note" and item["id"] not in owed:
             continue
         lines.append("- **%s** `%s` (%s) · %s" % (item["tag"], item["id"], item["raised"], quote(item["text"])))
         if item["answer"]:
