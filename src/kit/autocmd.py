@@ -53,10 +53,11 @@ def _print(result) -> None:
     print(json.dumps(result, sort_keys=True, default=str))
 
 
-@command("runner nightly", "Scheduled: full check and test-drive on main, rules over every file; reports failures, PRs the flaky list",
-         "kit runner nightly --repo my-org/my-app", [opt("--repo"), opt("--all", action="store_true")], runnable_example=False)
+@command("runner nightly", "Check main after changes or a week since the last clean run",
+         "kit runner nightly --repo my-org/my-app", [opt("--repo"), opt("--all", action="store_true"),
+          opt("--now", action="store_true", help="run the full suite even when unchanged")], runnable_example=False)
 def cmd_nightly(args) -> int:
-    return each_repo(args, lambda ws, settings, runner_user: _print(scheduled.nightly(ws, settings, runner_user)), "runner nightly")
+    return each_repo(args, lambda ws, settings, runner_user: _print(scheduled.nightly(ws, settings, runner_user, args.now)), "runner nightly")
 
 
 @command("runner release-run", "Scheduled or on request: drive every feature on main like a user; report what fails for fix PRs",

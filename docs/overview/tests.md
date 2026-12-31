@@ -1,8 +1,8 @@
 # tests
 
 covers: tests/
-fingerprint: tests/=99e8af20b9fea079d4ea00ab97c76b36e8dbda17
-last-confirmed: fix-clear-review-status
+fingerprint: tests/=8b03050284f267b57dabca868b6bb0dbc5c9e011
+last-confirmed: feat-weekly-safety-check
 
 Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_CPUS` workers, else one per core), longest first by the last run's times in the git-ignored `tests/.test-times.json`. Most tests drive the real kit.pyz in a sandbox; small unit cases (such as `LayoutTest`, `FoldTest` and `NotesPropertyTest` in `test_overview_notes.py`) import `kit` directly.
 
@@ -92,7 +92,7 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 
 - `test_author_evidence.py`: `kit pr` publishes the author's test-drive evidence (ref on the fork, one comment, links to the actual output, text excerpts, stale and failed-push cases, unsafe files kept out).
 
-- `test_automation.py`: release 4's "done when" (scheduled runs merge nothing; auto-merge conditions, opt-in, outsider door lines ignored, the merge gate) and the repo view, plus the state.json lock (no lost updates).
+- `test_automation.py`: covers quiet nights, changed tools, weekly runs, forced checks, retries, maintenance, auto-merge conditions, the repo view and state locking.
 
 - `test_certified_pin.py`: hosts follow only a kit the gate let through: an uncertified matching kit.pyz/kit.lock pair is not followed (and the log says so), a certified pin change and an Owner override are, a certified merge on an uncertified pin does not adopt it, a swapped host key cannot vouch, the followed commit is cached.
 

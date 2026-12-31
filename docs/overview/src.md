@@ -1,8 +1,8 @@
 # src
 
 covers: src/
-fingerprint: src/=cfb278059c544de7f3f1648d5b544200f31e563d
-last-confirmed: fix-clear-review-status
+fingerprint: src/=3d2997831a24abc3a46430311d94c57ada4e96c6
+last-confirmed: feat-weekly-safety-check
 
 The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.8+, standard library only: the Runner's full check runs the tests on its hosts' 3.8; releases test and build on 3.9).
 
@@ -106,7 +106,7 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.8
 
 - `kit/runner.py`: keeps each reviewer’s checked cases and bounded resolution notes with its existing PR results. It supplies those notes only for comparable reviews and can restore a missing comment without another reviewer call. Reviewers get the checked revision’s preflight results in memory. After review the Runner refreshes the latest PR text with the verdict. It checks the live target branch before publishing a review or linking results because the PR’s base commit can lag. The gate handles hand-over to the kit `kit.lock` pins on the newest commit the gate let through (one hand-over at most, run as a child so `--all` reaches every repo; poll, merge-ready, nightly, release run, maintenance, dashboard; not the sweep or the audit; checksum-checked), poll (each PR checked in its own `runner poll --pr N` process, as many at once as heavy slots; the shared clone's git writes go one at a time under `Workspace.git_lock`; a standby host only fetches the active host's refs/kit/status), release tags after the Owner's yes for the release-tag door, limit the PR full check to one hour as the runner user via `runas.py`, share the PR lock and merge gate between the poll and the two-minute merge job, sign with `signer.py`, store `certs.py`, peer review (full reviews get the Agent’s `kit answer` lines even if the To fix comment is missing. Comparable follow-ups get replies to that reviewer’s open findings and open Owner requests. Kit supplies the project's review guide read from the target tip, never the PR head, or a note on the review comment when it is missing there; again on the same head after defer or won't-fix answers; a re-test when a trusted tool's version changed; the first head whose review had only notes kept as the PR's tidy-up round, `tidy_head`), the Owner's per-head peer review override line, the sign-off box and the link to it atop the PR body, merge, auto-revert. Even a poll with no open PR checks explicitly advisory, versioned reviewer rows on the certified target as the active isolated Runner and publishes readiness in the existing status ref; it reuses cached host results before reviewing PRs. Readiness setup and cache errors become a visible FAIL without stopping unrelated checks or release processing.
 
-- `kit/scheduled.py`: nightly run (it prints the hotspots report), release run, maintenance bots; each opens a PR or a report and merges nothing (release 4).
+- `kit/scheduled.py`: runs the full nightly suite when inputs change or a week passes. Handles guide decisions daily, release runs and maintenance bots.
 
 - `kit/secretguard.py`: blocks and scrubs secrets. Scans check filenames separately and read changes one line at a time from the original Git history, even when local settings would hide text. A failed Git command stops the scan.
 

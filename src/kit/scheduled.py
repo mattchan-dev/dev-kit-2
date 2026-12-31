@@ -11,15 +11,16 @@ report (an issue); none merges anything. Output is scrubbed; a quiet run is one 
   of the tip, for at most timeout= seconds (default 3600; past it the bot's whole process group is stopped and the run
   is reported); if it changed files, the Gatekeeper opens a PR with exactly that change.
 """
+from datetime import date
 import os
 import shutil
 import subprocess
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
-from kit import automation, checks, errors, gitutil, lessons, prcmd, preflight, proofs, review, runas, secretguard, sweep
-from kit.runner import Candidate, Workspace, flaky_report, make_bundle, reviewer_setup, run_level_as_runner
-from kit.settings import Settings
+from kit import automation, checkcache, checks, errors, gitutil, lessons, prcmd, preflight, proofs, review, runas, secretguard, sweep
+from kit.runner import Candidate, Workspace, flaky_report, job_lock, make_bundle, reviewer_setup, run_level_as_runner
+from kit.settings import Row, Settings
 
 ISSUE_NIGHTLY = "kit nightly: %s failed on %s"
 ISSUE_RELEASE = "kit release run %s: %s"
@@ -74,9 +75,39 @@ def report(ws: Workspace, title: str, body: str) -> int:
     return ws.gh.open_issue(ws.repo, title, secretguard.scrub(body))
 
 
-def nightly(ws: Workspace, settings: Settings, runner_user: Optional[str]) -> Dict[str, Any]:
+def nightly_inputs(tip: str, settings: Settings, runner_user: Optional[str]) -> str:
+    """Use the local check's tool detection, never its pass records."""
+    if any(not checkcache.cacheable(row) for row in settings.of("check")):
+        return ""
+    runner = runas.for_host(runner_user)
+    commands = [row.opts.get(key, "") for row in settings.rows if row.kind in ("check", "verify") + proofs.PROOF_KINDS
+                for key in ("run", "proof", "driver")]
+    suite = Row("check", [runner.name], {"run": "git " + " ".join(commands)}, 0, "nightly")
+    return checkcache.key(tip, suite, runner.env())
+
+
+def nightly_due(previous: Dict[str, Any], inputs: str, day: int) -> bool:
+    last = previous.get("day")
+    return not inputs or previous.get("inputs") != inputs or not isinstance(last, int) or not 0 <= day - last < 7
+
+
+def nightly(ws: Workspace, settings: Settings, runner_user: Optional[str], force: bool = False) -> Dict[str, Any]:
+    with job_lock(ws, "nightly") as acquired:
+        if not acquired:
+            raise errors.KitError("nightly already running for %s. Retry after it finishes." % ws.repo)
+        return _nightly(ws, settings, runner_user, force)
+
+
+def _nightly(ws: Workspace, settings: Settings, runner_user: Optional[str], force: bool) -> Dict[str, Any]:
     candidate = tip_candidate(ws)
     out: Dict[str, Any] = {"run": "nightly", "tip": candidate.commit, "pr": None, "report": None}
+    day = date.fromisoformat(today()).toordinal()
+    inputs = nightly_inputs(candidate.commit, settings, runner_user)
+    if not force and not nightly_due(ws.load_state().get("nightly_pass", {}), inputs, day):
+        guide = guide_suggestions(ws, settings)
+        line = "nightly %s: skipped unchanged suite, passed within seven days" % candidate.commit[:10]
+        return dict(out, skipped=True, guide_line=guide, line=line + ("; " + guide if guide else ""))
+    ws.update_state(lambda state: state.pop("nightly_pass", None))
     with ws.worktree("nightly", candidate.commit) as wt:
         results, proof_results, _ = run_level_as_runner(ws, wt, candidate, settings, runner_user, "nightly %s" % ws.repo, None, "nightly")
         missing = [p for p in checks.REQUIRED_DOCS if not os.path.exists(os.path.join(wt, p))]
@@ -105,6 +136,8 @@ def nightly(ws: Workspace, settings: Settings, runner_user: Optional[str]) -> Di
                                             ", PR #%s" % out["pr"] if out["pr"] else "", hotspots_line)
     if out["guide_line"]:
         out["line"] += "; " + out["guide_line"]
+    if inputs and out["ok"] and all(r.ok for r in results) and all(p.get("ok") for p in proof_results):
+        ws.update_state(lambda state: state.update(nightly_pass={"inputs": inputs, "day": day}))
     return out
 
 

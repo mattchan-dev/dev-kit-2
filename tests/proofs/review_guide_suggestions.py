@@ -30,6 +30,7 @@ def main() -> int:
         return json.loads([l for l in out.splitlines() if l.startswith("{")][-1])
 
     try:
+        sb.kit_run(["peer-review", "--test", "claude", "--repo", "org/app"], sb.dir, "kit-gatekeeper[bot]")
         merged = []
         for name in ("one", "two", "three"):
             sb.branch(name)
@@ -40,6 +41,8 @@ def main() -> int:
             merged += sb.poll().get("merged") or []
         log += ["== merged PRs, each with three should-fix findings", str(merged)]
         main_before = sb.main_tip()
+        if len(merged) != 3:
+            raise RuntimeError("expected three reviewed fixture merges, got %s" % merged)
         first = nightly()
         gh = sb.fake("owner")
         issue = gh.find_issue("org/app", None, ["kit-gatekeeper[bot]"], label=lessons.LABEL)
@@ -53,6 +56,7 @@ def main() -> int:
 
         gh.edit_comment(comment["id"], body.replace("- [ ] `%s`" % sid, "- [x] `%s`" % sid))
         second = nightly()
+        checks.append(("the unchanged second night skipped the suite", second.get("skipped"), second["line"]))
         pr = sb.fake("x").find_pr("org/app", lessons.BRANCH)
         text = git(["show", "%s:docs/REVIEW.md" % pr["head_sha"]], sb.base) if pr else "(none)"
         log += ["== Owner ticks the point; next nightly", second.get("guide_line", ""),
