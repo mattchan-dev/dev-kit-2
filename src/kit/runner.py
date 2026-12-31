@@ -779,6 +779,7 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
     diff = gitutil.run(["diff", "%s...%s" % (base, pr["head_sha"])], cwd=ws.git_dir).stdout
     previous = {r["tool"]: r for r in earlier_reviews(ws, pr, base) + done}
     evidence = render_evidence(ws, record) if record.get("proofs") else "No feature proofs ran.\n"
+    review_body = body_with_marks(ws, pr, record, settings)
     author_evidence = author_evidence_text(ws, pr, settings)
     rules = rules_text(ws, base)
     tested = review.load_tested(ws.host.state_dir())
@@ -803,7 +804,7 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
                         history += "  Author: %s\n" % item["answer"]
         packet = runas.shared_dir("kit-review-")
         try:
-            review.write_packet(packet, diff, rules, evidence, pr.get("body") or "", history, guide, author_evidence, changes)
+            review.write_packet(packet, diff, rules, evidence, review_body, history, guide, author_evidence, changes)
             note = retest_if_new_version(ws, row, tool_runner, packet, tested) if isolated else ""
             if note:
                 tested = review.load_tested(ws.host.state_dir())
@@ -951,10 +952,9 @@ def with_review_request(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any
     return dict(record, review_skipped="")
 
 
-def refresh_marks(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], reviews: List[Dict[str, Any]], settings: Settings) -> str:
-    """Run `kit marks` on the checked commit and write the kit's lines into the PR body (the agent's judgment lines
-    stay). Runs on every poll, so a body the agent edited, a new review or a new yes on the doors issue shows at once.
-    Returns the body as it now is."""
+def body_with_marks(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], settings: Settings,
+                    reviews: Optional[List[Dict[str, Any]]] = None) -> str:
+    """Render the checked revision for a reviewer or for publication. Leave the verdict pending during review."""
     body = pr.get("body") or ""
     if not record.get("tree"):
         return body
@@ -967,17 +967,14 @@ def refresh_marks(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], rev
     found.author_judged = judge_new_feature_rows(ws, pr, base, head, settings)
     if "review_skipped" in record:
         found.review_skipped = record["review_skipped"]
-    found.reviews = review.current(reviews, head, base) if record.get("ok") else None
+    if record.get("ok") and reviews is not None:
+        found.reviews = review.current(reviews, head, base)
     found.review_round = review_round(ws, pr) if found.reviews else None
     if found.one_way_rows:
         found.doors = marks.door_requests(ws.gh, ws.repo, settings, ws.git_dir, base, head)
     policy = ws.show(base, "PREFLIGHT.md")
-    new_body = marks.rewrite_body(body, preflight.habits_from(policy), marks.compute(found), marks.hints(found),
-                                  evidence_only_pr=preflight.evidence_only(policy))
-    if new_body != body:
-        ws.gh.update_pr(ws.repo, pr["number"], body=new_body)
-        pr["body"] = new_body
-    return new_body
+    return marks.rewrite_body(body, preflight.habits_from(policy), marks.compute(found), marks.hints(found),
+                              evidence_only_pr=preflight.evidence_only(policy))
 
 
 def sign_off_items(record: Dict[str, Any], reviews: List[Dict[str, Any]], body: str, extra: Optional[List[Tuple[str, str, str]]] = None) -> List[Tuple[str, str, str]]:
@@ -1617,7 +1614,10 @@ def check_pr(ws: Workspace, host: hostmod.Host, number: int, merge_ready: bool) 
         pr["body"] = current.get("body") or ""
         if not record.get("review_skipped") or comments is None:
             comments = pr_comments(ws, number)
-        refresh_marks(ws, pr, record, reviews, settings)
+        updated = body_with_marks(ws, pr, record, settings, reviews)
+        if updated != pr["body"]:
+            gh.update_pr(repo, number, body=updated)
+            pr["body"] = updated
         fix = to_fix_state(ws, pr, record, reviews, settings, comments)
         post_to_fix(ws, pr, fix)
         post_sign_off(gh, repo, pr, record, settings.role_login("owner"), reviews,

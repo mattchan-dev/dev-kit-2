@@ -1,8 +1,8 @@
 # tests
 
 covers: tests/
-fingerprint: tests/=45b983849f6f4a7b12742e5c195da3ba5e297118
-last-confirmed: fix-verify-published-checksum (no overview change: The existing publisher tests and proof now exercise retries with an invalid checksum file.)
+fingerprint: tests/=3189d0303e48f4c40cdb036173417a2fd975a237
+last-confirmed: fix-current-review-checklist
 
 Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_CPUS` workers, else one per core), longest first by the last run's times in the git-ignored `tests/.test-times.json`. Most tests drive the real kit.pyz in a sandbox; small unit cases (such as `LayoutTest`, `FoldTest` and `NotesPropertyTest` in `test_overview_notes.py`) import `kit` directly.
 
@@ -36,7 +36,7 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 
 - `proofs/merge_gate.py`: the `merge gate` feature proof: a trusted reviewer raises a blocker, the Owner approves and the merge-ready job still holds the merge until the Owner ticks it. Runs on the verify driver.
 
-- `proofs/model_row.py`: the `model rows` feature proof, on the verify driver: a project with an order status and a `model` row; the hotspots report names the row and the Runner writes Formal model applied.
+- `proofs/model_row.py`: the `model rows` feature proof, on the verify driver: a project with an order status and a `model` row; the hotspots report names the row and both the reviewer and final PR see the passing model.
 
 - `proofs/notes_fixed_in_pr.py`: the `notes fixed in the PR` feature proof: a review with only a note is owed and the agent fixes it in one more push, a note from the review of that push is shown as not owed with 0 open, the PR merges on the Owner's approval, and the nightly run opens no PR for leftover notes.
 
@@ -136,7 +136,7 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 
 - `test_merge_ready.py`: covers concurrent checks, stale passes, busy PRs, inactive hosts, the full check timeout and both job schedules.
 
-- `test_model_rows.py`: the `model` row kind, the Formal model mark it earns, model rows in the hotspots report, and the lifecycle model holding, with each invariant breaking when the kit helper or model rule it rests on is dropped.
+- `test_model_rows.py`: the `model` row kind, the Formal model mark in the review packet before publication, model rows in the hotspots report, and the lifecycle model holding, with each invariant breaking when the kit helper or model rule it rests on is dropped.
 
 - `test_new_feature_proof.py`: the Runner judges the author's posted proof of a feature row new in the PR without running it: the author-summary line, each way a run does not count, the Feature proof mark and its skip reason, the reviewer prompt, and a sandbox PR adding a row (fresh run applied, stale run skipped).
 

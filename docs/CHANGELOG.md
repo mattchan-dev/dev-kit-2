@@ -5,6 +5,7 @@ Newest first. Each PR adds a file in `changelog.d/` with `kit changelog add`; th
 ## 2026-12-31
 
 - Kit stops a publishing retry if the checksum file on GitHub disagrees with the release archive.
+- Reviewers see the latest test checklist before they review a PR.
 
 ## 2026-12-30
 

@@ -9,7 +9,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from verify import Drive
 
-from kit import preflight
+from kit import preflight, review
 
 NAME = "model-row"
 ORDERS = '''def advance(order):
@@ -51,6 +51,10 @@ def is_open(order):
     return order["status"] in ("new", "paid")
 '''
 SANDBOX = {"extra_settings": 'model  "orders lifecycle"  run="python3 tests/model_orders.py"  covers=app/orders.py\n',
+           "reviewer": """if grep -Fq 'Formal model for hard state machines: applied: kit: model row ran on this commit: orders lifecycle' pr.md; then
+    FAKE_NOTE='Reviewer saw the passing orders model'
+fi
+""",
            "extra_files": {"app/__init__.py": "", "app/orders.py": ORDERS, "tests/model_orders.py": MODEL}}
 
 
@@ -59,11 +63,14 @@ def scenario(drive: Drive) -> bool:
     drive.branch("open-orders", {"app/orders.py": ORDERS + IS_OPEN}, "Say which orders are still open")
     number = drive.open_pr("Say which orders are still open")
     drive.poll()
+    verdict = drive.comment(number, review.MARKER)
+    drive.show("review before the Runner updates the PR", verdict)
     body = drive.body(number)
     drive.show("the PR body the Runner wrote", body)
     mark = preflight.parse_marks(body).get(preflight.norm("Formal model for hard state machines"))
     drive.say("Formal model mark: %r" % (mark,))
-    return ("model: orders lifecycle" in report and mark is not None and mark[0] == "applied"
+    return ("Reviewer saw the passing orders model" in verdict
+            and "model: orders lifecycle" in report and mark is not None and mark[0] == "applied"
             and "model row ran on this commit: orders lifecycle" in mark[1])
 
 
