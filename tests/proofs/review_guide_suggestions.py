@@ -30,6 +30,7 @@ def main() -> int:
         return json.loads([l for l in out.splitlines() if l.startswith("{")][-1])
 
     try:
+        sb.kit_run(["peer-review", "--test", "claude", "--repo", "org/app"], sb.dir, "kit-gatekeeper[bot]")
         merged = []
         for name in ("one", "two", "three"):
             sb.branch(name)
@@ -40,6 +41,8 @@ def main() -> int:
             merged += sb.poll().get("merged") or []
         log += ["== merged PRs, each with three should-fix findings", str(merged)]
         main_before = sb.main_tip()
+        if len(merged) != 3:
+            raise RuntimeError("expected three reviewed fixture merges, got %s" % merged)
         first = nightly()
         gh = sb.fake("owner")
         issue = gh.find_issue("org/app", None, ["kit-gatekeeper[bot]"], label=lessons.LABEL)
