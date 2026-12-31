@@ -71,8 +71,8 @@ class FakeReleases:
     def assets(self, tag):
         return None if tag not in self.published else sorted(self.published[tag])
 
-    def published_checksum(self, tag):
-        return "sha256:" + hashlib.sha256(self.published[tag]["kit.pyz"]).hexdigest()
+    def published_asset(self, tag, name):
+        return self.published[tag][name]
 
     def create(self, tag, files, notes):
         self.calls.append(("create", tag, [os.path.basename(f) for f in files], notes))
@@ -222,6 +222,18 @@ class PublishReleaseTest(unittest.TestCase):
         self.assertEqual(self.releases.calls, [("upload", TAG, ["kit.pyz.sha256", "install.sh"])])
         self.publish()
         self.assertEqual(len(self.releases.calls), 1)
+
+    def test_rerun_refuses_a_bad_published_checksum_before_adding_missing_files(self):
+        self.issue.door_tagged(self.commit, self.built)
+        archive = read(os.path.join(self.root, "expected.pyz"))
+        digest = hashlib.sha256(archive).hexdigest().encode()
+        for bad in (b"0" * 64 + b"  kit.pyz\n", digest + b"  wrong.pyz\n", b"\xff"):
+            with self.subTest(checksum=bad):
+                files = {"kit.pyz": archive, "kit.pyz.sha256": bad}
+                self.releases = FakeReleases({TAG: dict(files)})
+                self.refused("published kit.pyz.sha256")
+                self.assertEqual(self.releases.calls, [])
+                self.assertEqual(self.releases.published[TAG], files)
 
     def test_a_release_made_by_hand_without_files_gets_both(self):
         self.issue.door_tagged(self.commit, self.built)

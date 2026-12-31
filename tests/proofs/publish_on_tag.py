@@ -115,6 +115,14 @@ def run(evidence):
         before = data(os.path.join(published, "kit.pyz")) if names else b""
         ok, _ = publish("release-1", False)
         proof.expect(ok and data(os.path.join(published, "kit.pyz")) == before, "a rerun finds the same kit.pyz and replaces nothing")
+        checksum_path = os.path.join(published, "kit.pyz.sha256")
+        wrong = b"0" * 64 + b"  kit.pyz\n"
+        with open(checksum_path, "wb") as handle:
+            handle.write(wrong)
+        ok, why = publish("release-1", False)
+        proof.expect(not ok and "published kit.pyz.sha256" in why and data(checksum_path) == wrong
+                     and data(os.path.join(published, "kit.pyz")) == before,
+                     "a rerun refuses a wrong published checksum and leaves both files untouched")
 
         git(["tag", "release-2", tip], sb.base)
         proof.say("someone tags release-2 by hand, outside the door")
