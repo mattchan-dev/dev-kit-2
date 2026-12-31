@@ -440,8 +440,14 @@ printf '%s' '{"session_id":"fresh","result":"## Implementation review\\nOK\\n## 
                 opened = rollout.pin(ws, policy, plan)
                 self.assertEqual(rollout.pin(ws, policy, plan), opened)
                 pin = gh.find_pr(REPO, plan.branch)
-                self.assertIn(pin["head_sha"], pin["body"])
-                self.assertIn(plan.checksum, pin["body"])
+                with self.assertRaisesRegex(errors.KitError, "committed archive"):
+                    rollout.open_pin(ws, plan, pin["head_sha"], b"wrong download")
+                digest = lockfile.checksum(data).split(":")[1]
+                url = "https://github.com/%s/releases/download/%s/kit.pyz" % (REPO, plan.tag)
+                self.assertIn("curl -fsSL %s | shasum -a 256\n%s  -" % (url, digest), pin["body"])
+                self.assertIn("git show %s:kit.pyz | shasum -a 256\n%s  -" % (pin["head_sha"], digest), pin["body"])
+                self.assertIn("git show %s:kit.lock | grep '^checksum='\nchecksum=%s" %
+                              (pin["head_sha"], plan.checksum), pin["body"])
                 ws.fetch()
                 with self.assertRaises(errors.KitError):
                     releasehost.checked_pins(machine, gh, policy, plan)
@@ -460,7 +466,10 @@ printf '%s' '{"session_id":"fresh","result":"## Implementation review\\nOK\\n## 
                             rollout.matching_files(ws, tip, git(["write-tree"], folder), plan)
                         git(["restore", "--staged", name], folder)
                 self.question.touch()
-                result = runner.check_pr(ws, machine, pin["number"], False)
+                read_pr = gh.get_pr
+                with mock.patch.object(gh, "get_pr", side_effect=lambda *args: dict(read_pr(*args), base_sha="0"*40)):
+                    result = runner.check_pr(ws, machine, pin["number"], False)
+                    self.assertIn("[Full check results]", gh.get_pr(REPO, pin["number"])["body"])
                 self.assertTrue(result["checked"][0]["ok"], result)
                 with self.assertRaisesRegex(errors.KitError, "every configured reviewer"):
                     runner.merge(ws, pin["number"])

@@ -824,9 +824,10 @@ def current_review_target(ws: Workspace, pr: Dict[str, Any], base: str,
                           summary: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
     """Recheck the live candidate and host after a potentially long review."""
     current = ws.gh.get_pr(ws.repo, pr["number"])
-    if current["state"] != "open" or current["head_sha"] != pr["head_sha"] or current.get("base") != pr.get("base"):
+    if (current["state"] != "open" or current["head_sha"] != pr["head_sha"]
+            or current.get("base") != ws.target or pr.get("base") != ws.target):
         return None
-    if current.get("base_sha") != base:
+    if rollout.remote_ref(ws.gh, ws.repo, "refs/heads/" + ws.target) != base:
         if summary is not None:
             summary.setdefault("waiting", []).append({"pr": pr["number"], "why": "%s moved, recheck next poll" % ws.target})
         return None
@@ -1162,7 +1163,8 @@ def post_sign_off(gh: github.GitHub, repo: str, pr: Dict[str, Any], record: Dict
     current = latest.get("body") or ""
     body = preflight.with_sign_off_link(current, preflight.sign_off_url(repo, pr["number"], box))
     if results:
-        if latest["head_sha"] != record["pr_head"] or latest.get("base_sha") != record["base"]:
+        if (latest["head_sha"] != record["pr_head"] or latest.get("base") != pr["base"]
+                or rollout.remote_ref(gh, repo, "refs/heads/" + pr["base"]) != record["base"]):
             results = "Runner results pending."
         body = proofs.with_runner_results(body, results)
     if body != current:

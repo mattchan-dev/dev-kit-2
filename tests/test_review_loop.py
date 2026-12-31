@@ -40,15 +40,16 @@ class FindingsTest(unittest.TestCase):
         self.assertIn("accepted: defer", result["decisions"][0])
 
     def test_manual_review_does_not_publish_after_the_target_changes(self):
-        ws = MagicMock()
+        ws = MagicMock(target="main")
         ws.tip.return_value = "base"
         ws.load_state.return_value = {"verdicts": {"1:base:head": {"ok": True}}}
         pr = dict(number=1, state="open", head_sha="head", base="main", base_sha="base")
-        ws.gh.get_pr.side_effect = [pr, dict(pr, base_sha="moved")]
+        ws.gh.get_pr.return_value = pr
         args = SimpleNamespace(pr=1, test=None, again=False)
         with patch.object(reviewcmd, "_workspace", return_value=(MagicMock(), ws)), \
                 patch.object(runner, "pr_lock"), patch.object(runner, "active_host", return_value=True), \
                 patch.object(runner, "reviewer_setup", return_value=(None, True)), \
+                patch.object(runner.rollout, "remote_ref", return_value="moved"), \
                 patch.object(runner, "peer_review", return_value=[{"tool": "one"}]), \
                 patch.object(runner, "publish_review") as publish:
             with self.assertRaisesRegex(errors.KitError, "not published"):
@@ -58,11 +59,25 @@ class FindingsTest(unittest.TestCase):
     def test_poll_reports_a_moved_base_even_when_it_moves_before_publication(self):
         ws = MagicMock(target="main")
         pr = dict(number=3, head_sha="head", state="open", base="main")
-        ws.gh.get_pr.return_value = dict(pr, base_sha="moved")
+        ws.gh.get_pr.return_value = dict(pr, base_sha="old")
         summary = {}
-        self.assertIsNone(runner.current_review_target(ws, pr, "old", summary))
+        with patch.object(runner.rollout, "remote_ref", return_value="moved") as remote:
+            self.assertIsNone(runner.current_review_target(ws, pr, "old", summary))
+        remote.assert_called_once_with(ws.gh, ws.repo, "refs/heads/main")
         self.assertEqual(summary["waiting"][0]["pr"], 3)
         self.assertIn("main moved", summary["waiting"][0]["why"])
+
+    def test_matching_tip_does_not_excuse_a_changed_pr_or_inactive_host(self):
+        ws = MagicMock(target="main")
+        pr = dict(number=3, head_sha="head", state="open", base="main", base_sha="old")
+        with patch.object(runner.rollout, "remote_ref", return_value="live"), \
+                patch.object(runner, "active_host", return_value=True) as active:
+            for change in (dict(head_sha="new"), dict(state="closed"), dict(base="other")):
+                ws.gh.get_pr.return_value = dict(pr, **change)
+                self.assertIsNone(runner.current_review_target(ws, pr, "live"))
+            ws.gh.get_pr.return_value = pr
+            active.return_value = False
+            self.assertIsNone(runner.current_review_target(ws, pr, "live"))
 
     def test_a_decision_requires_a_known_item_and_a_completed_review(self):
         previous = {"head": "a" * 40, "tool": "test", "finished": True,
