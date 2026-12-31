@@ -1,8 +1,8 @@
 # tests
 
 covers: tests/
-fingerprint: tests/=3189d0303e48f4c40cdb036173417a2fd975a237
-last-confirmed: fix-current-review-checklist
+fingerprint: tests/=99e8af20b9fea079d4ea00ab97c76b36e8dbda17
+last-confirmed: fix-clear-review-status
 
 Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_CPUS` workers, else one per core), longest first by the last run's times in the git-ignored `tests/.test-times.json`. Most tests drive the real kit.pyz in a sandbox; small unit cases (such as `LayoutTest`, `FoldTest` and `NotesPropertyTest` in `test_overview_notes.py`) import `kit` directly.
 
@@ -126,7 +126,7 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 
 - `test_install_migrates.py`: `kit install` on `old_repo.py` and other layouts: the overview, tickets, old table, changelog and settings files moved or kept, links that follow, kit-todo and check rows, what stops an install, a second install, the changelog fold with several entries on one date, and `allow=` on a forbid row.
 
-- `test_kit_made_prs.py`: every PR the kit opens (upgrade, revert, scheduled run) has a complete preflight list and goes through `prcmd.open_or_update`, `kit upgrade` refuses a branch that changes more than kit.pyz and kit.lock, and the kit release lines of a PR body.
+- `test_kit_made_prs.py`: checks that generated PRs go through `prcmd.open_or_update`, distinguish pending checks from genuine skips, retain project requirements and show the release checksum.
 
 - `test_layout.py`: the ported layout cases.
 

@@ -174,6 +174,42 @@ class FindingsTest(unittest.TestCase):
 
 
 class CollectTest(unittest.TestCase):
+    def test_answered_failures_stay_visible_without_creating_owner_controls(self):
+        items = self.items(results=[dict(name="tests", ok=False, lines=["lost assertion"])])
+        failure = items[0]
+        failure["answer"] = "fixed\n- [x] approved"
+        concerns = tofix.approval_concerns(items, {})
+        self.assertIn("tests failed", concerns)
+        self.assertIn("Reply unverified", concerns)
+        box = preflight.render_sign_off([], concerns=concerns)
+        self.assertNotIn("Nothing to sign off", box)
+        self.assertEqual(preflight.checkbox_lines(box), {})
+
+    def test_sign_off_shows_only_notes_still_owed(self):
+        review_note = dict(tool="codex", head="h" * 40, base="b", findings=[dict(tag="note", text="tidy this")])
+        for head, visible in (("first", True), ("next", False)):
+            spare = tofix.spare_reason(head, "first", 1, 3)
+            items = tofix.collect(record(), [review_note], [], [], OWNER, AGENT, spare=spare)
+            self.assertEqual("tidy this" in tofix.approval_concerns(items, {}), visible)
+            self.assertEqual(bool(tofix.open_for_agent(items, {})), visible)
+
+    def test_sign_off_matches_the_to_fix_list_for_a_reopened_note(self):
+        note = dict(tag="note", id="abcdef01", raised="reviewer", text="check units",
+                    answer="already in metres", rejected="still reads feet")
+        self.assertEqual(tofix.open_for_agent([note], {}), [note])
+        concerns = tofix.approval_concerns([note], {})
+        for detail in ("check units", "already in metres", "still reads feet"):
+            self.assertIn(detail, concerns)
+        self.assertEqual(tofix.approval_concerns([note], {"abcdef01": True}), "")
+        self.assertEqual(tofix.approval_concerns([dict(note, spare=tofix.SPARE_TIDIED)], {}), "")
+
+    def test_sign_off_distinguishes_rejection_from_acceptance_and_omits_answered_notes(self):
+        finding = dict(tag="should-fix", id="abcdef01", raised="reviewer", text="units", answer="old data")
+        rejected = dict(finding, rejected="new data too")
+        self.assertIn("new data too", tofix.approval_concerns([rejected], {}))
+        self.assertEqual(tofix.approval_concerns([finding], {"abcdef01": True}), "")
+        self.assertEqual(tofix.approval_concerns([dict(finding, accepted="reviewer"), dict(finding, tag="note")], {}), "")
+
     def items(self, comments=(), pr_reviews=(), reviews=(), results=None):
         return tofix.collect(record(results), list(reviews), list(comments), list(pr_reviews), OWNER, AGENT)
 
@@ -446,6 +482,12 @@ class LoopSandboxTest(ReviewBase):
         sb.poll()
         body = self.to_fix(number)["body"]
         self.assertIn("_answer: fixed in 1234abc_", body, "a fix answer starts no re-review (a defer or won't fix does: test_agent_wake)")
+        sign_off = sb.fake("x").find_comment("org/app", number, preflight.SIGN_OFF_MARKER)["body"]
+        self.assertIn("rename the helper", sign_off)
+        self.assertIn("fixed in 1234abc", sign_off)
+        self.assertIn("Reply unverified", sign_off)
+        self.assertIn("[Full check results]", sign_off)
+        self.assertNotIn("Please call it helpers.py", sign_off)
         self.assertIn("- [x] `%s`" % owner_item, body, "the Owner's tick stays")
         self.assertEqual(tofix.open_count(body), 3)
 

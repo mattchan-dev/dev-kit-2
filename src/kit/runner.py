@@ -1079,9 +1079,9 @@ def review_round(ws: Workspace, pr: Dict[str, Any]) -> int:
     return mine[-1] + 1 if mine else max(1, len(heads))
 
 
-def post_to_fix(ws: Workspace, pr: Dict[str, Any], state: Dict[str, Any]) -> None:
-    ws.gh.upsert_comment(ws.repo, pr["number"], tofix.MARKER,
-                         tofix.render(state["items"], state["ticks"], pr["head_sha"], state["round"], state["limit"], state["stopped"]))
+def post_to_fix(ws: Workspace, pr: Dict[str, Any], state: Dict[str, Any]) -> int:
+    body = tofix.render(state["items"], state["ticks"], pr["head_sha"], state["round"], state["limit"], state["stopped"])
+    return ws.gh.upsert_comment(ws.repo, pr["number"], tofix.MARKER, body)
 
 
 def count_round(ws: Workspace, pr: Dict[str, Any], entry: str = "", seen: Optional[float] = None) -> None:
@@ -1146,7 +1146,7 @@ def no_evidence(head: str) -> str:
 
 def post_sign_off(gh: github.GitHub, repo: str, pr: Dict[str, Any], record: Dict[str, Any], owner: str,
                   reviews: Optional[List[Dict[str, Any]]] = None, extra: Optional[List[tuple]] = None, *,
-                  review_round: Optional[int] = None, results: str = "") -> None:
+                  review_round: Optional[int] = None, results: str = "", concerns: str = "") -> None:
     """Post or refresh the sign-off box, and start the PR body with a link to it (on the body as it is now, so an edit
     made during the check is kept). Only the Owner's own ticks are kept; any other tick is cleared again."""
     items = sign_off_items(record, reviews or [], pr.get("body") or "", extra)
@@ -1155,7 +1155,8 @@ def post_sign_off(gh: github.GitHub, repo: str, pr: Dict[str, Any], record: Dict
     if comment:
         keep = preflight.owner_ticks(gh.comment_revisions(repo, comment["id"]), owner)
     not_ready = "" if "sign_off" in record else check_failed_early(record)
-    box = gh.upsert_comment(repo, pr["number"], preflight.SIGN_OFF_MARKER, preflight.render_sign_off(items, keep, not_ready, review_round))
+    rendered = preflight.render_sign_off(items, keep, not_ready, review_round, concerns)
+    box = gh.upsert_comment(repo, pr["number"], preflight.SIGN_OFF_MARKER, rendered)
     latest = gh.get_pr(repo, pr["number"])
     current = latest.get("body") or ""
     body = preflight.with_sign_off_link(current, preflight.sign_off_url(repo, pr["number"], box))
@@ -1619,10 +1620,15 @@ def check_pr(ws: Workspace, host: hostmod.Host, number: int, merge_ready: bool) 
             gh.update_pr(repo, number, body=updated)
             pr["body"] = updated
         fix = to_fix_state(ws, pr, record, reviews, settings, comments)
-        post_to_fix(ws, pr, fix)
+        fix_id = post_to_fix(ws, pr, fix)
+        results = proofs.runner_results(repo, gh.login, number, record, comments) or "No Runner results are available for this revision."
+        concerns = tofix.approval_concerns(fix["items"], fix["ticks"])
+        if concerns:
+            concerns = ("#### Unresolved on `%s`\n\n%s\n\n[To fix](%s) · %s" %
+                        (pr["head_sha"][:10], concerns, preflight.comment_url(repo, number, fix_id), results))
         post_sign_off(gh, repo, pr, record, settings.role_login("owner"), reviews,
                       tofix.loop_sign_off(fix) + review_extra(pr, record, reviews, settings, fix),
-                      results=proofs.runner_results(repo, gh.login, number, record, comments) or "No Runner results are available for this revision.",
+                      results=results, concerns=concerns,
                       review_round=fix["round"] if review.reviewers(settings) and not record.get("review_skipped") else None)
         summary["prs"] = [pr_view(pr, record, reviews)]
         if record.get("ok") and merge_ready:

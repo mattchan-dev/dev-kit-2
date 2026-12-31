@@ -32,6 +32,18 @@ class RecordingGitHub:
 
 
 class KitMadeTest(unittest.TestCase):
+    def test_pending_review_is_neither_a_skip_nor_an_approval(self):
+        habits = HABITS + ["Check the fixture"]
+        body = prcmd.build_body("t", "s", "session: x", [], habits, "", kit_made="upgrade")
+        self.assertIn("Peer review (fresh session): pending:", body)
+        self.assertNotIn("skipped: pending:", body)
+        self.assertEqual(preflight.check_body(body, habits), [])
+        skips = dict((text.split(":")[0], kind) for kind, text in preflight.sign_off_items(body, habits, [], []))
+        self.assertNotIn("Peer review (fresh session)", skips)
+        self.assertNotIn("Formal model for hard state machines", skips)
+        self.assertEqual(skips["Check the fixture"], "skip")
+        self.assertTrue(preflight.check_body("- ⬜ Check the fixture: pending: later", ["Check the fixture"]))
+
     def test_kit_made_marks_every_habit_and_pass_the_check(self):
         body = preflight.template(HABITS, preflight.kit_made(HABITS, "version bump only"))
         self.assertEqual(preflight.check_body(body, HABITS), [])

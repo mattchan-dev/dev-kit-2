@@ -86,7 +86,12 @@ class HabitListTest(unittest.TestCase):
         self.assertEqual(len(preflight.check_body(body, NEW_HABITS)), 5)
         self.assertEqual(preflight.pr_habits(OLD_HABITS, {}), OLD_HABITS)
         self.assertIn("Project rule", preflight.check_body(body, NEW_HABITS + ["Project rule"], evidence_only_pr=True)[0])
-        self.assertNotIn("yours", marks.render(visible, facts, []))
+        preview = marks.render(visible, facts, [])
+        self.assertNotIn("yours", preview)
+        self.assertNotIn("skipped: pending:", preview)
+        self.assertIn("pending: the Runner reviews this commit", preview)
+        self.assertIn("Peer review (fresh session): pending:", body)
+        self.assertEqual(preflight.parse_marks(body)[marks.REVIEW], facts[marks.REVIEW])
         for habit in ("Plan and design first", "Every correction becomes a check", "Clean up old patterns",
                       "Ban what is easy to misuse", "Script the chore"):
             self.assertNotIn(habit, body)

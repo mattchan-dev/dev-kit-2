@@ -211,10 +211,11 @@ def build_body(title: str, summary: str, session: str, plans: List[str], habits:
                evidence_only_pr: bool = False) -> str:
     """The PR body. Its first line is the summary (after the Runner's sign-off link, which an update keeps); an update
     without --summary keeps the open PR's own summary line."""
-    agent_marks = preflight.kit_made(habits, kit_made) if kit_made else {}
-    agent_marks.update(preflight.parse_marks(previous))
+    agent_marks = preflight.parse_marks(previous)
     agent_marks.update(preflight.parse_marks("\n".join("- " + m for m in extra_marks or [])))
     decided = marksmod.decide(agent_marks, kit_marks or {})
+    if kit_made:
+        decided = {**preflight.kit_made(habits, kit_made), **decided}
     if evidence_only_pr:
         habits = preflight.pr_habits(habits, decided)
     link, previous = preflight.split_sign_off_link(previous or "")

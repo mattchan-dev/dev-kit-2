@@ -94,6 +94,12 @@ def norm(name: str) -> str:
     return ALIASES.get(key, key)
 
 
+RUNNER_CHECKS = {norm(name) for name in ("Peer review (fresh session)", "One-way doors", "No comments",
+                                         "Property tests where useful", "Formal model for hard state machines",
+                                         "Reusable verify driver")}
+PENDING_CHECKS = RUNNER_CHECKS | {norm("Feature proof with evidence"), norm("Every correction becomes a check")}
+
+
 def is_open(status: str) -> bool:
     return status in ("skipped", "waived")
 
@@ -134,7 +140,12 @@ def mark_lines(body: str) -> List[str]:
 
 def parse_marks(body: str) -> Dict[str, Tuple[str, str]]:
     marks = {}
+    prefix = "- " + OPEN_MARK + " "
     for line in mark_lines(body):
+        if line.startswith(prefix):
+            name, _, reason = line[len(prefix):].partition(": ")
+            if reason.startswith(PENDING_PREFIX) and norm(name) in PENDING_CHECKS:
+                line = "- %s: skipped: %s" % (name, reason)
         match = LINE.match(line)
         if match:
             key = norm(match.group("name"))
@@ -214,6 +225,12 @@ def unique_habits(habits: List[str]) -> List[str]:
     return kept
 
 
+def mark_text(habit: str, status: str, reason: str, legacy: bool = False) -> str:
+    if not legacy and status == "skipped" and reason.startswith(PENDING_PREFIX) and norm(habit) in PENDING_CHECKS:
+        return reason
+    return status + (": " + reason if reason else "")
+
+
 def template(habits: List[str], decided: Dict[str, Tuple[str, str]]) -> str:
     """The preflight list for habits as the target's PREFLIGHT.md names them. A target still on the old list (Plan first
     and Design first apart) is judged by a kit that knows neither merged names nor "not used", so every old name gets its
@@ -227,7 +244,7 @@ def template(habits: List[str], decided: Dict[str, Tuple[str, str]]) -> str:
             status, reason = "skipped", (reason + " (not used)").strip()
         if status:
             mark = {"applied": APPLIED_MARK, NOT_USED: NOT_USED_MARK}.get(status, OPEN_MARK)
-            lines.append("- %s %s: %s%s" % (mark, habit, status, (": " + reason) if reason else ""))
+            lines.append("- %s %s: %s" % (mark, habit, mark_text(habit, status, reason, legacy)))
         else:
             lines.append("- %s %s: (applied / skipped: reason / waived: reason)" % (OPEN_MARK, habit))
     return "\n".join(lines)
@@ -248,8 +265,9 @@ def replace_section(body: str, section: str) -> str:
 
 
 def kit_made(habits: List[str], reason: str) -> Dict[str, Tuple[str, str]]:
-    """Marks for a PR the kit itself opens: every habit skipped for `reason`, and `Script the chore` applied."""
-    decided = {norm(habit): ("skipped", reason) for habit in habits}
+    """The Runner supplies check results after the PR opens."""
+    decided = {key: ("skipped", PENDING_PREFIX + "awaiting the Runner" if key in RUNNER_CHECKS else reason)
+               for key in map(norm, habits)}
     decided[norm("Script the chore")] = ("applied", "the kit opened this PR")
     return decided
 
@@ -273,7 +291,7 @@ def rounds_text(count: int) -> str:
 
 
 def render_sign_off(items: List[Tuple[str, ...]], ticked: Optional[Dict[str, bool]] = None, not_ready: str = "",
-                    review_round: Optional[int] = None) -> str:
+                    review_round: Optional[int] = None, concerns: str = "") -> str:
     """items are (kind, text) or (kind, text, note); a note shows after the line and is not part of what is ticked.
     not_ready says why the box is not complete (the full check stopped before it listed owner-only files and to-do
     items), so an empty box never reads as "nothing to sign off" when nothing was checked. review_round shows as a plain
@@ -284,11 +302,16 @@ def render_sign_off(items: List[Tuple[str, ...]], ticked: Optional[Dict[str, boo
                  % not_ready.rstrip("."))
     elif [i for i in items if i[0] not in OPTIONAL_KINDS]:
         intro = "Owner: tick each line, or approve the PR. To-do items need a tick each. Only the Owner's own edits count."
+    elif concerns:
+        intro = "Review the findings before approving."
     elif items:
         intro = "Nothing required: no skipped or waived habits, no owner-only files, no to-do items. The lines below are optional."
     else:
         intro = "Nothing to sign off: no skipped or waived habits, no owner-only files, no to-do items."
-    lines = [SIGN_OFF_MARKER, "### Sign-off box", "", intro, ""]
+    lines = [SIGN_OFF_MARKER, "### Sign-off box", ""]
+    if concerns:
+        lines += [concerns, ""]
+    lines += [intro, ""]
     if review_round:
         lines += ["Peer review: %s" % rounds_text(review_round), ""]
     for item in items:

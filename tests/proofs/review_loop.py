@@ -54,6 +54,9 @@ fi
         log += ["$ kit answer %s \"won't fix: callers never pass an empty list\"" % blocker,
                 sb.kit_run(["answer", blocker, "won't fix: callers never pass an empty list"], sb.agent, "agent").stdout]
         answer_comment = gh.list_comments("org/app", number)[-1]["body"]
+        sb.poll()
+        disputed = gh.find_comment("org/app", number, preflight.SIGN_OFF_MARKER)["body"]
+        log += ["== sign-off after the author replies", disputed]
         pr_top = gh.get_pr("org/app", number)["body"].split("\n")[0]
         log += ["== the agent's answer comment", answer_comment, "== the PR body's first line", pr_top, ""]
         sb.commit({"tests/test_util.py": "from app.util import first\nassert first([1]) == 1\n"}, "Test the helper")
@@ -73,6 +76,9 @@ fi
         sign_off = gh.find_comment("org/app", number, preflight.SIGN_OFF_MARKER)["id"]
         url = preflight.sign_off_url("org/app", number, sign_off)
         ok = ("[Sign-off box](%s)" % url in answer_comment and pr_top.endswith("[sign-off box](%s)" % url)
+              and "handle an empty list" in disputed and "Reply unverified" in disputed
+              and "callers never pass" in disputed and "[Full check results]" in disputed
+              and blocker not in box and "test the empty list too" in box
               and "check related cases" in body and "leave that work out of this PR" in body
               and "only the new test in the follow-up patch" in second_review
               and "a decision" in watch.stdout and "The Owner decides whether to continue" in watch.stdout

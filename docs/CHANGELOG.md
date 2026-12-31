@@ -7,6 +7,7 @@ Newest first. Each PR adds a file in `changelog.d/` with `kit changelog add`; th
 - Kit stops a publishing retry if the checksum file on GitHub disagrees with the release archive.
 - Reviewers see the latest test checklist before they review a PR.
 - The handoff points to current PRs, test results and release reports.
+- Show pending checks and unresolved findings before PR approval
 
 ## 2026-12-30
 

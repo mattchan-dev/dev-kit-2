@@ -173,6 +173,26 @@ def open_for_agent(items: List[Dict[str, Any]], ticks: Dict[str, bool]) -> List[
     return [i for i in items if not i.get("spare") and not ticks.get(i["id"]) and (not i["answer"] or i.get("rejected"))]
 
 
+def approval_concerns(items: List[Dict[str, Any]], ticks: Dict[str, bool]) -> str:
+    """Show notes while owed. A reply alone cannot verify a fix for other findings."""
+    def quote(text: str) -> str:
+        return "`" + short(text).replace("`", "'") + "`"
+
+    owed = {item["id"] for item in open_for_agent(items, ticks)}
+    lines = []
+    for item in items:
+        if ticks.get(item["id"]) or item.get("accepted"):
+            continue
+        if item["tag"] == "note" and item["id"] not in owed:
+            continue
+        lines.append("- **%s** `%s` (%s) · %s" % (item["tag"], item["id"], item["raised"], quote(item["text"])))
+        if item["answer"]:
+            lines.append("  - **Reply unverified** · " + quote(item["answer"]))
+        if item.get("rejected"):
+            lines.append("  - **Reviewer rejected the reply** · " + quote(item["rejected"]))
+    return secretguard.scrub("\n".join(lines))
+
+
 def only_notes(reviews: List[Dict[str, Any]]) -> bool:
     """True when these reviews of one head raised at least one note and no blocker, should-fix or challenge."""
     tags = [finding.get("tag") for done in reviews for finding in done.get("findings") or []]
