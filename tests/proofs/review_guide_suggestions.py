@@ -53,6 +53,7 @@ def main() -> int:
 
         gh.edit_comment(comment["id"], body.replace("- [ ] `%s`" % sid, "- [x] `%s`" % sid))
         second = nightly()
+        checks.append(("the unchanged second night skipped the suite", second.get("skipped"), second["line"]))
         pr = sb.fake("x").find_pr("org/app", lessons.BRANCH)
         text = git(["show", "%s:docs/REVIEW.md" % pr["head_sha"]], sb.base) if pr else "(none)"
         log += ["== Owner ticks the point; next nightly", second.get("guide_line", ""),

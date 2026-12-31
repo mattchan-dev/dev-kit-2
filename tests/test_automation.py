@@ -12,7 +12,7 @@ from unittest import mock
 from harness import SandboxTest, git
 from test_doors_review import FAKE_REVIEWER
 
-from kit import automation, dashboard, errors, preflight, runner
+from kit import automation, dashboard, errors, preflight, runner, scheduled
 from kit.settings import load_text
 
 FEATURES = ('feature "greets the user"  proof="python3 app/main.py | grep -q hello"  required=yes\n'
@@ -82,6 +82,7 @@ class ScheduledRunsTest(SandboxTest):
     def test_a_nightly_on_a_healthy_main_passes_and_reports_nothing(self):
         nightly = self.gk("runner", "nightly")
         self.assertEqual((nightly["ok"], nightly["report"]), (True, None), nightly)
+        self.assertTrue(self.gk("runner", "nightly")["ok"], "the advisory about page failed, so retry")
 
     def test_a_failing_nightly_is_reported(self):
         sb = self.sb
@@ -93,6 +94,46 @@ class ScheduledRunsTest(SandboxTest):
         self.assertFalse(nightly["ok"])
         issue = [i for i in read_state(sb)["issues"] if i["number"] == nightly["report"]][0]
         self.assertIn("proofs", issue["body"])
+        self.assertFalse(self.gk("runner", "nightly")["ok"])
+
+
+class QuietProjectTest(SandboxTest):
+    extra_settings = FEATURES.splitlines()[0] + "\n"
+    extra_files = {"docs/GLOSSARY.md": GLOSSARY}
+
+    def test_only_the_repeated_nightly_skips(self):
+        def run(*args):
+            out = self.sb.kit_run(["runner", *args, "--repo", "org/app"], self.sb.dir, "kit-gatekeeper[bot]").stdout
+            return json.loads([line for line in out.splitlines() if line.startswith("{")][-1])
+        self.assertTrue(run("nightly")["ok"])
+        quiet = run("nightly")
+        self.assertTrue(quiet["skipped"])
+        self.assertNotIn("ok", quiet)
+        self.assertIn("1 of 1 features work", run("release-run")["line"])
+        self.assertTrue(run("nightly", "--now")["ok"])
+
+
+class NightlyScheduleTest(unittest.TestCase):
+    def test_a_quiet_week_missed_run_clock_rollback_and_missing_history(self):
+        previous = {"inputs": "same", "day": 100}
+        for day, due in ((99, True), (106, False), (107, True), (112, True)):
+            self.assertEqual(scheduled.nightly_due(previous, "same", day), due)
+        self.assertTrue(scheduled.nightly_due({}, "same", 101))
+        self.assertTrue(scheduled.nightly_due(previous, "changed", 101))
+        self.assertTrue(scheduled.nightly_due(previous, "", 101))
+
+    def test_tool_change_in_a_proof_and_checks_with_untracked_dependencies(self):
+        with tempfile.TemporaryDirectory() as folder:
+            tool = os.path.join(folder, "example-tool")
+            settings = load_text('feature example proof="%s test"\n' % tool)
+            initial = scheduled.nightly_inputs("tip", settings, None)
+            self.assertNotEqual(initial, scheduled.nightly_inputs("other tip", settings, None))
+            with open(tool, "w") as handle:
+                handle.write("version two")
+            os.chmod(tool, 0o755)
+            self.assertNotEqual(initial, scheduled.nightly_inputs("tip", settings, None))
+        unstable = load_text('check external run="true" cache=no\n')
+        self.assertFalse(scheduled.nightly_inputs("tip", unstable, None))
 
 
 class HungMaintenanceBotTest(SandboxTest):
