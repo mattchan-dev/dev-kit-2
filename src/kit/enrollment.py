@@ -10,6 +10,7 @@ from kit.rollout import require
 
 ISSUE = "enrollment-issue"
 INTENT = "<!-- kit:enroll-project -->\n"
+QUESTION = "<!-- kit:enroll-question %d -->\n"
 RECEIPT = "<!-- kit:enrolled "
 DIGEST = r"[0-9a-f]{64}"
 
@@ -33,7 +34,7 @@ def check_identity(project, policy):
             and app(project) == app(policy), "project release source or roles differ from this computer")
 
 
-def local_policy(machine, project):
+def local_policy(machine, project, repo=None):
     """An enrolled row can extend only the administrator's original set, on an enabled computer."""
     added = [row for row in machine.repos() if "enrolled" in row.opts]
     if not added:
@@ -43,10 +44,17 @@ def local_policy(machine, project):
     require(policy.option(ISSUE).isdigit() and machine.name() in policy.option("release-hosts").split(",")
             and all(re.fullmatch(DIGEST, row.opts["enrolled"]) and row.opts.get("target") == "main" for row in added),
             "administrator enrollment required")
-    names = policy.option("release-repos").split(",") + [row.name for row in added]
+    original = policy.option("release-repos").split(",")
+    names = original + [row.name for row in added]
     require(len(set(n.lower() for n in names)) == len(names) and sorted(names) == sorted(r.name for r in machine.repos()),
             "registered projects differ from local approval")
     check_identity(project, policy)
+    if repo is not None:
+        require(repo in names, "unregistered release target")
+        for key in ("release-repos", "release-hosts"):
+            if repo in original or project.first("option", key):
+                require(sorted(project.option(key).split(",")) == sorted(policy.option(key).split(",")),
+                        repo + " has changed its " + key + " consent")
     return with_repos(policy, names)
 
 
@@ -58,30 +66,35 @@ def receipt(policy, comment):
         return fields[3], fields[2], fields[4]
 
 
-def confirmed(policy, comments, retry=None):
+def confirmed(policy, comments, proposing=None):
     """The Agent can read receipts. Each Runner also checks the result against its own registration."""
     names = policy.option("release-hosts").split(",")
     reports = {}
-    approval = None
-    questions = set()
+    intent = question = approval = None
     for comment in comments:
         if not intact(comment):
             continue
         body = comment["body"]
-        if comment["author"] == app(policy) and body.startswith("### Register "):
-            questions.update(re.findall(r"^kit enroll yes (" + DIGEST + r")$", body, re.M))
-        if comment["author"] == policy.role_login("owner"):
-            match = re.fullmatch(r"kit enroll yes (" + DIGEST + r")(?:\nkit acknowledge release-audit " + DIGEST + ")?", body.strip())
-            if match and match[1] in questions:
-                approval = match[1]
+        if comment["author"] == policy.role_login("agent") and body.startswith(INTENT):
+            intent, question = comment, None
+        elif intent and comment["author"] == app(policy) and body.startswith(QUESTION % intent["id"]):
+            answer = re.search(r"\n```\n(kit enroll yes " + DIGEST + r"(?:\nkit acknowledge release-audit "
+                               + DIGEST + r")?)\n```$", body)
+            question = answer[1] if answer else None
+        elif question and comment["author"] == policy.role_login("owner") and body.strip() == question:
+            approval = question.splitlines()[0].split()[-1]
+            question = None
         report = receipt(policy, comment)
-        if report:
+        if report and report[1] == approval:
             name, identity, projects = report
             reports[name] = (identity, projects)
-    if retry:
-        require(all(retry.lower() not in projects.lower().split(",") for _, projects in reports.values()),
-                "project already registered on a Runner")
-        return policy
+    if proposing and intent:
+        existing = read_request(intent, policy).repo
+        if existing == proposing:
+            require(all(proposing.lower() not in projects.lower().split(",") for _, projects in reports.values()),
+                    "project already registered on a Runner")
+            return policy
+        require(not question, "finish the outstanding request for " + existing + " first")
     if not reports and not approval:
         return policy
     pending = [name for name in names if name not in reports or reports[name][0] != approval]
@@ -91,10 +104,8 @@ def confirmed(policy, comments, retry=None):
 
 
 def check_scope(machine, project, comments):
-    policy = local_policy(machine, project)
-    requested = confirmed(policy, comments)
-    require(not (policy is requested and any("enrolled" in r.opts for r in machine.repos())),
-            "missing Runner enrollment reports")
+    policy = local_policy(machine, project, project.option("release-source"))
+    requested = confirmed(project, comments)
     require(sorted(policy.option("release-repos").split(",")) == sorted(requested.option("release-repos").split(",")),
             "local registration differs from Runner reports")
     return policy
@@ -133,8 +144,7 @@ def propose(policy, gh, repo, primary):
     previous = latest(policy, comments)
     if previous and intact(previous) and previous["body"] == request.body():
         return "Existing enrollment request for %s at https://github.com/%s/issues/%d" % (repo, source, issue)
-    retry = previous and intact(previous) and read_request(previous, policy).repo == repo
-    scope = confirmed(policy, comments, retry=repo if retry else None)
+    scope = confirmed(policy, comments, proposing=repo)
     require(repo.lower() not in scope.option("release-repos").lower().split(","), "project already registered")
     gh.add_comment(source, issue, request.body())
     return "Check the Runner's enrollment request for %s at https://github.com/%s/issues/%d" % (repo, source, issue)
@@ -160,7 +170,7 @@ class Decision(NamedTuple):
         return "kit enroll yes " + self.identity + ("\n" + self.acknowledgment if self.acknowledgment else "")
 
     def question(self):
-        return ("### Register %s on %s\n\nPrimary Runner **%s**. Main commit %s.\n\n"
+        return (QUESTION % self.intent + "### Register %s on %s\n\nPrimary Runner **%s**. Main commit %s.\n\n"
                 "Use the installed %s (%s). Include this project in future release requests alongside %s. "
                 "No existing project changes. This does not authorize a release.\n\n" %
                 (self.project.repo, ", ".join(self.computers), self.project.primary, self.project.commit,
@@ -195,11 +205,18 @@ def decision_for(policy, machine, intent, warning, acknowledgment):
 
 
 def replies(decision, policy, comments):
-    question = next((c["id"] for c in comments if c["id"] > decision.intent and c["author"] == app(policy)
-                     and intact(c) and c["body"] == decision.question()), None)
+    current = next((c for c in reversed(comments) if c["id"] > decision.intent and c["author"] == app(policy)
+                    and c["body"].startswith(QUESTION % decision.intent)), None)
+    question = current["id"] if current and intact(current) and current["body"] == decision.question() else None
     approval = next((c["id"] for c in comments if question and c["id"] > question and c["author"] == policy.role_login("owner")
                      and intact(c) and c["body"].strip() == decision.answer()), None)
     return question, approval
+
+
+def primary_registered(decision, policy, comments, approval):
+    names = ",".join(sorted(decision.repos + [decision.project.repo]))
+    expected = (decision.project.primary, decision.identity, names)
+    return any(c["id"] > approval and receipt(policy, c) == expected for c in comments)
 
 
 def check_project(machine, gh, policy, decision):
@@ -263,7 +280,7 @@ def probe(machine, gh, policy):
     if not question:
         gh.add_comment(source, issue, decision.question())
         return None
-    if machine.name() != project.primary and not active:
+    if machine.name() != project.primary and not (active and primary_registered(decision, policy, comments, approval)):
         return {}
     releasehost.reconcile_jobs(repair=False)
     return dict(enrollment=decision.identity, warning=decision.warning, acknowledgment=decision.acknowledgment,

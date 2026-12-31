@@ -551,7 +551,7 @@ def cmd_audit(args) -> int:
     if args.all and not args.repo:
         try:
             from kit import enrollment
-            auditmod.release_warning(report, enrollment.local_policy(host, policy), gh)
+            auditmod.release_warning(report, enrollment.local_policy(host, policy, ws.repo), gh)
         except auditmod.UNAVAILABLE:
             report.pop("command", None)
             report.pop("acknowledgment", None)

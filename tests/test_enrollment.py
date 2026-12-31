@@ -9,7 +9,7 @@ from unittest import TestCase, mock
 from harness import SETTINGS, SandboxTest, git
 from proofs.release_door import DOOR
 from test_publish_release import publish_release
-from kit import audit, doors, enrollment, errors, host, hosts, releasehost, rollout, runner, settings
+from kit import audit, doors, enrollment, errors, github, host, hosts, releasehost, rollout, runner, settings
 from verify import REPO, GATEKEEPER
 
 ROLES = "role owner github=owner\nrole agent github=agent\nrole gatekeeper app=kit-gatekeeper\n"
@@ -120,6 +120,10 @@ class EnrollmentTest(SandboxTest):
         with mock.patch.object(self.gh, "write_identities", side_effect=lambda r: identities(r) + ([app] if r == NEW else [])):
             answer = self.prepare()
             self.assertIn("kit acknowledge release-audit", answer)
+            for text in (answer.splitlines()[0], answer[:-1] + ("0" if answer[-1] != "0" else "1")):
+                self.owner.add_comment(REPO, self.issue, text)
+                self.assertIs(enrollment.confirmed(self.policy, self.comments()), self.policy)
+                self.assertIsNone(enrollment.probe(self.machine, self.gh, self.policy))
             self.owner.add_comment(REPO, self.issue, answer)
             with mock.patch.object(releasehost, "reconcile_jobs"):
                 self.assertTrue(enrollment.probe(self.machine, self.gh, self.policy)["enrollment"])
@@ -143,6 +147,57 @@ class EnrollmentTest(SandboxTest):
             with mock.patch.object(self.gh, "list_comments", return_value=comments):
                 self.assertIsNone(enrollment.probe(self.machine, self.gh, self.policy))
 
+    def test_public_edit_timestamps_at_both_boundaries(self):
+        self.propose()
+        self.owner.add_comment(REPO, self.issue, self.prepare())
+        with mock.patch.object(releasehost, "reconcile_jobs"):
+            record = enrollment.probe(self.machine, self.gh, self.policy)
+        public = github.RealGitHub(None, GATEKEEPER)
+        for index in range(3):
+            page = self.public(REPO, "/issues/%d/comments?per_page=100&page=1" % self.issue)
+            for item in page:
+                item.update(created_at="2026-01-01T12:00:00Z", updated_at="2026-01-01T12:00:00Z")
+            page[index]["updated_at"] = "2026-01-01T12:00:01Z"
+            with mock.patch.object(public, "_pages", return_value=page):
+                comments = public.list_comments(REPO, self.issue)
+            with mock.patch.object(self.gh, "list_comments", return_value=comments):
+                self.assertIsNone(enrollment.probe(self.machine, self.gh, self.policy))
+            with mock.patch.object(releasehost, "public", return_value=page), self.assertRaises(errors.KitError):
+                releasehost.confirm_membership(self.policy, self.machine, record)
+
+    def test_overlapping_requests_and_replayed_approval(self):
+        self.propose()
+        first_answer = self.prepare()
+        with mock.patch.object(rollout, "remote_ref", return_value="f"*40), self.assertRaisesRegex(errors.KitError, "outstanding"):
+            enrollment.propose(self.policy, self.agent, "org/another", "wsl-b")
+        first = self.comments()
+        second = enrollment.Request("org/another", "f"*40, "wsl-b")
+        self.agent.add_comment(REPO, self.issue, second.body())
+        self.owner.add_comment(REPO, self.issue, first_answer)
+        self.assertIs(enrollment.confirmed(self.policy, self.comments()), self.policy)
+        self.assertEqual(enrollment.latest(self.policy, self.comments())["body"], second.body())
+        self.assertEqual(enrollment.replies(enrollment.decision_for(self.policy, self.machine, self.comments()[2], "", ""),
+                                            self.policy, self.comments()), (None, None))
+        history = list(first)
+        names = list(CURRENT)
+        for addition in (NEW, second.repo):
+            if addition != NEW:
+                intent = dict(self.comments()[2], id=len(history) + 1)
+                history.append(intent)
+                decision = enrollment.Decision(REPO, self.issue, intent["id"], second, names, ["wsl-a", "wsl-b"],
+                                               "release-1", "sha256:" + "a"*64, "", "")
+                history.append(dict(first[1], id=len(history) + 1, body=decision.question()))
+            reply = first_answer if addition == NEW else decision.answer()
+            history.append(dict(self.comments()[3], id=len(history) + 1, body=reply))
+            names.append(addition)
+            for computer in ("wsl-a", "wsl-b"):
+                with self.assertRaisesRegex(errors.KitError, computer):
+                    enrollment.confirmed(self.policy, history)
+                marker = enrollment.RECEIPT + "%s %s %s -->" % (reply.split()[-1], computer, ",".join(sorted(names)))
+                history.append(dict(first[1], id=len(history) + 1, body=marker))
+            history.append(dict(self.comments()[3], id=len(history) + 1, body=first_answer))
+            self.assertEqual(enrollment.confirmed(self.policy, history).option("release-repos"), ",".join(sorted(names)))
+
     def test_sixth_project(self):
         before = {name: git(["show-ref"], self.gh.clone_url(name)) for name in CURRENT}
         previous = rollout.Release.from_settings(self.policy, "b"*40, "release-1", "sha256:" + "a"*64)
@@ -155,6 +210,10 @@ class EnrollmentTest(SandboxTest):
         self.assertEqual(len(self.comments()), 4)
         answer = self.prepare()
         self.owner.add_comment(REPO, self.issue, answer)
+        prior = runner.Workspace(NEW, self.gh, self.machine)
+        hosts.register(prior.git_dir, "wsl-a", sys.platform, self.gh.git_env())
+        with mock.patch.dict(os.environ, self.sb.env(GATEKEEPER, "wsl-b"), clear=True):
+            self.assertEqual(enrollment.probe(host.load(), self.gh, self.policy), {})
         for position, (name, path) in enumerate(self.sb.hosts.items(), 1):
             with mock.patch.dict(os.environ, self.sb.env(GATEKEEPER, name), clear=True), \
                     mock.patch.object(releasehost, "public", side_effect=self.public), \
@@ -182,6 +241,9 @@ class EnrollmentTest(SandboxTest):
                 machine = host.load()
                 self.assertEqual([r.name for r in machine.repos()], CURRENT + [NEW])
                 current = enrollment.local_policy(machine, self.policy)
+                if position == 1:
+                    with mock.patch.dict(os.environ, self.sb.env(GATEKEEPER, "wsl-b"), clear=True):
+                        self.assertEqual(enrollment.probe(host.load(), self.gh, self.policy), {})
                 ws = runner.Workspace(NEW, self.gh, machine)
                 ws.fetch()
                 registry = hosts.register(ws.git_dir, name, sys.platform, self.gh.git_env())
@@ -197,7 +259,10 @@ class EnrollmentTest(SandboxTest):
         scope = enrollment.check_scope(machine, self.policy, self.comments())
         minimal = ws.settings_at(ws.tip())
         self.assertFalse(minimal.option("release-repos"))
-        self.assertEqual(enrollment.local_policy(machine, minimal).option("release-repos"), ",".join(CURRENT + [NEW]))
+        self.assertEqual(enrollment.local_policy(machine, minimal, NEW).option("release-repos"), ",".join(CURRENT + [NEW]))
+        for changed in (FIVE.replace("wsl-a,wsl-b", "wsl-a"), "option release-source org/app\noption release-hosts wsl-a,wsl-b\n"):
+            with self.assertRaisesRegex(errors.KitError, "consent"):
+                enrollment.local_policy(machine, settings.load_text(ROLES + changed), CURRENT[1])
         mismatched = self.comments()
         mismatched[-1]["body"] = mismatched[-1]["body"].replace("," + NEW, "")
         with self.assertRaisesRegex(errors.KitError, "disagree"):

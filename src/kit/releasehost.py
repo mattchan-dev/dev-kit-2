@@ -27,7 +27,7 @@ def checked_pins(machine, gh, policy, plan):
         tip = ws.tip()
         rollout.certified(ws.git_dir, repo, tip)
         require(ws.pin_commit() == tip, repo + " has an uncertified pin")
-        target = enrollment.local_policy(machine, ws.settings_at(tip))
+        target = enrollment.local_policy(machine, ws.settings_at(tip), repo)
         require(target.role_login("owner") == policy.role_login("owner") and
                 rollout.Release.from_settings(target, plan.commit, plan.tag, plan.checksum) == plan, repo + " has not opted in")
         lock, data = runner.pinned_kit(ws.git_dir, tip, machine.state_dir(), repo)
@@ -53,7 +53,7 @@ def probe(machine, gh, policy):
         if pending is not None:
             return pending
     source = policy.option("release-source")
-    plan = rollout.published(gh, policy, machine, source)
+    plan = rollout.published(gh, policy, machine, source, bootstrap=True)
     if plan is None:
         return {}
     issue = gh.find_issue(source, rollout.doors.ISSUE_TITLE, [policy.role_login("agent"), policy.role_login("owner")])
@@ -328,7 +328,7 @@ def confirm_membership(policy, machine, record):
             require(item["issue_url"] == "https://api.github.com/repos/%s/issues/%d" % (source, issue),
                     "wrong enrollment issue")
             comments.append(dict(id=item["id"], author=item["user"]["login"], body=item["body"],
-                                 edited=item["created_at"] != item["updated_at"], tampered=item.get("tampered")))
+                                 edited=not item.get("created_at") or item["created_at"] != item.get("updated_at")))
         if len(batch) < 100:
             break
         page += 1
@@ -338,6 +338,8 @@ def confirm_membership(policy, machine, record):
     question, approval = enrollment.replies(decision, policy, comments)
     require(question and approval and (question, approval) == (record["question"], record["approval"])
             and decision.identity == record["enrollment"], "enrollment approval changed")
+    require(machine.name() == decision.project.primary or enrollment.primary_registered(decision, policy, comments, approval),
+            "waiting for primary registration")
     require(public(source, "/releases/latest")["tag_name"] == decision.tag, "finish the current release first")
     return decision
 

@@ -118,7 +118,8 @@ def tag_approved(ws, settings, comments, issue, tip):
     if settings.option("release-source") != ws.repo:
         return []
     from kit import enrollment
-    settings = enrollment.check_scope(ws.host, settings, comments)
+    original = settings
+    settings = enrollment.check_scope(ws.host, original, comments)
     intents = {c["body"] for c in comments if c["author"] == ws.gh.login and not c.get("edited")}
     def started_first(item):
         return "<!-- kit:release-start %d %d -->" % item[1:] not in intents
@@ -142,7 +143,7 @@ def tag_approved(ws, settings, comments, issue, tip):
             if not started:
                 ws.gh.add_comment(ws.repo, issue, intent)
             fresh = ws.gh.list_comments(ws.repo, issue)
-            enrollment.check_scope(ws.host, settings, fresh)
+            enrollment.check_scope(ws.host, original, fresh)
             require((plan, request_id, approval_id) in authorized(settings, fresh), "release approval withdrawn")
             require(remote_ref(ws.gh, ws.repo, "refs/heads/main") == tip, "main moved before tagging")
             ws.gh.create_tag(ws.repo, plan.tag, tip)
@@ -157,7 +158,7 @@ def remote_ref(gh, repo, ref):
     return lines[0].split()[0] if len(lines) == 1 else ""
 
 
-def published(gh, settings, host, repo):
+def published(gh, settings, host, repo, *, bootstrap=False):
     from kit import enrollment
     source = settings.option("release-source")
     if not source:
@@ -168,7 +169,7 @@ def published(gh, settings, host, repo):
     if not issue:
         return None
     comments = gh.list_comments(source, issue)
-    settings = enrollment.local_policy(host, settings)
+    settings = enrollment.local_policy(host, settings, None if bootstrap else repo)
     for plan, request_id, approval_id in authorized(settings, comments):
         require(repo in plan.repos and host.name() in plan.hosts, "target outside approved scope")
         marker = "<!-- kit:tag-result %d %d created -->" % (request_id, approval_id)
