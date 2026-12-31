@@ -34,7 +34,7 @@ A PR's full check runs only the feature proofs the PR touches or names, so its e
 
 Each enabled host checks daily. It runs the full suite the first night, after a change to main (including dependency files), Kit, the runtime or tools detected in check and proof commands, and on the first wake at least seven calendar days after the last clean run. A failure, even an advisory proof failure, or an interrupted run gets another attempt next time. A quiet night records no new test result.
 
-Tools hidden inside scripts and packages installed outside the repo can change undetected. A check with `cache=no` keeps that project's daily suite. To run immediately after an environment change, use `kit runner nightly --repo <org>/<repo> --now`. PR and release checks always follow their own rules.
+Tools hidden inside scripts and packages installed outside the repo can change undetected. A check with `cache=no` keeps that project's daily suite. To run immediately after an environment change, use `kit runner nightly --repo <org>/<repo> --now`. If a nightly run for the same project is already running on this host, Kit asks you to retry when it finishes. PR and release checks always follow their own rules.
 
 Full runs check required docs, rules over every file and all features. A required failure opens a dated issue. Kit proposes changes to the flaky list in `docs/STATUS.md` by PR.
 

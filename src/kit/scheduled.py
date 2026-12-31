@@ -19,7 +19,7 @@ import time
 from typing import Any, Dict, List, Optional, Tuple
 
 from kit import automation, checkcache, checks, errors, gitutil, lessons, prcmd, preflight, proofs, review, runas, secretguard, sweep
-from kit.runner import Candidate, Workspace, flaky_report, make_bundle, reviewer_setup, run_level_as_runner
+from kit.runner import Candidate, Workspace, flaky_report, job_lock, make_bundle, reviewer_setup, run_level_as_runner
 from kit.settings import Row, Settings
 
 ISSUE_NIGHTLY = "kit nightly: %s failed on %s"
@@ -92,6 +92,13 @@ def nightly_due(previous: Dict[str, Any], inputs: str, day: int) -> bool:
 
 
 def nightly(ws: Workspace, settings: Settings, runner_user: Optional[str], force: bool = False) -> Dict[str, Any]:
+    with job_lock(ws, "nightly") as acquired:
+        if not acquired:
+            raise errors.KitError("nightly already running for %s. Retry after it finishes." % ws.repo)
+        return _nightly(ws, settings, runner_user, force)
+
+
+def _nightly(ws: Workspace, settings: Settings, runner_user: Optional[str], force: bool) -> Dict[str, Any]:
     candidate = tip_candidate(ws)
     out: Dict[str, Any] = {"run": "nightly", "tip": candidate.commit, "pr": None, "report": None}
     day = date.fromisoformat(today()).toordinal()

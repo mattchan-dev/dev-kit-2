@@ -12,7 +12,7 @@ from unittest import mock
 from harness import SandboxTest, git
 from test_doors_review import FAKE_REVIEWER
 
-from kit import automation, dashboard, errors, preflight, runner, scheduled
+from kit import automation, dashboard, errors, host, preflight, runner, scheduled
 from kit.settings import load_text
 
 FEATURES = ('feature "greets the user"  proof="python3 app/main.py | grep -q hello"  required=yes\n'
@@ -111,6 +111,27 @@ class QuietProjectTest(SandboxTest):
         self.assertNotIn("ok", quiet)
         self.assertIn("1 of 1 features work", run("release-run")["line"])
         self.assertTrue(run("nightly", "--now")["ok"])
+
+    def test_interrupted_manual_run_excludes_an_overlap_and_invalidates_the_previous_pass(self):
+        gatekeeper = "kit-gatekeeper[bot]"
+        with mock.patch.dict(os.environ, self.sb.env(gatekeeper), clear=True):
+            ws = runner.Workspace("org/app", self.sb.fake(gatekeeper), host.load())
+            ws.fetch()
+            settings = ws.settings_at(ws.tip())
+            self.assertTrue(scheduled.nightly(ws, settings, None)["ok"])
+            self.assertTrue(scheduled.nightly(ws, settings, None)["skipped"])
+
+            def interrupt_manual_run(*args):
+                suite.side_effect = None
+                with self.assertRaisesRegex(errors.KitError, "already running"):
+                    scheduled.nightly(ws, settings, None)
+                raise InterruptedError
+
+            with mock.patch.object(scheduled, "run_level_as_runner", side_effect=interrupt_manual_run, return_value=([], [], {})) as suite:
+                with self.assertRaises(InterruptedError):
+                    scheduled.nightly(ws, settings, None, force=True)
+            self.assertTrue(scheduled.nightly(ws, settings, None)["ok"])
+            self.assertTrue(scheduled.nightly(ws, settings, None)["skipped"])
 
 
 class NightlyScheduleTest(unittest.TestCase):
