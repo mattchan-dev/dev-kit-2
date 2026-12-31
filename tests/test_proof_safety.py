@@ -269,6 +269,64 @@ class PublishEvidenceTest(unittest.TestCase):
             files = proofs.published_captures(ws.git_dir, got["commit"], names)
             self.assertEqual(sorted(proofs.verified_journeys(7, "abc", files)), names[:4])
 
+    def test_the_only_recording_can_be_last_among_more_features_than_captures(self):
+        ws = self.workspace(lambda ref: None)
+        names = ["feature-%04d" % i for i in range(proofs.MAX_CAPTURES + 1)]
+        last = names[-1]
+        with tempfile.TemporaryDirectory() as drop, tempfile.TemporaryDirectory() as packet:
+            write(os.path.join(drop, last, "journey.txt"), b"CLI\n$ app\nhello")
+            got = proofs.publish_evidence(ws.git_dir, 7, drop, [self.feature(drop, last)], "agent", ws.push, head="abc")
+            files = proofs.published_captures(ws.git_dir, got["commit"], names)
+            self.assertEqual(proofs.verified_journeys(7, "abc", files), {last: (last, "CLI")})
+            review.write_captures(packet, "author", files)
+            self.assertTrue(os.path.isfile(os.path.join(packet, "author", last, "journey.txt")))
+
+    @mock.patch.object(proofs, "MAX_EVIDENCE_ENTRIES", 12)
+    def test_repeated_trees_stop_the_listing_and_discard_partial_results(self):
+        ws = self.workspace(lambda ref: None)
+
+        def git(args, text=""):
+            return gitutil.run(args, cwd=ws.git_dir, input_text=text).stdout.strip()
+
+        journey = git(["hash-object", "-w", "--stdin"], "CLI\n$ app\nhello")
+        for leaf in ("", "100644 blob %s\tlog.txt\n" % journey):
+            with self.subTest(leaf=leaf):
+                nested = git(["mktree"], leaf)
+                for _ in range(2):
+                    nested = git(["mktree"], "".join("040000 tree %s\tf%d\n" % (nested, i) for i in range(20)))
+                folder = git(["mktree"], "100644 blob %s\tjourney.txt\n040000 tree %s\tlogs\n" % (journey, nested))
+                tree = git(["mktree"], "040000 tree %s\tapp\n" % folder)
+                seen = []
+                stream = gitutil.private_lines
+
+                def counting_stream(*args, **kwargs):
+                    for line in stream(*args, **kwargs):
+                        seen.append(line)
+                        yield line
+
+                with mock.patch.object(gitutil, "private_lines", counting_stream), mock.patch.object(gitutil, "run_bytes") as reads:
+                    captures = proofs.published_captures(ws.git_dir, tree, ["app"])
+                reads.assert_not_called()
+                self.assertEqual(len(seen), proofs.MAX_EVIDENCE_ENTRIES + 1)
+                self.assertEqual(captures, {})
+
+    @mock.patch.object(proofs, "MAX_EVIDENCE_ENTRIES", 2)
+    def test_folder_and_journey_fit_the_listing_limit_before_and_after_adding_summary(self):
+        ws = self.workspace(lambda ref: None)
+        with tempfile.TemporaryDirectory() as drop:
+            write(os.path.join(drop, "zip", "journey.txt"), b"CLI\n$ zip\nhello")
+            got = proofs.publish_evidence(ws.git_dir, 7, drop, [self.feature(drop, "zip")], "agent", ws.push, head="abc")
+            files = proofs.published_captures(ws.git_dir, got["commit"], ["zip"])
+            self.assertEqual(proofs.verified_journeys(7, "abc", files), {"zip": ("zip", "CLI")})
+
+    def test_oversized_tree_record_cannot_leave_a_partial_journey(self):
+        ws = self.workspace(lambda ref: None)
+        with tempfile.TemporaryDirectory() as drop:
+            write(os.path.join(drop, "app", "journey.txt"), b"CLI\n$ app\nhello")
+            got = proofs.publish_evidence(ws.git_dir, 7, drop, [self.feature(drop, "app")], "agent", ws.push, head="abc")
+            with mock.patch.object(proofs, "MAX_TREE_LINE_BYTES", 64):
+                self.assertEqual(proofs.published_captures(ws.git_dir, got["commit"], ["app"]), {})
+
     def test_ui_commit_and_packet_contain_the_actual_recordings_for_that_feature(self):
         ws = self.workspace(lambda ref: None)
         with tempfile.TemporaryDirectory() as drop, tempfile.TemporaryDirectory() as packet:

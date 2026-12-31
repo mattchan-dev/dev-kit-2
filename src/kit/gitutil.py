@@ -98,11 +98,14 @@ def run_bytes(args: List[str], cwd: Optional[str] = None, private: bool = False,
     return proc
 
 
-def private_lines(args: List[str], cwd: str) -> Iterator[str]:
-    """Read a patch one line at a time. A partial result is never success, and neither stream goes in an error."""
+def private_lines(args: List[str], cwd: str, max_line_bytes: Optional[int] = None) -> Iterator[str]:
+    """Stream Git output. Reject incomplete and overlong records without quoting either stream."""
     with subprocess.Popen(git_argv(args), cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
         try:
-            for raw in proc.stdout:
+            limit = -1 if max_line_bytes is None else max_line_bytes + 1
+            while raw := proc.stdout.readline(limit):
+                if max_line_bytes is not None and len(raw) > max_line_bytes:
+                    raise errors.KitError("git output line exceeds the size limit")
                 yield raw.rstrip(b"\n").decode("utf-8", "replace")
             status = proc.wait()
             if status:

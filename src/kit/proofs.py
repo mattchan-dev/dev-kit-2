@@ -67,6 +67,8 @@ MAX_FILE = 5 * 1024 * 1024
 MAX_TOTAL = 20 * 1024 * 1024
 MAX_CAPTURES_PER_FEATURE = 256
 MAX_CAPTURES = 512
+MAX_EVIDENCE_ENTRIES = 4096
+MAX_TREE_LINE_BYTES = 4096 + 128
 EXCERPT_LINES = 20
 
 
@@ -591,21 +593,27 @@ def new_feature_rows(base_settings: Optional[str], head_settings: Optional[str])
 
 
 def published_captures(repo: str, commit: str, features: Iterable[str]) -> Dict[str, bytes]:
-    """Stream only expected folders. Bound blob reads and packet files even for tiny or empty blobs."""
+    """Reject overlarge listings before reading blobs. Include trees so even empty folders count."""
     if not re.fullmatch(r"[0-9a-f]{40}", commit):
         return {}
-    folders = sorted({evidence_folder(name) for name in features})[:MAX_CAPTURES]
-    listing = ["-c", "core.quotePath=false", "ls-tree", "-rl", commit, "--", "summary.json"]
-    listing.extend(folder + "/" for folder in folders)
-    captures = {}
+    folders = {evidence_folder(name) for name in features}
+    listing = ["-c", "core.quotePath=false", "ls-tree", "-rtl", commit, "--", "summary.json"]
+    listing.extend(folder + "/" for folder in sorted(folders))
+    blobs = {}
+    entry_limit = MAX_EVIDENCE_ENTRIES
     budget = CaptureBudget()
     overflow = set()
     remaining = MAX_TOTAL
     try:
-        for entry in gitutil.private_lines(listing, cwd=repo):
+        lines = gitutil.private_lines(listing, cwd=repo, max_line_bytes=MAX_TREE_LINE_BYTES)
+        for count, entry in enumerate(lines, 1):
+            meta, path = entry.split("\t", 1)
+            if path == "summary.json":
+                entry_limit = MAX_EVIDENCE_ENTRIES + 1
+            if count > entry_limit:
+                return {}
             if not entry.startswith("100644 blob "):
                 continue
-            meta, path = entry.split("\t", 1)
             folder = path.split("/", 1)[0]
             if path != "summary.json" and (folder not in folders or not capture_path(path)):
                 continue
@@ -621,12 +629,17 @@ def published_captures(repo: str, commit: str, features: Iterable[str]) -> Dict[
                 if not int(size):
                     continue
                 remaining -= int(size)
+            blobs[path] = blob
+        captures = {}
+        for path, blob in blobs.items():
+            if path.split("/", 1)[0] in overflow:
+                continue
             data = gitutil.run_bytes(["cat-file", "blob", blob], cwd=repo, private=True).stdout
             if path == "summary.json" or "digest" in file_info(path, data):
                 captures[path] = data
     except (errors.KitError, OSError, ValueError):
         return {}
-    return {path: data for path, data in captures.items() if path.split("/", 1)[0] not in overflow}
+    return captures
 
 
 def verified_journeys(number: int, head: str, captures: Dict[str, bytes]) -> Dict[str, Tuple[str, str]]:
