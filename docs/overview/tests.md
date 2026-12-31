@@ -1,8 +1,8 @@
 # tests
 
 covers: tests/
-fingerprint: tests/=7d190c44e8556ac45cbdf7b678d26ee328dd8271
-last-confirmed: ci-manual-macos
+fingerprint: tests/=45b983849f6f4a7b12742e5c195da3ba5e297118
+last-confirmed: fix-verify-published-checksum (no overview change: The existing publisher tests and proof now exercise retries with an invalid checksum file.)
 
 Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_CPUS` workers, else one per core), longest first by the last run's times in the git-ignored `tests/.test-times.json`. Most tests drive the real kit.pyz in a sandbox; small unit cases (such as `LayoutTest`, `FoldTest` and `NotesPropertyTest` in `test_overview_notes.py`) import `kit` directly.
 

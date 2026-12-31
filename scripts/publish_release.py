@@ -100,11 +100,11 @@ class GhReleases:
             refuse("gh release view failed: %s" % (done.stderr or done.stdout).strip())
         return [a["name"] for a in json.loads(done.stdout).get("assets", [])]
 
-    def published_checksum(self, tag: str) -> str:
+    def published_asset(self, tag: str, name: str) -> bytes:
         with tempfile.TemporaryDirectory(prefix="kit-published-") as folder:
-            self.run(["release", "download", tag, "--pattern", "kit.pyz", "--dir", folder])
-            with open(os.path.join(folder, "kit.pyz"), "rb") as handle:
-                return "sha256:" + hashlib.sha256(handle.read()).hexdigest()
+            self.run(["release", "download", tag, "--pattern", name, "--dir", folder])
+            with open(os.path.join(folder, name), "rb") as handle:
+                return handle.read()
 
     def create(self, tag: str, files, notes: str) -> None:
         self.run(["release", "create", tag] + list(files) + ["--verify-tag", "--title", tag, "--notes", notes])
@@ -212,10 +212,13 @@ def publish(tag_checkout: str, tag: str, manual: bool, started_by: str, settings
     if "kit.pyz" not in names and "kit.pyz.sha256" in names:
         refuse("%s has a kit.pyz.sha256 but no kit.pyz, so it was changed by hand; the Owner checks that release" % tag)
     if "kit.pyz" in names:
-        have = releases.published_checksum(tag)
+        digest = hashlib.sha256(releases.published_asset(tag, "kit.pyz")).hexdigest()
+        have = "sha256:" + digest
         if have != built:
             refuse("%s already has a kit.pyz (%s) that differs from this build (%s); a published kit.pyz is never replaced"
                    % (tag, have, built))
+        if "kit.pyz.sha256" in names and releases.published_asset(tag, "kit.pyz.sha256") != (digest + "  kit.pyz\n").encode():
+            refuse("%s published kit.pyz.sha256 does not match the published kit.pyz (%s)" % (tag, have))
         missing = [f for f in files if os.path.basename(f) not in names]
         if missing:
             still_approved()
