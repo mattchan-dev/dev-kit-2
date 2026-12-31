@@ -1,10 +1,12 @@
 # tests
 
 covers: tests/
-fingerprint: tests/=26d732eee0bf358d778fddaf264b52a5fa014920
-last-confirmed: fix-release-review-base
+fingerprint: tests/=7d190c44e8556ac45cbdf7b678d26ee328dd8271
+last-confirmed: ci-manual-macos
 
 Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_CPUS` workers, else one per core), longest first by the last run's times in the git-ignored `tests/.test-times.json`. Most tests drive the real kit.pyz in a sandbox; small unit cases (such as `LayoutTest`, `FoldTest` and `NotesPropertyTest` in `test_overview_notes.py`) import `kit` directly.
+
+- `check_ci_workflows.rb`: GitHub’s Linux job uses Ruby’s YAML reader to check the automatic Linux and manual Mac test workflows. Run it locally with `ruby tests/check_ci_workflows.rb`.
 
 - `harness.py`: builds a sandbox per test: a fake GitHub (bare repos with a pre-receive hook that plays the ruleset and write access), the Owner's and the Agent's clones, and one or two Runner host configs with their own signing keys. The sandbox host config names users no real account has and the sandbox's kit gets none of the outer run's `KIT_*` variables and one heavy slot (a test that needs more passes `KIT_QUEUE_HEAVY_SLOTS`), so the suite gives the same result when the Runner's own user runs it (only `KIT_TRACE_DIR` and `KIT_TRACE_TEST` pass through, so picked tests learn what the sandbox's kit runs; `harness.outer_env` does the same for tests that start a kit outside a sandbox, and `harness.python_path` keeps the hook on a PYTHONPATH such a test sets; both come from `trace_env.py`); a test that needs OS users or admin rights takes them from `harness.fake_os_users` (only those users exist, admin only when asked), so it passes the same on the Mac, the ThinkPad, CI and cloud sessions; `harness.other_owner_bin` gives a git that refuses every repo as one another user owns and a sudo that runs git as the owner; tests that need `sudo -n -u nobody` fail on GitHub Actions and are reported as skipped where that user has no sudo (`require_sudo_nobody`).
 

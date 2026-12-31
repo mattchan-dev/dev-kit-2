@@ -1,0 +1,18 @@
+name: Kit macOS tests (manual)
+on: [workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  tests-macos:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Python 3.9 (uv)
+        uses: astral-sh/setup-uv@v6
+      - run: uv python install 3.9 && echo "$(dirname "$(uv python find 3.9)")" >> "$GITHUB_PATH"
+      - run: python3 --version | grep -q "^Python 3\.9\."
+      - name: identity for test commits
+        run: git config --global user.name ci && git config --global user.email ci@example.invalid
+      - name: tests
+        run: cd tests && python3 run_tests.py

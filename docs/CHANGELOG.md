@@ -5,6 +5,7 @@ Newest first. Each PR adds a file in `changelog.d/` with `kit changelog add`; th
 ## 2026-12-30
 
 - Kit publishes reviews against the live target branch and shows how to verify automatic release downloads.
+- Run GitHub macOS tests on demand and keep Linux checks automatic on PRs and main
 
 ## 2026-12-29
 
