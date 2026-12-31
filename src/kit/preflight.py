@@ -225,6 +225,12 @@ def unique_habits(habits: List[str]) -> List[str]:
     return kept
 
 
+def mark_text(habit: str, status: str, reason: str) -> str:
+    if status == "skipped" and reason.startswith(PENDING_PREFIX) and norm(habit) in PENDING_CHECKS:
+        return reason
+    return status + (": " + reason if reason else "")
+
+
 def template(habits: List[str], decided: Dict[str, Tuple[str, str]]) -> str:
     """The preflight list for habits as the target's PREFLIGHT.md names them. A target still on the old list (Plan first
     and Design first apart) is judged by a kit that knows neither merged names nor "not used", so every old name gets its
@@ -236,11 +242,9 @@ def template(habits: List[str], decided: Dict[str, Tuple[str, str]]) -> str:
         reason = " ".join(reason.split())
         if legacy and status == NOT_USED:
             status, reason = "skipped", (reason + " (not used)").strip()
-        if status == "skipped" and reason.startswith(PENDING_PREFIX) and norm(habit) in PENDING_CHECKS:
-            lines.append("- %s %s: %s" % (OPEN_MARK, habit, reason))
-        elif status:
+        if status:
             mark = {"applied": APPLIED_MARK, NOT_USED: NOT_USED_MARK}.get(status, OPEN_MARK)
-            lines.append("- %s %s: %s%s" % (mark, habit, status, (": " + reason) if reason else ""))
+            lines.append("- %s %s: %s" % (mark, habit, mark_text(habit, status, reason)))
         else:
             lines.append("- %s %s: (applied / skipped: reason / waived: reason)" % (OPEN_MARK, habit))
     return "\n".join(lines)

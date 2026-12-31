@@ -444,5 +444,5 @@ def render(habits: List[str], kit_marks: Dict[str, Mark], hint_lines: List[str])
     lines = []
     for habit in preflight.unique_habits(habits):
         mark = kit_marks.get(preflight.norm(habit))
-        lines.append("%-38s %s" % (habit, ("%s: %s" % mark) if mark else "(yours: judgment)"))
+        lines.append("%-38s %s" % (habit, preflight.mark_text(habit, *mark) if mark else "(yours: judgment)"))
     return "\n".join(lines + [""] + ["hint: " + h for h in hint_lines])
