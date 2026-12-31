@@ -211,6 +211,43 @@ class EnrollmentTest(SandboxTest):
             history.append(dict(self.comments()[3], id=len(history) + 1, body=first_answer))
             self.assertEqual(enrollment.confirmed(self.policy, history).option("release-repos"), ",".join(sorted(names)))
 
+    def test_approval_and_first_write_during_a_stale_proposal(self):
+        self.propose()
+        answer = self.prepare()
+        identity = answer.split()[-1]
+
+        def install(name):
+            with mock.patch.dict(os.environ, self.sb.env(GATEKEEPER, name), clear=True), \
+                    mock.patch.object(releasehost, "public", side_effect=self.public), \
+                    mock.patch.object(releasehost, "reconcile_jobs"):
+                machine = host.load()
+                record = releasehost.probe(machine, self.gh, self.policy)
+                self.assertEqual(record["enrollment"], identity)
+                with mock.patch.object(releasehost, "enrolled_probe", return_value=record):
+                    releasehost.install_membership(self.policy, machine, record, None)
+                self.assertEqual(host.load().repos()[-1].opts["enrolled"], identity)
+
+        def concurrent_approval(*args):
+            self.owner.add_comment(REPO, self.issue, answer)
+            install("wsl-a")
+            return "f"*40
+
+        with mock.patch.object(rollout, "remote_ref", side_effect=concurrent_approval):
+            enrollment.propose(self.policy, self.agent, NEW, "wsl-a")
+        self.assertIn("f"*40, self.comments()[-1]["body"])
+        self.gh.add_comment(REPO, self.issue, self.comments()[1]["body"])
+        self.assertEqual(enrollment.latest(self.policy, self.comments()), self.comments()[0])
+        for name in self.sb.hosts:
+            if name == "wsl-b":
+                install(name)
+            with mock.patch.dict(os.environ, self.sb.env(GATEKEEPER, name), clear=True):
+                machine = host.load()
+                ws = runner.Workspace(NEW, self.gh, machine)
+                hosts.register(ws.git_dir, name, sys.platform, self.gh.git_env())
+                enrollment.probe(machine, self.gh, enrollment.local_policy(machine, self.policy))
+        self.assertEqual(enrollment.confirmed(self.policy, self.comments()).option("release-repos"), ",".join(CURRENT + [NEW]))
+        self.assertEqual(enrollment.latest(self.policy, self.comments()), self.comments()[0])
+
     def test_sixth_project(self):
         before = {name: git(["show-ref"], self.gh.clone_url(name)) for name in CURRENT}
         previous = rollout.Release.from_settings(self.policy, "b"*40, "release-1", "sha256:" + "a"*64)
@@ -240,11 +277,15 @@ class EnrollmentTest(SandboxTest):
                 with self.assertRaisesRegex(errors.KitError, "administrator"):
                     releasehost.confirm_membership(settings.load_text(ROLES + FIVE), machine, record)
                 original_page = self.public(REPO, "/issues/%d/comments?per_page=100&page=1" % self.issue)
-                later = dict(original_page[3], id=original_page[-1]["id"] + 1)
-                page = original_page + [original_page[0]] * (100 - len(original_page))
-                with mock.patch.object(releasehost, "public", side_effect=[page, [later]]):
+                later = dict(original_page[3], id=original_page[4]["id"] + 1)
+                page = original_page[:5] + [original_page[0]] * 95
+                with mock.patch.object(releasehost, "public", side_effect=[page, [later] + original_page[5:]]):
                     with self.assertRaisesRegex(errors.KitError, "approval changed"):
                         releasehost.confirm_membership(self.policy, machine, record)
+                page = original_page + [original_page[0]] * (100 - len(original_page))
+                late_retry = dict(later, id=original_page[-1]["id"] + 1)
+                with mock.patch.object(releasehost, "public", side_effect=[page, [late_retry], {"tag_name": self.sb.version}]):
+                    self.assertEqual(releasehost.confirm_membership(self.policy, machine, record).identity, record["enrollment"])
                 with mock.patch.object(releasehost, "enrolled_probe", return_value={}):
                     with self.assertRaises(errors.KitError):
                         releasehost.install_membership(self.policy, machine, record, None)

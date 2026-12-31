@@ -73,37 +73,53 @@ def receipt(policy, comment):
         return fields[3], fields[2], fields[4]
 
 
-def confirmed(policy, comments, proposing=None):
-    """The Agent can read receipts. Each Runner also checks the result against its own registration."""
-    names = policy.option("release-hosts").split(",")
-    reports = {}
+class History(NamedTuple):
+    intent: dict
+    question: dict
+    approval: dict
+    pending: set
+    reports: dict
+
+
+def history(policy, comments):
+    """Once approved, finish the same registration even if another Agent already started posting."""
     intent = question = approval = None
+    pending, reports = set(), {}
     for comment in comments:
         if not intact(comment):
             continue
         body = comment["body"]
         if comment["author"] == policy.role_login("agent") and body.startswith(INTENT):
-            intent, question = comment, None
+            if not pending:
+                intent, question, approval = comment, None, None
         elif intent and comment["author"] == app(policy) and body.startswith(QUESTION % intent["id"]):
-            answer = re.search(r"\n```\n(kit enroll yes " + DIGEST + r"(?:\nkit acknowledge release-audit "
-                               + DIGEST + r")?)\n```$", body)
-            question = answer[1] if answer else None
-        elif question and comment["author"] == policy.role_login("owner") and body.strip() == question:
-            approval = question.splitlines()[0].split()[-1]
-            question = None
+            if not question or body != question["body"]:
+                question, approval = comment, None
+        elif question and not approval and comment["author"] == policy.role_login("owner"):
+            answer = body.strip()
+            if re.fullmatch(r"kit enroll yes " + DIGEST + r"(?:\nkit acknowledge release-audit " + DIGEST + ")?", answer) \
+                    and question["body"].endswith("\n```\n" + answer + "\n```"):
+                approval = comment
+                pending = set(policy.option("release-hosts").split(","))
+                reports.clear()
         report = receipt(policy, comment)
-        if report and report[1] == approval:
-            name, identity, projects = report
-            reports[name] = (identity, projects)
-    if proposing and intent and question:
-        existing = read_request(intent, policy).repo
+        if report and approval and report[1] == approval["body"].split()[3]:
+            name, _, projects = report
+            reports[name] = projects
+            pending.discard(name)
+    return History(intent, question, approval, pending, reports)
+
+
+def confirmed(policy, comments, proposing=None):
+    state = history(policy, comments)
+    require(not state.pending, "waiting for matching enrollment reports from " + ", ".join(sorted(state.pending)))
+    if proposing and state.question and not state.approval:
+        existing = read_request(state.intent, policy).repo
         require(existing == proposing, "finish the outstanding request for " + existing + " first")
-    if not reports and not approval:
+    if not state.reports:
         return policy
-    pending = [name for name in names if name not in reports or reports[name][0] != approval]
-    require(approval and not pending, "waiting for matching enrollment reports from " + ", ".join(pending))
-    require(len(set(reports.values())) == 1, "Runner project lists disagree")
-    return with_repos(policy, reports[names[0]][1].split(","))
+    require(len(set(state.reports.values())) == 1, "Runner project lists disagree")
+    return with_repos(policy, next(iter(state.reports.values())).split(","))
 
 
 def check_scope(machine, project, comments):
@@ -131,8 +147,7 @@ class Request(NamedTuple):
 
 
 def latest(policy, comments):
-    return next((c for c in reversed(comments) if c["author"] == policy.role_login("agent")
-                 and c["body"].startswith(INTENT)), None)
+    return history(policy, comments).intent
 
 
 def propose(policy, gh, repo, primary):
@@ -208,12 +223,10 @@ def decision_for(policy, machine, intent, warning, acknowledgment):
 
 
 def replies(decision, policy, comments):
-    current = next((c for c in reversed(comments) if c["id"] > decision.intent and c["author"] == app(policy)
-                    and c["body"].startswith(QUESTION % decision.intent)), None)
-    question = current["id"] if current and intact(current) and current["body"] == decision.question() else None
-    approval = next((c["id"] for c in comments if question and c["id"] > question and c["author"] == policy.role_login("owner")
-                     and intact(c) and c["body"].strip() == decision.answer()), None)
-    return question, approval
+    state = history(policy, comments)
+    if not state.question or state.question["body"] != decision.question():
+        return None, None
+    return state.question["id"], state.approval["id"] if state.approval else None
 
 
 def primary_registered(decision, policy, comments, approval):
