@@ -7,10 +7,11 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import harness  # puts src/ on the path
 
-from kit import checks, errors, proofs, review, runner, secretguard, settings
+from kit import checks, errors, marks, proofs, review, runner, secretguard, settings
 
 # Built at run time so no key-shaped text sits in the repo (the secret guard blocks that, rightly).
 LABEL = "RSA " + "PRIVATE KEY"
@@ -187,6 +188,52 @@ class PublishEvidenceTest(unittest.TestCase):
         got = runner.publish_evidence(ws, 7, drop, [{"feature": "f", "ok": True}])
         self.assertIn("evidence not published", got["error"])
         self.assertNotIn("commit", got)
+
+    def feature(self, drop, name):
+        interface, digest = proofs.journey_snapshot(name, proofs.collect(drop, None, [name]))
+        return dict(feature=name, kind="feature", ok=True, evidence_dir=name, command=name, required=True,
+                    journey=interface, capture=digest)
+
+    def test_git_excludes_and_filters_cannot_leave_a_false_runner_mark(self):
+        for rule, contents in (("exclude", b"*.png\n"), ("attributes", b"*.png text\n")):
+            with self.subTest(rule=rule), tempfile.TemporaryDirectory() as drop:
+                ws = self.workspace(lambda ref: None)
+                write(os.path.join(ws.git_dir, "info", rule), contents)
+                write(os.path.join(drop, "app", "journey.txt"), b"UI\nplay\nwelcome")
+                write(os.path.join(drop, "app", "screen.png"), b"\x89PNG\r\n\x1a\nimage")
+                results = [self.feature(drop, "app")]
+                self.assertEqual(results[0]["journey"], "UI")
+                got = runner.publish_evidence(ws, 7, drop, results)
+                published = proofs.published_captures(ws.git_dir, got["commit"])
+                self.assertIn("app/journey.txt", published)
+                self.assertNotIn("app/screen.png", published)
+                self.assertEqual(json.loads(published["summary.json"])["results"][0]["journey"], "")
+                self.assertIn("Git omitted or changed", str(got["files"]))
+                evidence = marks.Evidence()
+                evidence.proofs = results
+                evidence.evidence_posted = True
+                self.assertEqual(marks.proof_mark(evidence)[0], "skipped")
+
+    @mock.patch.object(proofs, "MAX_CAPTURES_PER_FEATURE", 3)
+    def test_summary_is_free_and_an_overflow_only_affects_its_own_feature(self):
+        ws = self.workspace(lambda ref: None)
+        with tempfile.TemporaryDirectory() as drop:
+            write(os.path.join(drop, "app", "journey.txt"), b"UI\nplay\nwelcome")
+            write(os.path.join(drop, "other", "journey.txt"), b"CLI\n$ app\nhello")
+            image = b"\x89PNG\r\n\x1a\nimage"
+            write(os.path.join(drop, "app", "one.png"), image)
+            write(os.path.join(drop, "app", "two.png"), image)
+            for extra in (False, True):
+                if extra:
+                    write(os.path.join(drop, "app", "three.png"), image)
+                results = [self.feature(drop, name) for name in ("app", "other")]
+                got = proofs.publish_evidence(ws.git_dir, 7, drop, results, "agent", ws.push, head="abc")
+                published = proofs.published_captures(ws.git_dir, got["commit"])
+                self.assertEqual(len(published), 5)
+                verified = proofs.verified_journeys(7, "abc", published)
+                self.assertIn("other", verified)
+                self.assertEqual("app" in verified, not extra)
+                self.assertEqual("feature exceeds 3" in str(got["files"]), extra)
 
     def test_ui_commit_and_packet_contain_the_actual_recordings_for_that_feature(self):
         ws = self.workspace(lambda ref: None)

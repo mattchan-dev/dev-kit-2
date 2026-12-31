@@ -65,6 +65,7 @@ DIAGRAM = (".mmd", ".svg")
 TEXT = (".log", ".txt", ".md", ".json", ".mmd")
 MAX_FILE = 5 * 1024 * 1024
 MAX_TOTAL = 20 * 1024 * 1024
+MAX_CAPTURES_PER_FEATURE = 256
 EXCERPT_LINES = 20
 
 
@@ -379,6 +380,16 @@ def valid_wav(data: bytes) -> bool:
     return data.startswith(b"RIFF") and data[8:12] == b"WAVE" and len(data) > 44
 
 
+def capture_path(path: str) -> bool:
+    return os.path.basename(path) in ("journey.txt", "recipient.wav") or path.lower().endswith(IMAGE + VIDEO)
+
+
+def within_capture_limit(path: str, counts: Dict[str, int]) -> bool:
+    folder = path.split("/", 1)[0]
+    counts[folder] = counts.get(folder, 0) + 1
+    return counts[folder] <= MAX_CAPTURES_PER_FEATURE
+
+
 def file_info(path: str, data: bytes) -> Dict[str, Any]:
     info: Dict[str, Any] = {"path": path, "size": len(data)}
     name = os.path.basename(path)
@@ -394,7 +405,10 @@ def file_info(path: str, data: bytes) -> Dict[str, Any]:
 
 def journey_snapshot(folder: str, files: List[Dict[str, Any]]) -> Tuple[str, str]:
     """Bind the journey and its media to the bytes kept when this command completed."""
-    kept = {f["path"]: f for f in files if f.get("digest") and f["path"].split("/", 1)[0] == folder}
+    mine = [f for f in files if f["path"].split("/", 1)[0] == folder and capture_path(f["path"])]
+    if any("dropped" in f for f in mine):
+        return "", ""
+    kept = {f["path"]: f for f in mine if f.get("digest")}
     interface = kept.get(folder + "/journey.txt", {}).get("interface")
     if not interface or (interface == "UI" and not any(f.get("visual") for f in kept.values())):
         return "", ""
@@ -408,6 +422,7 @@ def collect(evidence_root: str, dest: Optional[str], folders: Optional[Iterable[
     With folders, only those top-level folders are copied (the proofs a test-drive summary names) and no top-level file."""
     files = []
     total = 0
+    counts: Dict[str, int] = {}
     only = set(folders) if folders is not None else None
     if not os.path.isdir(evidence_root):
         return files
@@ -432,6 +447,9 @@ def collect(evidence_root: str, dest: Optional[str], folders: Optional[Iterable[
                 continue
             if name == "recipient.wav" and not valid_wav(raw):
                 files.append({"path": rel, "dropped": "not a WAV recording"})
+                continue
+            if capture_path(rel) and not within_capture_limit(rel, counts):
+                files.append({"path": rel, "dropped": "feature exceeds %d journey and media files" % MAX_CAPTURES_PER_FEATURE})
                 continue
             if total + len(raw) > MAX_TOTAL:
                 files.append({"path": rel, "dropped": "evidence folder is over its size cap"})
@@ -564,6 +582,7 @@ def published_captures(repo: str, commit: str) -> Dict[str, bytes]:
     if not re.fullmatch(r"[0-9a-f]{40}", commit):
         return {}
     captures = {}
+    counts: Dict[str, int] = {}
     remaining = MAX_TOTAL
     try:
         tree = gitutil.run_bytes(["ls-tree", "-rlz", commit], cwd=repo, private=True).stdout
@@ -571,24 +590,24 @@ def published_captures(repo: str, commit: str) -> Dict[str, bytes]:
             if not entry.startswith(b"100644 blob "):
                 continue
             meta, path = entry.decode().split("\t", 1)
-            name = os.path.basename(path)
-            if path != "summary.json" and name not in ("journey.txt", "recipient.wav") and not name.lower().endswith(IMAGE + VIDEO):
+            if path != "summary.json" and not capture_path(path):
                 continue
             if any(not part or part.startswith(".") or "\\" in part or not part.isprintable() for part in path.split("/")):
                 continue
             _, _, blob, size = meta.split()
-            if int(size) > MAX_FILE or len(captures) >= 256:
-                return {}
+            if int(size) > MAX_FILE:
+                continue
             if path != "summary.json":
+                if not within_capture_limit(path, counts) or int(size) > remaining:
+                    continue
                 remaining -= int(size)
-                if remaining < 0:
-                    return {}
             data = gitutil.run_bytes(["cat-file", "blob", blob], cwd=repo, private=True).stdout
             if path == "summary.json" or "digest" in file_info(path, data):
                 captures[path] = data
     except (errors.KitError, OSError, ValueError):
         return {}
-    return captures
+    return {path: data for path, data in captures.items()
+            if counts.get(path.split("/", 1)[0], 0) <= MAX_CAPTURES_PER_FEATURE}
 
 
 def verified_journeys(number: int, head: str, captures: Dict[str, bytes]) -> Dict[str, Tuple[str, str]]:
@@ -673,6 +692,15 @@ def publish_evidence(git_dir: str, number: int, evidence_root: str, results: Lis
     index = dest + ".index"
     try:
         files = collect(evidence_root, dest, folders)
+        repo = gitutil.out(["rev-parse", "--absolute-git-dir"], cwd=git_dir)
+        env = {"GIT_INDEX_FILE": index}
+        git = ["--git-dir", repo, "--work-tree", dest]
+        gitutil.run(git + ["add", "--", "."], cwd=dest, env=env)
+        staged = published_captures(git_dir, gitutil.out(git + ["write-tree"], cwd=dest, env=env))
+        for entry in files:
+            if entry.get("digest") and (entry["path"] not in staged or
+                                        hashlib.sha256(staged[entry["path"]]).hexdigest() != entry["digest"]):
+                entry["dropped"] = "Git omitted or changed this capture. Check excludes and filters."
         for item in results:
             if item.get("kind") == "feature" and item.get("ok"):
                 snapshot = journey_snapshot(evidence_folder(item["feature"]), files)
@@ -680,10 +708,8 @@ def publish_evidence(git_dir: str, number: int, evidence_root: str, results: Lis
                     item.update(journey="", capture="")
         with open(os.path.join(dest, "summary.json"), "w", encoding="utf-8") as handle:
             json.dump({"pr": number, "head": head, "results": results}, handle, indent=1)
-        repo = gitutil.out(["rev-parse", "--absolute-git-dir"], cwd=git_dir)
-        env = {"GIT_INDEX_FILE": index}
-        gitutil.run(["--git-dir", repo, "--work-tree", dest, "add", "-A", "."], cwd=dest, env=env)
-        tree = gitutil.out(["--git-dir", repo, "write-tree"], cwd=dest, env=env)
+        gitutil.run(git + ["add", "--", "summary.json"], cwd=dest, env=env)
+        tree = gitutil.out(git + ["write-tree"], cwd=dest, env=env)
         who = {"GIT_AUTHOR_NAME": name, "GIT_AUTHOR_EMAIL": name + "@localhost",
                "GIT_COMMITTER_NAME": name, "GIT_COMMITTER_EMAIL": name + "@localhost"}
         commit = gitutil.out(["--git-dir", repo, "commit-tree", tree, "-m", "evidence for PR #%d" % number], cwd=dest, env=who)
