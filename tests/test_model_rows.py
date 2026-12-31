@@ -38,6 +38,23 @@ class ModelRowTest(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.evidence = folder.name
 
+    def test_review_gets_checked_marks_without_publishing_a_verdict_or_overwriting_the_pr(self):
+        ws = mock.Mock()
+        ws.show.return_value = None
+        body = "Order processing\n\n## Preflight\n- Formal model for hard state machines: not used: kit: no model row ran\n"
+        pr = dict(number=1, body=body)
+        record = dict(tree="tree", base="base", pr_head="head", ok=True,
+                      proofs=[dict(kind="model", feature="orders lifecycle", ok=True)])
+        evidence = runner.marks.Evidence()
+        evidence.reviewer_rows = 1
+        with mock.patch.object(runner.marks, "from_git", return_value=evidence):
+            packet = runner.body_with_marks(ws, pr, record, load_text(ROW))
+        self.assertIn("model row ran on this commit: orders lifecycle", packet)
+        self.assertNotIn("no model row ran", packet)
+        self.assertIn("Peer review (fresh session): skipped: pending:", packet)
+        self.assertEqual(pr["body"], body)
+        ws.gh.update_pr.assert_not_called()
+
     def test_a_model_row_runs_like_a_property_row_without_a_seed(self):
         settings = load_text(ROW)
         found = proofs.all_proofs(settings)
