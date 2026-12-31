@@ -40,7 +40,7 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 
 - `proofs/notes_fixed_in_pr.py`: the `notes fixed in the PR` feature proof: a review with only a note is owed and the agent fixes it in one more push, a note from the review of that push is shown as not owed with 0 open, the PR merges on the Owner's approval, and the nightly run opens no PR for leftover notes.
 
-- `proofs/one_release.py`: saves the release simulation log as evidence.
+- `proofs/one_release.py`: saves the release and enrollment simulations as evidence.
 
 - `proofs/overview_merges_cleanly.py`: the `overview merges cleanly` feature proof: runs the two-PR scenario of `test_overview_notes.py` on a sandbox and saves the Runner's poll log, status comments and the resulting fingerprint lines to `KIT_EVIDENCE_DIR`.
 
@@ -79,6 +79,8 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 - `props/to_fix_list.py`: the `to fix list` property row: items, ids, Owner ticks and a note's not-owed reason survive render and the readers, the open ids are what the agent owes, and a failed check keeps the reviewer items.
 
 - `run_tests.py`: the parallel test runner the `tests` check uses; one combined report and a nonzero exit on any failure. With `KIT_PICK_FILE` from `kit check` it runs only the picked tests and any test the kit does not know yet, and wraps each test in `kit_trace.begin` and `end` when the kit's trace hook is loaded.
+
+- `test_admission.py`: exercises one approval for six release policy PRs, signed checks and registration on two simulated hosts.
 
 - `test_advisory_readiness.py`: a normal fake-GitHub poll with no PR runs the advisory connection probe once, shares cached configuration results, detects a changed version and publishes a visible failure without looping; an explicit retry recovers and an automatic result cannot qualify as trusted. The retry cases prove successful and failed outcomes survive another configuration’s manual test, timeout invalidates an earlier pass, a damaged readiness lock or malformed or excessively nested JSON cache does not stop a normal PR check or its status publication, a rollback probes the changed installation once and reuses its new result, and pre-upgrade manual certificates survive testing another configuration. A broken global cache write lock starts no connection probe on repeated polls or advisory version re-tests, persisted reservations prevent repetition after a failed result write, and a later manual retry wins over an in-flight automatic probe. Unreadable cache records remain intact without a probe, and wall clock rollback cannot repeat calls or hide manual retries. Older Kit name-only writes invalidate earlier same-name certificates even if a failed test was overwritten, preserving other reviewer names and requiring a fresh manual test for trust. A manual retry for a new version supersedes an in-flight probe without a stale PASS, and the reserved version is reported if the executable changes during the probe.
 

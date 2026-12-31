@@ -86,9 +86,11 @@ def prepare(folder, tip, branch, original, updated):
     print("Review kit-settings in", path)
 
 
-def enroll(root, clones, repo, host, write):
+def enroll(root, clones, repo, host, write, primary=None, request=False):
     rollout.require(not osusers.is_admin(), "run enrollment as the Agent without sudo")
     rollout.require(bool(repo) != bool(host), "choose one --repo org/project or --host name")
+    rollout.require(not (primary or request) or (primary and repo and not write),
+                    "use --request with --repo and --primary, separately from --prepare")
     addition = repo or host
     rollout.require(re.fullmatch(rollout.REPO if repo else HOST, addition), "invalid destination")
     source_repo, source_tip, source_text, pin = read_main(root)
@@ -107,6 +109,7 @@ def enroll(root, clones, repo, host, write):
     print("Proposed hosts: " + ", ".join(hosts))
     print("Only use names the Owner agrees to publish in the release issue.")
     changes = []
+    bases = {}
     signers = {}
     for name in repos:
         folder = root if name == source_repo else clones / name.split("/")[1]
@@ -114,8 +117,11 @@ def enroll(root, clones, repo, host, write):
             _, tip, text, target_pin = read_main(folder, name)
         else:
             tip, text, target_pin = source_tip, source_text, pin
+        bases[name] = tip
         rollout.require(all(target_pin.get(k) == pin[k] for k in ("version", "checksum")), name + " needs the same approved Kit pin")
         keys = lockfile.host_keys(target_pin)
+        if primary and name == repo:
+            rollout.require(primary in keys and primary in lockfile.host_keys(pin), "primary must already have an approved signing key")
         rollout.require(keys, name + " needs an approved Runner key. Check kit host join --dry-run on the signing host.")
         for machine, key in keys.items():
             rollout.require(signers.setdefault(machine, key) == key, name + " has a conflicting key for " + machine)
@@ -123,6 +129,17 @@ def enroll(root, clones, repo, host, write):
         if text != updated:
             changes.append((folder, tip, text, updated))
         print(name + (" needs a policy PR" if text != updated else " already matches on main"))
+    if primary:
+        from kit import admission
+        plan = admission.Plan(source_repo, repo, primary, hosts, bases, pin["version"], pin["checksum"])
+        plan.validate(source)
+        print("Primary Runner:", primary)
+        if request:
+            from kit import github
+            print(admission.propose(plan, source, github.for_role("agent")))
+        else:
+            print("Repeat with --request to publish these names and ask for one Owner decision.")
+        return 0
     if host and host not in signers:
         print("This host cannot sign checks. For a new signing Runner, review kit host join --dry-run on that host first.")
     if write:

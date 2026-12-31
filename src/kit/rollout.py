@@ -188,7 +188,7 @@ def lock_after(original, plan):
                   original, flags=re.M)
 
 
-def matching_files(ws, base, tree, plan, candidate=False):
+def changed_paths(ws, base, tree, candidate):
     paths = gitutil.out(["diff", "--ignore-submodules=none", "--no-renames", "--name-only", base, tree], cwd=ws.git_dir).splitlines()
     housekeeping = {"AGENTS.md", "docs/STATUS.md"}
     if candidate and housekeeping.intersection(paths):
@@ -197,6 +197,11 @@ def matching_files(ws, base, tree, plan, candidate=False):
             gitutil.run(["add", "--", "AGENTS.md", "docs/STATUS.md"], cwd=folder)
             expected = gitutil.out(["write-tree"], cwd=folder)
             paths = gitutil.out(["diff", "--ignore-submodules=none", "--no-renames", "--name-only", expected, tree], cwd=ws.git_dir).splitlines()
+    return paths
+
+
+def matching_files(ws, base, tree, plan, candidate=False):
+    paths = changed_paths(ws, base, tree, candidate)
     require(paths == ["kit.lock", "kit.pyz"], "unexpected files in release pin")
     for path in paths:
         modes = [gitutil.out(["ls-tree", revision, "--", path], cwd=ws.git_dir).split()[0] for revision in (base, tree)]
@@ -293,19 +298,23 @@ def is_pin_pr(ws, settings, pr):
     return bool(settings.option("release-source") and pr["author"] == ws.gh.login and pr["head_ref"].startswith(BRANCH))
 
 
+def require_review(settings, pr, record, reviews):
+    require(all(proof.get("ok") for proof in record.get("proofs", [])), "failed release proof")
+    require(not record.get("review_skipped") and review.reviewers(settings) and
+            {r.name for r in review.reviewers(settings)} <= {r["tool"] for r in review.current(reviews, pr["head_sha"], record["base"])
+                                                            if r.get("finished") and r.get("verdict") == "approve"},
+            "waiting for every configured reviewer to finish and approve")
+
+
 def permits(ws, settings, pr, record, reviews):
     if not is_pin_pr(ws, settings, pr):
         return False
     require(ws.target == "main" and ws.pin_commit() == record["base"], "uncertified target")
     plan = current_approval(ws, settings, pr)
-    require(all(proof.get("ok") for proof in record.get("proofs", [])), "failed release proof")
     head, base = pr["head_sha"], record["base"]
     verify_branch(ws, base, head, plan)
     matching_files(ws, base, record["tree"], plan, candidate=True)
-    require(not record.get("review_skipped") and review.reviewers(settings) and
-            {r.name for r in review.reviewers(settings)} <= {r["tool"] for r in review.current(reviews, head, base)
-                                                            if r.get("finished") and r.get("verdict") == "approve"},
-            "waiting for every configured reviewer to finish and approve")
+    require_review(settings, pr, record, reviews)
     artifact(plan)
     return plan
 

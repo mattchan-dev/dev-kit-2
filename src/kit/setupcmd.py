@@ -356,12 +356,15 @@ def cmd_setup_status(args) -> int:
 @command("setup enroll", "Preview adding one project or host to automatic releases from the release source Agent clone",
          "kit setup enroll --repo my-org/my-app",
          [opt("--repo"), opt("--host"), opt("--dir", default=AGENT_CLONES, help="folder containing the Agent clones"),
+          opt("--primary", help="existing signing Runner for the new project"),
+          opt("--request", action="store_true", help="ask the primary Runner for one Owner decision in the release issue"),
           opt("--prepare", action="store_true", help="prepare kit-settings in separate PR worktrees without pushing")],
          runnable_example=False)
 def cmd_setup_enroll(args) -> int:
     from pathlib import Path
     from kit import enroll
-    return enroll.enroll(Path(gitutil.toplevel()), Path(args.dir).expanduser().resolve(), args.repo, args.host, args.prepare)
+    return enroll.enroll(Path(gitutil.toplevel()), Path(args.dir).expanduser().resolve(), args.repo, args.host, args.prepare,
+                         args.primary, args.request)
 
 
 def yes_no(question: str, default: bool, assume: Optional[bool] = None) -> bool:

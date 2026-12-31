@@ -7,6 +7,7 @@ users must hold none.
 import hashlib
 import json
 import os
+import re
 import time
 from typing import Dict, List
 
@@ -63,6 +64,10 @@ def run(repos: List[str], settings: Settings, host: hostmod.Host, gh: github.Git
     return report
 
 
+def acknowledgment_matches(body, command):
+    return body == command or bool(re.fullmatch(r"kit enroll yes [0-9a-f]{64}\n" + re.escape(command), body))
+
+
 def release_warning(report, policy, gh, comments=None):
     if report["ok"]:
         return
@@ -112,7 +117,7 @@ def release_warning(report, policy, gh, comments=None):
         comments = gh.list_comments(source, issue) if issue else []
     for reply in comments:
         if (owner and reply["author"] == owner and reply.get("edited") is False and not reply.get("tampered")
-                and reply["body"].strip() == command):
+                and acknowledgment_matches(reply["body"].strip(), command)):
             report["acknowledgment"] = reply["id"]
             report["warning"] = "Owner acknowledged for verified Kit releases only. " + report["warning"]
             break

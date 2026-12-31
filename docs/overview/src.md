@@ -6,6 +6,8 @@ last-confirmed: fix-clear-review-status
 
 The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.8+, standard library only: the Runner's full check runs the tests on its hosts' 3.8; releases test and build on 3.9).
 
+- `kit/admission.py`: checks an Owner decision for one new project, prepares only release settings PRs and reports each registered host.
+
 - `kit/appaccess.py`: checks GitHub App scope and main protection. Unverified access blocks automatic clearance.
 
 - `kit/appcmd.py`: `kit app create` by GitHub's App manifest flow, then it waits for the install, finds the installation id as the App itself and fills the host's `github` row; `kit host set-app` (release 2).
@@ -32,7 +34,7 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.8
 
 - `kit/doors.py`: door rows, one-way or two-way (old word ask-first), with their locked command; the Owner's yes read from the "kit: door requests" issue; which release-tag requests the Gatekeeper may honour (release 3).
 
-- `kit/enroll.py`: previews one new project or host and prepares isolated policy edits for Owner review. No privileged operations.
+- `kit/enroll.py`: previews a new project or host. The Agent can prepare local edits or request a single enrollment decision for a project.
 
 - `kit/features.py`: the optional features in one table (what each does, whether it fits this repo, the kit-settings line that turns it on) and the tour `kit install` ends with and `kit setup features` repeats.
 

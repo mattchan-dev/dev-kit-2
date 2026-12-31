@@ -728,7 +728,7 @@ def cmd_release_probe(args) -> int:
             raise errors.KitError("the release result needs a separate descriptor")
         os.set_inheritable(args.result_fd, False)
     with contextlib.redirect_stdout(sys.stderr):
-        record = releasehost.probe(machine, github.for_role("gatekeeper", machine.github()), load(releasehost.POLICY))
+        record = releasehost.probe(machine, github.for_role("gatekeeper", machine.github()), releasehost.local_policy(machine))
     if args.result_fd is None:
         print(json.dumps(record))
     else:

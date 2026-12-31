@@ -25,7 +25,7 @@ import urllib.error
 import zipfile
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from kit import rollout
+from kit import admission, rollout
 from kit import VERSION, automation, certs, hosts, checks, errors, fixproof, generate, github, gitutil, host as hostmod, lessons, lockfile, marks, pinchain, prcmd, preflight, proofs, queues, review, runas, secretguard, doors, tofix
 from kit.settings import Settings, load_text
 
@@ -1224,7 +1224,10 @@ def merge(ws: Workspace, number: int, settings: Optional[Settings] = None, recor
     approved = owner_approved(gh, ws.repo, pr, owner)
     reviews = reviews_for(ws, pr, base)
     release_pin = not approved and rollout.permits(ws, settings, pr, record, reviews)
-    if not approved and not release_pin:
+    enrollment = (pr["author"] == gh.login and pr["head_ref"].startswith(admission.BRANCH)
+                  and admission.permit(ws, pr, record, reviews, settings))
+    delegated = release_pin or enrollment
+    if not approved and not delegated:
         if not (auto and auto.get("on")):
             raise errors.KitError("PR #%d waits for the Owner's approval on head %s" % (number, pr["head_sha"][:10]))
         if owner_files_in(record):
@@ -1248,10 +1251,10 @@ def merge(ws: Workspace, number: int, settings: Optional[Settings] = None, recor
     blocking = tofix.merge_blockers(fix["items"], fix["ticks"])
     if blocking:
         raise errors.KitError("PR #%d: the To fix list still blocks the merge: %s" % (number, "; ".join(blocking)))
-    if release_pin and (tofix.open_for_agent(fix["items"], fix["ticks"]) or problem or
+    if delegated and (tofix.open_for_agent(fix["items"], fix["ticks"]) or problem or
                         any(kind in ("todo", "waiver") for kind, _, _ in sign_off_items(record, reviews, pr["body"]))):
-        raise errors.KitError("release pin needs separate Owner sign-off")
-    waiting = sign_off_waiting(gh, ws.repo, pr, record, owner, approved or release_pin, reviews,
+        raise errors.KitError("enrollment needs separate Owner sign-off" if enrollment else "release pin needs separate Owner sign-off")
+    waiting = sign_off_waiting(gh, ws.repo, pr, record, owner, approved or delegated, reviews,
                                tofix.loop_sign_off(fix) + review_extra(pr, record, reviews, settings, fix))
     if waiting:
         raise errors.KitError("PR #%d: the sign-off box still waits on the Owner for: %s" % (number, "; ".join(waiting)))
@@ -1270,11 +1273,15 @@ def merge(ws: Workspace, number: int, settings: Optional[Settings] = None, recor
     found = secretguard.scan_range(ws.git_dir, base, commit)
     if found:
         raise errors.KitError("kit merge refuses PR #%d (hard block, not approvable):\n%s" % (number, secretguard.report(found)))
-    if release_pin:
+    if delegated:
         rollout.require(all(r["ok"] for r in advisory_readiness(ws, settings, base)), "reviewer readiness failed")
-        from kit import audit
-        audit.verify_release(release_pin, settings, ws.host, gh)
-        rollout.require(rollout.current_approval(ws, settings, pr) == release_pin, "release authorization changed")
+        if enrollment:
+            rollout.require(cert["repo"] == ws.repo and cert["pr"] == number
+                            and enrollment == admission.permit(ws, pr, record, reviews, settings), "enrollment authorization changed")
+        else:
+            from kit import audit
+            audit.verify_release(release_pin, settings, ws.host, gh)
+            rollout.require(rollout.current_approval(ws, settings, pr) == release_pin, "release authorization changed")
         latest = gh.get_pr(ws.repo, number)
         rollout.require(latest["state"] == "open" and latest["head_sha"] == pr["head_sha"]
                         and latest["base"] == ws.target, "pin changed during verification")
@@ -1455,8 +1462,20 @@ def poll(repo: str, host: hostmod.Host, gh: Optional[github.GitHub] = None, judg
     settings = ws.settings_at(tip)
     me = host.name()
     summary: Dict[str, Any] = {"repo": repo, "kit_version": VERSION, "tip": tip, "host": me, "checked": [], "merged": [], "actions": []}
+    if merge_ready and settings.option("release-source") == repo:
+        try:
+            progress = admission.poll(ws)
+            if progress:
+                summary["enrollment"] = progress
+        except (errors.KitError, OSError, ValueError) as exc:
+            summary["enrollment"] = {"error": secretguard.scrub(str(exc))[:250]}
     with ws.git_lock():
         registry = hosts.register(ws.git_dir, me, sys.platform, env=gh.git_env())
+    if any(row.name == repo and row.opts.get("enrolled") for row in host.repos()):
+        try:
+            admission.report_host(ws, registry)
+        except (errors.KitError, OSError, ValueError) as exc:
+            summary["enrollment"] = {"error": secretguard.scrub(str(exc))[:250]}
     if not hosts.may_take_jobs(registry, me):
         if registry.get("active") == me and registry.get("state") == "draining":
             with ws.git_lock():
@@ -1567,7 +1586,7 @@ def merge_ready(ws: Workspace) -> Dict[str, Any]:
     return summary
 
 
-def check_pr(ws: Workspace, host: hostmod.Host, number: int, merge_ready: bool) -> Dict[str, Any]:
+def check_pr(ws: Workspace, host: hostmod.Host, number: int, merge_ready: bool, enrollment=None) -> Dict[str, Any]:
     """One PR's turn in a poll (run in its own process): full check once per head and target tip, peer review, marks,
     To fix list, sign-off box, then merge when it is ready. If another PR merged meanwhile, the target moved, so the
     merge refuses and the next poll checks it again on the new tip."""
@@ -1581,10 +1600,14 @@ def check_pr(ws: Workspace, host: hostmod.Host, number: int, merge_ready: bool) 
             return summary
         ws.fetch()
         base = ws.tip()
+        if enrollment:
+            rollout.require(enrollment.plan.bases[repo] == base and repo == enrollment.plan.repo, "new project changed")
         settings = ws.settings_at(base)
         pr = next((p for p in open_prs(ws, settings) if p["number"] == number), None)
         if pr is None:
             return summary
+        if enrollment:
+            rollout.require(admission.approved_change(ws, pr, base)[0] == enrollment, "new project approval changed")
         key = review_key(pr, base)
         record = ws.load_state().get("verdicts", {}).get(key)
         if record is None:

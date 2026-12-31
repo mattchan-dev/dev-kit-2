@@ -57,6 +57,18 @@ For the first rollout and every addition, confirm with the Owner that all projec
 
 Use this after the first [automatic release setup](doors-and-review.md#one-approval-for-enrolled-projects). Finish any rollout first.
 
+### One decision for a new project
+
+Use this path when all existing hosts have [enabled project enrollment](doors-and-review.md#enable-project-enrollment). The new project must already have Kit on main, the same approved pin, the shared identities and a working reviewer. Give the Gatekeeper App access first. The primary Runner's existing approved public key must be in the new project's lock file. Adding keys or machines still needs separate review.
+
+1. As the Agent, preview from the release source clone with `kit setup enroll --repo org/new-project --primary thinkpad`. Check the public names. Repeat with `--request` to post the proposed projects and exact main commits to the release issue.
+2. The named Runner checks all projects. The Owner reviews its proposal and posts the entire reply block in **one comment**. A second line, when present, acknowledges the displayed access risk for this enrollment and verified releases. Unexpected writers still block.
+3. Kit opens one policy PR per project. Each needs its own passing checks and reviewer approval. The named Runner checks the new project. The others keep their current Runners. Each host registers the project after verifying the certified results. Wait for a registration report from **every host** in the issue. The next Kit release still needs its own approval.
+
+Retrying reuses the same request and branches on unchanged inputs. If a project moves or a PR closes, inspect the existing PRs first. Do not reuse a reply for a different plan. Finish any partial enrollment with reviewed policy changes below before starting a new rollout.
+
+### Prepare policy changes by hand
+
 1. Set up the [project](#a-new-project) or [Runner host](#a-new-runner-host). Check the [prerequisites](#automatic-update-prerequisites) and use the same approved Kit version. Check `kit host join --dry-run` and obtain Owner approval for each signing key change.
 2. In the Agent clone of the release source, preview one addition. Run either `kit setup enroll --repo org/new-project` or `kit setup enroll --host new-host`. Kit fetches main in each Agent clone. Use `--dir <folder>` if the other clones are outside `~/kit-repos`.
 3. Review the printed lists. Repeat with `--prepare` to create a worktree per needed PR. Kit changes only the release options in `kit-settings`. Review each diff, commit that file, run `kit check` and `kit test-drive`, then use `kit pr` for normal Owner review. The same command reuses prepared worktrees. If a branch has advanced, inspect the existing PR before continuing.

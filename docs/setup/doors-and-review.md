@@ -53,6 +53,14 @@ Once all initial pins merge, the administrator updates the launcher and applies 
 - The frozen bootstrap drops privileges for Git operations, checks every signed pin, verifies the public GitHub approval and tag, and checks the release download independently. It replaces only the launcher and reconciles its own scheduled jobs. Changed job definitions require administrator review. When setup fails it restores the previous launcher.
 - The existing issue records pin blockers and each host's verification. Wait for both host confirmations. A missing report means unverified. Check the Runner's last poll, the release workflow and the host scheduler log if progress stops. Rerun the failed publication job for the same tag, or let the next poll retry. Before a manual rollback, suspend the updater, close any pending pin PRs and use the normal kit upgrade rollback path. A closed release PR requires manual repair.
 
+### Enable project enrollment
+
+Once per existing host, an administrator reviews and installs a checksum-verified frozen bootstrap with enrollment support using the [bootstrap instructions above](#one-approval-for-enrolled-projects). Updating the launcher alone leaves the frozen copy unchanged. In the root-owned `/etc/kit/release.policy`, include the matching `role gatekeeper app=<app-slug>` and `option enrollment-issue <number>` for the existing public release issue. Use the same issue on all hosts. Keep the original project list as the starting membership.
+
+The updater can append a single `repo` row for the approved project in `/etc/kit/host`. Its `enrolled` field records the decision and extends the local release list. Do not add that name a second time to the starting list. The updater gets no new signing key and never runs project code as administrator. See [the Agent and Owner steps](start-here.md#one-decision-for-a-new-project).
+
+To stop before registration, withdraw the approval and check which PRs already merged. Before manual recovery suspend the updater on each host. Reconcile any completed membership changes across the projects and host files before resuming. Removing the enrollment option requires adding any retained registrations to the static policy and removing their `enrolled` fields.
+
 ### Releasing the kit (the release-tag door)
 
 This repo tags each kit release as `release-N` on `main`, and kit.pyz is published from that tag. The Agent cannot write tags, so the Gatekeeper tags, and only after the Owner's yes:
