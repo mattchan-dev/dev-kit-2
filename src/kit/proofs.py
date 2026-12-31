@@ -15,7 +15,7 @@ A proof is a command that shows a feature working the way a user would use it. I
     KIT_SEED, KIT_RUNS  for `property` rows: the seed to generate inputs from, and how many cases to try
 A `model` row runs a model check (a formal model of a state machine that explores its states and checks invariants);
 it runs like a property row, without a seed. Its `covers=` lists the source files the model stands for, so a PR that
-changes one of them runs the model too. Exit 0 means the feature works (the property or the invariants hold).
+changes one of them runs the model too. Exit 0 passes the command. A feature also needs a recorded journey.
 A failing proof is retried once and the retry is recorded.
 
 Required or advisory: a proof is required when the Owner marks it `required=yes`, or once it has `proof-min-runs` green
@@ -33,6 +33,7 @@ fails the check. An applied mark that names nothing, on a PR that touches no row
 in `kit report tests`. The nightly and release runs drive every feature and count toward graduation, once per commit.
 """
 import base64
+import hashlib
 import json
 import os
 import random
@@ -79,7 +80,11 @@ class Proof:
         self.runs = int(row.opts.get("runs", "100"))
 
     def slug(self) -> str:
-        return "".join(c if c.isalnum() else "-" for c in self.name.lower()).strip("-") or "proof"
+        return evidence_folder(self.name)
+
+
+def evidence_folder(name: str) -> str:
+    return "".join(c if c.isalnum() else "-" for c in name.lower()).strip("-") or "proof"
 
 
 def all_proofs(settings: Settings) -> List[Proof]:
@@ -291,11 +296,18 @@ def run_all(settings: Settings, runner: Runner, evidence_root: str, history: Lis
             if code == 0:
                 item["ok"] = True
                 item["retried"] = attempt == 2
+                if proof.kind == "feature":
+                    files = collect(evidence_root, None, [proof.slug()])
+                    item["journey"], item["capture"] = journey_snapshot(proof.slug(), files)
                 break
         item["seconds"] = round(time.time() - started, 1)
         item["flaky"] = is_flaky(proof, history, settings, item["retried"])
         results.append(item)
     return results
+
+
+def missing_journey(item: Dict[str, Any]) -> bool:
+    return item.get("kind") == "feature" and item.get("ok") and item.get("journey") not in INTERFACES
 
 
 def verdict_lines(results: List[Dict[str, Any]]) -> List[str]:
@@ -304,13 +316,13 @@ def verdict_lines(results: List[Dict[str, Any]]) -> List[str]:
         if item.get("skipped"):
             state = "not run here (%s)" % item["skipped"]
         elif item["ok"]:
-            state = "command passed" if item.get("journey") == "" else "works"
+            state = "command passed" if missing_journey(item) else "works"
             if item["retried"]:
                 state += " after a retry (flaky)"
         else:
             state = "FAILS"
         lines.append("%s \"%s\": %s%s" % (item["kind"], item["feature"], state, "" if item["required"] else " [advisory]"))
-        if item.get("journey") == "":
+        if missing_journey(item):
             lines.append("  Feature evidence missing. " + JOURNEY_HELP)
         if item.get("seed") is not None and not item["ok"]:
             lines.append("  seed %d; reproduce with `%s`" % (item["seed"], item["reproduce"]))
@@ -363,19 +375,34 @@ def visual_capture(name: str, data: bytes) -> bool:
     return name.lower().endswith(VIDEO) and (data[4:8] == b"ftyp" or data.startswith(b"\x1aE\xdf\xa3"))
 
 
-def record_journeys(results: List[Dict[str, Any]], files: List[Dict[str, Any]]) -> None:
-    for item in results:
-        if item.get("kind") != "feature" or not item.get("ok"):
-            continue
-        folder = item.get("evidence_dir")
-        kept = {f["path"]: f for f in files if f.get("size") and "dropped" not in f and f["path"].split("/", 1)[0] == folder}
-        interface = kept.get("%s/journey.txt" % folder, {}).get("interface", "")
-        if interface == "UI" and not any(f.get("visual") for f in kept.values()):
-            interface = ""
-        item["journey"] = interface
+def valid_wav(data: bytes) -> bool:
+    return data.startswith(b"RIFF") and data[8:12] == b"WAVE" and len(data) > 44
 
 
-def collect(evidence_root: str, dest: str, folders: Optional[Iterable[str]] = None) -> List[Dict[str, Any]]:
+def file_info(path: str, data: bytes) -> Dict[str, Any]:
+    info: Dict[str, Any] = {"path": path, "size": len(data)}
+    name = os.path.basename(path)
+    if name == "journey.txt":
+        info["interface"] = journey_interface(data.decode("utf-8", errors="replace"))
+    elif visual_capture(name, data):
+        info["visual"] = True
+    elif name != "recipient.wav" or not valid_wav(data):
+        return info
+    info["digest"] = hashlib.sha256(data).hexdigest()
+    return info
+
+
+def journey_snapshot(folder: str, files: List[Dict[str, Any]]) -> Tuple[str, str]:
+    """Bind the journey and its media to the bytes kept when this command completed."""
+    kept = {f["path"]: f for f in files if f.get("digest") and f["path"].split("/", 1)[0] == folder}
+    interface = kept.get(folder + "/journey.txt", {}).get("interface")
+    if not interface or (interface == "UI" and not any(f.get("visual") for f in kept.values())):
+        return "", ""
+    entries = sorted((path, f["digest"]) for path, f in kept.items())
+    return interface, hashlib.sha256(json.dumps(entries).encode()).hexdigest()
+
+
+def collect(evidence_root: str, dest: Optional[str], folders: Optional[Iterable[str]] = None) -> List[Dict[str, Any]]:
     """Copy evidence the proofs wrote into dest: regular files of a known safe type only (pictures, video, diagrams, text),
     no links, no dotfiles or dot folders (.env, .git), capped in size; text is scrubbed before it is copied.
     With folders, only those top-level folders are copied (the proofs a test-drive summary names) and no top-level file."""
@@ -403,28 +430,21 @@ def collect(evidence_root: str, dest: str, folders: Optional[Iterable[str]] = No
                 if os.path.isfile(src):
                     files.append({"path": rel, "dropped": "too large or not a plain file"})
                 continue
-            if name == "recipient.wav" and not (raw.startswith(b"RIFF") and raw[8:12] == b"WAVE" and len(raw) > 44):
+            if name == "recipient.wav" and not valid_wav(raw):
                 files.append({"path": rel, "dropped": "not a WAV recording"})
                 continue
             if total + len(raw) > MAX_TOTAL:
                 files.append({"path": rel, "dropped": "evidence folder is over its size cap"})
                 continue
             total += len(raw)
-            out = os.path.join(dest, rel)
-            os.makedirs(os.path.dirname(out), exist_ok=True)
-            entry = {"path": rel, "size": len(raw)}
-            if visual_capture(name, raw):
-                entry["visual"] = True
             if name.lower().endswith(TEXT + (".svg",)):
-                text = secretguard.scrub(raw.decode("utf-8", errors="replace"))
-                if name == "journey.txt":
-                    entry["interface"] = journey_interface(text)
-                with open(out, "w", encoding="utf-8") as handle:
-                    handle.write(text)
-            else:
+                raw = secretguard.scrub(raw.decode("utf-8", errors="replace")).encode()
+            if dest is not None:
+                out = os.path.join(dest, rel)
+                os.makedirs(os.path.dirname(out), exist_ok=True)
                 with open(out, "wb") as handle:
                     handle.write(raw)
-            files.append(entry)
+            files.append(file_info(rel, raw))
     return files
 
 
@@ -467,12 +487,12 @@ def render_evidence(results: List[Dict[str, Any]], files: List[Dict[str, Any]], 
         lines.append("No feature proofs in kit-settings yet (`feature` rows).")
     for item in results:
         mark = "works" if item["ok"] else ("not run here" if item.get("skipped") else "**FAILS**")
-        if item.get("journey") == "":
+        if missing_journey(item):
             mark = "command passed"
         tag = "required" if item["required"] else "advisory"
         extra = ", retried once (flaky)" if item.get("retried") else ""
         lines.append("**%s** (%s): %s%s" % (item["feature"], tag, mark, extra))
-        if item.get("journey") == "":
+        if missing_journey(item):
             lines.append("**Feature evidence missing.** " + JOURNEY_HELP)
         if item.get("command"):
             lines.append("`%s`" % item["command"].replace("`", "'"))
@@ -539,21 +559,76 @@ def new_feature_rows(base_settings: Optional[str], head_settings: Optional[str])
     return {name: _command(row) or "" for name, row in after.items() if row.kind == "feature" and name not in before}
 
 
+def published_captures(repo: str, commit: str) -> Dict[str, bytes]:
+    """Read only bounded regular blobs. Never check out a proof tree or follow links from it."""
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        return {}
+    captures = {}
+    remaining = MAX_TOTAL
+    try:
+        tree = gitutil.run_bytes(["ls-tree", "-rlz", commit], cwd=repo, private=True).stdout
+        for entry in tree.split(b"\0"):
+            if not entry.startswith(b"100644 blob "):
+                continue
+            meta, path = entry.decode().split("\t", 1)
+            name = os.path.basename(path)
+            if path != "summary.json" and name not in ("journey.txt", "recipient.wav") and not name.lower().endswith(IMAGE + VIDEO):
+                continue
+            if any(not part or part.startswith(".") or "\\" in part or not part.isprintable() for part in path.split("/")):
+                continue
+            _, _, blob, size = meta.split()
+            if int(size) > MAX_FILE or len(captures) >= 256:
+                return {}
+            if path != "summary.json":
+                remaining -= int(size)
+                if remaining < 0:
+                    return {}
+            data = gitutil.run_bytes(["cat-file", "blob", blob], cwd=repo, private=True).stdout
+            if path == "summary.json" or "digest" in file_info(path, data):
+                captures[path] = data
+    except (errors.KitError, OSError, ValueError):
+        return {}
+    return captures
+
+
+def verified_journeys(number: int, head: str, captures: Dict[str, bytes]) -> Dict[str, Tuple[str, str]]:
+    """Match the published run to this PR, then recompute each feature's snapshot from the commit."""
+    try:
+        run = json.loads(captures.get("summary.json", b""))
+    except (ValueError, RecursionError):
+        return {}
+    if not isinstance(run, dict) or run.get("pr") != number or run.get("head") != head or not isinstance(run.get("results"), list):
+        return {}
+    files = [file_info(path, data) for path, data in captures.items()]
+    verified = {}
+    for result in run["results"]:
+        if not isinstance(result, dict) or result.get("kind") != "feature" or result.get("ok") is not True:
+            continue
+        name = result.get("feature")
+        if not isinstance(name, str) or result.get("evidence_dir") != evidence_folder(name):
+            continue
+        interface, digest = journey_snapshot(evidence_folder(name), files)
+        if interface and interface == result.get("journey") and digest == result.get("capture"):
+            verified[name] = (result.get("command"), interface)
+    return verified
+
+
 def judge_author_proofs(new_rows: Dict[str, str], summary: Optional[Dict[str, Any]],
-                        changed_since: Callable[[str], Optional[List[str]]]) -> Dict[str, Tuple[bool, str]]:
+                        changed_since: Callable[[str], Optional[List[str]]],
+                        verified: Dict[str, Tuple[str, str]]) -> Dict[str, Tuple[bool, str]]:
     """For each feature row new in the PR, which main's kit-settings cannot give the Runner yet: (counts, why), judged
     from the author's posted test-drive without running it. It counts only when that run is fresh for the PR head (an
     ancestor, clean tree, only docs changed since), its evidence commit was published, and the feature passed with
     exactly the command the new row names. The row is in kit-settings, so the Owner approves that command anyway."""
     judged = {}
     for name, command in sorted(new_rows.items()):
-        problem = _author_problem(name, command, summary, changed_since)
+        problem = _author_problem(name, command, summary, changed_since, verified)
         judged[name] = (not problem, problem or AUTHOR_CHECKED % str((summary or {}).get("head", ""))[:7])
     return judged
 
 
 def _author_problem(name: str, command: str, summary: Optional[Dict[str, Any]],
-                    changed_since: Callable[[str], Optional[List[str]]]) -> str:
+                    changed_since: Callable[[str], Optional[List[str]]], verified: Dict[str, Tuple[str, str]]) -> str:
     if not summary:
         return "the author posted no test-drive evidence for it"
     if summary.get("dirty"):
@@ -573,6 +648,8 @@ def _author_problem(name: str, command: str, summary: Optional[Dict[str, Any]],
         return "it failed in the author's test-drive"
     if result.get("journey") not in INTERFACES:
         return "no user flow was published. " + JOURNEY_HELP
+    if verified.get(name) != (command, result["journey"]):
+        return "the published files could not verify this run. Run kit test-drive and kit pr again"
     return ""
 
 
@@ -584,7 +661,7 @@ def evidence_ref(number: int) -> str:
 
 
 def publish_evidence(git_dir: str, number: int, evidence_root: str, results: List[Dict[str, Any]], signer: str,
-                     push: Callable[[str], None], folders: Optional[Iterable[str]] = None) -> Dict[str, Any]:
+                     push: Callable[[str], None], folders: Optional[Iterable[str]] = None, head: str = "") -> Dict[str, Any]:
     """The one evidence step for the Runner and `kit pr`: copy the proofs' evidence (scrubbed, capped) into a commit
     signed by `signer` (a SIGNERS key), point refs/kit/evidence/pr-<n> at it in git_dir and push that ref with `push`.
     Returns {commit, ref, files}; nothing when there is no proof. A failed copy, commit or push returns {error} instead
@@ -596,9 +673,13 @@ def publish_evidence(git_dir: str, number: int, evidence_root: str, results: Lis
     index = dest + ".index"
     try:
         files = collect(evidence_root, dest, folders)
-        record_journeys(results, files)
+        for item in results:
+            if item.get("kind") == "feature" and item.get("ok"):
+                snapshot = journey_snapshot(evidence_folder(item["feature"]), files)
+                if snapshot != (item.get("journey"), item.get("capture")):
+                    item.update(journey="", capture="")
         with open(os.path.join(dest, "summary.json"), "w", encoding="utf-8") as handle:
-            json.dump({"pr": number, "results": results}, handle, indent=1)
+            json.dump({"pr": number, "head": head, "results": results}, handle, indent=1)
         repo = gitutil.out(["rev-parse", "--absolute-git-dir"], cwd=git_dir)
         env = {"GIT_INDEX_FILE": index}
         gitutil.run(["--git-dir", repo, "--work-tree", dest, "add", "-A", "."], cwd=dest, env=env)

@@ -101,6 +101,10 @@ class GitHub:
     def clone_url(self, repo: str) -> str:
         raise NotImplementedError
 
+    def head_url(self, pr: Dict[str, Any]) -> str:
+        """Resolve the head repository from GitHub's PR fields, never from comment links."""
+        return self.clone_url(pr["head_repo"]) if pr.get("head_repo") else ""
+
     def git_env(self) -> Dict[str, str]:
         """Environment for git commands that push as this identity."""
         return {}
@@ -145,6 +149,9 @@ class FakeGitHub(GitHub):
     def clone_url(self, repo: str) -> str:
         with _locked_state(self.path) as state:
             return self._repo(state, repo)["path"]
+
+    def head_url(self, pr: Dict[str, Any]) -> str:
+        return pr.get("head_repo_path", "")
 
     def git_env(self) -> Dict[str, str]:
         return {"KIT_FAKE_PUSHER": self.login}
@@ -378,6 +385,7 @@ class RealGitHub(GitHub):
     @staticmethod
     def _pr(raw: Dict[str, Any]) -> Dict[str, Any]:
         return {"number": raw["number"], "title": raw["title"], "body": raw.get("body") or "", "author": raw["user"]["login"],
+                "head_repo": (raw["head"].get("repo") or {}).get("full_name"),
                 "head_sha": raw["head"]["sha"], "head_ref": raw["head"]["ref"], "base": raw["base"]["ref"],
                 "base_sha": raw["base"]["sha"], "repo": raw["base"]["repo"]["full_name"],
                 "labels": [l["name"] for l in raw.get("labels", [])], "created_at": raw["created_at"], "url": raw["html_url"],

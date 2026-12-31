@@ -32,10 +32,30 @@ def command_log(args, proc) -> str:
     return "$ kit %s\n(exit %d)\n%s%s" % (shlex.join(args), proc.returncode, proc.stdout, proc.stderr)
 
 
+REVIEWER = """#!/bin/sh
+set -e
+cat > /dev/null
+for source in author runner; do
+  file="$source/greets-the-user/journey.txt"
+  grep -qx 'hello again' "$file"
+  echo "$file" >> "$0.packet"
+  cat "$file" >> "$0.packet"
+done
+printf '{"session_id":"reader","result":"## Implementation review\\\\nRead both files\\\\n## Design review\\\\nCLI\\\\nVERDICT: approve"}\\n'
+"""
+
+
 def main() -> int:
+    with tempfile.TemporaryDirectory() as folder:
+        save(folder, "reviewer.sh", REVIEWER)
+        return drive(os.path.join(folder, "reviewer.sh"))
+
+
+def drive(reviewer: str) -> int:
     evidence = os.environ.get("KIT_EVIDENCE_DIR") or tempfile.mkdtemp(prefix="pr-evidence-")
     os.makedirs(evidence, exist_ok=True)
-    sb = Sandbox(extra_settings=SETTINGS, extra_files=FILES)
+    reviewer_row = 'reviewer test run="sh %s" session=json:session_id trusted=no\n' % reviewer
+    sb = Sandbox(extra_settings=SETTINGS + reviewer_row, extra_files=FILES)
     try:
         sb.branch("greeting")
         sb.commit({"app/main.py": "print('hello again')\n", "tests/proofs/greet.sh": "sh tests/run.sh\n"}, "Change greeting")
@@ -50,6 +70,9 @@ def main() -> int:
             print("A passing test command alone must leave the feature proof incomplete")
             return 1
         sb.commit({"tests/proofs/greet.sh": GREET.replace("= hello ]", '= "hello again" ]')}, "Capture the CLI greeting")
+        for area in ("app", "tests"):
+            sb.kit_run(["overview", "confirm", area, "--no-change", "Greeting demo"], sb.agent, "agent")
+        sb.commit({}, "Confirm sample overview")
         drive_args = ["test-drive", "--all"]
         drive = sb.kit_run(drive_args, sb.agent, "agent", check=False)
         opened = sb.kit_run(pr_args, sb.agent, "agent", check=False)
@@ -76,7 +99,16 @@ def main() -> int:
         lines = [line for text in (before, posted) for line in text.splitlines() if "Feature proof with evidence:" in line]
         save(evidence, "journey.txt", "CLI\n" + command_log(pr_args, first) + "\n" + lines[0] + "\n" +
              command_log(drive_args, drive) + command_log(pr_args, opened) + "\n" + lines[-1] + "\n")
+        sb.poll()
+        if not os.path.isfile(reviewer + ".packet"):
+            print("The local reviewer double could not read both journeys from its packet")
+            return 1
+        with open(reviewer + ".packet", encoding="utf-8") as packet:
+            observed = packet.read()
+        save(evidence, "review-packet.txt", observed)
         problems = []
+        if observed.count("hello again") != 2:
+            problems.append("expected the author and Runner journeys in the review packet")
         if "Feature proof with evidence: applied" not in posted or "journey.txt" not in files:
             problems.append("the recorded CLI run should prove the feature on the updated PR")
         if "## ELI10\n\n" + description not in posted.split("## Technical details")[0] or "## Technical details" not in posted.split("session:")[0]:

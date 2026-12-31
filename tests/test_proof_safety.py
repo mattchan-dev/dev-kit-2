@@ -10,7 +10,7 @@ import unittest
 
 import harness  # puts src/ on the path
 
-from kit import checks, errors, proofs, runner, secretguard, settings
+from kit import checks, errors, proofs, review, runner, secretguard, settings
 
 # Built at run time so no key-shaped text sits in the repo (the secret guard blocks that, rightly).
 LABEL = "RSA " + "PRIVATE KEY"
@@ -74,18 +74,30 @@ class CollectTest(unittest.TestCase):
             self.assertEqual(proofs.journey_interface(text), text.splitlines()[0])
 
     def test_a_ui_journey_needs_its_own_kept_media_even_after_a_successful_preview(self):
-        result = {"kind": "feature", "evidence_dir": "f", "ok": True}
         write(os.path.join(self.root, "f", "journey.txt"), b"UI\nclick\nwelcome")
         write(os.path.join(self.root, "other", "screen.png"), b"other")
         path = os.path.join(self.root, "f", "screen.png")
         os.symlink(os.path.join(self.root, "other", "screen.png"), path)
-        proofs.record_journeys([result], list(self.collect().values()))
-        self.assertEqual(result["journey"], "")
+        self.assertEqual(proofs.journey_snapshot("f", list(self.collect().values())), ("", ""))
         os.unlink(path)
         for body, expected in [(b"\x89PNG\r\n\x1a\nimage", "UI"), (b"", ""), (b"tests passed", ""), (b"x" * (proofs.MAX_FILE + 1), "")]:
             write(path, body)
-            proofs.record_journeys([result], list(self.collect().values()))
-            self.assertEqual(result["journey"], expected)
+            self.assertEqual(proofs.journey_snapshot("f", list(self.collect().values()))[0], expected)
+
+    def test_runner_verdict_checks_the_files_when_each_command_exits(self):
+        config = settings.load_text('feature "noop" proof="true"\nfeature "app" proof="sh app.sh"\nproperty "prop" run="true"\n')
+        def run(_line, label):
+            if label == "proof app":
+                for folder in ("app", "noop"):
+                    write(os.path.join(self.root, folder, "journey.txt"), b"CLI\n$ app\nwelcome")
+            return 0, ""
+        result = checks.run_builtin("proofs", checks.Context(self.root, config, None, role="runner",
+                                                            proof_runner=run, evidence_root=self.root))
+        self.assertIn('feature "noop": command passed [advisory]', result.lines)
+        self.assertIn('feature "app": works [advisory]', result.lines)
+        self.assertIn('property "prop": works [advisory]', result.lines)
+        del result.data[1]["journey"]
+        self.assertIn('feature "app": command passed [advisory]', proofs.verdict_lines(result.data))
 
     def test_only_safe_types_are_copied_and_the_rest_never_reach_the_ref(self):
         write(os.path.join(self.root, "f", "screen.png"), b"\x89PNG")
@@ -175,6 +187,36 @@ class PublishEvidenceTest(unittest.TestCase):
         got = runner.publish_evidence(ws, 7, drop, [{"feature": "f", "ok": True}])
         self.assertIn("evidence not published", got["error"])
         self.assertNotIn("commit", got)
+
+    def test_ui_commit_and_packet_contain_the_actual_recordings_for_that_feature(self):
+        ws = self.workspace(lambda ref: None)
+        with tempfile.TemporaryDirectory() as drop, tempfile.TemporaryDirectory() as packet:
+            journey = b"UI\npress play\n" + b"visible\n" * 30
+            image = b"\x89PNG\r\n\x1a\nimage"
+            audio = b"RIFF" + bytes(4) + b"WAVE" + bytes(64)
+            for name, data in (("journey.txt", journey), ("screen.png", image), ("recipient.wav", audio)):
+                write(os.path.join(drop, "play", name), data)
+            interface, digest = proofs.journey_snapshot("play", proofs.collect(drop, None))
+            results = [dict(feature="Play", kind="feature", ok=True, evidence_dir="play", command="play",
+                            journey=interface, capture=digest)]
+            got = proofs.publish_evidence(ws.git_dir, 7, drop, results, "agent", ws.push, head="abc")
+            files = proofs.published_captures(ws.git_dir, got["commit"])
+            self.assertEqual(proofs.verified_journeys(7, "abc", files), {"Play": ("play", "UI")})
+            self.assertEqual(proofs.verified_journeys(8, "abc", files), {})
+            self.assertEqual(proofs.verified_journeys(7, "other", files), {})
+            for source in ("author", "runner"):
+                review.write_captures(packet, source, files)
+                for name, data in (("journey.txt", journey), ("screen.png", image), ("recipient.wav", audio)):
+                    with open(os.path.join(packet, source, "play", name), "rb") as handle:
+                        self.assertEqual(handle.read(), data)
+            for name in ("journey.txt", "screen.png", "recipient.wav"):
+                wrong = files.copy()
+                original = wrong.pop("play/" + name)
+                self.assertEqual(proofs.verified_journeys(7, "abc", wrong), {})
+                wrong["other/" + name] = original
+                self.assertEqual(proofs.verified_journeys(7, "abc", wrong), {})
+                wrong["play/" + name] = original + b"replaced"
+                self.assertEqual(proofs.verified_journeys(7, "abc", wrong), {})
 
     def test_a_good_push_still_returns_the_commit_and_files(self):
         pushed = []

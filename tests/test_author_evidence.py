@@ -86,6 +86,20 @@ class AuthorEvidenceTest(SandboxTest):
         summary = proofs.read_author_summary(self.author_comments(number)[0]["body"])
         self.assertEqual([r["journey"] for r in summary["results"]], ["", "CLI"])
 
+    def test_adding_and_replacing_valid_journeys_after_the_run_earns_no_credit(self):
+        sb = self.sb
+        sb.branch("swapped")
+        sb.commit({"tests/proofs/report.sh": "true\n"}, "No report")
+        sb.kit_run(["test-drive", "--all"], sb.agent, "agent")
+        for folder in ("greets-the-user", "prints-the-report"):
+            with open(os.path.join(sb.agent, proofs.EVIDENCE_DIR, folder, "journey.txt"), "w") as handle:
+                handle.write("CLI\n$ other\nunrelated output\n")
+        number = sb.open_pr("Swapped files")
+        body = sb.fake("agent").get_pr("org/app", number)["body"]
+        self.assertIn("Feature proof with evidence: skipped", body)
+        summary = proofs.read_author_summary(self.author_comments(number)[0]["body"])
+        self.assertEqual([r["journey"] for r in summary["results"]], ["", ""])
+
     def test_unsafe_files_never_reach_the_ref_and_a_token_in_a_log_is_scrubbed(self):
         sb = self.sb
         number = self.drive_and_open("safe")

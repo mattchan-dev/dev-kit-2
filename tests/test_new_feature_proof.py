@@ -61,10 +61,17 @@ class JudgeAuthorProofsTest(unittest.TestCase):
     rows = {"prints the report": "sh tests/proofs/report.sh"}
 
     def judge(self, found, changed_since=docs_only):
-        return proofs.judge_author_proofs(self.rows, found, changed_since)["prints the report"]
+        verified = {"prints the report": ("sh tests/proofs/report.sh", "CLI")}
+        return proofs.judge_author_proofs(self.rows, found, changed_since, verified)["prints the report"]
 
     def test_a_fresh_passing_run_of_the_rows_command_counts(self):
         self.assertEqual(self.judge(summary()), (True, "author's proof on abc1234, checked by the Runner (not re-run)"))
+
+    def test_a_passing_comment_cannot_replace_the_published_files(self):
+        for verified in ({}, {"prints the report": ("sh tests/proofs/report.sh", "UI")}):
+            counts, reason = proofs.judge_author_proofs(self.rows, summary(), docs_only, verified)["prints the report"]
+            self.assertFalse(counts)
+            self.assertIn("published files", reason)
 
     def test_each_way_it_does_not_count_says_why(self):
         cases = [
@@ -137,6 +144,8 @@ class ReviewerPromptTest(unittest.TestCase):
         self.assertIn("posted run in author-evidence.md", text)
         self.assertIn("For every user-visible change", text)
         self.assertIn("audible positive control", text)
+        self.assertIn("author/ and runner/", text)
+        self.assertIn("BLOCKER for human verification", text)
 
     def test_the_packet_holds_the_authors_evidence(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -172,6 +181,16 @@ class RunnerJudgesTheAuthorsProofTest(SandboxTest):
         self.assertIn("applied", line)
         self.assertIn('feature "prints the report": author\'s proof on', line)
         self.assertIn("checked by the Runner (not re-run)", line)
+
+    def test_a_removed_evidence_ref_cannot_be_replaced_by_the_original_comment(self):
+        self.open_with_new_row("removed")
+        sb = self.sb
+        number = sb.fake("agent").list_open_prs("org/app")[0]["number"]
+        git(["update-ref", "-d", proofs.evidence_ref(number)], sb.fork)
+        sb.poll()
+        line = self.proof_line(sb.fake("agent").get_pr("org/app", number)["body"])
+        self.assertIn("published files could not verify", line)
+        self.assertIn("skipped", line)
 
     def test_an_exit_zero_with_no_evidence_does_not_prove_the_new_feature(self):
         line = self.proof_line(self.open_with_new_row("empty", "true"))
