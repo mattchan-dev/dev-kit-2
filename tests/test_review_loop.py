@@ -185,7 +185,15 @@ class CollectTest(unittest.TestCase):
         self.assertNotIn("Nothing to sign off", box)
         self.assertEqual(preflight.checkbox_lines(box), {})
 
-    def test_sign_off_distinguishes_rejection_from_acceptance_and_omits_notes(self):
+    def test_sign_off_shows_only_notes_still_owed(self):
+        review_note = dict(tool="codex", head="h" * 40, base="b", findings=[dict(tag="note", text="tidy this")])
+        for head, visible in (("first", True), ("next", False)):
+            spare = tofix.spare_reason(head, "first", 1, 3)
+            items = tofix.collect(record(), [review_note], [], [], OWNER, AGENT, spare=spare)
+            self.assertEqual("tidy this" in tofix.approval_concerns(items, {}), visible)
+            self.assertEqual(bool(tofix.open_for_agent(items, {})), visible)
+
+    def test_sign_off_distinguishes_rejection_from_acceptance_and_omits_answered_notes(self):
         finding = dict(tag="should-fix", id="abcdef01", raised="reviewer", text="units", answer="old data")
         rejected = dict(finding, rejected="new data too")
         self.assertIn("new data too", tofix.approval_concerns([rejected], {}))

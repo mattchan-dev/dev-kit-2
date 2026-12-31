@@ -180,7 +180,9 @@ def approval_concerns(items: List[Dict[str, Any]], ticks: Dict[str, bool]) -> st
 
     lines = []
     for item in items:
-        if item["tag"] == "note" or ticks.get(item["id"]) or item.get("accepted"):
+        if ticks.get(item["id"]) or item.get("accepted") or item.get("spare"):
+            continue
+        if item["tag"] == "note" and item["answer"]:
             continue
         lines.append("- **%s** `%s` (%s) · %s" % (item["tag"], item["id"], item["raised"], quote(item["text"])))
         if item["answer"]:

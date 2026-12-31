@@ -101,6 +101,22 @@ sys.exit(status)
 
 
 class ApprovalTest(unittest.TestCase):
+    def test_legacy_pin_keeps_every_line_readable_by_the_old_parser(self):
+        ws = mock.Mock(repo=REPO, target="main")
+        ws.gh.find_pr.return_value = None
+        ws.gh.create_pr.return_value = 1
+        names = ["Plan first", "Design first"] + [name for name, _ in preflight.HABITS[1:]]
+        ws.show.return_value = "\n".join("%d. **%s:** habit" % row for row in enumerate(names, 1))
+        with mock.patch.object(rollout.gitutil, "show_bytes", return_value=b"archive"):
+            rollout.open_pin(ws, self.plan, "e" * 40, b"archive")
+        body = ws.gh.create_pr.call_args.args[-1]
+        self.assertIn("Peer review (fresh session): skipped: pending:", body)
+        lines = [line for line in preflight.mark_lines(body) if line]
+        self.assertEqual(len(lines), len(names))
+        for name, line in zip(names, lines):
+            self.assertIn(name + ": ", line)
+            self.assertRegex(line, r": (applied|skipped|waived): ")
+
     def setUp(self):
         self.plan = rollout.Release.from_settings(POLICY, "a" * 40, "release-2", "sha256:" + "b" * 64)
         self.request = dict(author="agent", id=1, body=self.plan.request())

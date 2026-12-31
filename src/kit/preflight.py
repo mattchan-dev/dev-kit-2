@@ -225,8 +225,8 @@ def unique_habits(habits: List[str]) -> List[str]:
     return kept
 
 
-def mark_text(habit: str, status: str, reason: str) -> str:
-    if status == "skipped" and reason.startswith(PENDING_PREFIX) and norm(habit) in PENDING_CHECKS:
+def mark_text(habit: str, status: str, reason: str, legacy: bool = False) -> str:
+    if not legacy and status == "skipped" and reason.startswith(PENDING_PREFIX) and norm(habit) in PENDING_CHECKS:
         return reason
     return status + (": " + reason if reason else "")
 
@@ -244,7 +244,7 @@ def template(habits: List[str], decided: Dict[str, Tuple[str, str]]) -> str:
             status, reason = "skipped", (reason + " (not used)").strip()
         if status:
             mark = {"applied": APPLIED_MARK, NOT_USED: NOT_USED_MARK}.get(status, OPEN_MARK)
-            lines.append("- %s %s: %s" % (mark, habit, mark_text(habit, status, reason)))
+            lines.append("- %s %s: %s" % (mark, habit, mark_text(habit, status, reason, legacy)))
         else:
             lines.append("- %s %s: (applied / skipped: reason / waived: reason)" % (OPEN_MARK, habit))
     return "\n".join(lines)
