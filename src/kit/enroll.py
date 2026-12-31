@@ -63,15 +63,15 @@ def prepare(folder, tip, branch, original, updated):
                     "inspect existing work at %s before continuing" % path)
     live = policy.read_bytes()
     status = gitutil.out(["status", "--porcelain"], cwd=path)
+    mode_unchanged = not gitutil.out(["diff", "--summary", tip, "--", "kit-settings"], cwd=path)
     if live == updated.encode() and not status:
-        rollout.require(gitutil.out(["rev-parse", "HEAD^@"], cwd=path) == tip
+        rollout.require(mode_unchanged and gitutil.out(["rev-parse", "HEAD^@"], cwd=path) == tip
                         and gitutil.out(["diff", "--name-status", tip, "HEAD"], cwd=path) == "M\tkit-settings"
-                        and not gitutil.out(["diff", "--summary", tip, "HEAD"], cwd=path)
                         and gitutil.show_bytes("HEAD", "kit-settings", cwd=path) == live,
                         "inspect committed changes in %s before continuing" % path)
         print("Policy already committed in %s. Check the existing branch or PR." % path)
         return
-    rollout.require(gitutil.rev("HEAD", cwd=path) == tip and status in ("", "M kit-settings")
+    rollout.require(mode_unchanged and gitutil.rev("HEAD", cwd=path) == tip and status in ("", "M kit-settings")
                     and live in (original.encode(), updated.encode()),
                     "inspect local changes in %s, nothing overwritten" % path)
     if live != updated.encode():

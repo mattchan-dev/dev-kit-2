@@ -94,6 +94,13 @@ class EnrollmentTest(unittest.TestCase):
                 self.assertIn("org/d,org/new", (work / "kit-settings").read_text())
                 self.assertEqual(git(["status", "--porcelain"], root / name), "")
             prepared = root / "a-pr-enroll-org_new"
+            git(["config", "core.filemode", "true"], prepared)
+            policy = prepared / "kit-settings"
+            contents, mode = policy.read_bytes(), policy.stat().st_mode
+            policy.chmod(mode ^ 0o100)
+            self.assertIn("inspect local changes in %s" % prepared, run("--repo", "org/new", "--prepare", ok=False))
+            self.assertEqual((policy.read_bytes(), policy.stat().st_mode), (contents, mode ^ 0o100))
+            policy.chmod(mode)
             git(["commit", "-qm", "Proposed policy", "--", "kit-settings"], prepared)
             self.assertIn("already committed", run("--repo", "org/new", "--prepare"))
             run("--host", "org-new", "--prepare")
