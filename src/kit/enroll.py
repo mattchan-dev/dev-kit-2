@@ -10,8 +10,9 @@ HOST = r"[a-z0-9][a-z0-9-]{0,40}"
 def read_main(folder, expected=None):
     if not folder.is_dir():
         raise errors.KitError("Missing Agent clone for %s. Run kit setup --role agent --repo %s." % (expected, expected))
-    remote = gitutil.out(["config", "--get", "remote.upstream.url"], cwd=folder)
-    repo = prcmd.repo_from_url(remote)
+    urls = gitutil.run(["config", "--null", "--get-all", "remote.upstream.url"], cwd=folder).stdout
+    rollout.require(urls.count("\0") == 1, "expected one upstream URL in %s" % folder)
+    repo = prcmd.repo_from_url(urls[:-1])
     rollout.require(re.fullmatch(rollout.REPO, repo) and (not expected or repo == expected),
                     "check the upstream repository in %s" % folder)
     gitutil.run(["fetch", "-q", "--no-tags", "upstream", "refs/heads/main:refs/remotes/upstream/main"], cwd=folder)
@@ -57,16 +58,17 @@ def prepare(folder, tip, branch, original, updated):
         gitutil.run(["worktree", "add", "-q", "--no-track", "-b", branch, str(path), tip], cwd=folder)
     policy = path / "kit-settings"
     rollout.require(not path.is_symlink() and (path / ".git").is_file() and policy.is_file() and not policy.is_symlink()
+                    and policy.stat().st_nlink == 1
                     and gitutil.current_branch(path) == branch
                     and gitutil.out(["rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=path)
                     == gitutil.out(["rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=folder),
                     "inspect existing work at %s before continuing" % path)
     live = policy.read_bytes()
-    status = gitutil.out(["status", "--porcelain"], cwd=path)
+    status = gitutil.out(["status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"], cwd=path)
     mode_unchanged = not gitutil.out(["diff", "--summary", tip, "--", "kit-settings"], cwd=path)
     if live == updated.encode() and not status:
         rollout.require(mode_unchanged and gitutil.out(["rev-parse", "HEAD^@"], cwd=path) == tip
-                        and gitutil.out(["diff", "--name-status", tip, "HEAD"], cwd=path) == "M\tkit-settings"
+                        and gitutil.out(["diff", "--ignore-submodules=none", "--name-status", tip, "HEAD"], cwd=path) == "M\tkit-settings"
                         and gitutil.show_bytes("HEAD", "kit-settings", cwd=path) == live,
                         "inspect committed changes in %s before continuing" % path)
         print("Policy already committed in %s. Check the existing branch or PR." % path)

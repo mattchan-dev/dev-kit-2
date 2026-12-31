@@ -65,6 +65,10 @@ class EnrollmentTest(unittest.TestCase):
                 (folder / "kit.lock").write_text("version=release-19\nchecksum=fixture\n" + keys)
                 git(["add", "kit.lock", "kit-settings"], folder)
                 git(["commit", "-qm", "Initial policy"], folder)
+                if name == "c":
+                    (folder / "module").mkdir()
+                    git(["update-index", "--add", "--cacheinfo", "160000", git(["rev-parse", "HEAD"], folder), "module"], folder)
+                    git(["commit", "-qm", "Add a gitlink"], folder)
                 if name in ("kit", "a"):
                     git(["branch", "upstream/main"], folder)
                     git(["commit", "-qm", "New main tip", "--allow-empty"], folder)
@@ -76,6 +80,13 @@ class EnrollmentTest(unittest.TestCase):
                 self.assertEqual(result.returncode == 0, ok, result.stdout + result.stderr)
                 return result.stdout + result.stderr
 
+            project = root / "a"
+            url = git(["remote", "get-url", "upstream"], project)
+            git(["config", "remote.upstream.url", (root / "b").as_uri()], project)
+            git(["config", "--add", "remote.upstream.url", "https://github.com/org/a.git"], project)
+            self.assertIn("one upstream URL", run("--repo", "org/new", ok=False))
+            git(["config", "--replace-all", "remote.upstream.url", "https://github.com/org/a.git"], project)
+            self.assertEqual(git(["remote", "get-url", "upstream"], project), url)
             self.assertIn("org/new", run("--repo", "org/new"))
             self.assertFalse(list(root.glob("*-pr-*")))
             self.assertIn("cannot sign checks", run("--host", "unknown"))
@@ -106,6 +117,19 @@ class EnrollmentTest(unittest.TestCase):
             run("--host", "org-new", "--prepare")
             self.assertIn("first,second,org-new", (root / "a-pr-enroll-org-new" / "kit-settings").read_text())
             self.assertIn("org/d,org/new", (prepared / "kit-settings").read_text())
+            linked = root / "a-pr-enroll-org-new" / "kit-settings"
+            original = project / "kit-settings"
+            before = original.read_bytes()
+            linked.unlink()
+            os.link(original, linked)
+            self.assertIn("inspect existing work", run("--host", "org-new", "--prepare", ok=False))
+            self.assertEqual(original.read_bytes(), before)
+            changed = root / "c-pr-enroll-org_new"
+            git(["config", "diff.ignoreSubmodules", "all"], changed)
+            git(["update-index", "--cacheinfo", "160000", git(["rev-parse", "HEAD"], changed), "module"], changed)
+            git(["add", "kit-settings"], changed)
+            git(["commit", "-qm", "Policy and changed gitlink"], changed)
+            self.assertIn("inspect committed changes in %s" % changed, run("--repo", "org/new", "--prepare", ok=False))
             mixed = root / "b-pr-enroll-org_new"
             (mixed / "extra").write_text("unrelated")
             git(["add", "extra", "kit-settings"], mixed)
