@@ -5,7 +5,7 @@ import os
 import re
 from typing import NamedTuple, Tuple
 
-from kit import certs, doors, errors, generate, gitutil, lockfile, preflight, prcmd, review, upgrade
+from kit import certs, doors, errors, generate, gitutil, lockfile, marks, preflight, prcmd, review, upgrade
 
 MARKER = "<!-- kit:rollout "
 BRANCH = "kit/release-pin-"
@@ -267,9 +267,13 @@ def open_pin(ws, plan, head, download):
         f"$ git show {head}:kit.pyz | shasum -a 256\n{digest}  -\n"
         f"$ git show {head}:kit.lock | grep '^checksum='\nchecksum={plan.checksum}\n"
         "```")
-    habits = preflight.habits_from(ws.show(ws.tip(), "PREFLIGHT.md"))
+    policy = ws.show(ws.tip(), "PREFLIGHT.md")
+    habits = preflight.habits_from(policy)
+    if preflight.evidence_only(policy):
+        habits = preflight.pr_habits(habits, {})
     reason = "exact release pin, no project feature change"
     body = prcmd.build_body(title, title, "session: kit:" + head, [], habits, "", kit_made=reason,
+                            kit_marks={marks.THIN: ("applied", "kit: only kit.pyz and kit.lock change")},
                             description="Use %s for this project's checks. Only the Kit file and version record change." % plan.tag,
                             technical_details=evidence)
     number = prcmd.open_or_update(ws.gh, ws.repo, plan.branch, ws.target, title, body, habits)[0]

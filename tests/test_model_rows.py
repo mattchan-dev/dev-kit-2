@@ -51,7 +51,8 @@ class ModelRowTest(unittest.TestCase):
             packet = runner.body_with_marks(ws, pr, record, load_text(ROW))
         self.assertIn("model row ran on this commit: orders lifecycle", packet)
         self.assertNotIn("no model row ran", packet)
-        self.assertIn("Peer review (fresh session): skipped: pending:", packet)
+        self.assertIn("Peer review (fresh session): pending:", packet)
+        self.assertNotIn("skipped: pending:", packet)
         self.assertEqual(pr["body"], body)
         ws.gh.update_pr.assert_not_called()
 

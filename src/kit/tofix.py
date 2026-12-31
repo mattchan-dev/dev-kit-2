@@ -173,6 +173,23 @@ def open_for_agent(items: List[Dict[str, Any]], ticks: Dict[str, bool]) -> List[
     return [i for i in items if not i.get("spare") and not ticks.get(i["id"]) and (not i["answer"] or i.get("rejected"))]
 
 
+def approval_concerns(items: List[Dict[str, Any]], ticks: Dict[str, bool]) -> str:
+    """An author reply ends the reminder, but cannot verify a fix."""
+    def quote(text: str) -> str:
+        return "`" + short(text).replace("`", "'") + "`"
+
+    lines = []
+    for item in items:
+        if item["tag"] == "note" or ticks.get(item["id"]) or item.get("accepted"):
+            continue
+        lines.append("- **%s** `%s` (%s) · %s" % (item["tag"], item["id"], item["raised"], quote(item["text"])))
+        if item["answer"]:
+            lines.append("  - **Reply unverified** · " + quote(item["answer"]))
+        if item.get("rejected"):
+            lines.append("  - **Reviewer rejected the reply** · " + quote(item["rejected"]))
+    return secretguard.scrub("\n".join(lines))
+
+
 def only_notes(reviews: List[Dict[str, Any]]) -> bool:
     """True when these reviews of one head raised at least one note and no blocker, should-fix or challenge."""
     tags = [finding.get("tag") for done in reviews for finding in done.get("findings") or []]

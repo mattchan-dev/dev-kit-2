@@ -14,7 +14,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from harness import SandboxTest, git, pyz
-from kit import commands, errors, host, lockfile, releasehost, rollout, runner, tofix
+from kit import commands, errors, host, lockfile, preflight, releasehost, rollout, runner, tofix
 from kit.settings import load_text
 from proofs.release_door import DOOR, python39_shim, scratch_files
 from verify import REPO, GATEKEEPER
@@ -440,6 +440,8 @@ printf '%s' '{"session_id":"fresh","result":"## Implementation review\\nOK\\n## 
                 opened = rollout.pin(ws, policy, plan)
                 self.assertEqual(rollout.pin(ws, policy, plan), opened)
                 pin = gh.find_pr(REPO, plan.branch)
+                self.assertIn("Peer review (fresh session): pending:", pin["body"])
+                self.assertNotIn("Clean up old patterns:", pin["body"])
                 with self.assertRaisesRegex(errors.KitError, "committed archive"):
                     rollout.open_pin(ws, plan, pin["head_sha"], b"wrong download")
                 digest = lockfile.checksum(data).split(":")[1]
@@ -475,12 +477,17 @@ printf '%s' '{"session_id":"fresh","result":"## Implementation review\\nOK\\n## 
                     runner.merge(ws, pin["number"])
                 body = gh.find_comment(REPO, pin["number"], tofix.MARKER)["body"]
                 finding, = tofix.open_ids(body)
+                box = gh.find_comment(REPO, pin["number"], preflight.SIGN_OFF_MARKER)["body"]
+                self.assertIn(finding, box)
+                self.assertIn("[Full check results]", box)
+                self.assertNotIn("changed after the full check", box)
                 sb.fake("agent").add_comment(REPO, pin["number"], "kit answer %s: won't fix: checksum matches" % finding)
                 with mock.patch.object(tofix, "answer_quiet", return_value=0):
                     runner.check_pr(ws, machine, pin["number"], False)
                     runner.check_pr(ws, machine, pin["number"], False)
                 self.assertEqual(runner.review_round(ws, pin), 2)
                 self.assertEqual(runner.reviews_for(ws, pin, tip)[0]["verdict"], "approve")
+                self.assertNotIn(finding, gh.find_comment(REPO, pin["number"], preflight.SIGN_OFF_MARKER)["body"])
                 self.question.unlink()
                 with mock.patch.object(runner, "reviews_for", return_value=[]), self.assertRaises(errors.KitError):
                     runner.merge(ws, pin["number"])
