@@ -65,6 +65,9 @@ class EnrollmentTest(unittest.TestCase):
                 (folder / "kit.lock").write_text("version=release-19\nchecksum=fixture\n" + keys)
                 git(["add", "kit.lock", "kit-settings"], folder)
                 git(["commit", "-qm", "Initial policy"], folder)
+                if name in ("kit", "a"):
+                    git(["branch", "upstream/main"], folder)
+                    git(["commit", "-qm", "New main tip", "--allow-empty"], folder)
 
             def run(*args, ok=True):
                 env = dict(os.environ, PYTHONPATH=os.path.join(harness.ROOT, "src"), GIT_ALLOW_PROTOCOL="file")
@@ -77,24 +80,35 @@ class EnrollmentTest(unittest.TestCase):
             self.assertFalse(list(root.glob("*-pr-*")))
             self.assertIn("cannot sign checks", run("--host", "unknown"))
             self.assertFalse(list(root.glob("*-pr-*")))
-            blocked = root / "c-pr-enroll-org-new"
+            blocked = root / "c-pr-enroll-org_new"
             blocked.mkdir()
             run("--repo", "org/new", "--prepare", ok=False)
             blocked.rmdir()
             for _ in range(2):
                 self.assertIn("Administrator", run("--repo", "org/new", "--prepare"))
             self.assertEqual(len(list(root.glob("*-pr-*"))), 6)
-            prepared = root / "a-pr-enroll-org-new"
-            git(["commit", "-qm", "Proposed policy", "--", "kit-settings"], prepared)
-            self.assertIn("already committed", run("--repo", "org/new", "--prepare"))
             for name in names:
-                work = root / (name + "-pr-enroll-org-new")
-                self.assertEqual(git(["diff", "--name-only", "upstream/main"], work), "kit-settings")
+                work = root / (name + "-pr-enroll-org_new")
+                self.assertEqual(git(["rev-parse", "HEAD"], work), git(["rev-parse", "main"], root / name))
+                self.assertEqual(git(["diff", "--name-only", "HEAD"], work), "kit-settings")
                 self.assertIn("org/d,org/new", (work / "kit-settings").read_text())
                 self.assertEqual(git(["status", "--porcelain"], root / name), "")
-            local = root / "kit-pr-enroll-org-new" / "kit-settings"
+            prepared = root / "a-pr-enroll-org_new"
+            git(["commit", "-qm", "Proposed policy", "--", "kit-settings"], prepared)
+            self.assertIn("already committed", run("--repo", "org/new", "--prepare"))
+            run("--host", "org-new", "--prepare")
+            self.assertIn("first,second,org-new", (root / "a-pr-enroll-org-new" / "kit-settings").read_text())
+            self.assertIn("org/d,org/new", (prepared / "kit-settings").read_text())
+            mixed = root / "b-pr-enroll-org_new"
+            (mixed / "extra").write_text("unrelated")
+            git(["add", "extra", "kit-settings"], mixed)
+            git(["commit", "-qm", "Policy and extra file"], mixed)
+            self.assertIn("inspect committed changes in %s" % mixed, run("--repo", "org/new", "--prepare", ok=False))
+            git(["commit", "-qm", "New base", "--allow-empty"], root / "a")
+            self.assertIn("inspect committed changes in %s" % prepared, run("--repo", "org/new", "--prepare", ok=False))
+            local = root / "kit-pr-enroll-org_new" / "kit-settings"
             local.write_text("local edits")
-            run("--repo", "org/new", "--prepare", ok=False)
+            self.assertIn("inspect local changes in %s" % local.parent, run("--repo", "org/new", "--prepare", ok=False))
             self.assertEqual(local.read_text(), "local edits")
             run("--host", "third", "--prepare")
             self.assertEqual(len(list(root.glob("*-pr-enroll-third"))), 5)

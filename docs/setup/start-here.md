@@ -49,11 +49,15 @@ In a repo that already has docs or dev-kit 1.x, run `kit install --dry-run` firs
 
 To use no GitHub Actions minutes, run `kit install --quick-check runner`. It adds `option quick-check runner` to `kit-settings` and leaves the GitHub workflow out (or removes it). The Runner's full check includes the quick check; a PR just gets no answer while the Runner host is asleep. Once that is on main, run `kit github protect --repo <org>/<repo> --app-id <id> --apply`: it stops requiring the `quick-check` job and makes sure that only the App and admins can update main; if anyone else is on the bypass list of `protect-main`, or the list cannot be read, it changes nothing and says so. `kit setup status` checks the same afterwards; run it on the Runner host, which knows the App's id. That rule is what keeps unchecked work out, because no GitHub check guards main any more: without it, anyone with write access can merge past the Runner.
 
+## Automatic update prerequisites
+
+For the first rollout and every addition, confirm with the Owner that all project and host names can appear in the public release request. All projects must use `main`, share the same Owner, Agent and Gatekeeper App, and have a reviewer. Register every project on every host. Only grant signing access where needed. An update host can verify another Runner's work without signing it.
+
 ## Add a project or host to automatic updates
 
-Use this after the first [automatic release setup](doors-and-review.md#one-approval-for-enrolled-projects). Finish any rollout first. Every project and host name will appear in the public release request. Confirm those names with the Owner.
+Use this after the first [automatic release setup](doors-and-review.md#one-approval-for-enrolled-projects). Finish any rollout first.
 
-1. Set up the [project](#a-new-project) or [Runner host](#a-new-runner-host). Use the same Owner, Agent and Gatekeeper App, a reviewer and the same approved Kit version. Register every project on each host. Only grant signing access where needed. Check `kit host join --dry-run` and obtain Owner approval for each signing key change. An update host can verify another Runner's work without signing it.
+1. Set up the [project](#a-new-project) or [Runner host](#a-new-runner-host). Check the [prerequisites](#automatic-update-prerequisites) and use the same approved Kit version. Check `kit host join --dry-run` and obtain Owner approval for each signing key change.
 2. In the Agent clone of the release source, preview one addition. Run either `kit setup enroll --repo org/new-project` or `kit setup enroll --host new-host`. Kit fetches main in each Agent clone. Use `--dir <folder>` if the other clones are outside `~/kit-repos`.
 3. Review the printed lists. Repeat with `--prepare` to create a worktree per needed PR. Kit changes only the release options in `kit-settings`. Review each diff, commit that file, run `kit check` and `kit test-drive`, then use `kit pr` for normal Owner review. The same command reuses prepared worktrees. If a branch has advanced, inspect the existing PR before continuing.
 4. After the PRs merge, preview again. All projects should match. The administrator must review and update the matching policy on every host and [enroll any new updater](doors-and-review.md#one-approval-for-enrolled-projects). Verify the next approved release on each host. A preview alone cannot confirm host health.

@@ -15,8 +15,7 @@ def read_main(folder, expected=None):
     rollout.require(re.fullmatch(rollout.REPO, repo) and (not expected or repo == expected),
                     "check the upstream repository in %s" % folder)
     gitutil.run(["fetch", "-q", "--no-tags", "upstream", "refs/heads/main:refs/remotes/upstream/main"], cwd=folder)
-    tip = gitutil.rev("upstream/main", cwd=folder)
-    rollout.require(tip, "cannot read main for " + repo)
+    tip = gitutil.out(["show-ref", "--verify", "--hash", "refs/remotes/upstream/main"], cwd=folder)
     text = gitutil.show(tip, "kit-settings", cwd=folder)
     pin = lockfile.parse(gitutil.show(tip, "kit.lock", cwd=folder))
     rollout.require(text and pin.get("checksum") and pin.get("version"), repo + " needs kit setup --role project and an approved pin")
@@ -65,6 +64,11 @@ def prepare(folder, tip, branch, original, updated):
     live = policy.read_bytes()
     status = gitutil.out(["status", "--porcelain"], cwd=path)
     if live == updated.encode() and not status:
+        rollout.require(gitutil.out(["rev-parse", "HEAD^@"], cwd=path) == tip
+                        and gitutil.out(["diff", "--name-status", tip, "HEAD"], cwd=path) == "M\tkit-settings"
+                        and not gitutil.out(["diff", "--summary", tip, "HEAD"], cwd=path)
+                        and gitutil.show_bytes("HEAD", "kit-settings", cwd=path) == live,
+                        "inspect committed changes in %s before continuing" % path)
         print("Policy already committed in %s. Check the existing branch or PR." % path)
         return
     rollout.require(gitutil.rev("HEAD", cwd=path) == tip and status in ("", "M kit-settings")
@@ -116,7 +120,7 @@ def enroll(root, clones, repo, host, write):
         print("This host cannot sign checks. For a new signing Runner, review kit host join --dry-run on that host first.")
     if write:
         for folder, tip, text, updated in changes:
-            prepare(folder, tip, "enroll-" + addition.replace("/", "-"), text, updated)
+            prepare(folder, tip, "enroll-" + addition.replace("/", "_"), text, updated)
         if changes:
             print("Agent: review each diff, commit kit-settings, run kit check and kit test-drive, then open or update with kit pr.")
     elif changes:
