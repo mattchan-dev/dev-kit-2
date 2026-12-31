@@ -147,6 +147,19 @@ class EnrollmentTest(SandboxTest):
             with mock.patch.object(self.gh, "list_comments", return_value=comments):
                 self.assertIsNone(enrollment.probe(self.machine, self.gh, self.policy))
 
+    def test_explicit_consent_checked_before_question_and_again_before_registration(self):
+        self.propose()
+        for option in ("release-hosts wsl-b", "release-repos org/different"):
+            policy = settings.load_text(ROLES + "option release-source org/app\noption " + option + "\n")
+            with mock.patch.object(runner.Workspace, "settings_at", return_value=policy):
+                with self.assertRaisesRegex(errors.KitError, "consent"):
+                    enrollment.probe(self.machine, self.gh, self.policy)
+            self.assertEqual(len(self.comments()), 1)
+        self.owner.add_comment(REPO, self.issue, self.prepare())
+        with mock.patch.object(runner.Workspace, "settings_at", return_value=policy):
+            with self.assertRaisesRegex(errors.KitError, "consent"):
+                enrollment.probe(self.machine, self.gh, self.policy)
+
     def test_public_edit_timestamps_at_both_boundaries(self):
         self.propose()
         self.owner.add_comment(REPO, self.issue, self.prepare())
@@ -242,6 +255,11 @@ class EnrollmentTest(SandboxTest):
                 self.assertEqual([r.name for r in machine.repos()], CURRENT + [NEW])
                 current = enrollment.local_policy(machine, self.policy)
                 if position == 1:
+                    after_write = self.comments()
+                    with mock.patch.object(rollout, "remote_ref", return_value="f"*40):
+                        with self.assertRaisesRegex(errors.KitError, "waiting for matching enrollment reports"):
+                            enrollment.propose(self.policy, self.agent, NEW, "wsl-a")
+                    self.assertEqual(self.comments(), after_write)
                     with mock.patch.dict(os.environ, self.sb.env(GATEKEEPER, "wsl-b"), clear=True):
                         self.assertEqual(enrollment.probe(host.load(), self.gh, self.policy), {})
                 ws = runner.Workspace(NEW, self.gh, machine)

@@ -34,6 +34,15 @@ def check_identity(project, policy):
             and app(project) == app(policy), "project release source or roles differ from this computer")
 
 
+def check_consent(project, policy, repo):
+    check_identity(project, policy)
+    original = repo in policy.option("release-repos").split(",")
+    for key in ("release-repos", "release-hosts"):
+        if original or project.first("option", key):
+            require(sorted(project.option(key).split(",")) == sorted(policy.option(key).split(",")),
+                    repo + " has changed its " + key + " consent")
+
+
 def local_policy(machine, project, repo=None):
     """An enrolled row can extend only the administrator's original set, on an enabled computer."""
     added = [row for row in machine.repos() if "enrolled" in row.opts]
@@ -48,13 +57,11 @@ def local_policy(machine, project, repo=None):
     names = original + [row.name for row in added]
     require(len(set(n.lower() for n in names)) == len(names) and sorted(names) == sorted(r.name for r in machine.repos()),
             "registered projects differ from local approval")
-    check_identity(project, policy)
-    if repo is not None:
+    if repo is None:
+        check_identity(project, policy)
+    else:
         require(repo in names, "unregistered release target")
-        for key in ("release-repos", "release-hosts"):
-            if repo in original or project.first("option", key):
-                require(sorted(project.option(key).split(",")) == sorted(policy.option(key).split(",")),
-                        repo + " has changed its " + key + " consent")
+        check_consent(project, policy, repo)
     return with_repos(policy, names)
 
 
@@ -88,13 +95,9 @@ def confirmed(policy, comments, proposing=None):
         if report and report[1] == approval:
             name, identity, projects = report
             reports[name] = (identity, projects)
-    if proposing and intent:
+    if proposing and intent and question:
         existing = read_request(intent, policy).repo
-        if existing == proposing:
-            require(all(proposing.lower() not in projects.lower().split(",") for _, projects in reports.values()),
-                    "project already registered on a Runner")
-            return policy
-        require(not question, "finish the outstanding request for " + existing + " first")
+        require(existing == proposing, "finish the outstanding request for " + existing + " first")
     if not reports and not approval:
         return policy
     pending = [name for name in names if name not in reports or reports[name][0] != approval]
@@ -219,9 +222,9 @@ def primary_registered(decision, policy, comments, approval):
     return any(c["id"] > approval and receipt(policy, c) == expected for c in comments)
 
 
-def check_project(machine, gh, policy, decision):
+def check_project(machine, gh, decision):
     """Read Git objects as Gatekeeper. Never invoke new project tools or a project-supplied launcher."""
-    from kit import runner
+    from kit import releasehost, runner
     project = decision.project
     source = runner.Workspace(decision.source, gh, machine)
     source.fetch()
@@ -231,11 +234,11 @@ def check_project(machine, gh, policy, decision):
             "unexpected enrollment remote")
     ws.fetch()
     tip = ws.tip()
-    require(tip == project.commit and ws.pin_commit() == tip, "project main moved or untrusted, request enrollment again")
+    require(tip == project.commit and ws.pin_commit() == tip, "project main moved or untrusted, verify the enrollment commit")
     if tip != pinchain.first_kit_commit(ws.git_dir, tip):
         rollout.certified(ws.git_dir, project.repo, tip)
     target = ws.settings_at(tip)
-    check_identity(target, policy)
+    check_consent(target, settings.load(releasehost.POLICY), project.repo)
     require(target.option("repo", project.repo) == project.repo and "main" in target.targets()
             and review.reviewers(target), "check project name, target and reviewer")
     lock, data = runner.pinned_kit(ws.git_dir, tip, machine.state_dir(), project.repo)
@@ -276,7 +279,7 @@ def probe(machine, gh, policy):
     question, approval = replies(decision, policy, comments)
     if not approval and (question or machine.name() != project.primary):
         return None
-    active = check_project(machine, gh, policy, decision)
+    active = check_project(machine, gh, decision)
     if not question:
         gh.add_comment(source, issue, decision.question())
         return None
