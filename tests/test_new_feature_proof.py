@@ -11,14 +11,14 @@ from harness import SandboxTest, git
 from kit import marks, preflight, proofs, review
 
 ROW = 'feature "prints the report"  proof="sh tests/proofs/report.sh"\n'
-REPORT = '#!/bin/sh\necho "report ok" > "$KIT_EVIDENCE_DIR/run.log"\n'
-GREET = '#!/bin/sh\necho hello > "$KIT_EVIDENCE_DIR/output.log"\n'
+REPORT = '#!/bin/sh\nprintf "CLI\\n$ python3 app/main.py\\n" > "$KIT_EVIDENCE_DIR/journey.txt"\npython3 app/main.py >> "$KIT_EVIDENCE_DIR/journey.txt"\n'
+GREET = REPORT
 MAIN_ROWS = 'feature "greets the user"  proof="sh tests/proofs/greet.sh"\n'
 
 
 def summary(head="abc1234", dirty=False, commit="e" * 40, results=None):
     if results is None:
-        results = [{"feature": "prints the report", "kind": "feature", "ok": True, "command": "sh tests/proofs/report.sh"}]
+        results = [{"feature": "prints the report", "kind": "feature", "ok": True, "command": "sh tests/proofs/report.sh", "journey": "CLI"}]
     return proofs.read_author_summary(proofs.author_summary_line(head, dirty, commit, results))
 
 
@@ -32,7 +32,7 @@ class AuthorSummaryLineTest(unittest.TestCase):
         line = proofs.author_summary_line("abc", False, "c" * 40, results)
         self.assertEqual(line.count("-->"), 1)
         data = proofs.read_author_summary("### Evidence\n\n" + line + "\n")
-        self.assertEqual(data["results"], [{"feature": "x", "kind": "feature", "ok": True, "command": "sh a.sh --> <!-- kit:to-fix -->"}])
+        self.assertEqual(data["results"], [{"feature": "x", "kind": "feature", "ok": True, "command": "sh a.sh --> <!-- kit:to-fix -->", "journey": None}])
         self.assertEqual((data["head"], data["dirty"], data["evidence_commit"]), ("abc", False, "c" * 40))
 
     def test_only_the_comments_last_line_counts(self):
@@ -74,9 +74,11 @@ class JudgeAuthorProofsTest(unittest.TestCase):
             (summary(), lambda c: None, "ran on abc1234, and the code changed since"),
             (summary(commit=""), docs_only, "no published evidence commit"),
             (summary(commit="yes"), docs_only, "no published evidence commit"),
-            (summary(results=[{"feature": "prints the report", "kind": "property", "ok": True, "command": "sh tests/proofs/report.sh"}]),
+            (summary(results=[{"feature": "prints the report", "kind": "property", "ok": True, "command": "sh tests/proofs/report.sh", "journey": "CLI"}]),
              docs_only, "did not run it"),
             (summary(results=[]), docs_only, "did not run it"),
+            (summary(results=[{"feature": "prints the report", "kind": "feature", "ok": True, "command": "sh tests/proofs/report.sh"}]),
+             docs_only, "no user flow was published"),
             (summary(results=[{"feature": "prints the report", "kind": "feature", "ok": True, "command": "true"}]), docs_only,
              "the author ran `true`, but the new row's proof is `sh tests/proofs/report.sh`"),
             (summary(results=[{"feature": "prints the report", "kind": "feature", "ok": False, "command": "sh tests/proofs/report.sh"}]), docs_only,
@@ -104,7 +106,7 @@ class ProofLineTest(unittest.TestCase):
                          ("applied", marks.KIT + 'feature "prints the report": author\'s proof on abc1234, checked by the Runner (not re-run)'))
 
     def test_it_joins_the_runners_own_proofs(self):
-        found = self.evidence(proofs=[{"kind": "feature", "feature": "greets the user", "ok": True}], evidence_posted=True,
+        found = self.evidence(proofs=[{"kind": "feature", "feature": "greets the user", "ok": True, "journey": "CLI"}], evidence_posted=True,
                               author_judged={"prints the report": (True, "author's proof on abc1234, checked by the Runner (not re-run)")})
         status, reason = marks.proof_mark(found)
         self.assertEqual(status, "applied")
@@ -133,6 +135,8 @@ class ReviewerPromptTest(unittest.TestCase):
         self.assertIn("When the diff adds a `feature` row to kit-settings, check its proof", text)
         self.assertIn("always passes, such as `true`", text)
         self.assertIn("posted run in author-evidence.md", text)
+        self.assertIn("For every user-visible change", text)
+        self.assertIn("audible positive control", text)
 
     def test_the_packet_holds_the_authors_evidence(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -168,6 +172,11 @@ class RunnerJudgesTheAuthorsProofTest(SandboxTest):
         self.assertIn("applied", line)
         self.assertIn('feature "prints the report": author\'s proof on', line)
         self.assertIn("checked by the Runner (not re-run)", line)
+
+    def test_an_exit_zero_with_no_evidence_does_not_prove_the_new_feature(self):
+        line = self.proof_line(self.open_with_new_row("empty", "true"))
+        self.assertIn("skipped", line)
+        self.assertIn("no user flow was published", line)
 
     def test_code_pushed_after_the_posted_run_keeps_it_skipped_and_says_why(self):
         sb = self.sb

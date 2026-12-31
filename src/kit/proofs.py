@@ -57,6 +57,9 @@ AUTHOR_RESULT = "<!-- kit:author-result -->"
 PROOF_KINDS = ("feature", "property", "model")
 IMAGE = (".png", ".jpg", ".jpeg", ".gif")
 VIDEO = (".mp4", ".mov", ".webm")
+INTERFACES = ("UI", "CLI", "API")
+JOURNEY_HELP = ("Save journey.txt in KIT_EVIDENCE_DIR with UI, CLI or API on line one, the action (UI step, $ command "
+                "or HTTP request) on line two and the observed result below. Include a screenshot or video for UI.")
 DIAGRAM = (".mmd", ".svg")
 TEXT = (".log", ".txt", ".md", ".json", ".mmd")
 MAX_FILE = 5 * 1024 * 1024
@@ -172,7 +175,11 @@ def problems(settings: Settings, root: str) -> List[str]:
     found = []
     glossary_path = os.path.join(root, "docs", "GLOSSARY.md")
     glossary = open(glossary_path, encoding="utf-8").read().lower() if os.path.isfile(glossary_path) else ""
+    folders = {}
     for proof in all_proofs(settings):
+        if proof.slug() in folders:
+            found.append("%s and %s share an evidence folder. Give the proofs distinct names." % (folders[proof.slug()], proof.name))
+        folders[proof.slug()] = proof.name
         if not proof.command:
             found.append("%s: `%s %s` needs %s" % (proof.row.where(), proof.kind, proof.name,
                                                     'proof="..."' if proof.kind == "feature" else 'run="..."'))
@@ -297,10 +304,14 @@ def verdict_lines(results: List[Dict[str, Any]]) -> List[str]:
         if item.get("skipped"):
             state = "not run here (%s)" % item["skipped"]
         elif item["ok"]:
-            state = "works" + (" after a retry (flaky)" if item["retried"] else "")
+            state = "command passed" if item.get("journey") == "" else "works"
+            if item["retried"]:
+                state += " after a retry (flaky)"
         else:
             state = "FAILS"
         lines.append("%s \"%s\": %s%s" % (item["kind"], item["feature"], state, "" if item["required"] else " [advisory]"))
+        if item.get("journey") == "":
+            lines.append("  Feature evidence missing. " + JOURNEY_HELP)
         if item.get("seed") is not None and not item["ok"]:
             lines.append("  seed %d; reproduce with `%s`" % (item["seed"], item["reproduce"]))
         if not item["ok"] and not item.get("skipped"):
@@ -335,6 +346,35 @@ def read_regular(path: str, limit: int) -> Optional[bytes]:
         os.close(fd)
 
 
+def journey_interface(text: str) -> str:
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if len(lines) < 3 or lines[0] not in INTERFACES:
+        return ""
+    if lines[0] == "CLI" and not re.match(r"^\$ \S", lines[1]):
+        return ""
+    if lines[0] == "API" and not re.match(r"^[A-Z]+ (?:/|https?://)", lines[1]):
+        return ""
+    return lines[0]
+
+
+def visual_capture(name: str, data: bytes) -> bool:
+    if name.lower().endswith(IMAGE):
+        return data.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF87a", b"GIF89a"))
+    return name.lower().endswith(VIDEO) and (data[4:8] == b"ftyp" or data.startswith(b"\x1aE\xdf\xa3"))
+
+
+def record_journeys(results: List[Dict[str, Any]], files: List[Dict[str, Any]]) -> None:
+    for item in results:
+        if item.get("kind") != "feature" or not item.get("ok"):
+            continue
+        folder = item.get("evidence_dir")
+        kept = {f["path"]: f for f in files if f.get("size") and "dropped" not in f and f["path"].split("/", 1)[0] == folder}
+        interface = kept.get("%s/journey.txt" % folder, {}).get("interface", "")
+        if interface == "UI" and not any(f.get("visual") for f in kept.values()):
+            interface = ""
+        item["journey"] = interface
+
+
 def collect(evidence_root: str, dest: str, folders: Optional[Iterable[str]] = None) -> List[Dict[str, Any]]:
     """Copy evidence the proofs wrote into dest: regular files of a known safe type only (pictures, video, diagrams, text),
     no links, no dotfiles or dot folders (.env, .git), capped in size; text is scrubbed before it is copied.
@@ -355,7 +395,7 @@ def collect(evidence_root: str, dest: str, folders: Optional[Iterable[str]] = No
             rel = os.path.relpath(src, evidence_root)
             if name.startswith(".") or os.path.islink(src):
                 continue
-            if not name.lower().endswith(SAFE):
+            if not name.lower().endswith(SAFE) and name != "recipient.wav":
                 files.append({"path": rel, "dropped": "file type not kept as evidence"})
                 continue
             raw = read_regular(src, MAX_FILE)
@@ -363,25 +403,34 @@ def collect(evidence_root: str, dest: str, folders: Optional[Iterable[str]] = No
                 if os.path.isfile(src):
                     files.append({"path": rel, "dropped": "too large or not a plain file"})
                 continue
+            if name == "recipient.wav" and not (raw.startswith(b"RIFF") and raw[8:12] == b"WAVE" and len(raw) > 44):
+                files.append({"path": rel, "dropped": "not a WAV recording"})
+                continue
             if total + len(raw) > MAX_TOTAL:
                 files.append({"path": rel, "dropped": "evidence folder is over its size cap"})
                 continue
             total += len(raw)
             out = os.path.join(dest, rel)
             os.makedirs(os.path.dirname(out), exist_ok=True)
+            entry = {"path": rel, "size": len(raw)}
+            if visual_capture(name, raw):
+                entry["visual"] = True
             if name.lower().endswith(TEXT + (".svg",)):
+                text = secretguard.scrub(raw.decode("utf-8", errors="replace"))
+                if name == "journey.txt":
+                    entry["interface"] = journey_interface(text)
                 with open(out, "w", encoding="utf-8") as handle:
-                    handle.write(secretguard.scrub(raw.decode("utf-8", errors="replace")))
+                    handle.write(text)
             else:
                 with open(out, "wb") as handle:
                     handle.write(raw)
-            files.append({"path": rel, "size": len(raw)})
+            files.append(entry)
     return files
 
 
 def kind_of(path: str) -> str:
     low = path.lower()
-    for kind, ends in (("image", IMAGE), ("video", VIDEO), ("diagram", DIAGRAM)):
+    for kind, ends in (("image", IMAGE), ("video", VIDEO), ("audio", (".wav",)), ("diagram", DIAGRAM)):
         if low.endswith(ends):
             return kind
     return "log"
@@ -418,9 +467,13 @@ def render_evidence(results: List[Dict[str, Any]], files: List[Dict[str, Any]], 
         lines.append("No feature proofs in kit-settings yet (`feature` rows).")
     for item in results:
         mark = "works" if item["ok"] else ("not run here" if item.get("skipped") else "**FAILS**")
+        if item.get("journey") == "":
+            mark = "command passed"
         tag = "required" if item["required"] else "advisory"
         extra = ", retried once (flaky)" if item.get("retried") else ""
         lines.append("**%s** (%s): %s%s" % (item["feature"], tag, mark, extra))
+        if item.get("journey") == "":
+            lines.append("**Feature evidence missing.** " + JOURNEY_HELP)
         if item.get("command"):
             lines.append("`%s`" % item["command"].replace("`", "'"))
         if item.get("seed") is not None:
@@ -462,7 +515,7 @@ def author_summary_line(head: str, dirty: bool, evidence_commit: str, results: L
     """The machine-readable line in the author-evidence comment that the Runner judges a new feature row's proof by."""
     data = {"head": head, "dirty": dirty, "evidence_commit": evidence_commit,
             "results": [{"feature": r.get("feature"), "kind": r.get("kind"), "ok": bool(r.get("ok")),
-                         "command": r.get("command") or ""} for r in results]}
+                         "command": r.get("command") or "", "journey": r.get("journey")} for r in results]}
     return "<!-- kit:author-summary %s -->" % base64.b64encode(json.dumps(data, sort_keys=True).encode()).decode()
 
 
@@ -518,6 +571,8 @@ def _author_problem(name: str, command: str, summary: Optional[Dict[str, Any]],
         return "the author ran `%s`, but the new row's proof is `%s`" % (ran, command.replace("`", "'"))
     if not result.get("ok"):
         return "it failed in the author's test-drive"
+    if result.get("journey") not in INTERFACES:
+        return "no user flow was published. " + JOURNEY_HELP
     return ""
 
 
@@ -541,6 +596,7 @@ def publish_evidence(git_dir: str, number: int, evidence_root: str, results: Lis
     index = dest + ".index"
     try:
         files = collect(evidence_root, dest, folders)
+        record_journeys(results, files)
         with open(os.path.join(dest, "summary.json"), "w", encoding="utf-8") as handle:
             json.dump({"pr": number, "results": results}, handle, indent=1)
         repo = gitutil.out(["rev-parse", "--absolute-git-dir"], cwd=git_dir)

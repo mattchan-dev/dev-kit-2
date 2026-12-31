@@ -328,6 +328,7 @@ def run(root: str, settings: Settings, summary: str = "", title: str = "", sessi
     number, updated = open_or_update(gh, repo, head, targets[0], title, body, check_habits, rename)
     evidence = publish_author_evidence(root, gh, repo, number, drive, fresh) if push else {}
     if evidence.get("link"):
+        found.proofs = drive["results"]
         body = body_for(evidence_link=str(evidence["link"]), comment_url=str(evidence["comment_url"]))
         open_or_update(gh, repo, head, targets[0], title, body, check_habits)
     elif evidence.get("error"):

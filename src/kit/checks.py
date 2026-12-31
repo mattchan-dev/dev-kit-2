@@ -7,6 +7,7 @@ chooses (the runner user under the Gatekeeper's supervisor).
 import os
 import re
 import shlex
+import tempfile
 import time
 from typing import Callable, Dict, List, Optional, Set
 
@@ -172,6 +173,9 @@ def run_builtin(name: str, ctx: Context) -> Result:
         results = proofs.run_all(ctx.settings, runner, ctx.evidence_root, ctx.history, ctx.only, ctx.seed)
         if ctx.role == "agent":
             dirty = bool([p for p in gitutil.working_changes(ctx.root) if not p.startswith(".kit/")])
+            with tempfile.TemporaryDirectory() as dest:
+                files = proofs.collect(ctx.evidence_root, dest, [item["evidence_dir"] for item in results])
+                proofs.record_journeys(results, files)
             proofs.save_summary(ctx.evidence_root, results, gitutil.rev("HEAD", cwd=ctx.root) or "", dirty)
         failed = proofs.failed_required(results, runner_side=ctx.role == "runner")
         lines = proofs.verdict_lines(results)

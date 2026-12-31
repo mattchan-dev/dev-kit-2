@@ -2,6 +2,7 @@
 file-backed fake GitHub with a bare repo as the Agent's fork, and keep what a user would look at as text in
 KIT_EVIDENCE_DIR: both commands' output, the author-evidence comment and PR body as posted, and the evidence ref on the fork."""
 import os
+import shlex
 import sys
 import tempfile
 
@@ -14,6 +15,7 @@ from kit import proofs
 GREET = """#!/bin/sh
 out=$(python3 app/main.py)
 echo "$out" > "$KIT_EVIDENCE_DIR/app-output.log"
+printf 'CLI\\n$ python3 app/main.py\\n%s\\n' "$out" > "$KIT_EVIDENCE_DIR/journey.txt"
 printf '{"said": "%s"}\\n' "$out" > "$KIT_EVIDENCE_DIR/result.json"
 [ "$out" = hello ] || { echo "expected hello"; exit 1; }
 """
@@ -27,7 +29,7 @@ def save(folder: str, name: str, text: str) -> None:
 
 
 def command_log(args, proc) -> str:
-    return "$ kit %s\n(exit %d)\n%s%s" % (" ".join(args), proc.returncode, proc.stdout, proc.stderr)
+    return "$ kit %s\n(exit %d)\n%s%s" % (shlex.join(args), proc.returncode, proc.stdout, proc.stderr)
 
 
 def main() -> int:
@@ -35,20 +37,30 @@ def main() -> int:
     os.makedirs(evidence, exist_ok=True)
     sb = Sandbox(extra_settings=SETTINGS, extra_files=FILES)
     try:
-        sb.branch("about-page")
-        sb.commit({"app/about.txt": "about\n"}, "About page")
+        sb.branch("greeting")
+        sb.commit({"app/main.py": "print('hello again')\n", "tests/proofs/greet.sh": "sh tests/run.sh\n"}, "Change greeting")
+        description = "Returning users see a greeting when they run the app."
+        pr_args = ["pr", "--summary", "Greet returning users", "--description", description, "--feature", "greets the user",
+                   "--technical-details", "The greeting comes from `app/main.py`.", "--session", "proof:pr-evidence"]
+        first = sb.kit_run(pr_args, sb.agent, "agent")
+        number = int(first.stdout.split("PR #")[1].split()[0])
+        before = sb.fake("agent").get_pr("org/app", number)["body"]
+        save(evidence, "tests-only.md", before)
+        if 'feature "greets the user" has no published user flow' not in before:
+            print("A passing test command alone must leave the feature proof incomplete")
+            return 1
+        sb.commit({"tests/proofs/greet.sh": GREET.replace("= hello ]", '= "hello again" ]')}, "Capture the CLI greeting")
         drive_args = ["test-drive", "--all"]
         drive = sb.kit_run(drive_args, sb.agent, "agent", check=False)
-        description = "Visitors used to have to ask us what the app does. Now they can read the About page."
-        pr_args = ["pr", "--summary", "Add an About page", "--description", description,
-                   "--technical-details", "The page reads `app/about.txt`.", "--session", "proof:pr-evidence"]
         opened = sb.kit_run(pr_args, sb.agent, "agent", check=False)
         save(evidence, "kit-test-drive.log", command_log(drive_args, drive))
         save(evidence, "kit-pr.log", command_log(pr_args, opened))
         if drive.returncode != 0 or opened.returncode != 0:
             print("kit test-drive or kit pr failed; see kit-test-drive.log and kit-pr.log")
             return 1
-        number = int(opened.stdout.split("PR #")[1].split()[0])
+        if number != int(opened.stdout.split("PR #")[1].split()[0]):
+            print("Expected an update to the existing PR")
+            return 1
         ref = proofs.evidence_ref(number)
         commit = git(["rev-parse", "--verify", "--quiet", ref], sb.fork, check=False)
         listing = git(["for-each-ref", "refs/kit/evidence"], sb.fork)
@@ -61,7 +73,12 @@ def main() -> int:
         save(evidence, "author-evidence-comment.md", shown or "(no kit:author-evidence comment on the PR)\n")
         posted = sb.fake("agent").get_pr("org/app", number)["body"]
         save(evidence, "pr-body.md", posted)
+        lines = [line for text in (before, posted) for line in text.splitlines() if "Feature proof with evidence:" in line]
+        save(evidence, "journey.txt", "CLI\n" + command_log(pr_args, first) + "\n" + lines[0] + "\n" +
+             command_log(drive_args, drive) + command_log(pr_args, opened) + "\n" + lines[-1] + "\n")
         problems = []
+        if "Feature proof with evidence: applied" not in posted or "journey.txt" not in files:
+            problems.append("the recorded CLI run should prove the feature on the updated PR")
         if "## ELI10\n\n" + description not in posted.split("## Technical details")[0] or "## Technical details" not in posted.split("session:")[0]:
             problems.append("the PR should explain the change before technical details and checks")
         if not commit:
@@ -72,7 +89,7 @@ def main() -> int:
             problems.append("the PR does not link the published test output")
         elif commit and "/blob/%s/" % commit not in body:
             problems.append("the comment's links do not point at the evidence commit %s" % commit[:7])
-        elif '{"said": "hello"}' not in body:
+        elif '{"said": "hello again"}' not in body:
             problems.append("the comment does not show the proof's JSON output inline")
         for line in problems:
             print(line)

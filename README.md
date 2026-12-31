@@ -40,7 +40,15 @@ kit pr --summary "Download receipts from your order history" \
 
 The summary goes in the changelog. The explanation and optional technical details appear on the PR before the checks. Use `###` for subheadings inside either field. Kit treats `##` headings as separate sections. Later pushes keep both sections. Pass either flag again to revise that section, or use `--technical-details ""` to remove outdated details.
 
-Use plain language. If an image would make the change easier to understand, consider including one. Text alone is usually enough. Under **Testing and evidence**, readers can open the author's published proof and the Runner's check results. If the Runner ran feature proofs, it links those too. Show the actual output or link to it for any other testing you mention.
+Use plain language. Under **Testing and evidence**, readers can open the author's published proof and the Runner's check results. If the Runner ran feature proofs, it links those too. Show the actual output or link to it for any other testing you mention.
+
+### Show the user flow
+
+Run the changed product through the same screen, command or API a user would use. Pick the matching feature with `kit test-drive --feature "name"`. Have its script write `$KIT_EVIDENCE_DIR/journey.txt` as it runs. Put `UI`, `CLI` or `API` on the first line, the action on the second and the observed result below. For CLI start the action with `$ ` and for API use a request like `GET /status`. For UI include a screenshot or video in that feature's folder.
+
+Use synthetic data. Name simulated services and check what reached the other end. For a call, include the receiving side in the video or save its synthetic track as `recipient.wav`. Include an allowed signal so silence is meaningful. Media is published without redaction. Review the posted files against the change. Kit checks their presence and format. Reviewers check what the script actually did.
+
+A passing command without this evidence keeps its test result. The feature proof stays skipped for Owner sign-off. This applies to existing scripts as well as new rows. Property and model checks keep their own rules.
 
 ## Dashboard
 

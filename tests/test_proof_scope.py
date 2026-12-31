@@ -16,6 +16,11 @@ BASE = 'feature "greets the user"  proof="sh tests/proofs/greet.sh"  required=ye
 
 
 class TouchedFeaturesTest(unittest.TestCase):
+    def test_proofs_cannot_share_an_evidence_folder(self):
+        rows = BASE + 'feature "greets-the-user" proof="true"\n'
+        with tempfile.TemporaryDirectory() as root:
+            self.assertIn("share an evidence folder", " ".join(proofs.problems(Settings(parse_rows(rows), []), root)))
+
     def test_a_new_row_a_changed_row_and_a_changed_proof_are_touched(self):
         head = BASE.replace("suite=app", "suite=app  needs=macos") + 'feature "pays the bill"  proof="true"\n'
         self.assertEqual(proofs.touched_features(BASE, head, ["tests/proofs/about.sh"]),

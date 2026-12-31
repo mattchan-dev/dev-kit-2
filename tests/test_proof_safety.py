@@ -51,6 +51,42 @@ class CollectTest(unittest.TestCase):
     def collect(self):
         return {f["path"]: f for f in proofs.collect(self.root, self.dest)}
 
+    def test_recipient_audio_is_linked_only_when_explicitly_named_and_wav(self):
+        audio = b"RIFF" + bytes(4) + b"WAVE" + bytes(64)
+        write(os.path.join(self.root, "f", "recipient.wav"), audio)
+        write(os.path.join(self.root, "other", "recipient.wav"), b"test")
+        write(os.path.join(self.root, "f", "private.wav"), audio)
+        files = self.collect()
+        self.assertEqual(files["f/recipient.wav"]["size"], len(audio))
+        self.assertEqual(proofs.kind_of("f/recipient.wav"), "audio")
+        self.assertIn("dropped", files["other/recipient.wav"])
+        self.assertIn("dropped", files["f/private.wav"])
+
+    def test_recognizes_screen_recordings(self):
+        self.assertTrue(proofs.visual_capture("call.mp4", bytes(4) + b"ftypisom"))
+        self.assertTrue(proofs.visual_capture("call.webm", b"\x1aE\xdf\xa3"))
+        self.assertFalse(proofs.visual_capture("call.mp4", b"passed"))
+
+    def test_interfaces_need_an_action_and_an_outcome(self):
+        for text in ("", "UI\nclick", "tests passed", "CLI\nok\n1", "API\npass\n2"):
+            self.assertEqual(proofs.journey_interface(text), "")
+        for text in ("UI\nclick\nwelcome", "CLI\n$ kit marks\nskipped", "API\nGET /status\n200 OK"):
+            self.assertEqual(proofs.journey_interface(text), text.splitlines()[0])
+
+    def test_a_ui_journey_needs_its_own_kept_media_even_after_a_successful_preview(self):
+        result = {"kind": "feature", "evidence_dir": "f", "ok": True}
+        write(os.path.join(self.root, "f", "journey.txt"), b"UI\nclick\nwelcome")
+        write(os.path.join(self.root, "other", "screen.png"), b"other")
+        path = os.path.join(self.root, "f", "screen.png")
+        os.symlink(os.path.join(self.root, "other", "screen.png"), path)
+        proofs.record_journeys([result], list(self.collect().values()))
+        self.assertEqual(result["journey"], "")
+        os.unlink(path)
+        for body, expected in [(b"\x89PNG\r\n\x1a\nimage", "UI"), (b"", ""), (b"tests passed", ""), (b"x" * (proofs.MAX_FILE + 1), "")]:
+            write(path, body)
+            proofs.record_journeys([result], list(self.collect().values()))
+            self.assertEqual(result["journey"], expected)
+
     def test_only_safe_types_are_copied_and_the_rest_never_reach_the_ref(self):
         write(os.path.join(self.root, "f", "screen.png"), b"\x89PNG")
         write(os.path.join(self.root, "f", "run.log"), ("token ghp_" + "a" * 30 + "\n").encode())
