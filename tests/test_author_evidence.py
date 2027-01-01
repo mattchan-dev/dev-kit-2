@@ -82,7 +82,7 @@ class AuthorEvidenceTest(SandboxTest):
         os.unlink(os.path.join(sb.agent, proofs.EVIDENCE_DIR, "greets-the-user", "journey.txt"))
         number = sb.open_pr("About page")
         body = sb.fake("agent").get_pr("org/app", number)["body"]
-        self.assertIn('feature "greets the user" has no published user flow', body)
+        self.assertIn('feature "greets the user" has no complete proof record', body)
         summary = proofs.read_author_summary(self.author_comments(number)[0]["body"])
         self.assertEqual([r["journey"] for r in summary["results"]], ["", "CLI"])
 

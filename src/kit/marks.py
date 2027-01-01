@@ -259,9 +259,9 @@ def proof_line(e: Evidence, named_features: List[str]) -> Optional[Mark]:
     if runner_ok or (checked and not features and e.proofs is not None):
         if not_run:
             return "skipped", KIT + "%s did not run on this commit" % preflight.feature_reason(not_run)
-        missing = [p["feature"] for p in features if p.get("journey") not in proofs.INTERFACES]
+        missing = [p["feature"] for p in features if proofs.missing_journey(p)]
         if missing:
-            return "skipped", KIT + "%s has no published user flow. %s" % (preflight.feature_reason(missing), proofs.JOURNEY_HELP)
+            return "skipped", KIT + "%s has no complete proof record. %s" % (preflight.feature_reason(missing), proofs.JOURNEY_HELP)
         parts = ["%s passed on this commit; the evidence is on the PR" % preflight.feature_reason(ran)] if ran else []
         parts += ["%s: %s" % (preflight.feature_reason([n]), e.author_judged[n][1]) for n in checked]
         return "applied", KIT + "; ".join(parts)

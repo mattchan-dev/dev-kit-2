@@ -177,6 +177,19 @@ class ProofScopeTest(SandboxTest):
         self.assertIn({"feature": "greets the user", "ok": False, "pr": None},
                       [{k: h.get(k) for k in ("feature", "ok", "pr")} for h in history], "the nightly run's results are recorded")
 
+    def test_docs_and_test_edits_leave_the_unused_feature_proof_for_sign_off(self):
+        sb = self.sb
+        for branch, path in (("docs", "docs/guide.md"), ("tests", "tests/check_output.py")):
+            with self.subTest(path=path):
+                sb.branch(branch)
+                sb.commit({path: "Updated guide\n" if branch == "docs" else "assert 2 + 2 == 4\n"}, "Update " + branch)
+                number = sb.open_pr("Update " + branch)
+                self.assertIn({"pr": number, "ok": True}, sb.poll()["checked"])
+                self.assertIn("no feature proof ran", comment(sb, number, "<!-- kit:sign-off -->"))
+                self.assertEqual(comment(sb, number, "<!-- kit:evidence -->"), "")
+                sb.approve(number)
+                self.assertIn(number, sb.poll()["merged"])
+
     def test_only_the_touched_feature_runs_and_shows(self):
         sb = self.sb
         sb.branch("about")

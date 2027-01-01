@@ -19,8 +19,29 @@ printf 'CLI\\n$ python3 app/main.py\\n%s\\n' "$out" > "$KIT_EVIDENCE_DIR/journey
 printf '{"said": "%s"}\\n' "$out" > "$KIT_EVIDENCE_DIR/result.json"
 [ "$out" = hello ] || { echo "expected hello"; exit 1; }
 """
-SETTINGS = 'feature "greets the user"  proof="sh tests/proofs/greet.sh"\n'
-FILES = {"tests/proofs/greet.sh": GREET, "docs/GLOSSARY.md": "# Glossary\n\n- **greets the user**: the app says hello.\n"}
+TRAJECTORY = """for t in (0, 0.5, 1):
+    x, y, z = 2*t, -t, 10 - 4.9*t*t
+    print(f"{t:.1f} {x:.3f} {y:.3f} {z:.3f}")
+"""
+MEASURE = """#!/bin/sh
+set -e
+python3 app/trajectory.py > "$KIT_EVIDENCE_DIR/observations.txt"
+diff - "$KIT_EVIDENCE_DIR/observations.txt" <<'EXPECTED'
+0.0 0.000 0.000 10.000
+0.5 1.000 -0.500 8.775
+1.0 2.000 -1.000 5.100
+EXPECTED
+cat > "$KIT_EVIDENCE_DIR/journey.txt" <<'RECORD'
+claim=Gravity changes height while horizontal speed stays constant.
+action=Launch from 10 m with velocity (2,-1,0) m/s and record time and position every 0.5 s.
+observed=All three samples matched within 0.001 m. Final position (2,-1,5.1) m.
+RECORD
+"""
+SETTINGS = ('feature "greets the user"  proof="sh tests/proofs/greet.sh"\n'
+            'feature "predicts flight"  proof="sh tests/proofs/flight.sh" required=yes\n')
+FILES = {"tests/proofs/greet.sh": GREET, "tests/proofs/flight.sh": MEASURE,
+         "app/trajectory.py": TRAJECTORY.replace("4.9*t*t", "4.9*t"),
+         "docs/GLOSSARY.md": "# Glossary\n\n- **greets the user**: the app says hello.\n- **predicts flight**: samples a 3D path.\n"}
 
 
 def save(folder: str, name: str, text: str) -> None:
@@ -40,8 +61,14 @@ for source in author runner; do
   grep -qx 'hello again' "$file"
   echo "$file" >> "$0.packet"
   cat "$file" >> "$0.packet"
+  grep -q '^claim=Gravity' "$source/predicts-flight/journey.txt"
+  cat "$source/predicts-flight/journey.txt" >> "$0.packet"
+  samples="$source/predicts-flight/observations.txt"
+  grep -Fxq '0.5 1.000 -0.500 8.775' "$samples"
+  echo "$samples" >> "$0.packet"
+  cat "$samples" >> "$0.packet"
 done
-printf '{"session_id":"reader","result":"## Implementation review\\\\nRead both files\\\\n## Design review\\\\nCLI\\\\nVERDICT: approve"}\\n'
+printf '{"session_id":"reader","result":"## Implementation review\\\\nRead greetings and positions from both runs\\\\n## Design review\\\\nCLI\\\\nVERDICT: approve"}\\n'
 """
 
 
@@ -58,15 +85,23 @@ def drive(reviewer: str) -> int:
     sb = Sandbox(extra_settings=SETTINGS + reviewer_row, extra_files=FILES)
     try:
         sb.branch("greeting")
-        sb.commit({"app/main.py": "print('hello again')\n", "tests/proofs/greet.sh": "sh tests/run.sh\n"}, "Change greeting")
-        description = "Returning users see a greeting when they run the app."
-        pr_args = ["pr", "--summary", "Greet returning users", "--description", description, "--feature", "greets the user",
+        sample_args = ["test-drive", "--feature", "predicts flight"]
+        wrong = sb.kit_run(sample_args, sb.agent, "agent", check=False)
+        save(evidence, "wrong-trajectory.log", command_log(sample_args, wrong))
+        if not wrong.returncode or "7.550" not in wrong.stdout + wrong.stderr:
+            print("Expected the original model to fail at half a second")
+            return 1
+        sb.commit({"app/main.py": "print('hello again')\n", "tests/proofs/greet.sh": "sh tests/run.sh\n",
+                   "app/trajectory.py": TRAJECTORY}, "Change greeting and correct falling distance")
+        description = "Returning users see a greeting. The app also shows how a ball falls over time."
+        pr_args = ["pr", "--summary", "Greet users and correct the trajectory", "--description", description,
+                   "--feature", "greets the user", "--feature", "predicts flight",
                    "--technical-details", "The greeting comes from `app/main.py`.", "--session", "proof:pr-evidence"]
         first = sb.kit_run(pr_args, sb.agent, "agent")
         number = int(first.stdout.split("PR #")[1].split()[0])
         before = sb.fake("agent").get_pr("org/app", number)["body"]
         save(evidence, "tests-only.md", before)
-        if 'feature "greets the user" has no published user flow' not in before:
+        if 'feature "greets the user" has no complete proof record' not in before:
             print("A passing test command alone must leave the feature proof incomplete")
             return 1
         sb.commit({"tests/proofs/greet.sh": GREET.replace("= hello ]", '= "hello again" ]')}, "Capture the CLI greeting")
@@ -107,6 +142,8 @@ def drive(reviewer: str) -> int:
             observed = packet.read()
         save(evidence, "review-packet.txt", observed)
         problems = []
+        if observed.count("0.5 1.000 -0.500 8.775") != 2 or "predicts-flight/observations.txt" not in files:
+            problems.append("expected measured positions from the author and Runner in the review packet")
         if observed.count("hello again") != 2:
             problems.append("expected the author and Runner journeys in the review packet")
         if "Feature proof with evidence: applied" not in posted or "journey.txt" not in files:
@@ -121,6 +158,8 @@ def drive(reviewer: str) -> int:
             problems.append("the PR does not link the published test output")
         elif commit and "/blob/%s/" % commit not in body:
             problems.append("the comment's links do not point at the evidence commit %s" % commit[:7])
+        elif "0.5 1.000 -0.500 8.775" not in body:
+            problems.append("the comment does not show the observed positions")
         elif '{"said": "hello again"}' not in body:
             problems.append("the comment does not show the proof's JSON output inline")
         for line in problems:

@@ -58,9 +58,8 @@ AUTHOR_RESULT = "<!-- kit:author-result -->"
 PROOF_KINDS = ("feature", "property", "model")
 IMAGE = (".png", ".jpg", ".jpeg", ".gif")
 VIDEO = (".mp4", ".mov", ".webm")
-INTERFACES = ("UI", "CLI", "API")
-JOURNEY_HELP = ("Save journey.txt in KIT_EVIDENCE_DIR with UI, CLI or API on line one, the action (UI step, $ command "
-                "or HTTP request) on line two and the observed result below. Include a screenshot or video for UI.")
+JOURNEY_HELP = ("Write claim=, action= and observed= lines in journey.txt and save the actual output in "
+                "observations.txt or attach a recording in KIT_EVIDENCE_DIR. Existing UI, CLI and API records still work.")
 DIAGRAM = (".mmd", ".svg")
 TEXT = (".log", ".txt", ".md", ".json", ".mmd")
 MAX_FILE = 5 * 1024 * 1024
@@ -311,7 +310,8 @@ def run_all(settings: Settings, runner: Runner, evidence_root: str, history: Lis
 
 
 def missing_journey(item: Dict[str, Any]) -> bool:
-    return item.get("kind") == "feature" and item.get("ok") and item.get("journey") not in INTERFACES
+    record = item.get("journey")
+    return item.get("kind") == "feature" and item.get("ok") and not (isinstance(record, str) and record.strip())
 
 
 def verdict_lines(results: List[Dict[str, Any]]) -> List[str]:
@@ -362,15 +362,21 @@ def read_regular(path: str, limit: int) -> Optional[bytes]:
         os.close(fd)
 
 
-def journey_interface(text: str) -> str:
+def journey_format(text: str) -> str:
     lines = [line.strip() for line in text.splitlines() if line.strip()]
-    if len(lines) < 3 or lines[0] not in INTERFACES:
+    if len(lines) < 3:
         return ""
-    if lines[0] == "CLI" and not re.match(r"^\$ \S", lines[1]):
-        return ""
-    if lines[0] == "API" and not re.match(r"^[A-Z]+ (?:/|https?://)", lines[1]):
-        return ""
-    return lines[0]
+    if lines[0] == "UI":
+        return "UI"
+    if lines[0] == "CLI" and re.match(r"^\$ \S", lines[1]):
+        return "CLI"
+    if lines[0] == "API" and re.match(r"^[A-Z]+ (?:/|https?://)", lines[1]):
+        return "API"
+    for field, line in zip(("claim", "action", "observed"), lines):
+        key, _, value = line.partition("=")
+        if key != field or not value.strip():
+            return ""
+    return "claim"
 
 
 def visual_capture(name: str, data: bytes) -> bool:
@@ -384,7 +390,7 @@ def valid_wav(data: bytes) -> bool:
 
 
 def capture_path(path: str) -> bool:
-    return os.path.basename(path) in ("journey.txt", "recipient.wav") or path.lower().endswith(IMAGE + VIDEO)
+    return os.path.basename(path) in ("journey.txt", "observations.txt", "recipient.wav") or path.lower().endswith(IMAGE + VIDEO)
 
 
 def portable_capture_path(path: str) -> bool:
@@ -415,7 +421,10 @@ def file_info(path: str, data: bytes) -> Dict[str, Any]:
     info: Dict[str, Any] = {"path": path, "size": len(data)}
     name = os.path.basename(path)
     if name == "journey.txt":
-        info["interface"] = journey_interface(data.decode("utf-8", errors="replace"))
+        info["format"] = journey_format(data.decode("utf-8", errors="replace"))
+    elif name == "observations.txt":
+        if not data.strip() or b"\x00" in data:
+            return info
     elif visual_capture(name, data):
         info["visual"] = True
     elif name != "recipient.wav" or not valid_wav(data):
@@ -430,11 +439,13 @@ def journey_snapshot(folder: str, files: List[Dict[str, Any]]) -> Tuple[str, str
     if any("dropped" in f or not f.get("digest") for f in mine):
         return "", ""
     kept = {f["path"]: f for f in mine}
-    interface = kept.get(folder + "/journey.txt", {}).get("interface")
-    if not interface or (interface == "UI" and not any(f.get("visual") for f in kept.values())):
+    record = kept.get(folder + "/journey.txt", {}).get("format")
+    if not record or (record == "UI" and not any(f.get("visual") for f in kept.values())):
+        return "", ""
+    if record == "claim" and not any(os.path.basename(path) != "journey.txt" for path in kept):
         return "", ""
     entries = sorted((path, f["digest"]) for path, f in kept.items())
-    return interface, hashlib.sha256(json.dumps(entries).encode()).hexdigest()
+    return record, hashlib.sha256(json.dumps(entries).encode()).hexdigest()
 
 
 def collect(evidence_root: str, dest: Optional[str], folders: Optional[Iterable[str]] = None) -> List[Dict[str, Any]]:
@@ -670,9 +681,9 @@ def verified_journeys(number: int, head: str, captures: Dict[str, bytes]) -> Dic
         name = result.get("feature")
         if not isinstance(name, str) or result.get("evidence_dir") != evidence_folder(name):
             continue
-        interface, digest = journey_snapshot(evidence_folder(name), files)
-        if interface and interface == result.get("journey") and digest == result.get("capture"):
-            verified[name] = (result.get("command"), interface)
+        record, digest = journey_snapshot(evidence_folder(name), files)
+        if record and record == result.get("journey") and digest == result.get("capture"):
+            verified[name] = (result.get("command"), record)
     return verified
 
 
@@ -709,8 +720,8 @@ def _author_problem(name: str, command: str, summary: Optional[Dict[str, Any]],
         return "the author ran `%s`, but the new row's proof is `%s`" % (ran, command.replace("`", "'"))
     if not result.get("ok"):
         return "it failed in the author's test-drive"
-    if result.get("journey") not in INTERFACES:
-        return "no user flow was published. " + JOURNEY_HELP
+    if missing_journey(result):
+        return "no complete proof record was published. " + JOURNEY_HELP
     if verified.get(name) != (command, result["journey"]):
         return "the published files could not verify this run. Run kit test-drive and kit pr again"
     return ""

@@ -118,7 +118,7 @@ class MarkRulesTest(unittest.TestCase):
         mixed = passing + [{"kind": "feature", "feature": "checkout", "ok": True}]
         status, reason = marks.proof_mark(evidence(proofs=mixed, evidence_posted=True))
         self.assertEqual(status, "skipped")
-        self.assertIn('feature "checkout" has no published user flow', reason)
+        self.assertIn('feature "checkout" has no complete proof record', reason)
         self.assertEqual(marks.proof_mark(evidence(proofs=passing, evidence_posted=True))[0], "applied")
         self.assertIsNone(marks.proof_mark(evidence(proofs=passing, evidence_posted=False)))
         self.assertIsNone(marks.proof_mark(evidence(proofs=[dict(passing[0], ok=False)], evidence_posted=True)))

@@ -85,7 +85,7 @@ class JudgeAuthorProofsTest(unittest.TestCase):
              docs_only, "did not run it"),
             (summary(results=[]), docs_only, "did not run it"),
             (summary(results=[{"feature": "prints the report", "kind": "feature", "ok": True, "command": "sh tests/proofs/report.sh"}]),
-             docs_only, "no user flow was published"),
+             docs_only, "no complete proof record was published"),
             (summary(results=[{"feature": "prints the report", "kind": "feature", "ok": True, "command": "true"}]), docs_only,
              "the author ran `true`, but the new row's proof is `sh tests/proofs/report.sh`"),
             (summary(results=[{"feature": "prints the report", "kind": "feature", "ok": False, "command": "sh tests/proofs/report.sh"}]), docs_only,
@@ -144,6 +144,9 @@ class ReviewerPromptTest(unittest.TestCase):
         self.assertIn("posted run in author-evidence.md", text)
         self.assertIn("For every user-visible change", text)
         self.assertIn("audible positive control", text)
+        self.assertIn("Accept any method", text)
+        self.assertIn("For docs check", text)
+        self.assertIn("For tests check", text)
         self.assertIn("author/ and runner/", text)
         self.assertIn("BLOCKER for human verification", text)
 
@@ -195,7 +198,7 @@ class RunnerJudgesTheAuthorsProofTest(SandboxTest):
     def test_an_exit_zero_with_no_evidence_does_not_prove_the_new_feature(self):
         line = self.proof_line(self.open_with_new_row("empty", "true"))
         self.assertIn("skipped", line)
-        self.assertIn("no user flow was published", line)
+        self.assertIn("no complete proof record was published", line)
 
     def test_code_pushed_after_the_posted_run_keeps_it_skipped_and_says_why(self):
         sb = self.sb

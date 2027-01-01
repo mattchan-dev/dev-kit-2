@@ -42,15 +42,35 @@ The summary goes in the changelog. The explanation and optional technical detail
 
 Use plain language. Under **Testing and evidence**, readers can open the author's published proof and the Runner's check results. If the Runner ran feature proofs, it links those too. Show the actual output or link to it for any other testing you mention.
 
-### Show the user flow
+### Show what changed
 
-Run the changed product through the same screen, command or API a user would use. Pick the matching feature with `kit test-drive --feature "name"`. Have its script write `$KIT_EVIDENCE_DIR/journey.txt` as it runs. Put `UI`, `CLI` or `API` on the first line, the action on the second and the observed result below. For CLI start the action with `$ ` and for API use a request like `GET /status`. For UI include a screenshot or video in that feature's folder.
+Choose evidence that would look different if the change failed. Run the project’s own check with `kit test-drive --feature "name"`. The project decides how to exercise the behavior and what to measure. No new proof type needs registering.
 
-Use synthetic data. Name simulated services and check what reached the other end. For a call, include the receiving side in the video or save its synthetic track as `recipient.wav`. Include an allowed signal so silence is meaningful. Media is published without redaction. Review the posted files against the change. Kit checks the journey and media when each command finishes and again when publishing. Kit checks staged captures after Git applies ignore rules and filters. Kit writes its own summary directly so a rule like `*.json` cannot hide it. Each feature can publish up to 256 journey and media files, with 512 total per evidence commit. The reviewer receives files only from expected proof folders. If those folders contain more than 4,096 files and directories combined, Kit rejects the whole listing so reviewers never see a partial run. Added, missing, changed, unreadable or over-limit captures require a fresh run of that feature. For a new row, the Runner checks the actual evidence commit on the PR fork. If it cannot read that commit, the row stays skipped.
+Write three lines in `$KIT_EVIDENCE_DIR/journey.txt` during the run. For example, a project that models motion could record this check.
 
-Keep capture paths within 768 bytes including the feature folder, with at most 255 bytes per name. If a reviewer’s machine cannot save a source’s captures, Kit flags that source as unavailable and leaves its files out of the packet. Reviewers get full steps and media under `author/` and `runner/` in the review folder. They check what the script actually did. If they cannot inspect required evidence, they flag it for human verification.
+```text
+claim=Gravity changes height while horizontal speed stays constant.
+action=Launch from 10 m with velocity (2,-1,0) m/s and record time and position every 0.5 s.
+observed=All three samples matched within 0.001 m. Final position (2,-1,5.1) m.
+```
 
-A passing command without this evidence keeps its test result. The feature proof stays skipped for Owner sign-off. This applies to existing scripts as well as new rows. Property and model checks keep their own rules.
+Save the actual output alongside it in `observations.txt` or include a recording from the run. The script should check the result and fail on a mismatch. A model can export measurements as text while keeping its native files local. Here are the time and three coordinates for that example.
+
+```text
+0.0 0.000 0.000 10.000
+0.5 1.000 -0.500 8.775
+1.0 2.000 -1.000 5.100
+```
+
+Existing `UI`, `CLI` and `API` records still work. Put that label on the first line, the action on the second and the observed result below. CLI actions start with `$ ` and API requests look like `GET /status`. UI records need a screenshot or video. Reviewers check the claim regardless of format. For a visual change show the running product. For a call check the receiving side, including an audible signal to prove the recording works. Use the video’s audio or save the synthetic track as `recipient.wav`.
+
+Use synthetic data. Identify simulated services. Review the evidence before posting. Kit scrubs text and publishes media without redaction. It checks files when the command finishes and again after Git applies ignore rules and filters. Kit writes its own summary directly so a rule like `*.json` cannot hide it.
+
+Each feature can publish up to 256 records and media files, with 512 total per evidence commit. Kit reads only expected proof folders. If those folders contain more than 4,096 files and directories combined, Kit rejects the whole listing. Keep capture paths within 768 bytes including the feature folder, with at most 255 bytes per name. Added, missing, changed, unreadable or over-limit captures require a fresh run of that feature.
+
+For a new row, the Runner checks the evidence commit on the PR fork. If it cannot read that commit, the row stays skipped. Reviewers get the full records in `author/` and `runner/`. If copying a source fails, Kit flags it as unavailable and leaves its files out. A reviewer who cannot verify a required claim flags it for human review.
+
+A passing command keeps its result. A missing feature proof stays skipped for Owner sign-off. For documentation, check the guidance. For a test change, show what failure it catches. If no feature ran, explain that on the PR. Property and formal model checks keep their own rules.
 
 ## Dashboard
 

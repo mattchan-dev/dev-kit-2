@@ -253,7 +253,23 @@ class AutoMergeTest(SandboxTest):
         result = sb.poll()
         self.assertTrue(result["auto_merge"], result)
         self.assertNotIn(number, result["merged"])
-        self.assertIn("no published user flow", json.dumps(result["waiting"]))
+        self.assertIn("no complete proof record", json.dumps(result["waiting"]))
+
+    def test_a_claim_with_no_observations_stays_open_for_the_owner(self):
+        sb = self.sb
+        sb.kit_run(["audit", "--repo", "org/app"], sb.dir, "kit-gatekeeper[bot]")
+        first = self.pr("one", {"app/one.py": "A = 1\n"})
+        sb.poll()
+        sb.approve(first)
+        self.assertIn(first, sb.poll()["merged"])
+        script = 'printf "claim=Beam holds\\naction=Load beam\\nobserved=No bend\\n" > "$KIT_EVIDENCE_DIR/journey.txt"\n'
+        number = self.pr("claim", {"tests/proofs/greet.sh": script})
+        result = sb.poll()
+        self.assertTrue(result["auto_merge"], result)
+        self.assertNotIn(number, result["merged"])
+        self.assertIn("observations.txt", json.dumps(result["waiting"]))
+        sb.approve(number)
+        self.assertIn(number, sb.poll()["merged"])
 
     def test_owner_only_changes_never_auto_merge(self):
         sb = self.sb

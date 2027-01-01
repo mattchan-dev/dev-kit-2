@@ -1,8 +1,8 @@
-# Prove the changed user flow
+# Prove the change a project claims
 
-A command that exits successfully can leave only a test count. The PR then claims a feature works even when nobody used it. Keep the command result and the evidence decision separate.
+The project chooses how to exercise a change and what to measure. Kit checks what ran, which output belongs to it and whether the reviewer can inspect it. The reviewer decides whether that output supports the claim.
 
-- Drive the changed flow through its real interface. Record the action, result, external doubles and any downstream effect. For a UI keep a screenshot or video from the run. For calls check the receiving end, including a positive control for silence. Use synthetic inputs only.
-- Each feature writes journey.txt in its own evidence folder. Start with UI, CLI or API, then the action and observed result on separate lines. Keep text output for commands and requests. The reviewer checks the interaction against the actual change. File checks cannot establish that a test used the right interface or that a recording is genuine.
-- Judge only files kept by the safe copier. Require a matching run and media in the same folder for UI. Repeat this check at publication. A dropped, missing or stale file must never earn the mark. Preserve checks and proof selection, including property and model rows. Existing scripts can still run. Until they supply this evidence, their command result stands and missing feature evidence needs Owner sign-off.
-- Exercise both publication paths, including a new row on an agent branch. Demonstrate the difference with the real kit CLI in a disposable project and inspect the posted PR.
+- For any domain, record the claim, action and observed outcome in journey.txt. Include an independent record from the same run. A project can export any model or measurement as text in observations.txt without registering a new kind of proof. Keep safe publication limits on file formats, paths and sizes.
+- Keep compatibility with existing UI, CLI and API journeys. Show a visual change in the running UI. For call audio verify the receiving end with an audible positive control. Use synthetic data and identify doubles. Avoid requiring a screen for nonvisual behavior.
+- Bind the observation to the journey at command completion, publication, verification of the author's commit and review. Never give credit for a missing or changed measurement. A passing command retains its result. Leave incomplete or inapplicable feature proofs for Owner sign-off, including documentation or test changes with no feature run. Preserve property and formal model checks.
+- Exercise the CLI in a disposable project with a measured 3D trajectory and a conventional command. Check the published PR and the full records delivered to both sides of the review packet. Verify that unsupported inputs stay out of the packet and that removing the observation loses credit.

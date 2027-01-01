@@ -70,9 +70,32 @@ class CollectTest(unittest.TestCase):
 
     def test_interfaces_need_an_action_and_an_outcome(self):
         for text in ("", "UI\nclick", "tests passed", "CLI\nok\n1", "API\npass\n2"):
-            self.assertEqual(proofs.journey_interface(text), "")
+            self.assertEqual(proofs.journey_format(text), "")
         for text in ("UI\nclick\nwelcome", "CLI\n$ kit marks\nskipped", "API\nGET /status\n200 OK"):
-            self.assertEqual(proofs.journey_interface(text), text.splitlines()[0])
+            self.assertEqual(proofs.journey_format(text), text.splitlines()[0])
+
+    def test_project_claims_need_a_checked_result_and_an_output_from_the_same_feature(self):
+        record = b"claim=No mesh gaps\naction=Join the panels\nobserved=Zero open edges"
+        path = os.path.join(self.root, "f")
+        write(os.path.join(path, "journey.txt"), record)
+        write(os.path.join(self.root, "other", "observations.txt"), b"edges 0")
+        self.assertEqual(proofs.journey_snapshot("f", list(self.collect().values())), ("", ""))
+        for data in (b"", b" \n", b"\x00binary"):
+            write(os.path.join(path, "observations.txt"), data)
+            self.assertEqual(proofs.journey_snapshot("f", list(self.collect().values())), ("", ""))
+        write(os.path.join(path, "observations.txt"), b"boundary edges 0\nfaces 156")
+        for missing in (b"claim=No mesh gaps", b"action=Join the panels", b"observed=Zero open edges"):
+            write(os.path.join(path, "journey.txt"), record.replace(missing, missing.split(b"=")[0] + b"= "))
+            self.assertEqual(proofs.journey_snapshot("f", list(self.collect().values())), ("", ""))
+        write(os.path.join(path, "journey.txt"), record)
+        self.assertTrue(proofs.journey_snapshot("f", list(self.collect().values()))[0])
+        write(os.path.join(path, "journey.txt"), b"UI\nopen panel\nvisible")
+        self.assertEqual(proofs.journey_snapshot("f", list(self.collect().values())), ("", ""))
+
+    def test_direct_recording_can_support_a_nonvisual_claim(self):
+        write(os.path.join(self.root, "f", "journey.txt"), b"claim=Tone audible\naction=Play tone\nobserved=440 Hz")
+        write(os.path.join(self.root, "f", "recipient.wav"), b"RIFF" + bytes(4) + b"WAVE" + bytes(64))
+        self.assertTrue(proofs.journey_snapshot("f", list(self.collect().values()))[0])
 
     def test_a_ui_journey_needs_its_own_kept_media_even_after_a_successful_preview(self):
         write(os.path.join(self.root, "f", "journey.txt"), b"UI\nclick\nwelcome")
@@ -202,6 +225,30 @@ class PublishEvidenceTest(unittest.TestCase):
         interface, digest = proofs.journey_snapshot(name, proofs.collect(drop, None, [name]))
         return dict(feature=name, kind="feature", ok=True, evidence_dir=name, command=name, required=True,
                     journey=interface, capture=digest)
+
+    def test_custom_observations_follow_the_command_into_review_and_cannot_be_swapped(self):
+        ws = self.workspace(lambda ref: None)
+        with tempfile.TemporaryDirectory() as drop, tempfile.TemporaryDirectory() as packet:
+            path = os.path.join(drop, "probe", "observations.txt")
+            write(os.path.join(drop, "probe", "journey.txt"), b"claim=Light turns on\naction=Press pad\nobserved=18 lux")
+            write(path, b"t=0 lux=0\nt=1 lux=18\n")
+            results = [self.feature(drop, "probe")]
+            got = proofs.publish_evidence(ws.git_dir, 7, drop, results, "agent", ws.push, head="abc")
+            files = proofs.published_captures(ws.git_dir, got["commit"], ["probe"])
+            verified = proofs.verified_journeys(7, "abc", files)
+            summary = proofs.read_author_summary(proofs.author_summary_line("abc", False, got["commit"], results))
+            self.assertTrue(proofs.judge_author_proofs({"probe": "probe"}, summary, lambda head: [], verified)["probe"][0])
+            review.write_packet(packet, "diff", "rules", "results", "body", author_files=files, runner_files=files)
+            for source in ("author", "runner"):
+                with open(os.path.join(packet, source, "probe", "observations.txt"), "rb") as handle:
+                    self.assertEqual(handle.read(), b"t=0 lux=0\nt=1 lux=18\n")
+            files["probe/observations.txt"] = b"t=1 lux=1"
+            self.assertEqual(proofs.verified_journeys(7, "abc", files), {})
+            del files["probe/observations.txt"]
+            self.assertEqual(proofs.verified_journeys(7, "abc", files), {})
+            write(path, b"t=1 lux=1")
+            proofs.publish_evidence(ws.git_dir, 7, drop, results, "agent", ws.push, head="abc")
+            self.assertEqual(results[0]["journey"], "")
 
     def test_git_excludes_and_filters_cannot_leave_a_false_runner_mark(self):
         for rule, contents in (("exclude", b"*.png\n"), ("attributes", b"*.png text\n")):
