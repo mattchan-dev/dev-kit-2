@@ -44,6 +44,7 @@ import stat
 import sys
 import tempfile
 import time
+import unicodedata
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from kit import errors, github, gitutil, preflight, secretguard
@@ -363,7 +364,11 @@ def read_regular(path: str, limit: int) -> Optional[bytes]:
 
 
 def readable_text(text: str) -> bool:
-    return "\x00" not in text and "\ufffd" not in text and any(c.isprintable() and not c.isspace() for c in text)
+    """Require a letter, number, punctuation or symbol. Blank Braille and Hangul fillers also have those categories."""
+    if "\x00" in text or "\ufffd" in text:
+        return False
+    blanks = "\u2800\u115f\u1160\u3164\uffa0"
+    return any(unicodedata.category(char)[0] in "LNPS" and char not in blanks for char in text)
 
 
 def journey_format(text: str) -> str:

@@ -86,9 +86,10 @@ class CollectTest(unittest.TestCase):
         self.assertEqual(proofs.journey_format("API\nGET /status\x00\n200"), "")
 
     def test_readable_text_accepts_measurements_in_any_language(self):
-        for sample in ("高さ 8.775 m", "零", "0", "↗"):
+        for sample in ("高さ 8.775 m", "零", "0", "↗", "⠓⠊", "한글", "e\u0301", "☀\ufe0f"):
             self.assertTrue(proofs.readable_text(sample))
-        for sample in ("", "\x00x", "\ufffd", "\u3000", "\u200b", "\ufeff\n"):
+        for sample in ("", "\x00x", "\ufffd", "\u3000", "\u200b", "\ufeff\n", "\u0301", "\ufe0f", "\U000e0100",
+                       "\u2800", "\u115f", "\u1160", "\u3164", "\uffa0", "\u2800 \ufe0f\n\u200b"):
             self.assertFalse(proofs.readable_text(sample))
 
     def test_project_claims_need_a_checked_result_and_an_output_from_the_same_feature(self):
@@ -97,7 +98,7 @@ class CollectTest(unittest.TestCase):
         write(os.path.join(path, "journey.txt"), record)
         write(os.path.join(self.root, "other", "observations.txt"), b"edges 0")
         self.assertEqual(proofs.journey_snapshot("f", list(self.collect().values())), ("", ""))
-        for data in (b"", b" \n", b"\x00binary", b"\xff", "\u3000".encode(), "\u200b".encode()):
+        for data in (b"", b" \n", b"\x00binary", b"\xff", "\u3000".encode(), "\u200b".encode(), "\u2800\ufe0f".encode()):
             write(os.path.join(path, "observations.txt"), data)
             self.assertEqual(proofs.journey_snapshot("f", list(self.collect().values())), ("", ""))
         write(os.path.join(path, "observations.txt"), b"boundary edges 0\nfaces 156")
@@ -249,8 +250,11 @@ class PublishEvidenceTest(unittest.TestCase):
         ws = self.workspace(lambda ref: None)
         with tempfile.TemporaryDirectory() as drop:
             rows = []
+            outcomes = {"bad": b"\xff", "nul": b"\x00", "blank": "\u200b".encode(), "empty-cell": "\u2800".encode(),
+                        "selector": "\ufe0f".encode(), "filler": "\u3164".encode(), "mark": "\u0301".encode(),
+                        "ok": "成功".encode(), "braille": "⠓⠊".encode()}
             for kind, action in (("UI", "Tap"), ("CLI", "$ app"), ("API", "GET /")):
-                for case, outcome in (("bad", b"\xff"), ("nul", b"\x00"), ("blank", "\u200b".encode()), ("ok", "成功".encode())):
+                for case, outcome in outcomes.items():
                     folder = kind.lower() + "-" + case
                     write(os.path.join(drop, folder, "journey.txt"), f"{kind}\n{action}\n".encode() + outcome)
                     if kind == "UI":
@@ -260,7 +264,7 @@ class PublishEvidenceTest(unittest.TestCase):
             names = [row["feature"] for row in rows]
             files = proofs.published_captures(ws.git_dir, got["commit"], names)
             verified = proofs.verified_journeys(7, "abc", files, names)
-            self.assertEqual(sorted(verified), ["api-ok", "cli-ok", "ui-ok"])
+            self.assertEqual(sorted(verified), ["api-braille", "api-ok", "cli-braille", "cli-ok", "ui-braille", "ui-ok"])
             for row in rows:
                 evidence = marks.Evidence()
                 evidence.proofs, evidence.evidence_posted = [row], True
