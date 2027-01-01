@@ -86,16 +86,18 @@ def history(policy, comments):
     intent = question = approval = None
     pending, reports = set(), {}
     for comment in comments:
-        if not intact(comment):
-            continue
         body = comment["body"]
-        if comment["author"] == policy.role_login("agent") and body.startswith(INTENT):
+        if comment["author"] == policy.role_login("agent") and (body.startswith(INTENT) or not intact(comment)):
             if not pending:
-                intent, question, approval = comment, None, None
+                intent = comment if intact(comment) else None
+                question = approval = None
         elif intent and comment["author"] == app(policy) and body.startswith(QUESTION % intent["id"]):
-            if not question or body != question["body"]:
+            if not intact(comment):
+                if not approval:
+                    question = None
+            elif not question or body != question["body"]:
                 question, approval = comment, None
-        elif question and not approval and comment["author"] == policy.role_login("owner"):
+        elif question and not approval and comment["author"] == policy.role_login("owner") and intact(comment):
             answer = body.strip()
             if re.fullmatch(r"kit enroll yes " + DIGEST + r"(?:\nkit acknowledge release-audit " + DIGEST + ")?", answer) \
                     and question["body"].endswith("\n```\n" + answer + "\n```"):

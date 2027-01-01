@@ -211,6 +211,21 @@ class EnrollmentTest(SandboxTest):
             history.append(dict(self.comments()[3], id=len(history) + 1, body=first_answer))
             self.assertEqual(enrollment.confirmed(self.policy, history).option("release-repos"), ",".join(sorted(names)))
 
+    def test_editing_a_replacement_never_revives_the_superseded_question(self):
+        self.propose()
+        answer = self.prepare()
+        question = self.comments()[-1]["id"]
+        replacement = enrollment.Request(NEW, "f"*40, "wsl-a").body()
+        later = self.agent.add_comment(REPO, self.issue, replacement)
+        reply = self.owner.add_comment(REPO, self.issue, answer)
+        record = dict(enrollment=answer.split()[-1], question=question, approval=reply, warning="", acknowledgment="")
+        for body in (replacement + " edited", "marker removed"):
+            self.agent.edit_own_comment(REPO, later, body)
+            self.assertIsNone(enrollment.probe(self.machine, self.gh, self.policy))
+            self.assertIsNone(enrollment.history(self.policy, self.comments()).approval)
+            with mock.patch.object(releasehost, "public", side_effect=self.public), self.assertRaises(errors.KitError):
+                releasehost.confirm_membership(self.policy, self.machine, record)
+
     def test_approval_and_first_write_during_a_stale_proposal(self):
         self.propose()
         answer = self.prepare()
