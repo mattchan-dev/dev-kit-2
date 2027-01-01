@@ -427,6 +427,8 @@ class CommandAndScheduleTest(unittest.TestCase):
 
 
 class EvidenceTest(unittest.TestCase):
+    revision = dict(base="base", pr_head="tip")
+
     def test_signed_rerun_replaces_the_old_warning_only_for_the_checked_revision(self):
         ws = mock.Mock()
         ws.show.return_value = None
@@ -445,7 +447,7 @@ class EvidenceTest(unittest.TestCase):
 
     def test_edited_result_links_need_the_same_bot_id_and_complete_history(self):
         gh = github.RealGitHub(None, "runner")
-        record = dict(base="base", pr_head="tip")
+        record = self.revision
         author = dict(login="runner[bot]", node_id="bot-id", type="Bot")
         rest = dict(user=author, node_id="comment", created_at="before", updated_at="after", body="result")
         bot = dict(__typename="Bot", id="bot-id", login="runner")
@@ -453,12 +455,19 @@ class EvidenceTest(unittest.TestCase):
         def links(editor, more=False):
             edits = [dict(editor=e, editedAt=str(i), diff="result") for i, e in enumerate((bot, editor, bot))]
             node = dict(userContentEdits=dict(nodes=edits, pageInfo=dict(hasNextPage=more)))
-            report = dict(author=author["login"], id=3, edited=True, body=runner.STATUS_MARKER + "\n" + proofs.result_stamp(record))
-            with mock.patch.object(gh, "_call", side_effect=[rest, dict(data=dict(node=node))]):
-                comments = doors.mark_tampered(gh, "org/app", [report])
+            reports = [dict(author=author["login"], id=i, edited=True, body=marker + "\n" + proofs.result_stamp(record))
+                       for i, marker in enumerate((runner.STATUS_MARKER, runner.EVIDENCE_MARKER), 3)]
+            with mock.patch.object(gh, "_call", side_effect=[rest, dict(data=dict(node=node))] * len(reports)):
+                comments = doors.mark_tampered(gh, "org/app", reports)
             return proofs.runner_results("org/app", gh.login, 1, record, comments)
 
-        self.assertIn("issuecomment-3", links(bot))
+        shown = links(bot)
+        self.assertIn("issuecomment-3", shown)
+        self.assertIn("issuecomment-4", shown)
+        foreign = links(dict(__typename="User", login="someone"))
+        self.assertEqual(foreign, "")
+        self.observations = ("GitHub fixture, head %s on base %s\nREST %s, GraphQL %s, same Bot ID\n%s\nAfter a foreign edit, links shown: %d"
+                             % (record["pr_head"], record["base"], author["login"], bot["login"], shown, foreign.count("issuecomment")))
         for other in (None, dict(bot, id=""), dict(bot, login="runner[bot]", id="other"), dict(bot, __typename="User")):
             self.assertEqual(links(other), "")
         self.assertEqual(links(bot, more=True), "")

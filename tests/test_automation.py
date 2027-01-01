@@ -102,6 +102,11 @@ class ScheduledRunsTest(SandboxTest):
         self.assertIn("proofs", issue["body"])
         self.assertIn('feature "greets the user": FAILS', issue["body"])
         self.assertNotIn('feature "earlier', issue["body"])
+        with open(os.path.join(sb.dir, "hosts", "wsl-a", "state", "org_app", "state.json")) as handle:
+            history = json.load(handle)["proof_history"]
+        self.assertEqual([row["ok"] for row in history[:7]], [True] * 6 + [False])
+        rows = ["%s: %s" % (row["feature"], "passed" if row["ok"] else "failed") for row in history[:7]]
+        self.observations = "\n".join(["$ kit runner nightly --repo org/app", *rows, nightly["line"], issue["body"]])
         self.assertFalse(self.gk("runner", "nightly")["ok"])
 
 

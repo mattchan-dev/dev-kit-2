@@ -504,9 +504,11 @@ class PublishEvidenceTest(unittest.TestCase):
         policy = "role agent github=agent\n"
         config = settings.load_text(policy)
         ws.show = lambda rev, path: policy if rev == "base" else policy + 'feature "app" proof="app"\n'
+        with open(os.path.join(harness.ROOT, "tests/fixtures/demo-repo.png"), "rb") as fixture:
+            screenshot = fixture.read()
         with tempfile.TemporaryDirectory() as drop:
-            write(os.path.join(drop, "app", "journey.txt"), b"UI\nopen panel\nvisible")
-            write(os.path.join(drop, "app", "panel.png"), harness.PIXEL_PNG)
+            write(os.path.join(drop, "app", "journey.txt"), b"UI\nopen the demo repo view\nPR 7 shows passed, certified")
+            write(os.path.join(drop, "app", "panel.png"), screenshot)
             results = [self.feature(drop, "app")]
             head = runner.publish_evidence(ws, 7, drop, results)["commit"]
             commit = proofs.publish_evidence(ws.git_dir, 7, drop, results, "agent", ws.push, head=head)["commit"]
@@ -537,10 +539,15 @@ class PublishEvidenceTest(unittest.TestCase):
             with tempfile.TemporaryDirectory() as packet:
                 review.write_packet(packet, "diff", "rules", evidence, "body", author_evidence=text, author_files=captures)
                 with open(os.path.join(packet, "author/app/panel.png"), "rb") as image:
-                    self.assertEqual(image.read(), harness.PIXEL_PNG)
+                    self.recovered_image = image.read()
+                self.assertEqual(self.recovered_image, screenshot)
+                with open(os.path.join(packet, "author-evidence.md"), encoding="utf-8") as index:
+                    self.observations = "Private fork simulation, reviewer received author/app/panel.png (demo repo screenshot)\n" + index.read()
                 self.assertFalse(os.path.exists(os.path.join(packet, "runner")))
             self.assertEqual(sum("/trees/" in path for path in requests), 1)
-            self.assertFalse(runner.judge_new_feature_rows(ws, pr, head, author)["app"][0])
+            credit, reason = runner.judge_new_feature_rows(ws, pr, head, author)["app"]
+            self.assertFalse(credit)
+            self.observations += "New feature credit after recovery: %s (%s)" % (credit, reason)
             files["app/journey.txt"] = b"UI\nopen other panel\nvisible"
             text, captures = runner.author_review_inputs(ws, pr, config, author)
             self.assertIn("no verified capture", text)

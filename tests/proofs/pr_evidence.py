@@ -9,6 +9,9 @@ import tempfile
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from harness import Sandbox, git
+from test_agent_wake import EvidenceTest
+from test_automation import ScheduledRunsTest
+from test_proof_safety import PublishEvidenceTest
 
 from kit import proofs
 
@@ -56,20 +59,21 @@ def command_log(args, proc) -> str:
 REVIEWER = """#!/bin/sh
 set -e
 cat > /dev/null
-grep -F 'Runner full check passed (signed) for head ' pr.md >> "$0.packet"
+grep -F 'Runner full check passed (signed) for head ' pr.md > "$0.pending"
 if grep -Fq 'No Runner results are available' pr.md; then exit 1; fi
 for source in author runner; do
   file="$source/greets-the-user/journey.txt"
   grep -qx 'hello again' "$file"
-  echo "$file" >> "$0.packet"
-  cat "$file" >> "$0.packet"
+  echo "$file" >> "$0.pending"
+  cat "$file" >> "$0.pending"
   grep -q '^claim=Gravity' "$source/predicts-flight/journey.txt"
-  cat "$source/predicts-flight/journey.txt" >> "$0.packet"
+  cat "$source/predicts-flight/journey.txt" >> "$0.pending"
   samples="$source/predicts-flight/observations.txt"
   grep -Fxq '0.5 1.000 -0.500 8.775' "$samples"
-  echo "$samples" >> "$0.packet"
-  cat "$samples" >> "$0.packet"
+  echo "$samples" >> "$0.pending"
+  cat "$samples" >> "$0.pending"
 done
+mv "$0.pending" "$0.packet"
 printf '{"session_id":"reader","result":"## Implementation review\\\\nRead greetings and positions from both runs\\\\n## Design review\\\\nCLI\\\\nVERDICT: approve"}\\n'
 """
 
@@ -134,16 +138,28 @@ def drive(reviewer: str) -> int:
         posted = sb.fake("agent").get_pr("org/app", number)["body"]
         save(evidence, "pr-body.md", posted)
         lines = [line for text in (before, posted) for line in text.splitlines() if "Feature proof with evidence:" in line]
-        save(evidence, "journey.txt", "CLI\n" + command_log(pr_args, first) + "\n" + lines[0] + "\n" +
-             command_log(drive_args, drive) + command_log(pr_args, opened) + "\n" + lines[-1] + "\n")
         sb.fake("agent").update_pr("org/app", number, body=proofs.with_runner_results(posted, "No Runner results are available for this revision."))
-        sb.poll()
-        if not os.path.isfile(reviewer + ".packet"):
+        poll = sb.poll()
+        approved = any(pr["pr"] == number and pr["ok"] and "test: approve" in pr["reviews"] for pr in poll.get("prs", []))
+        if not approved or not os.path.isfile(reviewer + ".packet"):
             print("The local reviewer double could not read both journeys from its packet")
             return 1
         with open(reviewer + ".packet", encoding="utf-8") as packet:
             observed = packet.read()
         save(evidence, "review-packet.txt", observed)
+        save(evidence, "journey.txt", "CLI\n" + command_log(pr_args, first) + "\n" + lines[0] + "\n" +
+             command_log(drive_args, drive) + command_log(pr_args, opened) + "\n" + lines[-1] +
+             "\n$ kit runner poll --repo org/app\nReviewer input from the simulated PR:\n" + observed)
+        links = EvidenceTest("test_edited_result_links_need_the_same_bot_id_and_complete_history")
+        current = sb.fake("agent").get_pr("org/app", number)
+        links.revision = dict(base=current["base_sha"], pr_head=current["head_sha"])
+        fork = PublishEvidenceTest("test_private_fork_snapshot_reaches_only_review_and_never_earns_a_mark")
+        nightly = ScheduledRunsTest("test_a_failing_nightly_is_reported")
+        for case in (links, fork, nightly):
+            case.debug()
+        save(evidence, "observations.txt", "\n\n".join([links.observations, fork.observations, nightly.observations]))
+        with open(os.path.join(evidence, "panel.png"), "wb") as image:
+            image.write(fork.recovered_image)
         problems = []
         if observed.count("0.5 1.000 -0.500 8.775") != 2 or "predicts-flight/observations.txt" not in files:
             problems.append("expected measured positions from the author and Runner in the review packet")
