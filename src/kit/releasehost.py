@@ -336,7 +336,8 @@ def confirm_membership(policy, machine, record):
     require(intent and enrollment.intact(intent), "missing intact enrollment request")
     decision = enrollment.decision_for(policy, machine, intent, record["warning"], record["acknowledgment"])
     question, approval = enrollment.replies(decision, policy, comments)
-    require(question and approval and (question, approval) == (record["question"], record["approval"])
+    require(question and approval and enrollment.history(policy, comments).started
+            and (question, approval) == (record["question"], record["approval"])
             and decision.identity == record["enrollment"], "enrollment approval changed")
     require(machine.name() == decision.project.primary or enrollment.primary_registered(decision, policy, comments, approval),
             "waiting for primary registration")

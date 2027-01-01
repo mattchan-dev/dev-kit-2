@@ -206,6 +206,8 @@ class EnrollmentTest(SandboxTest):
                 history.append(dict(first[1], id=len(history) + 1, body=decision.question()))
             reply = first_answer if addition == NEW else decision.answer()
             history.append(dict(self.comments()[3], id=len(history) + 1, body=reply))
+            start = enrollment.start_text(history[-3]["id"], history[-2]["id"], history[-1]["id"])
+            history.append(dict(first[1], id=len(history) + 1, body=start))
             names.append(addition)
             for computer in ("wsl-a", "wsl-b"):
                 with self.assertRaisesRegex(errors.KitError, computer):
@@ -253,6 +255,41 @@ class EnrollmentTest(SandboxTest):
         later_question = enrollment.decision_for(self.policy, self.machine, retry, "", "").question()
         still_approved = remaining[:2] + [remaining[-1], dict(remaining[-2], id=reply + 2, body=later_question)]
         self.assertEqual(enrollment.history(self.policy, still_approved).approval["id"], reply)
+
+    def test_delayed_question_cannot_split_the_hosts_after_a_verified_start(self):
+        self.propose()
+        answer = self.prepare()
+        replacement = enrollment.Request(NEW, "f"*40, "wsl-b")
+        later = self.agent.add_comment(REPO, self.issue, replacement.body())
+        delayed = enrollment.decision_for(self.policy, self.machine, self.comments()[-1], "", "")
+        self.owner.add_comment(REPO, self.issue, answer)
+        read = self.gh.list_comments
+
+        def after_deletion(repo, issue):
+            return [c for c in read(repo, issue) if c["id"] != later]
+
+        with mock.patch.object(self.gh, "list_comments", side_effect=after_deletion), \
+                mock.patch.object(releasehost, "public", side_effect=self.public), mock.patch.object(releasehost, "reconcile_jobs"):
+            for name in self.sb.hosts:
+                with mock.patch.dict(os.environ, self.sb.env(GATEKEEPER, name), clear=True):
+                    machine = host.load()
+                    record = releasehost.probe(machine, self.gh, self.policy)
+                    self.assertEqual(record["enrollment"], answer.split()[-1])
+                    if name == "wsl-a":
+                        page = self.public(REPO, "/issues/%d/comments?per_page=100&page=1" % self.issue)
+                        with mock.patch.object(releasehost, "public", return_value=page[:-1]), self.assertRaises(errors.KitError):
+                            releasehost.confirm_membership(self.policy, machine, record)
+                    with mock.patch.object(releasehost, "enrolled_probe", return_value=record):
+                        releasehost.install_membership(self.policy, machine, record, None)
+                    if name == "wsl-a":
+                        self.gh.add_comment(REPO, self.issue, delayed.question())
+                    active = host.load()
+                    self.assertEqual(active.repos()[-1].opts["enrolled"], record["enrollment"])
+                    workspace = runner.Workspace(NEW, self.gh, active)
+                    hosts.register(workspace.git_dir, name, sys.platform, self.gh.git_env())
+                    enrollment.probe(active, self.gh, enrollment.local_policy(active, self.policy))
+            self.assertEqual(sum("kit:enroll-start" in c["body"] for c in self.comments()), 1)
+            self.assertEqual(enrollment.confirmed(self.policy, self.comments()).option("release-repos"), ",".join(CURRENT + [NEW]))
 
     def test_approval_and_first_write_during_a_stale_proposal(self):
         self.propose()

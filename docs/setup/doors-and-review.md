@@ -61,7 +61,7 @@ Once all initial pins merge, the administrator updates the launcher and applies 
 
 Run `kit setup enroll --repo my-org/my-app --primary mac` as the Agent from the Kit source worktree. The public issue will include the project name, commit, primary computer, other computers, current Kit checksum and any permission warning. Review those details before replying as Owner with the exact block. Only enroll projects trusted to run on these computers.
 
-Enroll one project at a time. Keep the new project's main branch at the requested commit until every computer reports registration. Before approval, repeat the command if main moves. After approval, the request stays fixed while the primary registers and other computers follow. Offline computers retry automatically. If main changes or computers cannot verify the same decision, have the administrator reconcile the registrations before releasing. The next `kit release` needs its own approval for the updated list. Earlier approvals keep their original scope.
+Enroll one project at a time. Keep the new project's main branch at the requested commit until every computer reports registration. Before approval, repeat the command if main moves. After approval, the primary records the start of registration in the issue. Every updater verifies that record before writing. A late question cannot switch computers to a different request. Offline computers retry automatically. If main changes or computers cannot verify the same decision, have the administrator reconcile the registrations before releasing. The next `kit release` needs its own approval for the updated list. Earlier approvals keep their original scope.
 
 ### Releasing the kit (the release-tag door)
 

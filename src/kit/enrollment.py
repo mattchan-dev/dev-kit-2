@@ -78,58 +78,58 @@ class History(NamedTuple):
     intent: dict
     question: dict
     approval: dict
+    started: bool
     pending: set
     reports: dict
 
 
-def timeline(policy, comments):
-    """A surviving question dates a missing request by its original ID, even if the question arrived late."""
-    present = {c["id"] for c in comments}
-    referenced = {int(match[1]) for c in comments if c["author"] == app(policy) and (match := QUESTION_ID.match(c["body"]))}
-    missing = sorted(referenced - present, reverse=True)
-    for comment in comments:
-        while missing and missing[-1] < comment["id"]:
-            missing.pop()
-            yield None
-        yield comment
+def start_text(intent, question, approval):
+    return ("<!-- kit:enroll-start %d %d %d -->\nRegistering the project approved in comment %d."
+            % (intent, question, approval, approval))
 
 
 def history(policy, comments):
-    """Once approved, finish the same registration even if another Agent already started posting."""
+    """Replay in order. A verified start fixes the decision before any computer can write its row."""
     intent = question = approval = None
+    started = False
     computers = set(policy.option("release-hosts").split(","))
     pending, reports = set(), {}
-    for comment in timeline(policy, comments):
-        if comment is None:
-            if not pending:
-                intent = question = approval = None
-            continue
+    for comment in comments:
         body = comment["body"]
-        if comment["author"] == policy.role_login("agent") and (body.startswith(INTENT) or not intact(comment)):
+        author = comment["author"]
+        if author == policy.role_login("agent") and (body.startswith(INTENT) or not intact(comment)):
             if not pending:
                 intent = comment if intact(comment) else None
                 question = approval = None
-        elif intent and comment["author"] == app(policy) and body.startswith(QUESTION % intent["id"]):
-            if approval and pending != computers:
+                started = False
+        elif intent and author == app(policy) and (marker := QUESTION_ID.match(body)):
+            request_id = int(marker[1])
+            if request_id > intent["id"] and not started and (not approval or request_id < approval["id"]):
+                intent = question = approval = None
+                pending.clear()
+            elif request_id != intent["id"] or (approval and pending != computers):
                 continue
-            if not intact(comment):
+            elif not intact(comment):
                 if not approval:
                     question = None
             elif not question or body != question["body"]:
                 question, approval = comment, None
+                started = False
                 pending.clear()
-        elif question and not approval and comment["author"] == policy.role_login("owner") and intact(comment):
+        elif question and not approval and author == policy.role_login("owner") and intact(comment):
             answer = body.strip()
             if re.fullmatch(r"kit enroll yes " + DIGEST + r"(?:\nkit acknowledge release-audit " + DIGEST + ")?", answer) \
                     and question["body"].endswith("\n```\n" + answer + "\n```"):
                 approval = comment
                 pending = computers.copy()
+        elif approval and author == app(policy) and intact(comment) and body == start_text(intent["id"], question["id"], approval["id"]):
+            started = True
         report = receipt(policy, comment)
-        if report and approval and report[1] == approval["body"].split()[3]:
+        if report and started and report[1] == approval["body"].split()[3]:
             name, _, projects = report
             reports[name] = projects
             pending.discard(name)
-    return History(intent, question, approval, pending, reports)
+    return History(intent, question, approval, started, pending, reports)
 
 
 def confirmed(policy, comments, proposing=None):
@@ -316,11 +316,18 @@ def probe(machine, gh, policy):
         return None
     active = check_project(machine, gh, decision)
     if not question:
-        gh.add_comment(source, issue, decision.question())
+        if latest(policy, gh.list_comments(source, issue)) == intent:
+            gh.add_comment(source, issue, decision.question())
         return None
     if machine.name() != project.primary and not (active and primary_registered(decision, policy, comments, approval)):
         return {}
     releasehost.reconcile_jobs(repair=False)
+    if not history(policy, comments).started:
+        require(machine.name() == project.primary, "waiting for the primary to start registration")
+        gh.add_comment(source, issue, start_text(intent["id"], question, approval))
+        fresh = gh.list_comments(source, issue)
+        require(history(policy, fresh).started and replies(decision, policy, fresh) == (question, approval),
+                "enrollment approval changed before registration")
     return dict(enrollment=decision.identity, warning=decision.warning, acknowledgment=decision.acknowledgment,
                 question=question, approval=approval)
 
