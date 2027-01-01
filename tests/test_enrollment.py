@@ -241,11 +241,18 @@ class EnrollmentTest(SandboxTest):
         reply = self.owner.add_comment(REPO, self.issue, answer)
         record = dict(enrollment=answer.split()[-1], question=question, approval=reply, warning="", acknowledgment="")
         remaining = [c for c in self.comments() if c["id"] != later]
-        with mock.patch.object(self.gh, "list_comments", return_value=remaining):
-            self.assertIsNone(enrollment.probe(self.machine, self.gh, self.policy))
-            self.assertIsNone(enrollment.history(self.policy, remaining).approval)
-            with mock.patch.object(releasehost, "public", side_effect=self.public), self.assertRaises(errors.KitError):
-                releasehost.confirm_membership(self.policy, self.machine, record)
+        delayed = remaining[:2] + [remaining[-1], dict(remaining[-2], id=reply + 1)]
+        for messages in (remaining, delayed):
+            with self.subTest(order=[c["id"] for c in messages]), mock.patch.object(self.gh, "list_comments", return_value=messages):
+                self.assertIsNone(enrollment.probe(self.machine, self.gh, self.policy))
+                self.assertIsNone(enrollment.history(self.policy, messages).approval)
+                with mock.patch.object(releasehost, "public", side_effect=self.public), self.assertRaises(errors.KitError):
+                    releasehost.confirm_membership(self.policy, self.machine, record)
+        after_approval = replacement._replace(primary="wsl-b")
+        retry = dict(self.comments()[2], id=reply + 1, body=after_approval.body())
+        later_question = enrollment.decision_for(self.policy, self.machine, retry, "", "").question()
+        still_approved = remaining[:2] + [remaining[-1], dict(remaining[-2], id=reply + 2, body=later_question)]
+        self.assertEqual(enrollment.history(self.policy, still_approved).approval["id"], reply)
 
     def test_approval_and_first_write_during_a_stale_proposal(self):
         self.propose()

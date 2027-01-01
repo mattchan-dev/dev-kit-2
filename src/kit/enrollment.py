@@ -82,24 +82,37 @@ class History(NamedTuple):
     reports: dict
 
 
+def timeline(policy, comments):
+    """A surviving question dates a missing request by its original ID, even if the question arrived late."""
+    present = {c["id"] for c in comments}
+    referenced = {int(match[1]) for c in comments if c["author"] == app(policy) and (match := QUESTION_ID.match(c["body"]))}
+    missing = sorted(referenced - present, reverse=True)
+    for comment in comments:
+        while missing and missing[-1] < comment["id"]:
+            missing.pop()
+            yield None
+        yield comment
+
+
 def history(policy, comments):
     """Once approved, finish the same registration even if another Agent already started posting."""
     intent = question = approval = None
     computers = set(policy.option("release-hosts").split(","))
     pending, reports = set(), {}
-    for comment in comments:
+    for comment in timeline(policy, comments):
+        if comment is None:
+            if not pending:
+                intent = question = approval = None
+            continue
         body = comment["body"]
         if comment["author"] == policy.role_login("agent") and (body.startswith(INTENT) or not intact(comment)):
             if not pending:
                 intent = comment if intact(comment) else None
                 question = approval = None
-        elif intent and comment["author"] == app(policy) and (marker := QUESTION_ID.match(body)):
-            request_id = int(marker[1])
-            if request_id > intent["id"] and not pending:
-                intent = question = approval = None
-            elif request_id != intent["id"] or (approval and pending != computers):
+        elif intent and comment["author"] == app(policy) and body.startswith(QUESTION % intent["id"]):
+            if approval and pending != computers:
                 continue
-            elif not intact(comment):
+            if not intact(comment):
                 if not approval:
                     question = None
             elif not question or body != question["body"]:
