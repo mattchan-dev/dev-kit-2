@@ -51,6 +51,13 @@ def streaming_webm():
     return bytes(data), block
 
 
+def empty_visual_files():
+    def box(kind, payload):
+        return (len(payload) + 8).to_bytes(4, "big") + kind + payload
+    movie = box(b"ftyp", b"isom" + bytes(4)) + box(b"moov", b"vide") + box(b"mdat", b"x")
+    return {"gif": b"GIF89a" + bytes(7) + b"," + bytes(14) + b";", "mp4": movie, "mov": movie}
+
+
 class MultiLineScrubTest(unittest.TestCase):
     def test_a_multi_line_key_in_proof_output_is_redacted_whole_even_when_the_tail_cuts_its_first_line(self):
         sett = settings.load_text('feature "leaks"  proof="true"\n')
@@ -107,6 +114,40 @@ class CollectTest(unittest.TestCase):
             self.assertTrue(proofs.visual_capture(name, data), name)
             for cut in (12, len(data) // 2, len(data) - 1):
                 self.assertFalse(proofs.visual_capture(name, data[:cut]), (name, cut))
+
+    def test_gif_needs_a_complete_image_and_data_blocks(self):
+        data = blue_frame("gif")
+        image = data.rindex(b"\x2c\x00\x00\x00\x00\x10\x00\x10\x00")
+        for broken in (empty_visual_files()["gif"], data[:image] + b";",
+                       data[:image + 5] + bytes(2) + data[image + 7:],
+                       data[:image + 11] + b"\x00;", data[:-4] + b"\x00;",
+                       data[:-1] + b"\x21\xfe\xff\x00;", data[:-1] + data[image:-5] + b"\x00;"):
+            self.assertFalse(proofs.visual_capture("preview.gif", broken))
+        self.assertTrue(proofs.visual_capture("preview.gif", data[:-1] + data[image:]))
+
+    def test_movie_needs_a_video_sample_in_media_data(self):
+        for ext in ("mp4", "mov"):
+            name = "recording." + ext
+            data = blue_frame(ext)
+            offset = data.index(b"stco") + 12
+            size = data.index(b"stsz") + 8
+            for broken in (empty_visual_files()[ext], data.replace(b"trak", b"free"),
+                           data.replace(b"hdlr", b"free"), data.replace(b"vide", b"soun"),
+                           data.replace(b"stsd", b"free"), data.replace(b"stsc", b"free"),
+                           data[:offset] + bytes(4) + data[offset + 4:],
+                           data[:size] + (len(data) + 1).to_bytes(4, "big") + data[size + 4:]):
+                self.assertFalse(proofs.visual_capture(name, broken))
+
+    def test_fragmented_movie_needs_a_complete_run_on_the_video_track(self):
+        data = blue_frame("fragmented.mp4")
+        self.assertTrue(proofs.visual_capture("stream.mp4", data))
+        header, run = data.index(b"tfhd"), data.index(b"trun")
+        for index, value in ((header + 8, 2), (header + 16, 0), (header + 16, 21),
+                             (run + 8, 0), (run + 8, 0xffffffff), (run + 12, 0)):
+            changed = data[:index] + value.to_bytes(4, "big") + data[index + 4:]
+            self.assertFalse(proofs.visual_capture("stream.mp4", changed), (index, value))
+        for kind in (b"moof", b"tfhd", b"trun", b"mdat"):
+            self.assertFalse(proofs.visual_capture("stream.mp4", data.replace(kind, b"free")))
 
     def test_jpeg_needs_a_frame_and_nonempty_scans(self):
         data = blue_frame("jpg")
@@ -332,6 +373,7 @@ class PublishEvidenceTest(unittest.TestCase):
                     ("image", "screen.png", harness.PIXEL_PNG, harness.PIXEL_PNG[:12]),
                     ("jpeg", "screen.jpg", blue_frame("jpg"), b"\xff\xd8\xff\xda\xff\xd9"),
                     ("video", "screen.webm", recording, recording[:block + 8]),
+                    *((ext, "screen." + ext, blue_frame(ext), empty) for ext, empty in empty_visual_files().items()),
                     ("audio", "recipient.wav", sample_wav(), sample_wav()[:12])):
                 journey = (b"UI\nShow pixel\nVisible" if stem != "audio" else
                            b"claim=Signal\naction=Record\nobserved=16 samples")
@@ -344,7 +386,7 @@ class PublishEvidenceTest(unittest.TestCase):
             got = proofs.publish_evidence(ws.git_dir, 7, drop, rows, "agent", ws.push, head="abc")
             published = proofs.published_captures(ws.git_dir, got["commit"], names)
             self.assertEqual(sorted(proofs.verified_journeys(7, "abc", published, names)),
-                             ["audio-full", "image-full", "jpeg-full", "video-full"])
+                             sorted(name for name in names if name.endswith("-full")))
             for row in rows:
                 evidence = marks.Evidence()
                 evidence.proofs, evidence.evidence_posted = [row], True
@@ -517,8 +559,39 @@ class PublishEvidenceTest(unittest.TestCase):
             del files["probe/observations.txt"]
             self.assertEqual(proofs.verified_journeys(7, "abc", files, ["probe"]), {})
             write(path, b"t=1 lux=1")
-            proofs.publish_evidence(ws.git_dir, 7, drop, results, "agent", ws.push, head="abc")
+            write(os.path.join(drop, "control", "journey.txt"), b"CLI\n$ read lamp\non")
+            results.append(self.feature(drop, "control"))
+            head = got["commit"]
+            got = runner.publish_evidence(ws, 7, drop, results, head)
             self.assertEqual(results[0]["journey"], "")
+            names = ["probe", "control"]
+            files = proofs.published_captures(ws.git_dir, got["commit"], names)
+            self.assertEqual(files["probe/observations.txt"], b"t=1 lux=1")
+            summary = proofs.read_author_summary(proofs.author_summary_line(head, False, got["commit"], results))
+            author = runner.AuthorRun("quoted replacement t=1 lux=1", summary, files, {})
+            config = settings.load_text('feature "probe" proof="probe"\nfeature "control" proof="control"\n')
+            pr = {"number": 7, "head_sha": head}
+            record = {"proofs": results, "evidence": got}
+            evidence, runner_files, author_text, author_files = runner.review_inputs(ws, pr, record, config, author)
+            with tempfile.TemporaryDirectory() as checked:
+                review.write_packet(checked, "diff", "rules", evidence, "body", author_evidence=author_text,
+                                    author_files=author_files, runner_files=runner_files)
+                for source, report in (("runner", "evidence.md"), ("author", "author-evidence.md")):
+                    self.assertEqual(os.listdir(os.path.join(checked, source)), ["control"])
+                    with open(os.path.join(checked, report)) as handle:
+                        text = handle.read()
+                    self.assertIn("probe has no verified capture", text)
+                    self.assertNotIn("lux=1", text)
+            comment = proofs.render_evidence(results, got["files"], str, lambda path: files[path].decode(), "", "host")
+            self.assertNotIn("lux=1", comment)
+            self.assertIn("read lamp", comment)
+            summary["dirty"] = True
+            self.assertFalse(runner.review_inputs(ws, pr, record, config, author)[3])
+            summary["dirty"] = False
+            summary["results"][1]["capture"] = "replaced"
+            self.assertFalse(runner.review_inputs(ws, pr, record, config, author)[3])
+            results[1]["capture"] = "replaced"
+            self.assertFalse(runner.review_inputs(ws, pr, record, config, author)[1])
 
     def test_git_excludes_and_filters_cannot_leave_a_false_runner_mark(self):
         for rule, contents in (("exclude", b"*.png\n"), ("attributes", b"*.png text\n")):
@@ -549,6 +622,34 @@ class PublishEvidenceTest(unittest.TestCase):
             self.assertEqual(self.feature(drop, "app")["journey"], "UI")
             write(os.path.join(drop, "app", "extra.png"), b"invalid")
             self.assertEqual(self.feature(drop, "app")["journey"], "")
+
+    def test_linked_capture_disqualifies_only_its_own_feature_at_completion_and_publication(self):
+        ws = self.workspace(lambda ref: None)
+        names = ["app", "other"]
+        config = settings.load_text('feature "app" proof="app"\nfeature "other" proof="other"\n')
+        for target in ("missing", "screen.png", ".folder"):
+            for stage in ("command", "publication"):
+                with self.subTest(target=target, stage=stage), tempfile.TemporaryDirectory() as drop:
+                    link = os.path.join(drop, "app", "extra.png")
+                    def run(line, label):
+                        folder = os.path.join(drop, label.split()[1])
+                        write(os.path.join(folder, "journey.txt"), b"UI\nOpen\nVisible")
+                        write(os.path.join(folder, "screen.png"), harness.PIXEL_PNG)
+                        if label == "proof app":
+                            os.mkdir(os.path.join(folder, ".folder"))
+                            if stage == "command":
+                                os.symlink(target, link)
+                        return 0, ""
+                    rows = proofs.run_all(config, run, drop, [])
+                    self.assertEqual([r["journey"] for r in rows], ["" if stage == "command" else "UI", "UI"])
+                    if stage == "publication":
+                        os.symlink(target, link)
+                    got = proofs.publish_evidence(ws.git_dir, 7, drop, rows, "agent", ws.push, head="abc")
+                    self.assertTrue(any(f["path"] == "app/extra.png" and f.get("dropped") for f in got["files"]))
+                    files = proofs.published_captures(ws.git_dir, got["commit"], names)
+                    self.assertNotIn("app/extra.png", files)
+                    self.assertEqual([r["journey"] for r in rows], ["", "UI"])
+                    self.assertEqual(proofs.verified_journeys(7, "abc", files, names), {"other": ("other", "UI")})
 
     @mock.patch.object(proofs, "MAX_FILE", 64)
     def test_a_summary_the_reader_cannot_accept_is_never_pushed(self):

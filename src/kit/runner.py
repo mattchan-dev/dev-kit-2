@@ -498,7 +498,7 @@ def supervise(ws: Workspace, pr: Dict[str, Any], base: str, settings: Settings, 
             with queues.slot("heavy", label, "full-check"), full_check_limit():
                 results, proof_results, evidence = run_level_as_runner(
                     ws, wt, candidate, settings, runner_user, label, pr.get("body") or "",
-                    "full-check", lambda drop, found: publish_evidence(ws, pr["number"], drop, found),
+                    "full-check", lambda drop, found: publish_evidence(ws, pr["number"], drop, found, pr["head_sha"]),
                     proofs.touched_features(ws.show(gitutil.out(["merge-base", base, candidate.pr_head], cwd=ws.git_dir), "kit-settings"),
                                             ws.show(candidate.pr_head, "kit-settings"),
                                             gitutil.changed_paths(base, candidate.pr_head, cwd=ws.git_dir)))
@@ -571,10 +571,10 @@ def run_test_files(ws: Workspace, candidate: Candidate, row: Any, files: List[st
 EVIDENCE_MARKER = proofs.EVIDENCE_MARKER
 
 
-def publish_evidence(ws: Workspace, number: int, drop: str, results: List[Dict[str, Any]]) -> Dict[str, Any]:
+def publish_evidence(ws: Workspace, number: int, drop: str, results: List[Dict[str, Any]], head: str = "") -> Dict[str, Any]:
     """The Runner's evidence on refs/kit/evidence/pr-<n> in the project's repo, signed by the Gatekeeper (proofs.publish_evidence)."""
     with ws.git_lock():
-        return proofs.publish_evidence(ws.git_dir, number, drop, results, "gatekeeper", ws.push)
+        return proofs.publish_evidence(ws.git_dir, number, drop, results, "gatekeeper", ws.push, head=head)
 
 
 def render_evidence(ws: Workspace, record: Dict[str, Any]) -> str:
@@ -778,12 +778,9 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
     guide, guide_problem = review_guide(ws, base)
     diff = gitutil.run(["diff", "%s...%s" % (base, pr["head_sha"])], cwd=ws.git_dir).stdout
     previous = {r["tool"]: r for r in earlier_reviews(ws, pr, base) + done}
-    evidence = render_evidence(ws, record) if record.get("proofs") else "No feature proofs ran.\n"
     author = author_run(ws, pr, base, pr["head_sha"], settings, for_review=True)
     review_body = body_with_marks(ws, pr, record, settings, author=author)
-    author_ran = any(isinstance(item, dict) and item.get("kind") == "feature" for item in (author.summary or {}).get("results", []))
-    ran = [item["feature"] for item in record.get("proofs") or [] if item.get("kind") == "feature"]
-    runner_files = proofs.published_captures(ws.git_dir, (record.get("evidence") or {}).get("commit", ""), ran)
+    evidence, runner_files, author_text, author_files = review_inputs(ws, pr, record, settings, author)
     rules = rules_text(ws, base)
     tested = review.load_tested(ws.host.state_dir())
     for row in rows:
@@ -807,9 +804,8 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
                         history += "  Author: %s\n" % item["answer"]
         packet = runas.shared_dir("kit-review-")
         try:
-            review.write_packet(packet, diff, rules, evidence, review_body, history, guide, author.text, changes,
-                                author_files=author.files if author_ran else None,
-                                runner_files=runner_files if ran else None)
+            review.write_packet(packet, diff, rules, evidence, review_body, history, guide, author_text, changes,
+                                author_files=author_files, runner_files=runner_files)
             note = retest_if_new_version(ws, row, tool_runner, packet, tested) if isolated else ""
             if note:
                 tested = review.load_tested(ws.host.state_dir())
@@ -948,19 +944,44 @@ def author_run(ws: Workspace, pr: Dict[str, Any], base: str, head: str, settings
     return AuthorRun(text, summary, files, new_rows)
 
 
-def judge_new_feature_rows(ws: Workspace, pr: Dict[str, Any], head: str, author: AuthorRun) -> Dict[str, Tuple[bool, str]]:
-    """Check the author's posted proof without executing the new row."""
-    if not author.new_rows:
-        return {}
-
+def changes_to_head(ws: Workspace, head: str) -> Callable[[str], Optional[List[str]]]:
     def changed_since(commit: str) -> Optional[List[str]]:
         if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit):
             return None
         if gitutil.run(["merge-base", "--is-ancestor", commit, head], cwd=ws.git_dir, check=False).returncode != 0:
             return None
         return gitutil.changed_paths(commit, head, cwd=ws.git_dir)
-    verified = proofs.verified_journeys(pr["number"], (author.summary or {}).get("head", ""), author.files, author.new_rows)
-    return proofs.judge_author_proofs(author.new_rows, author.summary, changed_since, verified)
+    return changed_since
+
+
+def judge_new_feature_rows(ws: Workspace, pr: Dict[str, Any], head: str, author: AuthorRun) -> Dict[str, Tuple[bool, str]]:
+    """Check the author's posted proof without executing the new row."""
+    if not author.new_rows:
+        return {}
+    summary = author.summary or {}
+    verified = proofs.verified_journeys(pr["number"], summary.get("head", ""), author.files, author.new_rows, summary.get("results"))
+    return proofs.judge_author_proofs(author.new_rows, author.summary, changes_to_head(ws, head), verified)
+
+
+def review_inputs(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], settings: Settings, author: AuthorRun):
+    """Never copy raw feature folders or quoted measurements from a PR comment into a review."""
+    number, head = pr["number"], pr["head_sha"]
+    commands = {row.name: row.opts.get("proof") for row in settings.of("feature")}
+    results = record.get("proofs") or []
+    ran = [item["feature"] for item in results if item.get("kind") == "feature"]
+    commit = (record.get("evidence") or {}).get("commit", "")
+    captures = proofs.published_captures(ws.git_dir, commit, ran) if ran else {}
+    evidence, runner_files = proofs.review_evidence(number, head, captures, results, commands)
+    others = [item for item in results if item.get("kind") != "feature"]
+    if others:
+        evidence += render_evidence(ws, dict(record, proofs=others))
+    summary = author.summary or {}
+    fresh = author.files and proofs.is_fresh(summary, changes_to_head(ws, head))
+    author_text, author_files = proofs.review_evidence(number, summary.get("head", ""), author.files if fresh else {},
+                                                      summary.get("results", []), {**commands, **author.new_rows})
+    if author.text and not author_text:
+        author_text = "The posted run has no verified feature captures.\n"
+    return evidence or "No feature proofs ran.\n", runner_files, author_text, author_files
 
 
 def pr_comments(ws: Workspace, number: int) -> List[Dict[str, Any]]:

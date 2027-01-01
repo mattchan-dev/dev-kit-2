@@ -51,7 +51,7 @@ import wave
 import zlib
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
-from kit import errors, github, gitutil, preflight, secretguard
+from kit import errors, github, gitutil, movie, preflight, secretguard
 from kit.settings import Row, Settings, parse_rows
 
 EVIDENCE_DIR = ".kit/evidence"
@@ -416,27 +416,39 @@ def png_payload(data: bytes) -> bool:
     return False
 
 
-def movie_payload(data: bytes) -> bool:
-    """Check the declared extents and require both a video track and media data."""
-    offset = 0
-    track = samples = False
-    while offset + 8 <= len(data):
-        size = int.from_bytes(data[offset:offset + 4], "big")
-        kind = data[offset + 4:offset + 8]
-        header = 16 if size == 1 else 8
-        if size == 1:
-            size = int.from_bytes(data[offset + 8:offset + 16], "big")
-        elif size == 0:
-            size = len(data) - offset
-        end = offset + size
-        if size < header or end > len(data):
+def gif_payload(data: bytes) -> bool:
+    """Walk complete images and extensions. A comma in metadata is not an image descriptor."""
+    if len(data) < 14 or not data.startswith((b"GIF87a", b"GIF89a")):
+        return False
+
+    def palette_size(flags):
+        return 3 << ((flags & 7) + 1) if flags & 128 else 0
+
+    width, height, flags = struct.unpack_from("<HHB", data, 6)
+    offset = 13 + palette_size(flags)
+    found = False
+    while offset < len(data):
+        marker = data[offset]
+        offset += 1
+        if marker == 0x3B:
+            return found and offset == len(data)
+        if marker == 0x21:
+            offset += 1
+        elif marker == 0x2C and offset + 9 <= len(data):
+            x, y, w, h, local = struct.unpack_from("<HHHHB", data, offset)
+            if not w or not h or x + w > width or y + h > height or not (flags | local) & 128:
+                return False
+            offset += 9 + palette_size(local)
+            if offset + 2 > len(data) or not 2 <= data[offset] <= 8 or data[offset + 1] == 0:
+                return False
+            offset += 1
+            found = True
+        else:
             return False
-        if kind == b"moov" and data.find(b"vide", offset + header, end) >= 0:
-            track = True
-        if kind == b"mdat" and size > header:
-            samples = True
-        offset = end
-    return track and samples and offset == len(data)
+        while offset < len(data) and data[offset]:
+            offset += 1 + data[offset]
+        offset += 1
+    return False
 
 
 def jpeg_payload(data: bytes) -> bool:
@@ -607,10 +619,10 @@ def visual_capture(name: str, data: bytes) -> bool:
     if name.endswith((".jpeg", ".jpg")):
         return jpeg_payload(data)
     if name.endswith(".gif"):
-        return data.startswith((b"GIF87a", b"GIF89a")) and b"," in data[13:-12] and data.endswith(b"\x00;")
+        return gif_payload(data)
     if name.endswith(".webm"):
         return webm_payload(data)
-    return name.endswith((".mp4", ".mov")) and data[4:8] == b"ftyp" and movie_payload(data)
+    return name.endswith((".mp4", ".mov")) and movie.has_video(data)
 
 
 def valid_wav(data: bytes) -> bool:
@@ -696,21 +708,26 @@ def collect(evidence_root: str, dest: Optional[str], folders: Optional[Iterable[
         return files
     for top, dirs, names in os.walk(evidence_root, followlinks=False):
         at_top = top == evidence_root
-        dirs[:] = sorted(d for d in dirs if not d.startswith(".") and not os.path.islink(os.path.join(top, d))
+        links = {d for d in dirs if os.path.islink(os.path.join(top, d))}
+        dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d not in links
                          and not (at_top and only is not None and d not in only))
         if at_top and only is not None:
             continue
-        for name in sorted(names):
+        for name in sorted(names + list(links)):
             src = os.path.join(top, name)
             rel = os.path.relpath(src, evidence_root)
-            if name.startswith(".") or os.path.islink(src):
+            if name.startswith("."):
+                continue
+            if os.path.islink(src):
+                if capture_path(rel):
+                    files.append({"path": rel, "dropped": "capture is a symbolic link"})
                 continue
             if not name.lower().endswith(SAFE) and name != "recipient.wav":
                 files.append({"path": rel, "dropped": "file type not kept as evidence"})
                 continue
             raw = read_regular(src, MAX_FILE)
             if raw is None:
-                if os.path.isfile(src):
+                if capture_path(rel) or os.path.isfile(src):
                     files.append({"path": rel, "dropped": "too large or not a plain file"})
                 continue
             if name == "recipient.wav" and not valid_wav(raw):
@@ -792,6 +809,8 @@ def render_evidence(results: List[Dict[str, Any]], files: List[Dict[str, Any]], 
             lines.append("flagged flaky: its retries are over the limit; a backlog item any agent can fix")
         mine = [f for f in files if f["path"].split("/", 1)[0] == item["evidence_dir"] and "dropped" not in f]
         for f in mine:
+            if missing_journey(item) and capture_path(f["path"]):
+                continue
             kind = kind_of(f["path"])
             url = url_for(f["path"])
             if kind == "image":
@@ -825,7 +844,8 @@ def author_summary_line(head: str, dirty: bool, evidence_commit: str, results: L
     """The machine-readable line in the author-evidence comment that the Runner judges a new feature row's proof by."""
     data = {"head": head, "dirty": dirty, "evidence_commit": evidence_commit,
             "results": [{"feature": r.get("feature"), "kind": r.get("kind"), "ok": bool(r.get("ok")),
-                         "command": r.get("command") or "", "journey": r.get("journey")} for r in results]}
+                         "command": r.get("command") or "", "journey": r.get("journey"),
+                         **({"capture": r["capture"]} if "capture" in r else {})} for r in results]}
     return "<!-- kit:author-summary %s -->" % base64.b64encode(json.dumps(data, sort_keys=True).encode()).decode()
 
 
@@ -921,17 +941,10 @@ def read_captures(folders: Iterable[str], entries: Iterable[Tuple[str, str, str,
     return {path: data for path, data in captures.items() if path.split("/", 1)[0] not in invalid_folders}
 
 
-def verified_journeys(number: int, head: str, captures: Dict[str, bytes], expected: Iterable[str]) -> Dict[str, Tuple[str, str]]:
+def feature_results(results, allowed):
     """Only configured names can select a folder. Ambiguous or repeated claims earn no credit."""
-    try:
-        run = json.loads(captures.get("summary.json", b""))
-    except (ValueError, RecursionError):
-        return {}
-    if not isinstance(run, dict) or run.get("pr") != number or run.get("head") != head or not isinstance(run.get("results"), list):
-        return {}
-    allowed = set(expected)
     by_folder = {}
-    for result in run["results"]:
+    for result in results:
         if not isinstance(result, dict) or result.get("kind") != "feature":
             continue
         name = result.get("feature")
@@ -939,6 +952,21 @@ def verified_journeys(number: int, head: str, captures: Dict[str, bytes], expect
             continue
         folder = evidence_folder(name)
         by_folder[folder] = None if folder in by_folder else result
+    return by_folder
+
+
+def verified_journeys(number: int, head: str, captures: Dict[str, bytes], expected: Iterable[str],
+                      reported: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Tuple[str, str]]:
+    """Match the bytes to the published snapshot and, when supplied, the result recorded outside the capture folder."""
+    try:
+        run = json.loads(captures.get("summary.json", b""))
+    except (ValueError, RecursionError):
+        return {}
+    if not isinstance(run, dict) or run.get("pr") != number or run.get("head") != head or not isinstance(run.get("results"), list):
+        return {}
+    allowed = set(expected)
+    by_folder = feature_results(run["results"], allowed)
+    claims = feature_results(reported, allowed) if reported is not None else by_folder
     files = {}
     for path, data in captures.items():
         folder = path.split("/", 1)[0]
@@ -948,10 +976,33 @@ def verified_journeys(number: int, head: str, captures: Dict[str, bytes], expect
     for folder, result in by_folder.items():
         if not result or result.get("ok") is not True or result.get("evidence_dir") != folder:
             continue
+        claim = claims.get(folder)
+        if not claim or claim.get("ok") is not True or any(claim.get(k) != result.get(k) for k in ("feature", "command", "journey")):
+            continue
+        if "capture" in claim and claim["capture"] != result.get("capture"):
+            continue
         record, digest = journey_snapshot(folder, files.get(folder, []))
         if record and record == result.get("journey") and digest == result.get("capture"):
             verified[result["feature"]] = (result.get("command"), record)
     return verified
+
+
+def review_evidence(number: int, head: str, captures: Dict[str, bytes], results: List[Dict[str, Any]],
+                    commands: Dict[str, str]) -> Tuple[str, Optional[Dict[str, bytes]]]:
+    """Build both the review index and its folders from the same verified feature runs."""
+    reported = feature_results(results, commands)
+    if not reported:
+        return "", None
+    verified = verified_journeys(number, head, captures, commands, results)
+    folders = set()
+    lines = []
+    for folder, result in reported.items():
+        if result and result["feature"] in verified and verified[result["feature"]][0] == commands[result["feature"]]:
+            folders.add(folder)
+            lines.append("%s (%s) passed on %s. Read %s/." % (result["feature"], result["command"], head[:10], folder))
+        else:
+            lines.append("%s has no verified capture for this run. Check manually." % folder)
+    return "\n".join(lines) + "\n", {path: data for path, data in captures.items() if path.split("/", 1)[0] in folders}
 
 
 def judge_author_proofs(new_rows: Dict[str, str], summary: Optional[Dict[str, Any]],
