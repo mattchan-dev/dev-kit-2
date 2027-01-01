@@ -129,7 +129,7 @@ def make_plan(root: str, pyz: bytes, owner: str = "<owner>", agent: str = "<agen
         plan.write("kit-settings", templates.KIT_SETTINGS.format(
             owner=owner, agent=agent, checks="\n".join(checks) or '# check  unit  run="make test"  queue=standard  suite=app',
             suites="\n".join(suites) or "# suite  app  folders=app/", code_scope=",".join(dirs) or ".",
-            ios=templates.IOS_RULES if ios else ""), "settings")
+            review_rounds=features.REVIEW_ROUNDS_ROW, ios=templates.IOS_RULES if ios else ""), "settings")
     elif old_checks.strip():
         migrate.note_unused_checks(old_checks, read("kit-settings") or "", plan)
     if exists("CLAUDE.md") and not os.path.islink(os.path.join(root, "CLAUDE.md")) and not exists("AGENTS.md"):

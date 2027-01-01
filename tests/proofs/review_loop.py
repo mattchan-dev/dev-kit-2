@@ -13,9 +13,38 @@ from test_doors_review import FAKE_REVIEWER
 from kit import preflight, review, tofix
 
 
+def check_default_limit(out_dir: str) -> None:
+    """Run the CLI in a second project with no review-rounds option and an unresolved Owner comment."""
+    sb = Sandbox()
+    try:
+        sb.branch("review-limit")
+        gh = sb.fake("owner")
+        lines = ["CLI", "$ kit pr --summary 'Update draft'"]
+        for current in range(1, 13):
+            sb.commit({"draft.txt": "Draft %d\n" % current}, "Update draft")
+            number = sb.open_pr("Update draft")
+            if current == 1:
+                gh.add_comment("org/app", number, "Please add the measurement")
+            sb.poll()
+            body = gh.find_comment("org/app", number, tofix.MARKER)["body"]
+            count = tofix.open_count(body)
+            lines.append(next(line for line in body.splitlines() if line.startswith("Round ")))
+            lines.append("Open for the agent: %d" % count)
+            if ("Round %d of 12," % current not in body or count != int(current < 12)
+                    or ("Round limit reached" in body) != (current == 12)):
+                raise RuntimeError("unexpected handoff at round %d\n%s" % (current, body))
+        box = gh.find_comment("org/app", number, preflight.SIGN_OFF_MARKER)["body"]
+        lines.append(next(line for line in box.splitlines() if "review loop stopped after 12 rounds" in line))
+        with open(os.path.join(out_dir, "journey.txt"), "w", encoding="utf-8") as handle:
+            handle.write("\n".join(lines) + "\n")
+    finally:
+        sb.cleanup()
+
+
 def main() -> int:
     out_dir = os.environ.get("KIT_EVIDENCE_DIR") or os.getcwd()
     os.makedirs(out_dir, exist_ok=True)
+    check_default_limit(out_dir)
     handle_fd, tool = tempfile.mkstemp(prefix="kit-proof-reviewer-", suffix=".sh")
     with os.fdopen(handle_fd, "w") as handle:
         handle.write(FAKE_REVIEWER)

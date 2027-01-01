@@ -58,7 +58,7 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 
 - `proofs/review_items_survive.py`: the `review items survive a failed check` feature proof, on the verify driver: a reviewer raises two items, the next push breaks the tests, and the To fix list keeps both beside the failed check.
 
-- `proofs/review_loop.py`: the `review loop` feature proof: a reviewer blocker and an Owner comment reach the agent (a stranger's comment is ignored), the agent answers with `kit answer`, `kit pr --watch` wakes, and the round limit stops the loop; the answer comment and the PR body link to the sign-off box. The second review sees the full PR and the new test separately.
+- `proofs/review_loop.py`: the `review loop` feature proof: a reviewer blocker and an Owner comment reach the agent (a stranger's comment is ignored), the agent answers with `kit answer`, `kit pr --watch` wakes, and the round limit stops the loop; the answer comment and the PR body link to the sign-off box. The second review sees the full PR and the new test separately. A second project uses the default limit and hands the open item to the Owner on round 12.
 
 - `proofs/reviewer_agreement.py`: the `reviewer agreement` feature proof: a declined blocker accepted on a re-review of the same head merges with the Owner's approval; a changes verdict with nothing to answer merges after the Owner's override tick and reason.
 

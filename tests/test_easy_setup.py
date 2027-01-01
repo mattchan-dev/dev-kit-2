@@ -148,13 +148,21 @@ class FeatureTourTest(unittest.TestCase):
         self.assertTrue(row.opts["run"].startswith('PATH="$HOME/.local/bin:$PATH" codex exec '))
         self.assertIn("default_permissions=kit-review", row.opts["run"])
         self.assertEqual(row.opts["trusted"], "no")
-        self.assertIn("option   review-rounds  3", text)
+        self.assertIn("option   review-rounds  12", text.splitlines())
         again = []
         path = os.path.join(self.root, "kit-settings")
         os.utime(path, (1, 1))
         features.tour(self.root, lambda q, d: again.append(q) or False, say=lambda line: None)
         self.assertFalse([q for q in again if "review-rounds" in q or "reviewer codex" in q])
         self.assertEqual(os.stat(path).st_mtime, 1)
+
+    def test_setup_keeps_a_project_limit_of_three(self):
+        path = os.path.join(self.root, "kit-settings")
+        with open(path, "a") as handle:
+            handle.write("option review-rounds 3\n")
+        features.tour(self.root, lambda question, default: True, say=lambda line: None)
+        with open(path) as handle:
+            self.assertEqual([line.strip() for line in handle if "review-rounds" in line], ["option review-rounds 3"])
 
     def test_the_xcode_project_makes_ios_fit(self):
         settings = features.load_text("")
@@ -1138,7 +1146,9 @@ class AgentAndProjectStepsTest(unittest.TestCase):
         proc = subprocess.run([sys.executable, pyz("release-1"), "install", "--yes", "--owner", "boss", "--agent", "bot"], cwd=work,
                               env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        self.assertIn("option   review-rounds  3", git(["show", "HEAD:kit-settings"], work))
+        installed = git(["show", "HEAD:kit-settings"], work).splitlines()
+        self.assertIn("option   review-rounds  12", installed)
+        self.assertTrue(any(line.startswith("# option   review-rounds  12 ") for line in installed))
         self.assertEqual(git(["status", "--porcelain", "--", "kit-settings"], work).strip(), "")
 
     def test_the_launcher_step_skips_with_a_reason_while_pins_are_unknown_or_too_old(self):

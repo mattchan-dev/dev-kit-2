@@ -540,7 +540,7 @@ class RetestTest(unittest.TestCase):
 
 class AgreementSandboxTest(ReviewBase):
     def more_reviewers(self):
-        return "option  answer-quiet-seconds  0\n"
+        return "option  answer-quiet-seconds  0\noption review-rounds 3\n"
 
     def to_fix(self, number):
         return self.sb.fake("x").find_comment("org/app", number, tofix.MARKER)["body"]
@@ -651,6 +651,7 @@ class AgreementSandboxTest(ReviewBase):
                                note="\\nBLOCKER: handle an empty list" + "".join("\\nREJECT: %s: still crashes" % i for i in ids))
             self.answer_all(number, ids, text)
         body = self.to_fix(number)
+        self.assertIn("Round 3 of 3", body)
         self.assertIn("Round limit reached", body)
         self.assertIn("_rejected: still crashes", body)
         self.reviewer_says(session="fresh-18", verdict="changes", note="\\nBLOCKER: handle an empty list")
