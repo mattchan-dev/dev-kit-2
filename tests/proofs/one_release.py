@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import test_enrollment
 import test_one_release
 
 
@@ -13,7 +14,9 @@ if __name__ == "__main__":
     folder.mkdir(parents=True, exist_ok=True)
     with (folder / "one-release.log").open("w") as log:
         suite = unittest.defaultTestLoader.loadTestsFromModule(test_one_release)
+        test_enrollment.EnrollmentTest.journey_path = folder / "journey.txt"
+        suite.addTests(unittest.defaultTestLoader.loadTestsFromModule(test_enrollment))
         result = unittest.TextTestRunner(stream=log, verbosity=2).run(suite)
         if not result.wasSuccessful() or result.skipped:
             raise SystemExit("release simulation failed or skipped a case")
-        print("PASS: one approval, certified pin, host update and failure recovery (%d cases)" % result.testsRun)
+        print("PASS: sixth project, separate release approval, certified pin and host recovery (%d cases)" % result.testsRun)

@@ -1300,7 +1300,8 @@ def merge(ws: Workspace, number: int, settings: Optional[Settings] = None, recor
     if release_pin:
         rollout.require(all(r["ok"] for r in advisory_readiness(ws, settings, base)), "reviewer readiness failed")
         from kit import audit
-        audit.verify_release(release_pin, settings, ws.host, gh)
+        from kit import enrollment
+        audit.verify_release(release_pin, enrollment.local_policy(ws.host, settings, ws.repo), ws.host, gh)
         rollout.require(rollout.current_approval(ws, settings, pr) == release_pin, "release authorization changed")
         latest = gh.get_pr(ws.repo, number)
         rollout.require(latest["state"] == "open" and latest["head_sha"] == pr["head_sha"]
