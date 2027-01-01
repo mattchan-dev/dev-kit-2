@@ -16,6 +16,11 @@ BASE = 'feature "greets the user"  proof="sh tests/proofs/greet.sh"  required=ye
 
 
 class TouchedFeaturesTest(unittest.TestCase):
+    def test_proofs_cannot_share_an_evidence_folder(self):
+        rows = BASE + 'feature "greets-the-user" proof="true"\n'
+        with tempfile.TemporaryDirectory() as root:
+            self.assertIn("share an evidence folder", " ".join(proofs.problems(Settings(parse_rows(rows), []), root)))
+
     def test_a_new_row_a_changed_row_and_a_changed_proof_are_touched(self):
         head = BASE.replace("suite=app", "suite=app  needs=macos") + 'feature "pays the bill"  proof="true"\n'
         self.assertEqual(proofs.touched_features(BASE, head, ["tests/proofs/about.sh"]),
@@ -171,6 +176,19 @@ class ProofScopeTest(SandboxTest):
             history = json.load(handle)["proof_history"]
         self.assertIn({"feature": "greets the user", "ok": False, "pr": None},
                       [{k: h.get(k) for k in ("feature", "ok", "pr")} for h in history], "the nightly run's results are recorded")
+
+    def test_docs_and_test_edits_leave_the_unused_feature_proof_for_sign_off(self):
+        sb = self.sb
+        for branch, path in (("docs", "docs/guide.md"), ("tests", "tests/check_output.py")):
+            with self.subTest(path=path):
+                sb.branch(branch)
+                sb.commit({path: "Updated guide\n" if branch == "docs" else "assert 2 + 2 == 4\n"}, "Update " + branch)
+                number = sb.open_pr("Update " + branch)
+                self.assertIn({"pr": number, "ok": True}, sb.poll()["checked"])
+                self.assertIn("no feature proof ran", comment(sb, number, "<!-- kit:sign-off -->"))
+                self.assertEqual(comment(sb, number, "<!-- kit:evidence -->"), "")
+                sb.approve(number)
+                self.assertIn(number, sb.poll()["merged"])
 
     def test_only_the_touched_feature_runs_and_shows(self):
         sb = self.sb

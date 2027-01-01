@@ -29,7 +29,7 @@ push, and from the next head on notes are shown but not owed (`spare`), so the l
 blocker or a should-fix. Notes are not owed past the round limit either. Nothing keeps a note after the merge.
 
 Rounds: each new head the Runner checks is a round, and so is a same-head re-review after the agent's defer or won't-fix
-answers. After `option review-rounds` rounds (default 3) the loop stops: nothing wakes the agent again, no more
+answers. After `option review-rounds` rounds (default 12) the loop stops: nothing wakes the agent again, no more
 reviews run on that head, and the sign-off box asks the Owner.
 """
 import hashlib
@@ -43,7 +43,7 @@ MARKER = "<!-- kit:to-fix -->"
 ROUNDS_OPTION = "review-rounds"
 QUIET_OPTION = "answer-quiet-seconds"
 DEFAULT_QUIET = 300
-DEFAULT_ROUNDS = 3
+DEFAULT_ROUNDS = 12
 ANSWER = re.compile(r"^\s*kit answer\s+(?P<id>[0-9a-f]{8})\s*:\s*(?P<text>.+?)\s*$", re.M)
 OVERRIDE = re.compile(r"^\s*owner-override:\s*(?P<reason>\S.*?)\s*$", re.M | re.I)
 REVIEW_REQUEST = re.compile(r"^\s*request-review\s*$", re.I)

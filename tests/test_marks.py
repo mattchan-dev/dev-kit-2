@@ -114,7 +114,11 @@ class MarkRulesTest(unittest.TestCase):
         self.assertIsNone(marks.plan_mark(evidence()), "no plan must not earn an applied mark")
 
     def test_feature_proof_needs_passing_proofs_and_evidence_on_the_pr(self):
-        passing = [{"kind": "feature", "feature": "sign in", "ok": True}]
+        passing = [{"kind": "feature", "feature": "sign in", "ok": True, "journey": "UI"}]
+        mixed = passing + [{"kind": "feature", "feature": "checkout", "ok": True}]
+        status, reason = marks.proof_mark(evidence(proofs=mixed, evidence_posted=True))
+        self.assertEqual(status, "skipped")
+        self.assertIn('feature "checkout" has no complete proof record', reason)
         self.assertEqual(marks.proof_mark(evidence(proofs=passing, evidence_posted=True))[0], "applied")
         self.assertIsNone(marks.proof_mark(evidence(proofs=passing, evidence_posted=False)))
         self.assertIsNone(marks.proof_mark(evidence(proofs=[dict(passing[0], ok=False)], evidence_posted=True)))
@@ -314,7 +318,7 @@ class ReviewFixesTest(unittest.TestCase):
     def test_a_named_feature_that_did_not_run_is_never_reported_as_passed(self):
         e = marks.Evidence()
         e.feature_rows = 2
-        e.proofs = [{"feature": "greets the user", "kind": "feature", "ok": True}]
+        e.proofs = [{"feature": "greets the user", "kind": "feature", "ok": True, "journey": "CLI"}]
         e.evidence_posted = True
         e.named = ["greets the user"]
         status, reason = marks.proof_mark(e)
@@ -332,7 +336,7 @@ class ReviewFixesTest(unittest.TestCase):
     def test_a_property_or_model_never_substitutes_for_a_named_feature(self):
         for kind in ("property", "model"):
             other = {"kind": kind, "feature": "sensor", "ok": True}
-            feature = {"kind": "feature", "feature": "playground", "ok": True}
+            feature = {"kind": "feature", "feature": "playground", "ok": True, "journey": "UI"}
             found = evidence(feature_rows=1, proof_kinds={"sensor": kind}, named=["playground", "sensor"],
                              proofs=[other], evidence_posted=True)
             self.assertEqual(marks.proof_mark(found)[0], "skipped")

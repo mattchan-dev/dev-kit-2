@@ -8,6 +8,7 @@ import base64
 import calendar
 import contextlib
 import fcntl
+import http.client
 import json
 import os
 import subprocess
@@ -101,6 +102,10 @@ class GitHub:
     def clone_url(self, repo: str) -> str:
         raise NotImplementedError
 
+    def evidence_files(self, pr: Dict[str, Any], commit: str, features: List[str]) -> Dict[str, bytes]:
+        """Read only the current evidence on the PR's head repository. Never follow URLs in comments."""
+        raise NotImplementedError
+
     def git_env(self) -> Dict[str, str]:
         """Environment for git commands that push as this identity."""
         return {}
@@ -145,6 +150,13 @@ class FakeGitHub(GitHub):
     def clone_url(self, repo: str) -> str:
         with _locked_state(self.path) as state:
             return self._repo(state, repo)["path"]
+
+    def evidence_files(self, pr: Dict[str, Any], commit: str, features: List[str]) -> Dict[str, bytes]:
+        from kit import proofs
+        repo = pr.get("head_repo_path")
+        if not repo or gitutil.rev(proofs.evidence_ref(pr["number"]), cwd=repo) != commit:
+            return {}
+        return proofs.published_captures(repo, commit, features)
 
     def git_env(self) -> Dict[str, str]:
         return {"KIT_FAKE_PUSHER": self.login}
@@ -349,20 +361,46 @@ class RealGitHub(GitHub):
             self._token, self._token_until = self._token_source()
         return self._token
 
-    def _call(self, method: str, path: str, data: Optional[Dict[str, Any]] = None) -> Any:
+    def evidence_files(self, pr: Dict[str, Any], commit: str, features: List[str]) -> Dict[str, bytes]:
+        """GitHub serves just the tip tree and selected blobs. No fork history enters the Runner clone."""
+        from kit import proofs
+        if not pr.get("head_repo"):
+            return {}
+        base = "/repos/%s/git/" % pr["head_repo"]
+        ref = proofs.evidence_ref(pr["number"])
+        tip = self._call("GET", base + "ref/" + ref[len("refs/"):], limit=8192)
+        if tip["ref"] != ref or tip["object"]["type"] != "commit" or tip["object"]["sha"] != commit:
+            return {}
+        listing = self._call("GET", base + "trees/" + commit + "?recursive=1", limit=6 * 1024 * 1024)
+        if listing["truncated"] is not False:
+            return {}
+
+        def read_blob(sha, size):
+            return self._call("GET", base + "blobs/" + sha, limit=size, raw_bytes=True)
+
+        entries = ((item["path"], item["mode"], item["type"], item["sha"], item.get("size", 0))
+                   for item in listing["tree"])
+        return proofs.read_captures({proofs.evidence_folder(name) for name in features}, entries, read_blob)
+
+    def _call(self, method: str, path: str, data: Optional[Dict[str, Any]] = None,
+              limit: Optional[int] = None, raw_bytes: bool = False) -> Any:
         url = path if path.startswith("http") else self.api + path
         body = json.dumps(data).encode() if data is not None else None
         request = urllib.request.Request(url, data=body, method=method, headers={
-            "Authorization": "Bearer " + self._auth(), "Accept": "application/vnd.github+json",
+            "Authorization": "Bearer " + self._auth(), "Accept": "application/vnd.github.raw" if raw_bytes else "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "dev-kit-2"})
         try:
             with urllib.request.urlopen(request, timeout=30) as response:
-                raw = response.read()
+                raw = response.read() if limit is None else response.read(limit + 1)
+                if limit is not None and len(raw) > limit:
+                    raise errors.KitError("GitHub response exceeds the evidence limit")
         except urllib.error.HTTPError as exc:
             failure = appaccess.NotFound if exc.code == 404 else errors.KitError
             raise failure("GitHub %s %s failed: HTTP %d" % (method, path.split("?")[0], exc.code))
-        except (urllib.error.URLError, OSError) as exc:
+        except (urllib.error.URLError, OSError, http.client.HTTPException) as exc:
             raise errors.KitError("GitHub %s %s failed: %s" % (method, path.split("?")[0], getattr(exc, "reason", exc)))
+        if raw_bytes:
+            return raw
         return json.loads(raw) if raw else None
 
     def _pages(self, path: str) -> List[Any]:
@@ -378,6 +416,7 @@ class RealGitHub(GitHub):
     @staticmethod
     def _pr(raw: Dict[str, Any]) -> Dict[str, Any]:
         return {"number": raw["number"], "title": raw["title"], "body": raw.get("body") or "", "author": raw["user"]["login"],
+                "head_repo": (raw["head"].get("repo") or {}).get("full_name"),
                 "head_sha": raw["head"]["sha"], "head_ref": raw["head"]["ref"], "base": raw["base"]["ref"],
                 "base_sha": raw["base"]["sha"], "repo": raw["base"]["repo"]["full_name"],
                 "labels": [l["name"] for l in raw.get("labels", [])], "created_at": raw["created_at"], "url": raw["html_url"],

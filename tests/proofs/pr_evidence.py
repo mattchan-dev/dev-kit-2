@@ -2,6 +2,7 @@
 file-backed fake GitHub with a bare repo as the Agent's fork, and keep what a user would look at as text in
 KIT_EVIDENCE_DIR: both commands' output, the author-evidence comment and PR body as posted, and the evidence ref on the fork."""
 import os
+import shlex
 import sys
 import tempfile
 
@@ -14,11 +15,33 @@ from kit import proofs
 GREET = """#!/bin/sh
 out=$(python3 app/main.py)
 echo "$out" > "$KIT_EVIDENCE_DIR/app-output.log"
+printf 'CLI\\n$ python3 app/main.py\\n%s\\n' "$out" > "$KIT_EVIDENCE_DIR/journey.txt"
 printf '{"said": "%s"}\\n' "$out" > "$KIT_EVIDENCE_DIR/result.json"
 [ "$out" = hello ] || { echo "expected hello"; exit 1; }
 """
-SETTINGS = 'feature "greets the user"  proof="sh tests/proofs/greet.sh"\n'
-FILES = {"tests/proofs/greet.sh": GREET, "docs/GLOSSARY.md": "# Glossary\n\n- **greets the user**: the app says hello.\n"}
+TRAJECTORY = """for t in (0, 0.5, 1):
+    x, y, z = 2*t, -t, 10 - 4.9*t*t
+    print(f"{t:.1f} {x:.3f} {y:.3f} {z:.3f}")
+"""
+MEASURE = """#!/bin/sh
+set -e
+python3 app/trajectory.py > "$KIT_EVIDENCE_DIR/observations.txt"
+diff - "$KIT_EVIDENCE_DIR/observations.txt" <<'EXPECTED'
+0.0 0.000 0.000 10.000
+0.5 1.000 -0.500 8.775
+1.0 2.000 -1.000 5.100
+EXPECTED
+cat > "$KIT_EVIDENCE_DIR/journey.txt" <<'RECORD'
+claim=Gravity changes height while horizontal speed stays constant.
+action=Launch from 10 m with velocity (2,-1,0) m/s and record time and position every 0.5 s.
+observed=All three samples matched within 0.001 m. Final position (2,-1,5.1) m.
+RECORD
+"""
+SETTINGS = ('feature "greets the user"  proof="sh tests/proofs/greet.sh"\n'
+            'feature "predicts flight"  proof="sh tests/proofs/flight.sh" required=yes\n')
+FILES = {"tests/proofs/greet.sh": GREET, "tests/proofs/flight.sh": MEASURE,
+         "app/trajectory.py": TRAJECTORY.replace("4.9*t*t", "4.9*t"),
+         "docs/GLOSSARY.md": "# Glossary\n\n- **greets the user**: the app says hello.\n- **predicts flight**: samples a 3D path.\n"}
 
 
 def save(folder: str, name: str, text: str) -> None:
@@ -27,28 +50,75 @@ def save(folder: str, name: str, text: str) -> None:
 
 
 def command_log(args, proc) -> str:
-    return "$ kit %s\n(exit %d)\n%s%s" % (" ".join(args), proc.returncode, proc.stdout, proc.stderr)
+    return "$ kit %s\n(exit %d)\n%s%s" % (shlex.join(args), proc.returncode, proc.stdout, proc.stderr)
+
+
+REVIEWER = """#!/bin/sh
+set -e
+cat > /dev/null
+for source in author runner; do
+  file="$source/greets-the-user/journey.txt"
+  grep -qx 'hello again' "$file"
+  echo "$file" >> "$0.packet"
+  cat "$file" >> "$0.packet"
+  grep -q '^claim=Gravity' "$source/predicts-flight/journey.txt"
+  cat "$source/predicts-flight/journey.txt" >> "$0.packet"
+  samples="$source/predicts-flight/observations.txt"
+  grep -Fxq '0.5 1.000 -0.500 8.775' "$samples"
+  echo "$samples" >> "$0.packet"
+  cat "$samples" >> "$0.packet"
+done
+printf '{"session_id":"reader","result":"## Implementation review\\\\nRead greetings and positions from both runs\\\\n## Design review\\\\nCLI\\\\nVERDICT: approve"}\\n'
+"""
 
 
 def main() -> int:
+    with tempfile.TemporaryDirectory() as folder:
+        save(folder, "reviewer.sh", REVIEWER)
+        return drive(os.path.join(folder, "reviewer.sh"))
+
+
+def drive(reviewer: str) -> int:
     evidence = os.environ.get("KIT_EVIDENCE_DIR") or tempfile.mkdtemp(prefix="pr-evidence-")
     os.makedirs(evidence, exist_ok=True)
-    sb = Sandbox(extra_settings=SETTINGS, extra_files=FILES)
+    reviewer_row = 'reviewer test run="sh %s" session=json:session_id trusted=no\n' % reviewer
+    sb = Sandbox(extra_settings=SETTINGS + reviewer_row, extra_files=FILES)
     try:
-        sb.branch("about-page")
-        sb.commit({"app/about.txt": "about\n"}, "About page")
+        sb.branch("greeting")
+        sample_args = ["test-drive", "--feature", "predicts flight"]
+        wrong = sb.kit_run(sample_args, sb.agent, "agent", check=False)
+        save(evidence, "wrong-trajectory.log", command_log(sample_args, wrong))
+        if not wrong.returncode or "7.550" not in wrong.stdout + wrong.stderr:
+            print("Expected the original model to fail at half a second")
+            return 1
+        sb.commit({"app/main.py": "print('hello again')\n", "tests/proofs/greet.sh": "sh tests/run.sh\n",
+                   "app/trajectory.py": TRAJECTORY}, "Change greeting and correct falling distance")
+        description = "Returning users see a greeting. The app also shows how a ball falls over time."
+        pr_args = ["pr", "--summary", "Greet users and correct the trajectory", "--description", description,
+                   "--feature", "greets the user", "--feature", "predicts flight",
+                   "--technical-details", "The greeting comes from `app/main.py`.", "--session", "proof:pr-evidence"]
+        first = sb.kit_run(pr_args, sb.agent, "agent")
+        number = int(first.stdout.split("PR #")[1].split()[0])
+        before = sb.fake("agent").get_pr("org/app", number)["body"]
+        save(evidence, "tests-only.md", before)
+        if 'feature "greets the user" has no complete proof record' not in before:
+            print("A passing test command alone must leave the feature proof incomplete")
+            return 1
+        sb.commit({"tests/proofs/greet.sh": GREET.replace("= hello ]", '= "hello again" ]')}, "Capture the CLI greeting")
+        for area in ("app", "tests"):
+            sb.kit_run(["overview", "confirm", area, "--no-change", "Greeting demo"], sb.agent, "agent")
+        sb.commit({}, "Confirm sample overview")
         drive_args = ["test-drive", "--all"]
         drive = sb.kit_run(drive_args, sb.agent, "agent", check=False)
-        description = "Visitors used to have to ask us what the app does. Now they can read the About page."
-        pr_args = ["pr", "--summary", "Add an About page", "--description", description,
-                   "--technical-details", "The page reads `app/about.txt`.", "--session", "proof:pr-evidence"]
         opened = sb.kit_run(pr_args, sb.agent, "agent", check=False)
         save(evidence, "kit-test-drive.log", command_log(drive_args, drive))
         save(evidence, "kit-pr.log", command_log(pr_args, opened))
         if drive.returncode != 0 or opened.returncode != 0:
             print("kit test-drive or kit pr failed; see kit-test-drive.log and kit-pr.log")
             return 1
-        number = int(opened.stdout.split("PR #")[1].split()[0])
+        if number != int(opened.stdout.split("PR #")[1].split()[0]):
+            print("Expected an update to the existing PR")
+            return 1
         ref = proofs.evidence_ref(number)
         commit = git(["rev-parse", "--verify", "--quiet", ref], sb.fork, check=False)
         listing = git(["for-each-ref", "refs/kit/evidence"], sb.fork)
@@ -61,7 +131,23 @@ def main() -> int:
         save(evidence, "author-evidence-comment.md", shown or "(no kit:author-evidence comment on the PR)\n")
         posted = sb.fake("agent").get_pr("org/app", number)["body"]
         save(evidence, "pr-body.md", posted)
+        lines = [line for text in (before, posted) for line in text.splitlines() if "Feature proof with evidence:" in line]
+        save(evidence, "journey.txt", "CLI\n" + command_log(pr_args, first) + "\n" + lines[0] + "\n" +
+             command_log(drive_args, drive) + command_log(pr_args, opened) + "\n" + lines[-1] + "\n")
+        sb.poll()
+        if not os.path.isfile(reviewer + ".packet"):
+            print("The local reviewer double could not read both journeys from its packet")
+            return 1
+        with open(reviewer + ".packet", encoding="utf-8") as packet:
+            observed = packet.read()
+        save(evidence, "review-packet.txt", observed)
         problems = []
+        if observed.count("0.5 1.000 -0.500 8.775") != 2 or "predicts-flight/observations.txt" not in files:
+            problems.append("expected measured positions from the author and Runner in the review packet")
+        if observed.count("hello again") != 2:
+            problems.append("expected the author and Runner journeys in the review packet")
+        if "Feature proof with evidence: applied" not in posted or "journey.txt" not in files:
+            problems.append("the recorded CLI run should prove the feature on the updated PR")
         if "## ELI10\n\n" + description not in posted.split("## Technical details")[0] or "## Technical details" not in posted.split("session:")[0]:
             problems.append("the PR should explain the change before technical details and checks")
         if not commit:
@@ -72,7 +158,9 @@ def main() -> int:
             problems.append("the PR does not link the published test output")
         elif commit and "/blob/%s/" % commit not in body:
             problems.append("the comment's links do not point at the evidence commit %s" % commit[:7])
-        elif '{"said": "hello"}' not in body:
+        elif "0.5 1.000 -0.500 8.775" not in body:
+            problems.append("the comment does not show the observed positions")
+        elif '{"said": "hello again"}' not in body:
             problems.append("the comment does not show the proof's JSON output inline")
         for line in problems:
             print(line)

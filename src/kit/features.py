@@ -9,7 +9,10 @@ import os
 import re
 from typing import Callable, List, NamedTuple, Optional, Tuple
 
+from kit import tofix
 from kit.settings import Settings, load_text
+
+REVIEW_ROUNDS_ROW = f"option   review-rounds  {tofix.DEFAULT_ROUNDS}"
 
 CODEX_REVIEWER = (
     "reviewer codex  run='PATH=\"$HOME/.local/bin:$PATH\" codex exec --ignore-user-config "
@@ -103,9 +106,9 @@ FEATURES: List[Feature] = [
                   "review fails until then"),
             "On the Runner host, once: sudo kit reviewer setup codex --repo <org>/<repo>"),
     Feature("review-rounds", "Review loop limit",
-            "The agent fixes To fix items on its own; after this many rounds the kit stops waking it and hands the PR to "
-            "you.", "option   review-rounds  3", option_on("review-rounds"),
-            always("without it the loop has no stop")),
+            f"Kit hands open items to you after {tofix.DEFAULT_ROUNDS} rounds by default.",
+            REVIEW_ROUNDS_ROW, option_on("review-rounds"),
+            always("save this limit in your project so future default changes leave it alone")),
     Feature("feature-proofs", "Feature proofs",
             "A feature row runs a script that uses the feature like a person would and saves screenshots or logs; the "
             "Runner posts them on each PR that touches it.", "", lambda s: bool(kinds(s, "feature")), fits_proofs,

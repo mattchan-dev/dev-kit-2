@@ -7,18 +7,23 @@ import stat
 import tempfile
 import unittest
 
-from harness import Sandbox, SandboxTest, git, require_sudo_nobody
+from harness import WRITE_SCREENSHOT, Sandbox, SandboxTest, git, require_sudo_nobody
 
 GREET = """#!/bin/sh
 # proof: run the app the way a user does and keep what they would see
 out=$(python3 app/main.py)
 echo "$out" > "$KIT_EVIDENCE_DIR/output.log"
-printf '\\211PNG\\r\\n\\032\\nfake' > "$KIT_EVIDENCE_DIR/screen.png"
+printf 'CLI\\n$ python3 app/main.py\\n%s\\n' "$out" > "$KIT_EVIDENCE_DIR/journey.txt"
+""" + WRITE_SCREENSHOT + """
 printf 'flowchart LR\\n  user --> app\\n' > "$KIT_EVIDENCE_DIR/flow.mmd"
 echo "app said: $out"
 [ "$out" = hello ] || { echo "expected hello"; exit 1; }
 """
-ABOUT = "#!/bin/sh\n[ -f app/about.txt ] || { echo 'no about page'; exit 1; }\n"
+ABOUT = """#!/bin/sh
+[ -f app/about.txt ] || { echo 'no about page'; exit 1; }
+printf 'CLI\\n$ cat app/about.txt\\n' > "$KIT_EVIDENCE_DIR/journey.txt"
+cat app/about.txt >> "$KIT_EVIDENCE_DIR/journey.txt"
+"""
 FLAKY = "#!/bin/sh\nm=\"$KIT_EVIDENCE_DIR/../.tried\"\n[ -f \"$m\" ] || { touch \"$m\"; echo 'first try fails'; exit 1; }\necho ok\n"
 GLOSSARY = "# Glossary\n\n- **greets the user**: the app says hello.\n- **shows the about page**: about text.\n- **retries the upload**: tries twice.\n"
 FEATURES = ('feature "greets the user"  proof="sh tests/proofs/greet.sh"  required=yes  suite=app\n'
@@ -76,7 +81,7 @@ class ProofGateTest(SandboxTest):
         self.assertEqual(result["checked"], [{"pr": number, "ok": True}], result)
         evidence = comment(sb, number, "<!-- kit:evidence -->")
         self.assertIn("**shows the about page** (advisory): **FAILS**", evidence)
-        self.assertIn("**retries the upload** (advisory): works, retried once (flaky)", evidence)
+        self.assertIn("**retries the upload** (advisory): command passed, retried once (flaky)", evidence)
         self.assertIn("**greets the user** (required): works", evidence)
         self.assertIn("flagged flaky", evidence)
 

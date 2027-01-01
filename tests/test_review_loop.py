@@ -12,7 +12,7 @@ from unittest.mock import MagicMock, patch
 from harness import git
 from test_doors_review import ReviewBase
 
-from kit import errors, preflight, review, reviewcmd, runner, tofix, watch
+from kit import errors, preflight, review, reviewcmd, runner, settings, tofix, watch
 
 
 def read_text(path: str) -> str:
@@ -174,6 +174,11 @@ class FindingsTest(unittest.TestCase):
 
 
 class CollectTest(unittest.TestCase):
+    def test_review_limit_defaults_to_twelve_and_respects_project_settings(self):
+        for option, limit in (("", 12), ("invalid", 12), ("3", 3), ("20", 20), ("0", 1)):
+            policy = settings.load_text("option review-rounds " + option if option else "")
+            self.assertEqual(tofix.rounds_limit(policy), limit)
+
     def test_answered_failures_stay_visible_without_creating_owner_controls(self):
         items = self.items(results=[dict(name="tests", ok=False, lines=["lost assertion"])])
         failure = items[0]

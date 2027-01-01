@@ -11,14 +11,14 @@ from harness import SandboxTest, git
 from kit import marks, preflight, proofs, review
 
 ROW = 'feature "prints the report"  proof="sh tests/proofs/report.sh"\n'
-REPORT = '#!/bin/sh\necho "report ok" > "$KIT_EVIDENCE_DIR/run.log"\n'
-GREET = '#!/bin/sh\necho hello > "$KIT_EVIDENCE_DIR/output.log"\n'
+REPORT = '#!/bin/sh\nprintf "CLI\\n$ python3 app/main.py\\n" > "$KIT_EVIDENCE_DIR/journey.txt"\npython3 app/main.py >> "$KIT_EVIDENCE_DIR/journey.txt"\n'
+GREET = REPORT
 MAIN_ROWS = 'feature "greets the user"  proof="sh tests/proofs/greet.sh"\n'
 
 
 def summary(head="abc1234", dirty=False, commit="e" * 40, results=None):
     if results is None:
-        results = [{"feature": "prints the report", "kind": "feature", "ok": True, "command": "sh tests/proofs/report.sh"}]
+        results = [{"feature": "prints the report", "kind": "feature", "ok": True, "command": "sh tests/proofs/report.sh", "journey": "CLI"}]
     return proofs.read_author_summary(proofs.author_summary_line(head, dirty, commit, results))
 
 
@@ -32,7 +32,7 @@ class AuthorSummaryLineTest(unittest.TestCase):
         line = proofs.author_summary_line("abc", False, "c" * 40, results)
         self.assertEqual(line.count("-->"), 1)
         data = proofs.read_author_summary("### Evidence\n\n" + line + "\n")
-        self.assertEqual(data["results"], [{"feature": "x", "kind": "feature", "ok": True, "command": "sh a.sh --> <!-- kit:to-fix -->"}])
+        self.assertEqual(data["results"], [{"feature": "x", "kind": "feature", "ok": True, "command": "sh a.sh --> <!-- kit:to-fix -->", "journey": None}])
         self.assertEqual((data["head"], data["dirty"], data["evidence_commit"]), ("abc", False, "c" * 40))
 
     def test_only_the_comments_last_line_counts(self):
@@ -52,19 +52,28 @@ class AuthorSummaryLineTest(unittest.TestCase):
 class NewFeatureRowsTest(unittest.TestCase):
     def test_only_feature_rows_main_does_not_have(self):
         base = MAIN_ROWS + 'property "parses"  run="python3 p.py"\n'
-        head = base + ROW + 'property "sorts"  run="python3 s.py"\n'
-        self.assertEqual(proofs.new_feature_rows(base, head), {"prints the report": "sh tests/proofs/report.sh"})
-        self.assertEqual(proofs.new_feature_rows(base, base), {})
+        head = base.replace("greet.sh", "hello.sh") + ROW + 'property "sorts"  run="python3 s.py"\n'
+        commands, added = proofs.author_feature_commands(base, head)
+        self.assertEqual(added, {"prints the report": "sh tests/proofs/report.sh"})
+        self.assertEqual(commands, {**added, "greets the user": "sh tests/proofs/hello.sh"})
+        self.assertEqual(proofs.author_feature_commands(base, base)[1], {})
 
 
 class JudgeAuthorProofsTest(unittest.TestCase):
     rows = {"prints the report": "sh tests/proofs/report.sh"}
 
     def judge(self, found, changed_since=docs_only):
-        return proofs.judge_author_proofs(self.rows, found, changed_since)["prints the report"]
+        verified = {"prints the report": ("sh tests/proofs/report.sh", "CLI")}
+        return proofs.judge_author_proofs(self.rows, found, changed_since, verified)["prints the report"]
 
     def test_a_fresh_passing_run_of_the_rows_command_counts(self):
         self.assertEqual(self.judge(summary()), (True, "author's proof on abc1234, checked by the Runner (not re-run)"))
+
+    def test_a_passing_comment_cannot_replace_the_published_files(self):
+        for verified in ({}, {"prints the report": ("sh tests/proofs/report.sh", "UI")}):
+            counts, reason = proofs.judge_author_proofs(self.rows, summary(), docs_only, verified)["prints the report"]
+            self.assertFalse(counts)
+            self.assertIn("published files", reason)
 
     def test_each_way_it_does_not_count_says_why(self):
         cases = [
@@ -74,9 +83,12 @@ class JudgeAuthorProofsTest(unittest.TestCase):
             (summary(), lambda c: None, "ran on abc1234, and the code changed since"),
             (summary(commit=""), docs_only, "no published evidence commit"),
             (summary(commit="yes"), docs_only, "no published evidence commit"),
-            (summary(results=[{"feature": "prints the report", "kind": "property", "ok": True, "command": "sh tests/proofs/report.sh"}]),
+            (summary(results=[{"feature": "prints the report", "kind": "property", "ok": True, "command": "sh tests/proofs/report.sh", "journey": "CLI"}]),
              docs_only, "did not run it"),
             (summary(results=[]), docs_only, "did not run it"),
+            (summary(results=summary()["results"] * 2), docs_only, "duplicate results"),
+            (summary(results=[{"feature": "prints the report", "kind": "feature", "ok": True, "command": "sh tests/proofs/report.sh"}]),
+             docs_only, "no complete proof record was published"),
             (summary(results=[{"feature": "prints the report", "kind": "feature", "ok": True, "command": "true"}]), docs_only,
              "the author ran `true`, but the new row's proof is `sh tests/proofs/report.sh`"),
             (summary(results=[{"feature": "prints the report", "kind": "feature", "ok": False, "command": "sh tests/proofs/report.sh"}]), docs_only,
@@ -104,7 +116,7 @@ class ProofLineTest(unittest.TestCase):
                          ("applied", marks.KIT + 'feature "prints the report": author\'s proof on abc1234, checked by the Runner (not re-run)'))
 
     def test_it_joins_the_runners_own_proofs(self):
-        found = self.evidence(proofs=[{"kind": "feature", "feature": "greets the user", "ok": True}], evidence_posted=True,
+        found = self.evidence(proofs=[{"kind": "feature", "feature": "greets the user", "ok": True, "journey": "CLI"}], evidence_posted=True,
                               author_judged={"prints the report": (True, "author's proof on abc1234, checked by the Runner (not re-run)")})
         status, reason = marks.proof_mark(found)
         self.assertEqual(status, "applied")
@@ -133,6 +145,13 @@ class ReviewerPromptTest(unittest.TestCase):
         self.assertIn("When the diff adds a `feature` row to kit-settings, check its proof", text)
         self.assertIn("always passes, such as `true`", text)
         self.assertIn("posted run in author-evidence.md", text)
+        self.assertIn("For every user-visible change", text)
+        self.assertIn("audible positive control", text)
+        self.assertIn("Accept any method", text)
+        self.assertIn("For docs check", text)
+        self.assertIn("For tests check", text)
+        self.assertIn("author/ and runner/", text)
+        self.assertIn("BLOCKER for human verification", text)
 
     def test_the_packet_holds_the_authors_evidence(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -168,6 +187,21 @@ class RunnerJudgesTheAuthorsProofTest(SandboxTest):
         self.assertIn("applied", line)
         self.assertIn('feature "prints the report": author\'s proof on', line)
         self.assertIn("checked by the Runner (not re-run)", line)
+
+    def test_a_removed_evidence_ref_cannot_be_replaced_by_the_original_comment(self):
+        self.open_with_new_row("removed")
+        sb = self.sb
+        number = sb.fake("agent").list_open_prs("org/app")[0]["number"]
+        git(["update-ref", "-d", proofs.evidence_ref(number)], sb.fork)
+        sb.poll()
+        line = self.proof_line(sb.fake("agent").get_pr("org/app", number)["body"])
+        self.assertIn("published files could not verify", line)
+        self.assertIn("skipped", line)
+
+    def test_an_exit_zero_with_no_evidence_does_not_prove_the_new_feature(self):
+        line = self.proof_line(self.open_with_new_row("empty", "true"))
+        self.assertIn("skipped", line)
+        self.assertIn("no complete proof record was published", line)
 
     def test_code_pushed_after_the_posted_run_keeps_it_skipped_and_says_why(self):
         sb = self.sb

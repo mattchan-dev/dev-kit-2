@@ -4,7 +4,7 @@ test-drive pushes nothing and says so; unsafe files never reach the ref; a faile
 import os
 import unittest
 
-from harness import SandboxTest, git
+from harness import WRITE_SCREENSHOT, SandboxTest, git
 
 from kit import proofs
 
@@ -12,7 +12,8 @@ TOKEN = "ghp_" + "a" * 36
 GREET = """#!/bin/sh
 out=$(python3 app/main.py)
 echo "$out" > "$KIT_EVIDENCE_DIR/output.log"
-printf '\\211PNG\\r\\n\\032\\nfake' > "$KIT_EVIDENCE_DIR/screen.png"
+printf 'CLI\\n$ python3 app/main.py\\n%s\\n' "$out" > "$KIT_EVIDENCE_DIR/journey.txt"
+""" + WRITE_SCREENSHOT + """
 [ "$out" = hello ] || { echo "expected hello"; exit 1; }
 """
 REPORT = """#!/bin/sh
@@ -20,6 +21,8 @@ i=1
 while [ $i -le 25 ]; do echo "report line $i" >> "$KIT_EVIDENCE_DIR/run.log"; i=$((i+1)); done
 echo "token ghp_$(printf 'a%.0s' $(seq 36))" >> "$KIT_EVIDENCE_DIR/run.log"
 echo '{"status": "ok", "rows": 3}' > "$KIT_EVIDENCE_DIR/result.json"
+printf 'CLI\\n$ cat result.json\\n' > "$KIT_EVIDENCE_DIR/journey.txt"
+cat "$KIT_EVIDENCE_DIR/result.json" >> "$KIT_EVIDENCE_DIR/journey.txt"
 echo "SECRET=hunter2hunter2" > "$KIT_EVIDENCE_DIR/.env"
 ln -s "$PWD/kit-settings" "$KIT_EVIDENCE_DIR/link.log"
 """
@@ -70,6 +73,32 @@ class AuthorEvidenceTest(SandboxTest):
         self.assertIn("[View the author's test output and files](https://github.com/org/app/pull/%d#issuecomment-%d)" %
                       (number, comments[0]["id"]), pr_body)
         self.assertIn("evidence [%s](https://github.com/agent/app/tree/%s)" % (commit[:7], commit), pr_body)
+
+    def test_publication_rechecks_the_files_from_the_preview(self):
+        sb = self.sb
+        sb.branch("lost")
+        sb.commit({"app/about.txt": "about\n"}, "About page")
+        sb.kit_run(["test-drive", "--all"], sb.agent, "agent")
+        os.unlink(os.path.join(sb.agent, proofs.EVIDENCE_DIR, "greets-the-user", "journey.txt"))
+        number = sb.open_pr("About page")
+        body = sb.fake("agent").get_pr("org/app", number)["body"]
+        self.assertIn('feature "greets the user" has no complete proof record', body)
+        summary = proofs.read_author_summary(self.author_comments(number)[0]["body"])
+        self.assertEqual([r["journey"] for r in summary["results"]], ["", "CLI"])
+
+    def test_adding_and_replacing_valid_journeys_after_the_run_earns_no_credit(self):
+        sb = self.sb
+        sb.branch("swapped")
+        sb.commit({"tests/proofs/report.sh": "true\n"}, "No report")
+        sb.kit_run(["test-drive", "--all"], sb.agent, "agent")
+        for folder in ("greets-the-user", "prints-the-report"):
+            with open(os.path.join(sb.agent, proofs.EVIDENCE_DIR, folder, "journey.txt"), "w") as handle:
+                handle.write("CLI\n$ other\nunrelated output\n")
+        number = sb.open_pr("Swapped files")
+        body = sb.fake("agent").get_pr("org/app", number)["body"]
+        self.assertIn("Feature proof with evidence: skipped", body)
+        summary = proofs.read_author_summary(self.author_comments(number)[0]["body"])
+        self.assertEqual([r["journey"] for r in summary["results"]], ["", ""])
 
     def test_unsafe_files_never_reach_the_ref_and_a_token_in_a_log_is_scrubbed(self):
         sb = self.sb

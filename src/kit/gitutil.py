@@ -5,7 +5,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
-from typing import Dict, Iterator, List, Optional
+from typing import BinaryIO, Dict, Iterator, List, Optional
 
 from kit import errors
 
@@ -98,12 +98,31 @@ def run_bytes(args: List[str], cwd: Optional[str] = None, private: bool = False,
     return proc
 
 
-def private_lines(args: List[str], cwd: str) -> Iterator[str]:
-    """Read a patch one line at a time. A partial result is never success, and neither stream goes in an error."""
+def nul_records(stream: BinaryIO, max_bytes: int) -> Iterator[str]:
+    """Read bounded Git -z records, counting the terminator in the limit."""
+    pending = b""
+    while chunk := stream.read(max_bytes):
+        records = (pending + chunk).split(b"\0")
+        pending = records.pop()
+        for record in records:
+            if len(record) >= max_bytes:
+                raise errors.KitError("git output record exceeds the size limit")
+            yield record.decode("utf-8", "replace")
+        if len(pending) >= max_bytes:
+            raise errors.KitError("git output record exceeds the size limit")
+    if pending:
+        raise errors.KitError("incomplete git output record")
+
+
+def private_lines(args: List[str], cwd: str, max_nul_record_bytes: Optional[int] = None) -> Iterator[str]:
+    """Stream Git output. Reject incomplete and overlong records without quoting either stream."""
     with subprocess.Popen(git_argv(args), cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
         try:
-            for raw in proc.stdout:
-                yield raw.rstrip(b"\n").decode("utf-8", "replace")
+            if max_nul_record_bytes is not None:
+                yield from nul_records(proc.stdout, max_nul_record_bytes)
+            else:
+                for raw in proc.stdout:
+                    yield raw.rstrip(b"\n").decode("utf-8", "replace")
             status = proc.wait()
             if status:
                 raise private_failure(args, status)

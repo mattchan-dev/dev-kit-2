@@ -6,3 +6,4 @@ __pycache__/
 *.pem
 *.key
 tests/.test-times.json
+.kit/evidence/

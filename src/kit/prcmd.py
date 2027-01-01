@@ -92,7 +92,7 @@ def publish_author_evidence(root: str, gh: github.GitHub, repo: str, number: int
             gitutil.run(["push", "-q", "origin", refspec], cwd=root, env=gh.git_env())
 
         got = proofs.publish_evidence(root, number, os.path.join(root, proofs.EVIDENCE_DIR), results, "agent", push_ref,
-                                      [r["evidence_dir"] for r in results if r.get("evidence_dir")])
+                                      [r["evidence_dir"] for r in results if r.get("evidence_dir")], str(drive.get("head", "")))
         if not got or got.get("error"):
             return got
         fork, commit = fork_repo(root, gh, repo), str(got["commit"])
@@ -328,6 +328,7 @@ def run(root: str, settings: Settings, summary: str = "", title: str = "", sessi
     number, updated = open_or_update(gh, repo, head, targets[0], title, body, check_habits, rename)
     evidence = publish_author_evidence(root, gh, repo, number, drive, fresh) if push else {}
     if evidence.get("link"):
+        found.proofs = drive["results"]
         body = body_for(evidence_link=str(evidence["link"]), comment_url=str(evidence["comment_url"]))
         open_or_update(gh, repo, head, targets[0], title, body, check_habits)
     elif evidence.get("error"):

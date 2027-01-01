@@ -69,7 +69,7 @@ no-skip  in={code_scope}
 option   backlog-prefix  B
 # no GitHub Actions job for the quick check; the Runner's full check runs it anyway (delete .github/workflows/kit-quick-check.yml too):
 # option   quick-check  runner
-# option   review-rounds  3    (review loop: after this many pushes with open To fix items, the Owner decides)
+# {review_rounds}    (after this many rounds with open To fix items, the Owner decides)
 # fix-proof checks  run="sh {{file}}"  files=tests/check_*.sh   (habit 2: a changed test that fails on main and passes on the PR)
 # option   no-comments  off    (Owner exception to the default check for new code comments)
 """

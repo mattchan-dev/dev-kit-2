@@ -16,7 +16,7 @@ Kit helps coding agents follow project rules and show their work. For a feature 
 
 One gate between coding agents and `main`: agents open PRs from their fork, a Runner host checks each PR as an unprivileged user, signs a pass certificate for the exact tree, and only the Gatekeeper App merges that tree after the Owner's yes, once the PR's To fix list has nothing that blocks the merge. Anything else that reaches `main` gets a revert PR. The kit sets every preflight mark it can prove (`kit marks`); the Runner writes those lines into the PR body on each poll and keeps the Owner's sign-off box current.
 
-Review loop: the Runner keeps one To fix comment per PR with failed checks, reviewer findings and the Owner's own PR comments. The agent fixes and pushes, or answers an item with `kit answer`. After `option review-rounds` rounds (12 here) the loop stops waking the agent and hands the PR to the Owner.
+Review loop: the Runner keeps one To fix comment per PR with failed checks, reviewer findings and the Owner's own PR comments. The agent fixes and pushes, or answers an item with `kit answer`. By default, Kit hands any open items to the Owner after 12 rounds. Set `option review-rounds` in `kit-settings` to choose another limit. Existing settings still apply.
 
 How the agent is woken: `kit pr --watch` waits for the Runner's results on the agent's commit. `kit watch` starts a new agent session when the list gets new items (a new push or a new Owner comment) and no session is on it, and `kit watch install` runs it every 2 minutes on the agent's always-on machine. A claim comment on the PR keeps a second host off it.
 
@@ -54,7 +54,39 @@ kit pr --summary "Download receipts from your order history" \
 
 The summary goes in the changelog. The explanation and optional technical details appear on the PR before the checks. Use `###` for subheadings inside either field. Kit treats `##` headings as separate sections. Later pushes keep both sections. Pass either flag again to revise that section, or use `--technical-details ""` to remove outdated details.
 
-Use plain language. If an image would make the change easier to understand, consider including one. Text alone is usually enough. Under **Testing and evidence**, readers can open the author's published proof and the Runner's check results. If the Runner ran feature proofs, it links those too. Show the actual output or link to it for any other testing you mention.
+Use plain language. Under **Testing and evidence**, readers can open the author's published proof and the Runner's check results. If the Runner ran feature proofs, it links those too. Show the actual output or link to it for any other testing you mention.
+
+### Show what changed
+
+Choose evidence that would look different if the change failed. Run the project’s own check with `kit test-drive --feature "name"`. The project decides how to exercise the behavior and what to measure. No new proof type needs registering.
+
+Write three lines in `$KIT_EVIDENCE_DIR/journey.txt` during the run. For example, a project that models motion could record this check.
+
+```text
+claim=Gravity changes height while horizontal speed stays constant.
+action=Launch from 10 m with velocity (2,-1,0) m/s and record time and position every 0.5 s.
+observed=All three samples matched within 0.001 m. Final position (2,-1,5.1) m.
+```
+
+Save the actual output alongside it in `observations.txt` or include a recording from the run. The script should check the result and fail on a mismatch. A model can export measurements as text while keeping its native files local. Here are the time and three coordinates for that example.
+
+```text
+0.0 0.000 0.000 10.000
+0.5 1.000 -0.500 8.775
+1.0 2.000 -1.000 5.100
+```
+
+Existing `UI`, `CLI` and `API` records still work. Put that label on the first line, the action on the second and the observed result below. CLI actions start with `$ ` and API requests look like `GET /status`. UI records need a screenshot or video. Reviewers check the claim regardless of format. For a visual change show the running product. For a call check the receiving side, including an audible signal to prove the recording works. Use the video’s audio or save the synthetic track as `recipient.wav`.
+
+Kit checks media structure without decoding the recording. GIFs need a complete image with data. JPEGs need a frame and nonempty scans. WebM needs a complete video block containing a single frame. MP4 and MOV need a video track that points to samples inside the media data, either through a sample table or through movie fragments. The project checks playback or rendering and the reviewer inspects the result.
+
+Use synthetic data. Identify simulated services. Review the evidence before posting. Kit scrubs text and publishes media without redaction. It checks files when the command finishes and again after Git applies ignore rules and filters. Kit writes its own summary directly so a rule like `*.json` cannot hide it.
+
+Each feature can publish up to 256 records and media files, with 512 total per evidence commit. Kit reads only expected proof folders. If those folders contain more than 4,096 files and directories combined, Kit rejects the whole listing. Keep capture paths within 768 bytes including the feature folder, with at most 255 bytes per name. Use regular files. Added, missing, changed, linked, unreadable or over-limit captures require a fresh run of that feature.
+
+For a new row, the Runner checks the evidence ref on the PR fork. It reads up to 8 KiB for the ref and 6 MiB for the tree listing. It requests only the selected files that fit the limits, without fetching commit history. An unavailable or truncated listing leaves the row skipped. Duplicate results for a feature cannot earn credit. Reviewers get the verified records in `author/` and `runner/`. Kit checks each folder against the command’s original snapshot. If a measurement changed, the review packet flags the affected feature and omits its files and excerpts. If copying a source fails, Kit flags it as unavailable and leaves its files out. A reviewer who cannot verify a required claim flags it for human review.
+
+A passing command keeps its result. A missing feature proof stays skipped for Owner sign-off. For documentation, check the guidance. For a test change, show what failure it catches. If no feature ran, explain that on the PR. Property and formal model checks keep their own rules.
 
 ## Dashboard
 
