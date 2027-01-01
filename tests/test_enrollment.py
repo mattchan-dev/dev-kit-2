@@ -268,8 +268,29 @@ class EnrollmentTest(SandboxTest):
         def after_deletion(repo, issue):
             return [c for c in read(repo, issue) if c["id"] != later]
 
-        with mock.patch.object(self.gh, "list_comments", side_effect=after_deletion), \
-                mock.patch.object(releasehost, "public", side_effect=self.public), mock.patch.object(releasehost, "reconcile_jobs"):
+        with mock.patch.object(self.gh, "list_comments", side_effect=after_deletion):
+            self.finish_registration(answer, lambda: self.gh.add_comment(REPO, self.issue, delayed.question()))
+
+    def test_unrelated_agent_edits_after_install_preserve_only_the_recorded_approval(self):
+        self.propose()
+        earlier = self.agent.add_comment(REPO, self.issue, "Preparing the project")
+        answer = self.prepare()
+        later = self.agent.add_comment(REPO, self.issue, "Waiting for the Owner")
+        self.owner.add_comment(REPO, self.issue, answer)
+
+        def edit_notes():
+            self.agent.edit_own_comment(REPO, earlier, "Preparation finished")
+            self.agent.edit_own_comment(REPO, later, "Approved")
+            messages = self.comments()
+            start = messages[-1]
+            wrong_reply = enrollment.start_text(messages[0]["id"], messages[2]["id"], earlier)
+            for invalid in (dict(start, author="agent"), dict(start, edited=True), dict(start, body=wrong_reply)):
+                self.assertIsNone(enrollment.history(self.policy, messages[:-1] + [invalid]).approval)
+
+        self.finish_registration(answer, edit_notes)
+
+    def finish_registration(self, answer, after_primary_write):
+        with mock.patch.object(releasehost, "public", side_effect=self.public), mock.patch.object(releasehost, "reconcile_jobs"):
             for name in self.sb.hosts:
                 with mock.patch.dict(os.environ, self.sb.env(GATEKEEPER, name), clear=True):
                     machine = host.load()
@@ -282,7 +303,7 @@ class EnrollmentTest(SandboxTest):
                     with mock.patch.object(releasehost, "enrolled_probe", return_value=record):
                         releasehost.install_membership(self.policy, machine, record, None)
                     if name == "wsl-a":
-                        self.gh.add_comment(REPO, self.issue, delayed.question())
+                        after_primary_write()
                     active = host.load()
                     self.assertEqual(active.repos()[-1].opts["enrolled"], record["enrollment"])
                     workspace = runner.Workspace(NEW, self.gh, active)

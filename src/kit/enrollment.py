@@ -91,17 +91,19 @@ def start_text(intent, question, approval):
 def history(policy, comments):
     """Replay in order. A verified start fixes the decision before any computer can write its row."""
     intent = question = approval = None
-    started = False
+    started = uncertain = False
     computers = set(policy.option("release-hosts").split(","))
     pending, reports = set(), {}
     for comment in comments:
         body = comment["body"]
         author = comment["author"]
-        if author == policy.role_login("agent") and (body.startswith(INTENT) or not intact(comment)):
-            if not pending:
-                intent = comment if intact(comment) else None
+        if author == policy.role_login("agent") and not pending:
+            if not intact(comment):
+                uncertain = intent is not None and approval is None
+            elif body.startswith(INTENT):
+                intent = comment
                 question = approval = None
-                started = False
+                started = uncertain = False
         elif intent and author == app(policy) and (marker := QUESTION_ID.match(body)):
             request_id = int(marker[1])
             if request_id > intent["id"] and not started and (not approval or request_id < approval["id"]):
@@ -120,6 +122,11 @@ def history(policy, comments):
             answer = body.strip()
             if re.fullmatch(r"kit enroll yes " + DIGEST + r"(?:\nkit acknowledge release-audit " + DIGEST + ")?", answer) \
                     and question["body"].endswith("\n```\n" + answer + "\n```"):
+                start = start_text(intent["id"], question["id"], comment["id"])
+                if uncertain and not any(c["id"] > comment["id"] and c["author"] == app(policy)
+                                         and intact(c) and c["body"] == start for c in comments):
+                    continue
+                uncertain = False
                 approval = comment
                 pending = computers.copy()
         elif approval and author == app(policy) and intact(comment) and body == start_text(intent["id"], question["id"], approval["id"]):
@@ -129,6 +136,8 @@ def history(policy, comments):
             name, _, projects = report
             reports[name] = projects
             pending.discard(name)
+    if uncertain:
+        intent = question = None
     return History(intent, question, approval, started, pending, reports)
 
 
