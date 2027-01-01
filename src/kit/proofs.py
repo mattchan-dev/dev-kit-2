@@ -427,9 +427,9 @@ def file_info(path: str, data: bytes) -> Dict[str, Any]:
 def journey_snapshot(folder: str, files: List[Dict[str, Any]]) -> Tuple[str, str]:
     """Bind the journey and its media to the bytes kept when this command completed."""
     mine = [f for f in files if f["path"].split("/", 1)[0] == folder and capture_path(f["path"])]
-    if any("dropped" in f for f in mine):
+    if any("dropped" in f or not f.get("digest") for f in mine):
         return "", ""
-    kept = {f["path"]: f for f in mine if f.get("digest")}
+    kept = {f["path"]: f for f in mine}
     interface = kept.get(folder + "/journey.txt", {}).get("interface")
     if not interface or (interface == "UI" and not any(f.get("visual") for f in kept.values())):
         return "", ""
@@ -612,7 +612,7 @@ def published_captures(repo: str, commit: str, features: Iterable[str]) -> Dict[
     blobs = {}
     entry_limit = MAX_EVIDENCE_ENTRIES
     budget = CaptureBudget()
-    overflow = set()
+    invalid_folders = set()
     remaining = MAX_TOTAL
     try:
         lines = gitutil.private_lines(listing, cwd=repo, max_line_bytes=MAX_TREE_LINE_BYTES)
@@ -622,34 +622,36 @@ def published_captures(repo: str, commit: str, features: Iterable[str]) -> Dict[
                 entry_limit = MAX_EVIDENCE_ENTRIES + 1
             if count > entry_limit or path.startswith('"'):
                 return {}
-            if not entry.startswith("100644 blob "):
-                continue
             folder = path.split("/", 1)[0]
             if path != "summary.json" and (folder not in folders or not capture_path(path)):
                 continue
             if not portable_capture_path(path):
                 return {}
-            _, _, blob, size = meta.split()
-            if int(size) > MAX_FILE:
+            mode, kind, blob, size = meta.split()
+            if mode != "100644" or kind != "blob" or not 0 < int(size) <= MAX_FILE:
+                if path == "summary.json":
+                    return {}
+                invalid_folders.add(folder)
                 continue
             if path != "summary.json":
-                if budget.reserve(path) or int(size) > remaining:
-                    overflow.add(folder)
-                    continue
-                if not int(size):
+                if folder in invalid_folders or budget.reserve(path) or int(size) > remaining:
+                    invalid_folders.add(folder)
                     continue
                 remaining -= int(size)
             blobs[path] = blob
         captures = {}
         for path, blob in blobs.items():
-            if path.split("/", 1)[0] in overflow:
+            folder = path.split("/", 1)[0]
+            if folder in invalid_folders:
                 continue
             data = gitutil.run_bytes(["cat-file", "blob", blob], cwd=repo, private=True).stdout
-            if path == "summary.json" or "digest" in file_info(path, data):
-                captures[path] = data
+            if path != "summary.json" and "digest" not in file_info(path, data):
+                invalid_folders.add(folder)
+                continue
+            captures[path] = data
     except (errors.KitError, OSError, ValueError):
         return {}
-    return captures
+    return {path: data for path, data in captures.items() if path.split("/", 1)[0] not in invalid_folders}
 
 
 def verified_journeys(number: int, head: str, captures: Dict[str, bytes]) -> Dict[str, Tuple[str, str]]:
@@ -749,9 +751,11 @@ def publish_evidence(git_dir: str, number: int, evidence_root: str, results: Lis
                 snapshot = journey_snapshot(evidence_folder(item["feature"]), files)
                 if snapshot != (item.get("journey"), item.get("capture")):
                     item.update(journey="", capture="")
-        with open(os.path.join(dest, "summary.json"), "w", encoding="utf-8") as handle:
-            json.dump({"pr": number, "head": head, "results": results}, handle, indent=1)
-        gitutil.run(git + ["add", "--", "summary.json"], cwd=dest, env=env)
+        summary = json.dumps({"pr": number, "head": head, "results": results}, indent=1)
+        if len(summary) > MAX_FILE:
+            raise errors.KitError("the generated summary exceeds the evidence file size limit")
+        blob = gitutil.run(["hash-object", "-w", "--stdin"], cwd=repo, input_text=summary).stdout.strip()
+        gitutil.run(git + ["update-index", "--add", "--cacheinfo", "100644,%s,summary.json" % blob], cwd=dest, env=env)
         tree = gitutil.out(git + ["write-tree"], cwd=dest, env=env)
         who = {"GIT_AUTHOR_NAME": name, "GIT_AUTHOR_EMAIL": name + "@localhost",
                "GIT_COMMITTER_NAME": name, "GIT_COMMITTER_EMAIL": name + "@localhost"}

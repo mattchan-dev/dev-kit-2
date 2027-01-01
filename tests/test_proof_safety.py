@@ -214,14 +214,85 @@ class PublishEvidenceTest(unittest.TestCase):
                 self.assertEqual(results[0]["journey"], "UI")
                 got = runner.publish_evidence(ws, 7, drop, results)
                 published = proofs.published_captures(ws.git_dir, got["commit"], [item["feature"] for item in results])
-                self.assertIn("app/journey.txt", published)
-                self.assertNotIn("app/screen.png", published)
+                if rule == "attributes":
+                    self.assertEqual(sorted(published), ["summary.json"])
+                else:
+                    self.assertEqual(sorted(published), ["app/journey.txt", "summary.json"])
                 self.assertEqual(json.loads(published["summary.json"])["results"][0]["journey"], "")
                 self.assertIn("Git omitted or changed", str(got["files"]))
                 evidence = marks.Evidence()
                 evidence.proofs = results
                 evidence.evidence_posted = True
                 self.assertEqual(marks.proof_mark(evidence)[0], "skipped")
+
+    def test_bad_extra_media_cannot_be_ignored_at_the_end_of_the_command(self):
+        with tempfile.TemporaryDirectory() as drop:
+            write(os.path.join(drop, "app", "journey.txt"), b"UI\nplay\nwelcome")
+            write(os.path.join(drop, "app", "screen.png"), b"\x89PNG\r\n\x1a\nimage")
+            self.assertEqual(self.feature(drop, "app")["journey"], "UI")
+            write(os.path.join(drop, "app", "extra.png"), b"invalid")
+            self.assertEqual(self.feature(drop, "app")["journey"], "")
+
+    @mock.patch.object(proofs, "MAX_FILE", 64)
+    def test_a_summary_the_reader_cannot_accept_is_never_pushed(self):
+        pushed = []
+        ws = self.workspace(pushed.append)
+        with tempfile.TemporaryDirectory() as drop:
+            write(os.path.join(drop, "app", "journey.txt"), b"CLI\n$ app\nhello")
+            got = proofs.publish_evidence(ws.git_dir, 7, drop, [self.feature(drop, "app")], "agent", ws.push)
+            self.assertIn("generated summary exceeds", got["error"])
+            self.assertFalse(pushed)
+
+    def test_generated_summary_survives_json_excludes_and_filters(self):
+        ws = self.workspace(lambda ref: None)
+        write(os.path.join(ws.git_dir, "info", "exclude"), b"*.json\n")
+        write(os.path.join(ws.git_dir, "info", "attributes"), b"*.json working-tree-encoding=UTF-16\n")
+        with tempfile.TemporaryDirectory() as drop:
+            write(os.path.join(drop, "app", "journey.txt"), b"CLI\n$ app\nhello")
+            write(os.path.join(drop, "app", "ignored.json"), b"{}")
+            results = [self.feature(drop, "app")]
+            got = proofs.publish_evidence(ws.git_dir, 7, drop, results, "agent", ws.push, head="abc")
+            self.assertNotIn("error", got)
+            files = proofs.published_captures(ws.git_dir, got["commit"], ["app"])
+            self.assertEqual(json.loads(files["summary.json"]), {"pr": 7, "head": "abc", "results": results})
+            self.assertEqual(proofs.verified_journeys(7, "abc", files), {"app": ("app", "CLI")})
+            names = gitutil.out(["ls-tree", "-r", "--name-only", got["commit"]], cwd=ws.git_dir)
+            self.assertNotIn("ignored.json", names)
+
+    @mock.patch.object(proofs, "MAX_FILE", 2048)
+    def test_an_extra_unusable_capture_invalidates_only_its_feature(self):
+        ws = self.workspace(lambda ref: None)
+
+        def git(args, text=""):
+            return gitutil.run(args, cwd=ws.git_dir, input_text=text).stdout.strip()
+
+        with tempfile.TemporaryDirectory() as drop:
+            write(os.path.join(drop, "app", "journey.txt"), b"UI\nplay\nwelcome")
+            write(os.path.join(drop, "app", "screen.png"), b"\x89PNG\r\n\x1a\nimage")
+            write(os.path.join(drop, "other", "journey.txt"), b"CLI\n$ app\nhello")
+            results = [self.feature(drop, name) for name in ("app", "other")]
+            got = proofs.publish_evidence(ws.git_dir, 7, drop, results, "agent", ws.push, head="abc")
+            write(os.path.join(drop, "big.png"), b"\x89PNG\r\n\x1a\n" + b"x" * (proofs.MAX_FILE - 7))
+            big = git(["hash-object", "-w", os.path.join(drop, "big.png")])
+        commit = got["commit"]
+        names = ["app", "other"]
+        original = proofs.published_captures(ws.git_dir, commit, names)
+        self.assertEqual(sorted(proofs.verified_journeys(7, "abc", original)), names)
+        entries = git(["ls-tree", commit + ":app"])
+        empty = git(["hash-object", "-w", "--stdin"])
+        invalid = git(["hash-object", "-w", "--stdin"], "unreadable")
+        for mode, blob in (("100644", big), ("100644", empty), ("100644", invalid), ("120000", invalid)):
+            with self.subTest(mode=mode, blob=blob):
+                app = git(["mktree"], entries + "\n%s blob %s\textra.png\n" % (mode, blob))
+                tree = git(["mktree"], git(["ls-tree", commit]).replace(git(["rev-parse", commit + ":app"]), app))
+                files = proofs.published_captures(ws.git_dir, tree, names)
+                verified = proofs.verified_journeys(7, "abc", files)
+                self.assertEqual(verified, {"other": ("other", "CLI")})
+                self.assertEqual(sorted(files), ["other/journey.txt", "summary.json"])
+                summary = proofs.read_author_summary(proofs.author_summary_line("abc", False, tree, results))
+                judged = proofs.judge_author_proofs({"app": "app", "other": "other"}, summary, lambda head: [], verified)
+                self.assertFalse(judged["app"][0])
+                self.assertTrue(judged["other"][0])
 
     @mock.patch.object(proofs, "MAX_CAPTURES_PER_FEATURE", 3)
     def test_summary_is_free_and_an_overflow_only_affects_its_own_feature(self):
