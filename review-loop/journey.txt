@@ -1,0 +1,27 @@
+CLI
+$ kit pr --summary 'Update draft'
+Round 1 of 12, head `b9a55e58b5`. Owner: tick an item to accept or override it.
+Open for the agent: 1
+Round 2 of 12, head `f780f2132a`. Owner: tick an item to accept or override it.
+Open for the agent: 1
+Round 3 of 12, head `ac2af2910f`. Owner: tick an item to accept or override it.
+Open for the agent: 1
+Round 4 of 12, head `5249b7109c`. Owner: tick an item to accept or override it.
+Open for the agent: 1
+Round 5 of 12, head `7e8445fa26`. Owner: tick an item to accept or override it.
+Open for the agent: 1
+Round 6 of 12, head `b2968dc680`. Owner: tick an item to accept or override it.
+Open for the agent: 1
+Round 7 of 12, head `1cc5cc6f23`. Owner: tick an item to accept or override it.
+Open for the agent: 1
+Round 8 of 12, head `f7ca0b0105`. Owner: tick an item to accept or override it.
+Open for the agent: 1
+Round 9 of 12, head `4ff12537d5`. Owner: tick an item to accept or override it.
+Open for the agent: 1
+Round 10 of 12, head `e68f516846`. Owner: tick an item to accept or override it.
+Open for the agent: 1
+Round 11 of 12, head `f34f2a23e5`. Owner: tick an item to accept or override it.
+Open for the agent: 1
+Round 12 of 12, head `a82d2b3a21`. Owner: tick an item to accept or override it.
+Open for the agent: 0
+- [ ] review loop stopped after 12 rounds with To fix items still open: Owner, decide
