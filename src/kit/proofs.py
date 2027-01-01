@@ -875,15 +875,13 @@ def published_captures(repo: str, commit: str, features: Iterable[str]) -> Dict[
     if not re.fullmatch(r"[0-9a-f]{40}", commit):
         return {}
     folders = {evidence_folder(name) for name in features}
-    listing = ["-c", "core.quotePath=false", "ls-tree", "-rtl", commit, "--", "summary.json"]
+    listing = ["ls-tree", "-rtlz", commit, "--", "summary.json"]
     listing.extend(folder + "/" for folder in sorted(folders))
 
     def entries():
-        for entry in gitutil.private_lines(listing, cwd=repo, max_line_bytes=MAX_TREE_LINE_BYTES):
+        for entry in gitutil.private_lines(listing, cwd=repo, max_nul_record_bytes=MAX_TREE_LINE_BYTES):
             meta, path = entry.split("\t", 1)
             mode, kind, blob, size = meta.split()
-            if path.startswith('"'):
-                raise ValueError("quoted path in evidence")
             yield path, mode, kind, blob, int(size) if kind == "blob" else 0
 
     def read_blob(blob, size):

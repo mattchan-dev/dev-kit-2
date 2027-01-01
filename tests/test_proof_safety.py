@@ -812,6 +812,32 @@ class PublishEvidenceTest(unittest.TestCase):
             review.write_captures(packet, "author", files)
             self.assertTrue(os.path.isfile(os.path.join(packet, "author", last, "journey.txt")))
 
+    def test_nul_records_keep_embedded_newlines_and_reject_incomplete_or_oversized_entries(self):
+        raw = io.BytesIO(b"a\0b\ncd\0x\0")
+        self.assertEqual(list(gitutil.nul_records(raw, 5)), ["a", "b\ncd", "x"])
+        for bad in (b"abc", b"12345\0", b"ok\0abcde\0"):
+            with self.assertRaises(errors.KitError):
+                list(gitutil.nul_records(io.BytesIO(bad), 5))
+
+    def test_quoted_log_names_leave_both_features_verified(self):
+        ws = self.workspace(lambda ref: None)
+        names = ["first", "second"]
+        with tempfile.TemporaryDirectory() as drop:
+            for name in names:
+                write(os.path.join(drop, name, "journey.txt"), b"CLI\n$ app\nhello")
+            logs = ['report "draft".log', "run\\notes.log", "run\t1.log", "test\nnext.log"]
+            for filename in logs:
+                write(os.path.join(drop, "first", filename), b"details")
+            rows = [self.feature(drop, name) for name in names]
+            got = proofs.publish_evidence(ws.git_dir, 7, drop, rows, "agent", ws.push, head="abc")
+            files = proofs.published_captures(ws.git_dir, got["commit"], names)
+            self.assertEqual([row["journey"] for row in rows], ["CLI", "CLI"])
+            self.assertEqual(proofs.verified_journeys(7, "abc", files, names), {name: (name, "CLI") for name in names})
+            for filename in logs:
+                path = "first/" + filename
+                self.assertEqual(gitutil.show_bytes(got["commit"], path, cwd=ws.git_dir), b"details")
+                self.assertNotIn(path, files)
+
     @mock.patch.object(proofs, "MAX_EVIDENCE_ENTRIES", 12)
     def test_repeated_trees_stop_the_listing_and_discard_partial_results(self):
         ws = self.workspace(lambda ref: None)
