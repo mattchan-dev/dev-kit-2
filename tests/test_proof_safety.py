@@ -13,7 +13,7 @@ from unittest import mock
 
 import harness  # puts src/ on the path
 
-from kit import checks, errors, github, gitutil, marks, proofs, review, runner, secretguard, settings
+from kit import appaccess, checks, errors, github, gitutil, marks, proofs, review, runner, secretguard, settings
 
 # Built at run time so no key-shaped text sits in the repo (the secret guard blocks that, rightly).
 LABEL = "RSA " + "PRIVATE KEY"
@@ -496,6 +496,78 @@ class PublishEvidenceTest(unittest.TestCase):
             revised_config = settings.load_text(ws.show(head, "kit-settings"))
             _, runner_files, _, author_files = runner.review_inputs(ws, pr, record, revised_config, swapped)
             self.assertEqual((runner_files, author_files), ({}, {}))
+
+    def test_private_fork_snapshot_reaches_only_review_and_never_earns_a_mark(self):
+        ws = self.workspace(lambda ref: None)
+        ws.repo = "org/app"
+        ws.gh = github.RealGitHub(None, "runner")
+        policy = "role agent github=agent\n"
+        config = settings.load_text(policy)
+        ws.show = lambda rev, path: policy if rev == "base" else policy + 'feature "app" proof="app"\n'
+        with open(os.path.join(harness.ROOT, "tests/fixtures/demo-repo.png"), "rb") as fixture:
+            screenshot = fixture.read()
+        with tempfile.TemporaryDirectory() as drop:
+            write(os.path.join(drop, "app", "journey.txt"), b"UI\nopen the demo repo view\nPR 7 shows passed, certified")
+            write(os.path.join(drop, "app", "panel.png"), screenshot)
+            results = [self.feature(drop, "app")]
+            head = runner.publish_evidence(ws, 7, drop, results)["commit"]
+            commit = proofs.publish_evidence(ws.git_dir, 7, drop, results, "agent", ws.push, head=head)["commit"]
+            files = proofs.published_captures(ws.git_dir, commit, ["app"])
+        pr = dict(number=7, author="agent", private=True, head_sha=head, head_repo="agent/fork", repo=ws.repo)
+        publication = proofs.AUTHOR_EVIDENCE_MARKER + "\n" + proofs.author_summary_line(head, False, commit, results)
+        comment = dict(body=publication, author="agent")
+        blobs = {("%040x" % i): path for i, path in enumerate(files, 1)}
+        requests = []
+
+        def read(method, path, **opts):
+            requests.append(path)
+            if path in ("/repos/agent/fork", "/repos/agent/fork/git/ref/kit/evidence/pr-7"):
+                raise appaccess.NotFound("hidden")
+            if path == "/repos/org/app/git/trees/" + commit + "?recursive=1":
+                return dict(truncated=False, tree=[dict(type="blob", mode="100644", sha=sha, path=name, size=len(files[name]))
+                                                   for sha, name in blobs.items()])
+            self.assertTrue(path.startswith("/repos/org/app/git/blobs/"))
+            return files[blobs[path.split("/")[-1]]]
+
+        with mock.patch.object(ws.gh, "list_comments", return_value=[comment]), mock.patch.object(ws.gh, "_call", read):
+            author = runner.author_run(ws, pr, "base", head, config, for_review=True)
+            self.assertFalse(runner.judge_new_feature_rows(ws, pr, head, author)["app"][0])
+            self.assertEqual(len(requests), 2)
+            evidence, runner_files, text, captures = runner.review_inputs(ws, pr, {}, config, author)
+            self.assertIn("review only", text)
+            self.assertIsNone(runner_files)
+            with tempfile.TemporaryDirectory() as packet:
+                review.write_packet(packet, "diff", "rules", evidence, "body", author_evidence=text, author_files=captures)
+                with open(os.path.join(packet, "author/app/panel.png"), "rb") as image:
+                    self.recovered_image = image.read()
+                self.assertEqual(self.recovered_image, screenshot)
+                with open(os.path.join(packet, "author-evidence.md"), encoding="utf-8") as index:
+                    self.observations = "Private fork simulation, reviewer received author/app/panel.png (demo repo screenshot)\n" + index.read()
+                self.assertFalse(os.path.exists(os.path.join(packet, "runner")))
+            self.assertEqual(sum("/trees/" in path for path in requests), 1)
+            credit, reason = runner.judge_new_feature_rows(ws, pr, head, author)["app"]
+            self.assertFalse(credit)
+            self.observations += "New feature credit after recovery: %s (%s)" % (credit, reason)
+            files["app/journey.txt"] = b"UI\nopen other panel\nvisible"
+            text, captures = runner.author_review_inputs(ws, pr, config, author)
+            self.assertIn("no verified capture", text)
+            self.assertFalse(captures)
+            requests.clear()
+            for other in (dict(pr, head_sha="b" * 40), dict(pr, author="other")):
+                self.assertFalse(runner.author_review_inputs(ws, other, config, author)[1])
+            self.assertEqual(requests, [])
+
+    def test_visible_fork_with_missing_or_moved_ref_does_not_use_base_snapshot(self):
+        gh = github.RealGitHub(None, "runner")
+        pr = dict(number=7, private=True, head_repo="agent/fork", repo="org/app")
+        with mock.patch.object(gh, "_call", side_effect=[appaccess.NotFound("missing"), {}]) as api:
+            with self.assertRaises(appaccess.NotFound):
+                gh.evidence_files(pr, "c" * 40, ["app"])
+            self.assertEqual(api.call_count, 2)
+        moved = dict(ref=proofs.evidence_ref(7), object=dict(type="commit", sha="b" * 40))
+        with mock.patch.object(gh, "_call", return_value=moved) as api:
+            self.assertEqual(gh.evidence_files(pr, "c" * 40, ["app"]), {})
+            self.assertEqual(api.call_count, 1)
 
     def test_fork_reads_only_the_tip_tree_and_size_checked_blobs(self):
         gh = github.RealGitHub(lambda: ("", 1e12), "reviewer")

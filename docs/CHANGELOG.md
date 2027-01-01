@@ -2,6 +2,10 @@
 
 Newest first. Each PR adds a file in `changelog.d/` with `kit changelog add`; the runner folds them in here.
 
+## 2027-01-01
+
+- Show current Runner results, recover missing review screenshots and name failing nightly proofs
+
 ## 2026-12-31
 
 - Kit stops a publishing retry if the checksum file on GitHub disagrees with the release archive.

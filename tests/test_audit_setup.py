@@ -129,7 +129,8 @@ class AuditTest(unittest.TestCase):
             self.assertNotIn("acknowledgment", mixed)
             self.assertFalse(automation.audit_detail(mixed, 0)[0])
             from kit import commands
-            with patch.object(commands, "host_repos", return_value=plan.repos), patch.object(commands.github, "for_role"), \
+            machine = host.Host(host.parse_rows("\n".join("repo " + repo for repo in plan.repos)))
+            with patch.object(host, "load", return_value=machine), patch.object(commands.github, "for_role"), \
                     patch.object(commands.runner, "Workspace"), patch.object(audit, "run", return_value=mixed), \
                     patch.object(audit, "release_warning"), patch.object(audit, "save"), redirect_stdout(io.StringIO()):
                 self.assertEqual(cli.main(["audit", "--all", "--scheduled"]), 1)
@@ -162,7 +163,8 @@ class AuditTest(unittest.TestCase):
     def test_scheduled_health_and_manual_audit_have_separate_verdicts(self):
         from kit import commands
         report = dict(ok=False, repos={}, warning="known", command="example", acknowledgment=1)
-        with patch.object(commands, "host_repos", return_value=["org/app"]), patch.object(commands.github, "for_role"), \
+        machine = host.Host(host.parse_rows("repo org/app"))
+        with patch.object(host, "load", return_value=machine), patch.object(commands.github, "for_role"), \
                 patch.object(commands.runner, "Workspace"), patch.object(audit, "run", return_value=report), \
                 patch.object(audit, "release_warning"), patch.object(audit, "save"), redirect_stdout(io.StringIO()):
             self.assertEqual(cli.main(["audit", "--all"]), 1)

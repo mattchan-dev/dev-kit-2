@@ -17,7 +17,7 @@ from unittest import mock
 from harness import git
 from test_doors_review import ReviewBase
 
-from kit import commands, errors, preflight, proofs, review, runner, tofix, watch
+from kit import commands, doors, errors, github, preflight, proofs, review, runner, tofix, watch
 from kit.settings import Row
 
 AGENT, GATEKEEPER = "agent", "kit-gatekeeper"
@@ -427,6 +427,47 @@ class CommandAndScheduleTest(unittest.TestCase):
 
 
 class EvidenceTest(unittest.TestCase):
+    def test_signed_rerun_replaces_the_old_warning_only_for_the_checked_revision(self):
+        ws = mock.Mock()
+        ws.show.return_value = None
+        ws.tip.return_value = "new"
+        body = proofs.with_runner_results("Summary\n", "No Runner results are available for this revision.")
+        pr = dict(number=3, head_sha="head", base_sha="lagging", body=body)
+        record = dict(pr=3, pr_head="head", base="new", ok=True, certificate="ref", tree="tree")
+        with mock.patch.object(runner.marks, "from_git", return_value=runner.marks.Evidence()):
+            def packet(result):
+                return runner.body_with_marks(ws, pr, result, runner.load_text(""))
+            self.assertIn("passed (signed) for head head on base new", packet(record))
+            self.assertNotIn("No Runner results", packet(record))
+            for change in (dict(base="old"), dict(pr_head="old"), dict(pr=4), dict(ok=False), dict(certificate="")):
+                self.assertNotIn("passed (signed)", packet(dict(record, **change)))
+        self.assertEqual(pr["body"], body)
+
+    def test_edited_result_links_need_the_same_bot_id_and_complete_history(self):
+        gh = github.RealGitHub(None, "runner")
+        record = dict(base="base", pr_head="tip")
+        author = dict(login="runner[bot]", node_id="bot-id", type="Bot")
+        rest = dict(user=author, node_id="comment", created_at="before", updated_at="after", body="result")
+        bot = dict(__typename="Bot", id="bot-id", login="runner")
+
+        def links(editor, more=False):
+            edits = [dict(editor=e, editedAt=str(i), diff="result") for i, e in enumerate((bot, editor, bot))]
+            node = dict(userContentEdits=dict(nodes=edits, pageInfo=dict(hasNextPage=more)))
+            reports = [dict(author=author["login"], id=i, edited=True, body=marker + "\n" + proofs.result_stamp(record))
+                       for i, marker in enumerate((runner.STATUS_MARKER, runner.EVIDENCE_MARKER), 3)]
+            with mock.patch.object(gh, "_call", side_effect=[rest, dict(data=dict(node=node))] * len(reports)):
+                comments = doors.mark_tampered(gh, "org/app", reports)
+            return proofs.runner_results("org/app", gh.login, 1, record, comments)
+
+        shown = links(bot)
+        self.assertIn("issuecomment-3", shown)
+        self.assertIn("issuecomment-4", shown)
+        foreign = links(dict(__typename="User", login="someone"))
+        self.assertEqual(foreign, "")
+        for other in (None, dict(bot, id=""), dict(bot, login="runner[bot]", id="other"), dict(bot, __typename="User")):
+            self.assertEqual(links(other), "")
+        self.assertEqual(links(bot, more=True), "")
+
     def test_only_current_untampered_runner_comments_are_linked(self):
         record = {"base": "base", "pr_head": "tip", "proofs": [{}]}
         def result(marker, ident):
@@ -441,6 +482,7 @@ class EvidenceTest(unittest.TestCase):
         for other in (dict(record, base="later"), dict(record, pr_head="other")):
             self.assertNotIn("issuecomment", proofs.runner_results("org/app", "runner", 3, other, comments))
         self.assertNotIn("issuecomment", proofs.runner_results("org/app", "runner", 3, record, [dict(check, tampered=True)]))
+        self.assertEqual(proofs.runner_results("org/app", "runner[bot]", 3, record, [dict(check, author="runner")]), "")
         self.assertNotIn("issuecomment-14", proofs.runner_results("org/app", "runner", 3, dict(record, proofs=[]), comments))
 
     def test_a_later_check_with_no_proofs_replaces_the_old_evidence(self):

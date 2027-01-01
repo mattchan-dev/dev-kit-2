@@ -915,8 +915,12 @@ def retest_if_new_version(ws: Workspace, row: Any, run: review.ToolRunner, folde
 def author_evidence_text(ws: Workspace, pr: Dict[str, Any], settings: Settings) -> str:
     """The Agent's author-evidence comment on the PR, or "" when it posted none."""
     agent = settings.role_login("agent")
-    comment = ws.gh.find_comment(ws.repo, pr["number"], proofs.AUTHOR_EVIDENCE_MARKER, agent) if agent else None
-    return comment["body"] if comment else ""
+    if agent:
+        for comment in reversed(ws.gh.list_comments(ws.repo, pr["number"])):
+            if comment["author"].lower() == agent.lower() and github.starts_with_marker(comment["body"], proofs.AUTHOR_EVIDENCE_MARKER):
+                doors.mark_tampered(ws.gh, ws.repo, [comment])
+                return "" if comment.get("tampered") else comment["body"]
+    return ""
 
 
 class AuthorRun(NamedTuple):
@@ -925,6 +929,8 @@ class AuthorRun(NamedTuple):
     files: Dict[str, bytes]
     commands: Dict[str, str]
     new_rows: Dict[str, str]
+    problem: str = ""
+    fork_unavailable: bool = False
 
 
 def author_run(ws: Workspace, pr: Dict[str, Any], base: str, head: str, settings: Settings, for_review: bool = False) -> AuthorRun:
@@ -932,16 +938,19 @@ def author_run(ws: Workspace, pr: Dict[str, Any], base: str, head: str, settings
     commands, new_rows = proofs.author_feature_commands(ws.show(base, "kit-settings"), ws.show(head, "kit-settings"))
     if not new_rows and not for_review:
         return AuthorRun("", None, {}, commands, {})
-    text = author_evidence_text(ws, pr, settings)
-    summary = proofs.read_author_summary(text)
-    commit = (summary or {}).get("evidence_commit")
-    files = {}
-    if isinstance(commit, str) and re.fullmatch(r"[0-9a-f]{40}", commit):
-        try:
-            files = ws.gh.evidence_files(pr, commit, sorted(commands))
-        except (errors.KitError, OSError, KeyError, TypeError, ValueError, RecursionError):
-            return AuthorRun(text, summary, {}, commands, new_rows)
-    return AuthorRun(text, summary, files, commands, new_rows)
+    text, summary = "", None
+    try:
+        text = author_evidence_text(ws, pr, settings)
+        summary = proofs.read_author_summary(text)
+        commit = (summary or {}).get("evidence_commit")
+        if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit):
+            return AuthorRun(text, summary, {}, commands, new_rows, "No valid author publication for this PR.")
+        files = ws.gh.evidence_files(pr, commit, sorted(commands))
+        return AuthorRun(text, summary, files, commands, new_rows, "" if files else "Fork tip or evidence files did not verify.")
+    except github.ForkUnavailable:
+        return AuthorRun(text, summary, {}, commands, new_rows, "Private fork unavailable.", True)
+    except (errors.KitError, OSError, KeyError, TypeError, ValueError, RecursionError):
+        return AuthorRun(text, summary, {}, commands, new_rows, "Could not read the author comment or fork evidence.")
 
 
 def changes_to_head(ws: Workspace, head: str) -> Callable[[str], Optional[List[str]]]:
@@ -975,13 +984,39 @@ def review_inputs(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], set
     others = [item for item in results if item.get("kind") != "feature"]
     if others:
         evidence += render_evidence(ws, dict(record, proofs=others))
-    summary = author.summary or {}
-    fresh = author.files and proofs.is_fresh(summary, changes_to_head(ws, head))
-    author_text, author_files = proofs.review_evidence(number, summary.get("head", ""), author.files if fresh else {},
-                                                      summary.get("results", []), author.commands)
-    if author.text and not author_text:
-        author_text = "The posted run has no verified feature captures.\n"
+    author_text, author_files = author_review_inputs(ws, pr, settings, author)
     return evidence or "No feature proofs ran.\n", runner_files, author_text, author_files
+
+
+def author_review_inputs(ws: Workspace, pr: Dict[str, Any], settings: Settings, author: AuthorRun):
+    """A private fork can share objects with the base. This review copy can never award a proof mark."""
+    number, head = pr["number"], pr["head_sha"]
+    summary = author.summary or {}
+    files, note = author.files, author.problem
+    results = summary.get("results", [])
+    if author.fork_unavailable:
+        if (summary.get("head") != head or summary.get("dirty") is not False or pr["repo"] != ws.repo
+                or pr["author"].lower() != settings.role_login("agent").lower()):
+            return note + " No clean publication by the configured Agent for this exact revision.\n", None
+        claims = proofs.feature_results(results, author.commands)
+        names = [r["feature"] for r in claims.values() if r and r.get("ok") is True and isinstance(r.get("capture"), str)
+                 and re.fullmatch("[0-9a-f]{64}", r["capture"])
+                 and r.get("command") == author.commands[r["feature"]]]
+        if not names:
+            return note + " No matching capture digest and command in the publication.\n", None
+        try:
+            files = ws.gh.evidence_snapshot(ws.repo, summary["evidence_commit"], names)
+            note += " Author snapshot via the base repository for review only." if files else " No readable snapshot on the base repository."
+        except (errors.KitError, OSError, KeyError, TypeError, ValueError, RecursionError):
+            note += " Could not read the published snapshot from the base repository."
+    if files and not proofs.is_fresh(summary, changes_to_head(ws, head)):
+        files, note = {}, "The author run was dirty or stale for this revision."
+    author_text, author_files = proofs.review_evidence(number, summary.get("head", ""), files, results, author.commands)
+    if note:
+        author_text = note + "\n" + author_text
+    elif author.text and not author_text:
+        author_text = "The posted run has no verified feature captures.\n"
+    return author_text, author_files
 
 
 def pr_comments(ws: Workspace, number: int) -> List[Dict[str, Any]]:
@@ -1009,6 +1044,10 @@ def body_with_marks(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], s
     if not record.get("tree"):
         return body
     base, head = record["base"], record["pr_head"]
+    if (reviews is None and record.get("ok") and record.get("certificate") and record.get("pr") == pr["number"]
+            and pr.get("head_sha") == head and ws.tip() == base):
+        result = "Runner full check passed (signed) for head %s on base %s. This supersedes earlier full checks only."
+        body = proofs.with_runner_results(body, result % (head, base))
     found = marks.from_git(ws.git_dir, base, head, settings)
     found.proofs = record.get("proofs")
     found.named = preflight.named_features(body)

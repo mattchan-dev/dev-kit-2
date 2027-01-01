@@ -10,7 +10,7 @@ import os
 import re
 from typing import Dict, List, Optional, Tuple
 
-from kit import changelog_cmd, checks, errors, generate, github, gitutil, marks as marksmod, overview, preflight, proofs, secretguard, upgrade, watch
+from kit import changelog_cmd, checks, doors, errors, generate, github, gitutil, marks as marksmod, overview, preflight, proofs, secretguard, upgrade, watch
 from kit.settings import Settings, load_text
 
 SESSION_ENV = [("claude", "CLAUDE_CODE_SESSION_ID"), ("codex", "CODEX_THREAD_ID"), ("antigravity", "ANTIGRAVITY_CONVERSATION_ID")]
@@ -305,8 +305,10 @@ def run(root: str, settings: Settings, summary: str = "", title: str = "", sessi
         gatekeeper = watch.gatekeeper_login(main_settings(root, base))
         if gatekeeper:
             number = existing["number"]
+            reports = [c for c in gh.list_comments(repo, number) if github.same_login(c["author"], gatekeeper)
+                       and c["body"].lstrip().startswith((proofs.STATUS_MARKER, proofs.EVIDENCE_MARKER))]
             results = proofs.runner_results(repo, gatekeeper, number, {"base": base, "pr_head": existing["head_sha"]},
-                                            gh.list_comments(repo, number))
+                                            doors.mark_tampered(gh, repo, reports))
     kit_lines = upgrade.release_lines(root) if edited & set(upgrade.PREFLIGHT_PATHS) else []
     check_habits = habits if kit_made else None
     found = preview(root, base, gh, repo)

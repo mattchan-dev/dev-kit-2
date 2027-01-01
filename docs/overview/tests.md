@@ -1,8 +1,8 @@
 # tests
 
 covers: tests/
-fingerprint: tests/=faf9c0be783b39e5e8257a3731f468b1fb70be1d
-last-confirmed: codex-require-user-flow-evidence
+fingerprint: tests/=c9cfd87bcf77f1ecc2edc1d65f2230f5f17560f4
+last-confirmed: fix-verified-evidence-reports
 
 Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_CPUS` workers, else one per core), longest first by the last run's times in the git-ignored `tests/.test-times.json`. Most tests drive the real kit.pyz in a sandbox; small unit cases (such as `LayoutTest`, `FoldTest` and `NotesPropertyTest` in `test_overview_notes.py`) import `kit` directly.
 
@@ -156,7 +156,7 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 
 - `test_pr_body_login.py`: covers the order and preservation of PR explanations, optional technical details, reserved lines, preflight marks and the Agent's login. The fake GitHub tests in `test_gate.py` and the PR evidence proof check the posted description.
 
-- `test_proof_safety.py`: covers scrubbed text, quoted log paths, bounded Git records, links, revised proof commands, per-command snapshots, replaced measurements in both review folders, proof history and failed pushes. The media tests use `fixtures/blue.*` to check GIF blocks, JPEG scans, video sample locations and truncated streams through publication and verification without installing a codec.
+- `test_proof_safety.py`: covers scrubbed text, quoted log paths, bounded Git records, links, revised proof commands, per-command snapshots, replaced measurements in both review folders, proof history and failed pushes. The media tests use `fixtures/blue.*` to check GIF blocks, JPEG scans, video sample locations and truncated streams through publication and verification without installing a codec. The private fork test follows a screenshot into the reviewer’s folder and checks that this copy earns no proof credit.
 
 - `test_proof_scope.py`: which proofs a PR runs: only touched features (path spellings, `-m` modules, helpers beside a proof, property rows, round-trip cases over path spellings); an untouched required feature is skipped on the PR and caught by the nightly run; a named feature runs, an unknown name fails, an applied mark naming nothing fails preflight, `kit pr --feature`, a row main changed after the branch point, scheduled runs counted once per commit; new rows named, not run; `kit test-drive --all`; the release run drives every feature and counts toward graduation.
 

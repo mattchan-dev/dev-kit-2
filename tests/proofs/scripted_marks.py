@@ -11,8 +11,13 @@ from verify import Drive
 from kit import preflight
 
 NAME = "scripted-marks"
-SANDBOX = {"extra_files": {"docs/GLOSSARY.md": "# Glossary\n\n- helper\n"},
-           "extra_settings": 'feature "helper" proof="grep -q X app/util.py"\nproperty "value" run="grep -q 1 app/util.py"\n'}
+HELPER = """set -e
+value=$(cat app/util.py)
+printf 'CLI\\n$ cat app/util.py\\n%s\\n' "$value" > "$KIT_EVIDENCE_DIR/journey.txt"
+test "$value" = "X = 1"
+"""
+SANDBOX = {"extra_files": {"docs/GLOSSARY.md": "# Glossary\n\n- helper\n", "helper.sh": HELPER},
+           "extra_settings": 'feature "helper" proof="sh helper.sh"\nproperty "value" run="grep -q 1 app/util.py"\n'}
 
 
 def section(body: str) -> str:
@@ -40,6 +45,9 @@ def scenario(drive: Drive) -> bool:
     body = drive.body(number)
     box = drive.comment(number, preflight.SIGN_OFF_MARKER)
     drive.say("$ kit runner poll  (no new commit)", section(body), "sign-off box:", box)
+    with open(os.path.join(drive.out_dir, "journey.txt"), "w", encoding="utf-8") as handle:
+        handle.write("CLI\n$ kit pr --feature helper --feature value\nEdited PR before the next poll:\n" + section(typed) +
+                     "\n$ kit runner poll\n" + section(body) + "\n" + box)
     return (body.count("Formal model for hard state machines:") == 1 and "Formal model for hard state machines: not used" in body
             and "Plan and design first: applied: kit: plan" in body
             and 'feature "helper" passed' in body and 'property "value"' in body
