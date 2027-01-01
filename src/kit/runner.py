@@ -923,25 +923,25 @@ class AuthorRun(NamedTuple):
     text: str
     summary: Optional[Dict[str, Any]]
     files: Dict[str, bytes]
+    commands: Dict[str, str]
     new_rows: Dict[str, str]
 
 
 def author_run(ws: Workspace, pr: Dict[str, Any], base: str, head: str, settings: Settings, for_review: bool = False) -> AuthorRun:
     """Judgment and review share the same selection, including configured features alongside new rows."""
-    new_rows = proofs.new_feature_rows(ws.show(base, "kit-settings"), ws.show(head, "kit-settings"))
+    commands, new_rows = proofs.author_feature_commands(ws.show(base, "kit-settings"), ws.show(head, "kit-settings"))
     if not new_rows and not for_review:
-        return AuthorRun("", None, {}, {})
+        return AuthorRun("", None, {}, commands, {})
     text = author_evidence_text(ws, pr, settings)
     summary = proofs.read_author_summary(text)
     commit = (summary or {}).get("evidence_commit")
     files = {}
     if isinstance(commit, str) and re.fullmatch(r"[0-9a-f]{40}", commit):
-        expected = {row.name for row in settings.of("feature")}.union(new_rows)
         try:
-            files = ws.gh.evidence_files(pr, commit, sorted(expected))
+            files = ws.gh.evidence_files(pr, commit, sorted(commands))
         except (errors.KitError, OSError, KeyError, TypeError, ValueError, RecursionError):
-            return AuthorRun(text, summary, {}, new_rows)
-    return AuthorRun(text, summary, files, new_rows)
+            return AuthorRun(text, summary, {}, commands, new_rows)
+    return AuthorRun(text, summary, files, commands, new_rows)
 
 
 def changes_to_head(ws: Workspace, head: str) -> Callable[[str], Optional[List[str]]]:
@@ -966,19 +966,19 @@ def judge_new_feature_rows(ws: Workspace, pr: Dict[str, Any], head: str, author:
 def review_inputs(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], settings: Settings, author: AuthorRun):
     """Never copy raw feature folders or quoted measurements from a PR comment into a review."""
     number, head = pr["number"], pr["head_sha"]
-    commands = {row.name: row.opts.get("proof") for row in settings.of("feature")}
+    runner_commands = {row.name: row.opts.get("proof") for row in settings.of("feature")}
     results = record.get("proofs") or []
     ran = [item["feature"] for item in results if item.get("kind") == "feature"]
     commit = (record.get("evidence") or {}).get("commit", "")
     captures = proofs.published_captures(ws.git_dir, commit, ran) if ran else {}
-    evidence, runner_files = proofs.review_evidence(number, head, captures, results, commands)
+    evidence, runner_files = proofs.review_evidence(number, head, captures, results, runner_commands)
     others = [item for item in results if item.get("kind") != "feature"]
     if others:
         evidence += render_evidence(ws, dict(record, proofs=others))
     summary = author.summary or {}
     fresh = author.files and proofs.is_fresh(summary, changes_to_head(ws, head))
     author_text, author_files = proofs.review_evidence(number, summary.get("head", ""), author.files if fresh else {},
-                                                      summary.get("results", []), {**commands, **author.new_rows})
+                                                      summary.get("results", []), author.commands)
     if author.text and not author_text:
         author_text = "The posted run has no verified feature captures.\n"
     return evidence or "No feature proofs ran.\n", runner_files, author_text, author_files

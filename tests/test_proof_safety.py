@@ -433,7 +433,7 @@ class PublishEvidenceTest(unittest.TestCase):
 
     def test_only_a_commit_id_from_the_summary_can_reach_git(self):
         for head in (["a"], "main", "-h"):
-            author = runner.AuthorRun("", {"head": head, "results": []}, {}, {"app": "app"})
+            author = runner.AuthorRun("", {"head": head, "results": []}, {}, {"app": "app"}, {"app": "app"})
             with mock.patch.object(gitutil, "run") as git:
                 judged = runner.judge_new_feature_rows(mock.Mock(), {"number": 7}, "a" * 40, author)
                 self.assertFalse(judged["app"][0])
@@ -463,6 +463,39 @@ class PublishEvidenceTest(unittest.TestCase):
                     self.assertEqual(run.files, {})
                     with mock.patch.object(proofs, "is_fresh", return_value=True):
                         self.assertFalse(runner.judge_new_feature_rows(ws, pr, "abc", run)["new"][0])
+
+    def test_changed_proof_uses_the_command_from_each_source_in_the_packet(self):
+        ws = self.workspace(lambda ref: None)
+        ws.gh = github.FakeGitHub("", "reviewer")
+        base = 'feature "app" proof="sh old.sh"\nfeature "removed" proof="true"\n'
+        ws.show = lambda rev, path: base if rev == "base" else 'feature "app" proof="sh new.sh"\n'
+        config = settings.load_text(base)
+        with tempfile.TemporaryDirectory() as drop, tempfile.TemporaryDirectory() as packet:
+            path = os.path.join(drop, "app", "journey.txt")
+            write(path, b"CLI\n$ sh old.sh\nold result")
+            previous = [dict(self.feature(drop, "app"), command="sh old.sh")]
+            head = runner.publish_evidence(ws, 7, drop, previous)["commit"]
+            record = dict(proofs=previous, evidence=runner.publish_evidence(ws, 7, drop, previous, head))
+            write(path, b"CLI\n$ sh new.sh\nnew result")
+            revised = [dict(self.feature(drop, "app"), command="sh new.sh")]
+            commit = proofs.publish_evidence(ws.git_dir, 7, drop, revised, "agent", ws.push, head=head)["commit"]
+            pr = dict(number=7, head_sha=head, head_repo_path=ws.git_dir)
+            comment = proofs.author_summary_line(head, False, commit, revised)
+            with mock.patch.object(runner, "author_evidence_text", return_value=comment):
+                author = runner.author_run(ws, pr, "base", head, config, for_review=True)
+            self.assertEqual(author.commands, {"app": "sh new.sh"})
+            self.assertEqual(author.new_rows, {})
+            evidence, runner_files, text, author_files = runner.review_inputs(ws, pr, record, config, author)
+            review.write_packet(packet, "diff", "rules", evidence, "body", author_evidence=text,
+                                author_files=author_files, runner_files=runner_files)
+            for source, report, version in (("author", text, "new"), ("runner", evidence, "old")):
+                self.assertIn("sh %s.sh" % version, report)
+                with open(os.path.join(packet, source, "app", "journey.txt")) as handle:
+                    self.assertEqual(handle.read(), "CLI\n$ sh %s.sh\n%s result" % (version, version))
+            swapped = author._replace(commands={"app": "sh old.sh"})
+            revised_config = settings.load_text(ws.show(head, "kit-settings"))
+            _, runner_files, _, author_files = runner.review_inputs(ws, pr, record, revised_config, swapped)
+            self.assertEqual((runner_files, author_files), ({}, {}))
 
     def test_fork_reads_only_the_tip_tree_and_size_checked_blobs(self):
         gh = github.RealGitHub(lambda: ("", 1e12), "reviewer")
@@ -568,7 +601,7 @@ class PublishEvidenceTest(unittest.TestCase):
             files = proofs.published_captures(ws.git_dir, got["commit"], names)
             self.assertEqual(files["probe/observations.txt"], b"t=1 lux=1")
             summary = proofs.read_author_summary(proofs.author_summary_line(head, False, got["commit"], results))
-            author = runner.AuthorRun("quoted replacement t=1 lux=1", summary, files, {})
+            author = runner.AuthorRun("quoted replacement t=1 lux=1", summary, files, {key: key for key in names}, {})
             config = settings.load_text('feature "probe" proof="probe"\nfeature "control" proof="control"\n')
             pr = {"number": 7, "head_sha": head}
             record = {"proofs": results, "evidence": got}

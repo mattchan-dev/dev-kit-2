@@ -863,10 +863,11 @@ def read_author_summary(comment_body: Optional[str]) -> Optional[Dict[str, Any]]
     return data if isinstance(data, dict) and isinstance(data.get("results"), list) else None
 
 
-def new_feature_rows(base_settings: Optional[str], head_settings: Optional[str]) -> Dict[str, str]:
-    """name -> proof command for each feature row the PR's kit-settings adds; main has no row of that name."""
+def author_feature_commands(base_settings: Optional[str], head_settings: Optional[str]) -> Tuple[Dict[str, str], Dict[str, str]]:
+    """Review all head commands. Only features missing from the base need author-only judgment."""
     before, after = _proof_rows(base_settings), _proof_rows(head_settings)
-    return {name: _command(row) or "" for name, row in after.items() if row.kind == "feature" and name not in before}
+    commands = {name: _command(row) or "" for name, row in after.items() if row.kind == "feature"}
+    return commands, {name: command for name, command in commands.items() if name not in before}
 
 
 def published_captures(repo: str, commit: str, features: Iterable[str]) -> Dict[str, bytes]:

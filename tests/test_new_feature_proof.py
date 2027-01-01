@@ -52,9 +52,11 @@ class AuthorSummaryLineTest(unittest.TestCase):
 class NewFeatureRowsTest(unittest.TestCase):
     def test_only_feature_rows_main_does_not_have(self):
         base = MAIN_ROWS + 'property "parses"  run="python3 p.py"\n'
-        head = base + ROW + 'property "sorts"  run="python3 s.py"\n'
-        self.assertEqual(proofs.new_feature_rows(base, head), {"prints the report": "sh tests/proofs/report.sh"})
-        self.assertEqual(proofs.new_feature_rows(base, base), {})
+        head = base.replace("greet.sh", "hello.sh") + ROW + 'property "sorts"  run="python3 s.py"\n'
+        commands, added = proofs.author_feature_commands(base, head)
+        self.assertEqual(added, {"prints the report": "sh tests/proofs/report.sh"})
+        self.assertEqual(commands, {**added, "greets the user": "sh tests/proofs/hello.sh"})
+        self.assertEqual(proofs.author_feature_commands(base, base)[1], {})
 
 
 class JudgeAuthorProofsTest(unittest.TestCase):
