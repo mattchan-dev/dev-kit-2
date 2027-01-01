@@ -387,6 +387,13 @@ def capture_path(path: str) -> bool:
     return os.path.basename(path) in ("journey.txt", "recipient.wav") or path.lower().endswith(IMAGE + VIDEO)
 
 
+def portable_capture_path(path: str) -> bool:
+    """Allow 255 bytes per name and leave space for the review folder on hosts with 1024-byte paths."""
+    return (len(os.fsencode(path)) <= 768 and "\ufffd" not in path
+            and all(part and not part.startswith(".") and "\\" not in part and '"' not in part and part.isprintable()
+                    and len(os.fsencode(part)) <= 255 for part in path.split("/")))
+
+
 class CaptureBudget:
     """One budget per evidence tree, shared across all feature folders. The summary is separate."""
     def __init__(self):
@@ -461,6 +468,9 @@ def collect(evidence_root: str, dest: Optional[str], folders: Optional[Iterable[
                 continue
             if name == "recipient.wav" and not valid_wav(raw):
                 files.append({"path": rel, "dropped": "not a WAV recording"})
+                continue
+            if capture_path(rel) and not portable_capture_path(rel):
+                files.append({"path": rel, "dropped": "capture path cannot be used in a review packet"})
                 continue
             problem = budget.reserve(rel) if capture_path(rel) else ""
             if problem:
@@ -610,15 +620,15 @@ def published_captures(repo: str, commit: str, features: Iterable[str]) -> Dict[
             meta, path = entry.split("\t", 1)
             if path == "summary.json":
                 entry_limit = MAX_EVIDENCE_ENTRIES + 1
-            if count > entry_limit:
+            if count > entry_limit or path.startswith('"'):
                 return {}
             if not entry.startswith("100644 blob "):
                 continue
             folder = path.split("/", 1)[0]
             if path != "summary.json" and (folder not in folders or not capture_path(path)):
                 continue
-            if any(not part or part.startswith(".") or "\\" in part or not part.isprintable() for part in path.split("/")):
-                continue
+            if not portable_capture_path(path):
+                return {}
             _, _, blob, size = meta.split()
             if int(size) > MAX_FILE:
                 continue

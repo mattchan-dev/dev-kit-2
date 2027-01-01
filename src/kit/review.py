@@ -30,11 +30,12 @@ import shlex
 import signal
 import socket
 import subprocess
+import tempfile
 import threading
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from kit import errors, generate, preflight, rules, secretguard
+from kit import errors, generate, preflight, proofs, rules, secretguard
 from kit.settings import Row, Settings
 
 MARKER = "<!-- kit:review -->"
@@ -294,7 +295,12 @@ def guide_text(text: str) -> str:
 
 
 def write_packet(folder: str, diff: str, rules_text: str, evidence: str, pr_body: str, history: str = "",
-                 guide: Optional[str] = None, author_evidence: str = "", changes: Optional[str] = None) -> None:
+                 guide: Optional[str] = None, author_evidence: str = "", changes: Optional[str] = None,
+                 author_files: Optional[Dict[str, bytes]] = None, runner_files: Optional[Dict[str, bytes]] = None) -> None:
+    if author_files is not None and not write_captures(folder, "author", author_files):
+        author_evidence = "Author evidence unavailable in this packet. Verify required captures manually.\n\n" + author_evidence
+    if runner_files is not None and not write_captures(folder, "runner", runner_files):
+        evidence = "Runner evidence unavailable in this packet. Verify required captures manually.\n\n" + evidence
     files = [("diff.patch", diff), ("rules.md", rules_text), ("evidence.md", evidence),
              ("pr.md", SESSION_LINE.sub("session: (hidden from the reviewer)", pr_body or "")),
              ("history.md", history or "First round: no earlier findings.\n"),
@@ -310,23 +316,33 @@ def write_packet(folder: str, diff: str, rules_text: str, evidence: str, pr_body
         os.chmod(path, 0o644)
 
 
-def write_captures(folder: str, source: str, captures: Dict[str, bytes]) -> None:
-    """Give an isolated reviewer the full steps and media from this evidence commit."""
-    for path, data in captures.items():
-        if path == "summary.json":
-            continue
-        if os.path.basename(path) == "journey.txt":
-            data = secretguard.scrub(data.decode("utf-8", errors="replace")).encode()
-        directory = folder
-        for part in [source] + path.split("/")[:-1]:
-            directory = os.path.join(directory, part)
-            if not os.path.isdir(directory):
-                os.mkdir(directory)
-                os.chmod(directory, 0o755)
-        target = os.path.join(directory, os.path.basename(path))
-        with open(target, "wb") as handle:
-            handle.write(data)
-        os.chmod(target, 0o644)
+def write_captures(folder: str, source: str, captures: Dict[str, bytes]) -> bool:
+    """Expose each source only after its entire set of captures is readable."""
+    if source not in ("author", "runner") or not captures.keys() - {"summary.json"}:
+        return False
+    try:
+        with tempfile.TemporaryDirectory(dir=folder) as stage:
+            for path, data in captures.items():
+                if path == "summary.json":
+                    continue
+                if not proofs.portable_capture_path(path):
+                    return False
+                if os.path.basename(path) == "journey.txt":
+                    data = secretguard.scrub(data.decode("utf-8", errors="replace")).encode()
+                directory = stage
+                for part in [source] + path.split("/")[:-1]:
+                    directory = os.path.join(directory, part)
+                    if not os.path.isdir(directory):
+                        os.mkdir(directory)
+                        os.chmod(directory, 0o755)
+                target = os.path.join(directory, os.path.basename(path))
+                with open(target, "xb") as handle:
+                    handle.write(data)
+                os.chmod(target, 0o644)
+            os.rename(os.path.join(stage, source), os.path.join(folder, source))
+    except OSError:
+        return False
+    return True
 
 
 def verdict_block(text: str) -> Tuple[str, List[str]]:

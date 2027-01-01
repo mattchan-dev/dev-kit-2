@@ -783,8 +783,10 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
     author_evidence = author_evidence_text(ws, pr, settings)
     expected = {row.name for row in settings.of("feature")}
     expected.update(proofs.new_feature_rows(ws.show(base, "kit-settings"), ws.show(pr["head_sha"], "kit-settings")))
-    author_files = author_captures(ws, pr, proofs.read_author_summary(author_evidence), sorted(expected))
-    ran = [item["feature"] for item in record.get("proofs") or []]
+    summary = proofs.read_author_summary(author_evidence)
+    author_files = author_captures(ws, pr, summary, sorted(expected))
+    author_ran = any(isinstance(item, dict) and item.get("kind") == "feature" for item in (summary or {}).get("results", []))
+    ran = [item["feature"] for item in record.get("proofs") or [] if item.get("kind") == "feature"]
     runner_files = proofs.published_captures(ws.git_dir, (record.get("evidence") or {}).get("commit", ""), ran)
     rules = rules_text(ws, base)
     tested = review.load_tested(ws.host.state_dir())
@@ -809,9 +811,9 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
                         history += "  Author: %s\n" % item["answer"]
         packet = runas.shared_dir("kit-review-")
         try:
-            review.write_packet(packet, diff, rules, evidence, review_body, history, guide, author_evidence, changes)
-            review.write_captures(packet, "author", author_files)
-            review.write_captures(packet, "runner", runner_files)
+            review.write_packet(packet, diff, rules, evidence, review_body, history, guide, author_evidence, changes,
+                                author_files=author_files if author_ran else None,
+                                runner_files=runner_files if ran else None)
             note = retest_if_new_version(ws, row, tool_runner, packet, tested) if isolated else ""
             if note:
                 tested = review.load_tested(ws.host.state_dir())

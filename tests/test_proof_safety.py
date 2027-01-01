@@ -117,6 +117,15 @@ class CollectTest(unittest.TestCase):
         with open(os.path.join(self.dest, "f", "run.log")) as handle:
             self.assertNotIn("ghp_", handle.read())
 
+    def test_unportable_capture_is_dropped_before_publish_and_does_not_earn_credit(self):
+        write(os.path.join(self.root, "app", "journey.txt"), b"CLI\n$ app\nwelcome")
+        path = "app/" + ("d" * 190 + "/") * 4 + "screen.png"
+        write(os.path.join(self.root, path), b"\x89PNG\r\n\x1a\nimage")
+        files = self.collect()
+        self.assertIn("review packet", files[path]["dropped"])
+        self.assertEqual(proofs.journey_snapshot("app", list(files.values())), ("", ""))
+        self.assertFalse(os.path.isfile(os.path.join(self.dest, path)))
+
     def test_links_and_oversize_files_are_not_copied(self):
         outside = os.path.join(tempfile.mkdtemp(), "outside.log")
         write(outside, b"private")
@@ -326,6 +335,58 @@ class PublishEvidenceTest(unittest.TestCase):
             got = proofs.publish_evidence(ws.git_dir, 7, drop, [self.feature(drop, "app")], "agent", ws.push, head="abc")
             with mock.patch.object(proofs, "MAX_TREE_LINE_BYTES", 64):
                 self.assertEqual(proofs.published_captures(ws.git_dir, got["commit"], ["app"]), {})
+
+    def test_a_git_only_filename_rejects_the_journey_and_reports_unavailable_evidence(self):
+        ws = self.workspace(lambda ref: None)
+
+        def git(args, text=""):
+            return gitutil.run(args, cwd=ws.git_dir, input_text=text).stdout.strip()
+
+        with tempfile.TemporaryDirectory() as drop:
+            write(os.path.join(drop, "app", "journey.txt"), b"UI\nplay\nwelcome")
+            write(os.path.join(drop, "app", "screen.png"), b"\x89PNG\r\n\x1a\nimage")
+            got = proofs.publish_evidence(ws.git_dir, 7, drop, [self.feature(drop, "app")], "agent", ws.push, head="abc")
+        commit = got["commit"]
+        entries = git(["ls-tree", commit + ":app"])
+        image = git(["rev-parse", commit + ":app/screen.png"])
+        for name in ("x" * 252 + ".png", "é" * 126 + ".png"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as packet:
+                app = git(["mktree"], entries + "\n100644 blob %s\t%s\n" % (image, name))
+                tree = git(["mktree"], git(["ls-tree", commit]).replace(git(["rev-parse", commit + ":app"]), app))
+                files = proofs.published_captures(ws.git_dir, tree, ["app"])
+                self.assertEqual(files, {})
+                self.assertEqual(proofs.verified_journeys(7, "abc", files), {})
+                review.write_packet(packet, "diff", "rules", "results", "body", author_evidence="claimed", author_files=files)
+                self.assertFalse(os.path.exists(os.path.join(packet, "author")))
+                with open(os.path.join(packet, "author-evidence.md")) as handle:
+                    self.assertIn("evidence unavailable", handle.read())
+
+    def test_capture_paths_count_bytes_and_reserve_space_for_the_packet(self):
+        self.assertTrue(proofs.portable_capture_path("app/" + "x" * 251 + ".png"))
+        self.assertTrue(proofs.portable_capture_path("app/" + "é" * 125 + "x.png"))
+        for path in ("app/../file.png", "/app/file.png", 'app/bad"name.png', "app/.hidden/a.png", "app/a\\b.png",
+                     "app/" + "a/" * 400 + "file.png", "app/" + "x" * 256 + "/file.png"):
+            with self.subTest(path=path):
+                self.assertFalse(proofs.portable_capture_path(path))
+
+    def test_a_packet_write_failure_leaves_no_partial_source_and_the_other_source_still_works(self):
+        captures = {"app/journey.txt": b"UI\nplay\nwelcome", "app/screen.png": b"\x89PNG\r\n\x1a\nimage"}
+        original = open
+
+        def refuse_second_file(path, *args, **kwargs):
+            if str(path).endswith("/runner/app/screen.png"):
+                raise OSError("cannot create file")
+            return original(path, *args, **kwargs)
+
+        with tempfile.TemporaryDirectory() as packet:
+            with mock.patch("builtins.open", refuse_second_file):
+                review.write_packet(packet, "diff", "rules", "results", "body", author_files=captures, runner_files=captures)
+            self.assertFalse(os.path.exists(os.path.join(packet, "runner")))
+            self.assertTrue(os.path.isfile(os.path.join(packet, "author", "app", "screen.png")))
+            with open(os.path.join(packet, "evidence.md")) as handle:
+                self.assertIn("evidence unavailable", handle.read())
+            with open(os.path.join(packet, "author-evidence.md")) as handle:
+                self.assertNotIn("evidence unavailable", handle.read())
 
     def test_ui_commit_and_packet_contain_the_actual_recordings_for_that_feature(self):
         ws = self.workspace(lambda ref: None)
