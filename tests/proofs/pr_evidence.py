@@ -5,15 +5,15 @@ import os
 import shlex
 import sys
 import tempfile
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from harness import Sandbox, git
-from test_agent_wake import EvidenceTest
 from test_automation import ScheduledRunsTest
 from test_proof_safety import PublishEvidenceTest
 
-from kit import proofs
+from kit import cli, commands, github, proofs
 
 GREET = """#!/bin/sh
 out=$(python3 app/main.py)
@@ -76,6 +76,38 @@ done
 mv "$0.pending" "$0.packet"
 printf '{"session_id":"reader","result":"## Implementation review\\\\nRead greetings and positions from both runs\\\\n## Design review\\\\nCLI\\\\nVERDICT: approve"}\\n'
 """
+
+
+def refresh_results(sb, number):
+    """Run kit pr on the polled PR. Only the GitHub API and checkout are local fixtures."""
+    agent = sb.fake("agent")
+    repo = "org/app"
+    current = agent.get_pr(repo, number)
+    bot = dict(__typename="Bot", id="bot-id", login="kit-gatekeeper")
+    account = dict(type="Bot", node_id=bot["id"], login=bot["login"] + "[bot]")
+    reports = [agent.find_comment(repo, number, marker, account["login"]) for marker in (proofs.STATUS_MARKER, proofs.EVIDENCE_MARKER)]
+    urls = ["/pull/%d#issuecomment-%d" % (number, report["id"]) for report in reports]
+    output = ["GitHub fixture, head %s on base %s" % (current["head_sha"], current["base_sha"])]
+    for editor in (bot, dict(__typename="User", login="someone")):
+        edits = [dict(editor=actor, editedAt=str(i), diff="report") for i, actor in enumerate((bot, editor))]
+        node = dict(userContentEdits=dict(nodes=edits, pageInfo=dict(hasNextPage=False)))
+        api = github.RealGitHub(None, "agent")
+        replies = []
+        for report in reports:
+            sb.fake(account["login"] if editor == bot else editor["login"]).edit_comment(report["id"], report["body"])
+            replies.extend([dict(user=account, node_id=str(report["id"])), dict(data=dict(node=node))])
+        with mock.patch.dict(os.environ, sb.env("agent"), clear=True), mock.patch.object(commands, "repo_root", return_value=sb.agent), \
+                mock.patch.object(github, "for_role", return_value=agent), mock.patch.object(api, "_call", side_effect=replies), \
+                mock.patch.object(agent, "comment_revisions", api.comment_revisions):
+            if cli.main(["pr", "--no-push", "--session", "proof:pr-evidence"]):
+                raise AssertionError("kit pr failed to refresh the checked PR")
+        body = agent.get_pr(repo, number)["body"]
+        if any((url in body) != (editor == bot) for url in urls):
+            raise AssertionError("unexpected Runner links after edit by " + editor["login"])
+        output.append("$ kit pr --no-push (REST author %s, GraphQL editor %s)" % (account["login"], editor["login"]))
+        output.extend(line for line in body.splitlines() if proofs.RUNNER_RESULTS in line)
+        output.append("Current Runner links shown: %d" % sum(url in body for url in urls))
+    return "\n".join(output)
 
 
 def main() -> int:
@@ -147,17 +179,15 @@ def drive(reviewer: str) -> int:
         with open(reviewer + ".packet", encoding="utf-8") as packet:
             observed = packet.read()
         save(evidence, "review-packet.txt", observed)
+        links = refresh_results(sb, number)
         save(evidence, "journey.txt", "CLI\n" + command_log(pr_args, first) + "\n" + lines[0] + "\n" +
              command_log(drive_args, drive) + command_log(pr_args, opened) + "\n" + lines[-1] +
-             "\n$ kit runner poll --repo org/app\nReviewer input from the simulated PR:\n" + observed)
-        links = EvidenceTest("test_edited_result_links_need_the_same_bot_id_and_complete_history")
-        current = sb.fake("agent").get_pr("org/app", number)
-        links.revision = dict(base=current["base_sha"], pr_head=current["head_sha"])
+             "\n$ kit runner poll --repo org/app\nReviewer input from the simulated PR:\n" + observed + "\n" + links + "\n")
         fork = PublishEvidenceTest("test_private_fork_snapshot_reaches_only_review_and_never_earns_a_mark")
         nightly = ScheduledRunsTest("test_a_failing_nightly_is_reported")
-        for case in (links, fork, nightly):
+        for case in (fork, nightly):
             case.debug()
-        save(evidence, "observations.txt", "\n\n".join([links.observations, fork.observations, nightly.observations]))
+        save(evidence, "observations.txt", fork.observations + "\n\n" + nightly.observations)
         with open(os.path.join(evidence, "panel.png"), "wb") as image:
             image.write(fork.recovered_image)
         problems = []

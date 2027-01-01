@@ -427,8 +427,6 @@ class CommandAndScheduleTest(unittest.TestCase):
 
 
 class EvidenceTest(unittest.TestCase):
-    revision = dict(base="base", pr_head="tip")
-
     def test_signed_rerun_replaces_the_old_warning_only_for_the_checked_revision(self):
         ws = mock.Mock()
         ws.show.return_value = None
@@ -447,7 +445,7 @@ class EvidenceTest(unittest.TestCase):
 
     def test_edited_result_links_need_the_same_bot_id_and_complete_history(self):
         gh = github.RealGitHub(None, "runner")
-        record = self.revision
+        record = dict(base="base", pr_head="tip")
         author = dict(login="runner[bot]", node_id="bot-id", type="Bot")
         rest = dict(user=author, node_id="comment", created_at="before", updated_at="after", body="result")
         bot = dict(__typename="Bot", id="bot-id", login="runner")
@@ -466,8 +464,6 @@ class EvidenceTest(unittest.TestCase):
         self.assertIn("issuecomment-4", shown)
         foreign = links(dict(__typename="User", login="someone"))
         self.assertEqual(foreign, "")
-        self.observations = ("GitHub fixture, head %s on base %s\nREST %s, GraphQL %s, same Bot ID\n%s\nAfter a foreign edit, links shown: %d"
-                             % (record["pr_head"], record["base"], author["login"], bot["login"], shown, foreign.count("issuecomment")))
         for other in (None, dict(bot, id=""), dict(bot, login="runner[bot]", id="other"), dict(bot, __typename="User")):
             self.assertEqual(links(other), "")
         self.assertEqual(links(bot, more=True), "")
