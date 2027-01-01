@@ -68,7 +68,7 @@ Use synthetic data. Identify simulated services. Review the evidence before post
 
 Each feature can publish up to 256 records and media files, with 512 total per evidence commit. Kit reads only expected proof folders. If those folders contain more than 4,096 files and directories combined, Kit rejects the whole listing. Keep capture paths within 768 bytes including the feature folder, with at most 255 bytes per name. Added, missing, changed, unreadable or over-limit captures require a fresh run of that feature.
 
-For a new row, the Runner checks the evidence commit on the PR fork. If it cannot read that commit, the row stays skipped. Reviewers get the full records in `author/` and `runner/`. If copying a source fails, Kit flags it as unavailable and leaves its files out. A reviewer who cannot verify a required claim flags it for human review.
+For a new row, the Runner checks the evidence ref on the PR fork. It reads up to 8 KiB for the ref and 6 MiB for the tree listing. It requests only the selected files that fit the limits, without fetching commit history. Review and verification use the same selection. An unavailable or truncated listing leaves the row skipped. Duplicate results for a feature cannot earn credit. Reviewers get the full records in `author/` and `runner/`. If copying a source fails, Kit flags it as unavailable and leaves its files out. A reviewer who cannot verify a required claim flags it for human review.
 
 A passing command keeps its result. A missing feature proof stays skipped for Owner sign-off. For documentation, check the guidance. For a test change, show what failure it catches. If no feature ran, explain that on the PR. Property and formal model checks keep their own rules.
 

@@ -84,6 +84,7 @@ class JudgeAuthorProofsTest(unittest.TestCase):
             (summary(results=[{"feature": "prints the report", "kind": "property", "ok": True, "command": "sh tests/proofs/report.sh", "journey": "CLI"}]),
              docs_only, "did not run it"),
             (summary(results=[]), docs_only, "did not run it"),
+            (summary(results=summary()["results"] * 2), docs_only, "duplicate results"),
             (summary(results=[{"feature": "prints the report", "kind": "feature", "ok": True, "command": "sh tests/proofs/report.sh"}]),
              docs_only, "no complete proof record was published"),
             (summary(results=[{"feature": "prints the report", "kind": "feature", "ok": True, "command": "true"}]), docs_only,

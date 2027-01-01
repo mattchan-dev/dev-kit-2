@@ -362,6 +362,10 @@ def read_regular(path: str, limit: int) -> Optional[bytes]:
         os.close(fd)
 
 
+def readable_text(text: str) -> bool:
+    return "\x00" not in text and "\ufffd" not in text and any(c.isprintable() and not c.isspace() for c in text)
+
+
 def journey_format(text: str) -> str:
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     if len(lines) < 3:
@@ -374,7 +378,7 @@ def journey_format(text: str) -> str:
         return "API"
     for field, line in zip(("claim", "action", "observed"), lines):
         key, _, value = line.partition("=")
-        if key != field or not value.strip():
+        if key != field or not readable_text(value):
             return ""
     return "claim"
 
@@ -423,7 +427,7 @@ def file_info(path: str, data: bytes) -> Dict[str, Any]:
     if name == "journey.txt":
         info["format"] = journey_format(data.decode("utf-8", errors="replace"))
     elif name == "observations.txt":
-        if not data.strip() or b"\x00" in data:
+        if not readable_text(data.decode("utf-8", errors="replace")):
             return info
     elif visual_capture(name, data):
         info["visual"] = True
@@ -602,7 +606,7 @@ def read_author_summary(comment_body: Optional[str]) -> Optional[Dict[str, Any]]
         return None
     try:
         data = json.loads(base64.b64decode(match.group(1)).decode())
-    except (ValueError, UnicodeDecodeError):
+    except (ValueError, RecursionError):
         return None
     return data if isinstance(data, dict) and isinstance(data.get("results"), list) else None
 
@@ -620,70 +624,101 @@ def published_captures(repo: str, commit: str, features: Iterable[str]) -> Dict[
     folders = {evidence_folder(name) for name in features}
     listing = ["-c", "core.quotePath=false", "ls-tree", "-rtl", commit, "--", "summary.json"]
     listing.extend(folder + "/" for folder in sorted(folders))
+
+    def entries():
+        for entry in gitutil.private_lines(listing, cwd=repo, max_line_bytes=MAX_TREE_LINE_BYTES):
+            meta, path = entry.split("\t", 1)
+            mode, kind, blob, size = meta.split()
+            if path.startswith('"'):
+                raise ValueError("quoted path in evidence")
+            yield path, mode, kind, blob, int(size) if kind == "blob" else 0
+
+    def read_blob(blob, size):
+        return gitutil.run_bytes(["cat-file", "blob", blob], cwd=repo, private=True).stdout
+
+    return read_captures(folders, entries(), read_blob)
+
+
+def read_captures(folders: Iterable[str], entries: Iterable[Tuple[str, str, str, str, int]],
+                  read_blob: Callable[[str, int], bytes]) -> Dict[str, bytes]:
+    """Apply the same budget to local Git and the fork API before reading any file."""
+    allowed = set(folders)
     blobs = {}
-    entry_limit = MAX_EVIDENCE_ENTRIES
+    count = 0
     budget = CaptureBudget()
     invalid_folders = set()
     remaining = MAX_TOTAL
     try:
-        lines = gitutil.private_lines(listing, cwd=repo, max_line_bytes=MAX_TREE_LINE_BYTES)
-        for count, entry in enumerate(lines, 1):
-            meta, path = entry.split("\t", 1)
-            if path == "summary.json":
-                entry_limit = MAX_EVIDENCE_ENTRIES + 1
-            if count > entry_limit or path.startswith('"'):
-                return {}
+        for path, mode, kind, blob, size in entries:
             folder = path.split("/", 1)[0]
-            if path != "summary.json" and (folder not in folders or not capture_path(path)):
-                continue
-            if not portable_capture_path(path):
+            if path != "summary.json":
+                if folder not in allowed:
+                    continue
+                count += 1
+                if count > MAX_EVIDENCE_ENTRIES:
+                    return {}
+                if not capture_path(path):
+                    continue
+            if path in blobs or not portable_capture_path(path) or not re.fullmatch(r"[0-9a-f]{40}", blob):
                 return {}
-            mode, kind, blob, size = meta.split()
-            if mode != "100644" or kind != "blob" or not 0 < int(size) <= MAX_FILE:
+            if mode != "100644" or kind != "blob" or not 0 < size <= MAX_FILE:
                 if path == "summary.json":
                     return {}
                 invalid_folders.add(folder)
                 continue
             if path != "summary.json":
-                if folder in invalid_folders or budget.reserve(path) or int(size) > remaining:
+                if folder in invalid_folders or budget.reserve(path) or size > remaining:
                     invalid_folders.add(folder)
                     continue
-                remaining -= int(size)
-            blobs[path] = blob
+                remaining -= size
+            blobs[path] = (blob, size)
         captures = {}
-        for path, blob in blobs.items():
+        for path, (blob, size) in blobs.items():
             folder = path.split("/", 1)[0]
             if folder in invalid_folders:
                 continue
-            data = gitutil.run_bytes(["cat-file", "blob", blob], cwd=repo, private=True).stdout
+            data = read_blob(blob, size)
+            if len(data) != size:
+                return {}
             if path != "summary.json" and "digest" not in file_info(path, data):
                 invalid_folders.add(folder)
                 continue
             captures[path] = data
-    except (errors.KitError, OSError, ValueError):
+    except (errors.KitError, OSError, ValueError, TypeError, KeyError):
         return {}
     return {path: data for path, data in captures.items() if path.split("/", 1)[0] not in invalid_folders}
 
 
-def verified_journeys(number: int, head: str, captures: Dict[str, bytes]) -> Dict[str, Tuple[str, str]]:
-    """Match the published run to this PR, then recompute each feature's snapshot from the commit."""
+def verified_journeys(number: int, head: str, captures: Dict[str, bytes], expected: Iterable[str]) -> Dict[str, Tuple[str, str]]:
+    """Only configured names can select a folder. Ambiguous or repeated claims earn no credit."""
     try:
         run = json.loads(captures.get("summary.json", b""))
     except (ValueError, RecursionError):
         return {}
     if not isinstance(run, dict) or run.get("pr") != number or run.get("head") != head or not isinstance(run.get("results"), list):
         return {}
-    files = [file_info(path, data) for path, data in captures.items()]
-    verified = {}
+    allowed = set(expected)
+    by_folder = {}
     for result in run["results"]:
-        if not isinstance(result, dict) or result.get("kind") != "feature" or result.get("ok") is not True:
+        if not isinstance(result, dict) or result.get("kind") != "feature":
             continue
         name = result.get("feature")
-        if not isinstance(name, str) or result.get("evidence_dir") != evidence_folder(name):
+        if not isinstance(name, str) or name not in allowed:
             continue
-        record, digest = journey_snapshot(evidence_folder(name), files)
+        folder = evidence_folder(name)
+        by_folder[folder] = None if folder in by_folder else result
+    files = {}
+    for path, data in captures.items():
+        folder = path.split("/", 1)[0]
+        if by_folder.get(folder):
+            files.setdefault(folder, []).append(file_info(path, data))
+    verified = {}
+    for folder, result in by_folder.items():
+        if not result or result.get("ok") is not True or result.get("evidence_dir") != folder:
+            continue
+        record, digest = journey_snapshot(folder, files.get(folder, []))
         if record and record == result.get("journey") and digest == result.get("capture"):
-            verified[name] = (result.get("command"), record)
+            verified[result["feature"]] = (result.get("command"), record)
     return verified
 
 
@@ -711,10 +746,12 @@ def _author_problem(name: str, command: str, summary: Optional[Dict[str, Any]],
         return "the author's test-drive ran on %s, and the code changed since" % str(summary.get("head", "?"))[:7]
     if not re.fullmatch(r"[0-9a-f]{40}", str(summary.get("evidence_commit", ""))):
         return "the author's test-drive records no published evidence commit"
-    result = next((r for r in summary["results"]
-                   if isinstance(r, dict) and r.get("feature") == name and r.get("kind") == "feature"), None)
-    if result is None:
+    matches = [r for r in summary["results"] if isinstance(r, dict) and r.get("feature") == name and r.get("kind") == "feature"]
+    if not matches:
         return "the author's test-drive did not run it"
+    if len(matches) != 1:
+        return "the author posted duplicate results for this feature"
+    result = matches[0]
     if result.get("command") != command:
         ran = str(result.get("command")).replace("`", "'")
         return "the author ran `%s`, but the new row's proof is `%s`" % (ran, command.replace("`", "'"))

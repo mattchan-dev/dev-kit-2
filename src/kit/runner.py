@@ -23,7 +23,7 @@ import threading
 import time
 import urllib.error
 import zipfile
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, NamedTuple, Optional, Tuple
 
 from kit import rollout
 from kit import VERSION, automation, certs, hosts, checks, errors, fixproof, generate, github, gitutil, host as hostmod, lessons, lockfile, marks, pinchain, prcmd, preflight, proofs, queues, review, runas, secretguard, doors, tofix
@@ -779,13 +779,9 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
     diff = gitutil.run(["diff", "%s...%s" % (base, pr["head_sha"])], cwd=ws.git_dir).stdout
     previous = {r["tool"]: r for r in earlier_reviews(ws, pr, base) + done}
     evidence = render_evidence(ws, record) if record.get("proofs") else "No feature proofs ran.\n"
-    review_body = body_with_marks(ws, pr, record, settings)
-    author_evidence = author_evidence_text(ws, pr, settings)
-    expected = {row.name for row in settings.of("feature")}
-    expected.update(proofs.new_feature_rows(ws.show(base, "kit-settings"), ws.show(pr["head_sha"], "kit-settings")))
-    summary = proofs.read_author_summary(author_evidence)
-    author_files = author_captures(ws, pr, summary, sorted(expected))
-    author_ran = any(isinstance(item, dict) and item.get("kind") == "feature" for item in (summary or {}).get("results", []))
+    author = author_run(ws, pr, base, pr["head_sha"], settings, for_review=True)
+    review_body = body_with_marks(ws, pr, record, settings, author=author)
+    author_ran = any(isinstance(item, dict) and item.get("kind") == "feature" for item in (author.summary or {}).get("results", []))
     ran = [item["feature"] for item in record.get("proofs") or [] if item.get("kind") == "feature"]
     runner_files = proofs.published_captures(ws.git_dir, (record.get("evidence") or {}).get("commit", ""), ran)
     rules = rules_text(ws, base)
@@ -811,8 +807,8 @@ def peer_review(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], setti
                         history += "  Author: %s\n" % item["answer"]
         packet = runas.shared_dir("kit-review-")
         try:
-            review.write_packet(packet, diff, rules, evidence, review_body, history, guide, author_evidence, changes,
-                                author_files=author_files if author_ran else None,
+            review.write_packet(packet, diff, rules, evidence, review_body, history, guide, author.text, changes,
+                                author_files=author.files if author_ran else None,
                                 runner_files=runner_files if ran else None)
             note = retest_if_new_version(ws, row, tool_runner, packet, tested) if isolated else ""
             if note:
@@ -927,38 +923,44 @@ def author_evidence_text(ws: Workspace, pr: Dict[str, Any], settings: Settings) 
     return comment["body"] if comment else ""
 
 
-def author_captures(ws: Workspace, pr: Dict[str, Any], summary: Optional[Dict[str, Any]], features: List[str]) -> Dict[str, bytes]:
-    """Read the PR's actual evidence ref on its head repository. Missing access earns no credit."""
-    commit = (summary or {}).get("evidence_commit")
-    if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit):
-        return {}
-    url = ws.gh.head_url(pr)
-    if not url:
-        return {}
-    with ws.git_lock():
-        fetched = gitutil.run(["fetch", "-q", "--no-tags", "--no-recurse-submodules", "--", url, proofs.evidence_ref(pr["number"])],
-                              cwd=ws.git_dir, env=ws.gh.git_env(), check=False)
-        if fetched.returncode or gitutil.rev("FETCH_HEAD", cwd=ws.git_dir) != commit:
-            return {}
-    return proofs.published_captures(ws.git_dir, commit, features)
+class AuthorRun(NamedTuple):
+    text: str
+    summary: Optional[Dict[str, Any]]
+    files: Dict[str, bytes]
+    new_rows: Dict[str, str]
 
 
-def judge_new_feature_rows(ws: Workspace, pr: Dict[str, Any], base: str, head: str,
-                           settings: Settings) -> Dict[str, Tuple[bool, str]]:
-    """The author's posted proof of each feature row new in the PR, judged without running it (proofs.judge_author_proofs):
-    read from the Agent's author-evidence comment, fresh only for a test-drive on an ancestor of the checked head."""
+def author_run(ws: Workspace, pr: Dict[str, Any], base: str, head: str, settings: Settings, for_review: bool = False) -> AuthorRun:
+    """Judgment and review share the same selection, including configured features alongside new rows."""
     new_rows = proofs.new_feature_rows(ws.show(base, "kit-settings"), ws.show(head, "kit-settings"))
-    if not new_rows:
+    if not new_rows and not for_review:
+        return AuthorRun("", None, {}, {})
+    text = author_evidence_text(ws, pr, settings)
+    summary = proofs.read_author_summary(text)
+    commit = (summary or {}).get("evidence_commit")
+    files = {}
+    if isinstance(commit, str) and re.fullmatch(r"[0-9a-f]{40}", commit):
+        expected = {row.name for row in settings.of("feature")}.union(new_rows)
+        try:
+            files = ws.gh.evidence_files(pr, commit, sorted(expected))
+        except (errors.KitError, OSError, KeyError, TypeError, ValueError, RecursionError):
+            return AuthorRun(text, summary, {}, new_rows)
+    return AuthorRun(text, summary, files, new_rows)
+
+
+def judge_new_feature_rows(ws: Workspace, pr: Dict[str, Any], head: str, author: AuthorRun) -> Dict[str, Tuple[bool, str]]:
+    """Check the author's posted proof without executing the new row."""
+    if not author.new_rows:
         return {}
-    summary = proofs.read_author_summary(author_evidence_text(ws, pr, settings))
 
     def changed_since(commit: str) -> Optional[List[str]]:
+        if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit):
+            return None
         if gitutil.run(["merge-base", "--is-ancestor", commit, head], cwd=ws.git_dir, check=False).returncode != 0:
             return None
         return gitutil.changed_paths(commit, head, cwd=ws.git_dir)
-    captures = author_captures(ws, pr, summary, list(new_rows))
-    verified = proofs.verified_journeys(pr["number"], (summary or {}).get("head", ""), captures)
-    return proofs.judge_author_proofs(new_rows, summary, changed_since, verified)
+    verified = proofs.verified_journeys(pr["number"], (author.summary or {}).get("head", ""), author.files, author.new_rows)
+    return proofs.judge_author_proofs(author.new_rows, author.summary, changed_since, verified)
 
 
 def pr_comments(ws: Workspace, number: int) -> List[Dict[str, Any]]:
@@ -980,7 +982,7 @@ def with_review_request(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any
 
 
 def body_with_marks(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], settings: Settings,
-                    reviews: Optional[List[Dict[str, Any]]] = None) -> str:
+                    reviews: Optional[List[Dict[str, Any]]] = None, author: Optional[AuthorRun] = None) -> str:
     """Render the checked revision for a reviewer or for publication. Leave the verdict pending during review."""
     body = pr.get("body") or ""
     if not record.get("tree"):
@@ -991,7 +993,7 @@ def body_with_marks(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], s
     found.named = preflight.named_features(body)
     found.fix_proof = record.get("fix_proof")
     found.evidence_posted = bool((record.get("evidence") or {}).get("commit"))
-    found.author_judged = judge_new_feature_rows(ws, pr, base, head, settings)
+    found.author_judged = judge_new_feature_rows(ws, pr, head, author or author_run(ws, pr, base, head, settings))
     if "review_skipped" in record:
         found.review_skipped = record["review_skipped"]
     if record.get("ok") and reviews is not None:

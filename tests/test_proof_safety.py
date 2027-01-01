@@ -1,6 +1,7 @@
 """Review fixes for release 2: secrets that span lines are scrubbed whole, evidence collection keeps only safe plain files,
 proof history is capped per feature, and a failed evidence push does not lose the verdict."""
 import contextlib
+import io
 import json
 import os
 import subprocess
@@ -11,7 +12,7 @@ from unittest import mock
 
 import harness  # puts src/ on the path
 
-from kit import checks, errors, gitutil, marks, proofs, review, runner, secretguard, settings
+from kit import checks, errors, github, gitutil, marks, proofs, review, runner, secretguard, settings
 
 # Built at run time so no key-shaped text sits in the repo (the secret guard blocks that, rightly).
 LABEL = "RSA " + "PRIVATE KEY"
@@ -74,19 +75,27 @@ class CollectTest(unittest.TestCase):
         for text in ("UI\nclick\nwelcome", "CLI\n$ kit marks\nskipped", "API\nGET /status\n200 OK"):
             self.assertEqual(proofs.journey_format(text), text.splitlines()[0])
 
+    def test_readable_text_accepts_measurements_in_any_language(self):
+        for sample in ("高さ 8.775 m", "零", "0", "↗"):
+            self.assertTrue(proofs.readable_text(sample))
+        for sample in ("", "\x00x", "\ufffd", "\u3000", "\u200b", "\ufeff\n"):
+            self.assertFalse(proofs.readable_text(sample))
+
     def test_project_claims_need_a_checked_result_and_an_output_from_the_same_feature(self):
         record = b"claim=No mesh gaps\naction=Join the panels\nobserved=Zero open edges"
         path = os.path.join(self.root, "f")
         write(os.path.join(path, "journey.txt"), record)
         write(os.path.join(self.root, "other", "observations.txt"), b"edges 0")
         self.assertEqual(proofs.journey_snapshot("f", list(self.collect().values())), ("", ""))
-        for data in (b"", b" \n", b"\x00binary"):
+        for data in (b"", b" \n", b"\x00binary", b"\xff", "\u3000".encode(), "\u200b".encode()):
             write(os.path.join(path, "observations.txt"), data)
             self.assertEqual(proofs.journey_snapshot("f", list(self.collect().values())), ("", ""))
         write(os.path.join(path, "observations.txt"), b"boundary edges 0\nfaces 156")
         for missing in (b"claim=No mesh gaps", b"action=Join the panels", b"observed=Zero open edges"):
             write(os.path.join(path, "journey.txt"), record.replace(missing, missing.split(b"=")[0] + b"= "))
             self.assertEqual(proofs.journey_snapshot("f", list(self.collect().values())), ("", ""))
+        write(os.path.join(path, "journey.txt"), record.replace(b"Zero open edges", b"\xff"))
+        self.assertEqual(proofs.journey_snapshot("f", list(self.collect().values())), ("", ""))
         write(os.path.join(path, "journey.txt"), record)
         self.assertTrue(proofs.journey_snapshot("f", list(self.collect().values()))[0])
         write(os.path.join(path, "journey.txt"), b"UI\nopen panel\nvisible")
@@ -226,26 +235,148 @@ class PublishEvidenceTest(unittest.TestCase):
         return dict(feature=name, kind="feature", ok=True, evidence_dir=name, command=name, required=True,
                     journey=interface, capture=digest)
 
+    def test_repeated_or_unexpected_results_never_multiply_snapshot_work(self):
+        data = b"CLI\n$ hello\nhi"
+        files = {name + "/journey.txt": data for name in ("one", "two", "other")}
+
+        def result(name):
+            path = name + "/journey.txt"
+            record, digest = proofs.journey_snapshot(name, [proofs.file_info(path, data)])
+            return dict(kind="feature", feature=name, evidence_dir=name, ok=True, command=name, journey=record, capture=digest)
+
+        results = [result("one")] * 10000 + [result("other"), result("two")]
+        files["summary.json"] = json.dumps(dict(pr=7, head="abc", results=results)).encode()
+        with mock.patch.object(proofs, "journey_snapshot", wraps=proofs.journey_snapshot) as snapshots:
+            self.assertEqual(proofs.verified_journeys(7, "abc", files, ["one", "two"]), {"two": ("two", "CLI")})
+            self.assertEqual(snapshots.call_count, 1)
+
+    def test_only_a_commit_id_from_the_summary_can_reach_git(self):
+        for head in (["a"], "main", "-h"):
+            author = runner.AuthorRun("", {"head": head, "results": []}, {}, {"app": "app"})
+            with mock.patch.object(gitutil, "run") as git:
+                judged = runner.judge_new_feature_rows(mock.Mock(), {"number": 7}, "a" * 40, author)
+                self.assertFalse(judged["app"][0])
+                git.assert_not_called()
+
+    def test_existing_and_new_features_share_one_listing_limit_in_judgment_and_review(self):
+        ws = self.workspace(lambda ref: None)
+        ws.gh = github.FakeGitHub("", "reviewer")
+        policy = 'feature "old" proof="old"\n'
+        ws.show = lambda rev, path: policy if rev == "base" else policy + 'feature "new" proof="new"\n'
+        pr = {"number": 7, "head_repo_path": ws.git_dir}
+        with tempfile.TemporaryDirectory() as drop:
+            for folder in ("old", "new"):
+                write(os.path.join(drop, folder, "journey.txt"), b"CLI\n$ app\nhello")
+            results = [self.feature(drop, name) for name in ("old", "new")]
+            got = proofs.publish_evidence(ws.git_dir, 7, drop, results, "agent", ws.push, head="abc")
+        comment = proofs.author_summary_line("abc", False, got["commit"], results)
+        args = (ws, pr, "base", "abc", settings.load_text(policy))
+        with mock.patch.object(runner, "author_evidence_text", return_value=comment):
+            self.assertIn("new/journey.txt", runner.author_run(*args).files)
+            with mock.patch.object(ws.gh, "evidence_files", side_effect=errors.KitError("unavailable")):
+                self.assertEqual(runner.author_run(*args).files, {})
+            with mock.patch.object(proofs, "MAX_EVIDENCE_ENTRIES", 3):
+                self.assertIn("new/journey.txt", proofs.published_captures(ws.git_dir, got["commit"], ["new"]))
+                for review_mode in (False, True):
+                    run = runner.author_run(*args, for_review=review_mode)
+                    self.assertEqual(run.files, {})
+                    with mock.patch.object(proofs, "is_fresh", return_value=True):
+                        self.assertFalse(runner.judge_new_feature_rows(ws, pr, "abc", run)["new"][0])
+
+    def test_fork_reads_only_the_tip_tree_and_size_checked_blobs(self):
+        gh = github.RealGitHub(lambda: ("", 1e12), "reviewer")
+        pr = {"number": 7, "head_repo": "org/fork"}
+        commit = "c" * 40
+        tip = dict(ref=proofs.evidence_ref(7), object=dict(type="commit", sha=commit))
+        data = b"CLI\n$ hello\nhi"
+        item = dict(type="blob", mode="100644", sha="a" * 40, path="app/journey.txt", size=len(data))
+        listing = dict(truncated=False, tree=[item])
+        calls = []
+
+        def response(request, timeout):
+            path = request.full_url.split("/git/")[1]
+            calls.append(path)
+            if path == "ref/kit/evidence/pr-7":
+                return io.BytesIO(json.dumps(tip).encode())
+            if path == "trees/" + commit + "?recursive=1":
+                return io.BytesIO(json.dumps(listing).encode())
+            self.assertEqual(path, "blobs/" + item["sha"])
+            self.assertEqual(request.get_header("Accept"), "application/vnd.github.raw")
+            return io.BytesIO(data)
+
+        with mock.patch.object(github.urllib.request, "urlopen", response):
+            self.assertEqual(gh.evidence_files(pr, commit, ["app"]), {"app/journey.txt": data})
+            self.assertEqual(len(calls), 3)
+            for size in (len(data) - 1, len(data) + 1, proofs.MAX_FILE + 1):
+                calls.clear()
+                item["size"] = size
+                self.assertEqual(gh.evidence_files(pr, commit, ["app"]), {})
+                self.assertEqual(len(calls), 2 if size > proofs.MAX_FILE else 3)
+            listing["truncated"] = True
+            item["size"] = len(data)
+            self.assertEqual(gh.evidence_files(pr, commit, ["app"]), {})
+            tip["object"]["sha"] = "b" * 40
+            calls.clear()
+            self.assertEqual(gh.evidence_files(pr, commit, ["app"]), {})
+            self.assertEqual(len(calls), 1)
+
+    def test_author_can_publish_over_unrelated_history_without_importing_it(self):
+        ws = self.workspace(lambda ref: None)
+        ws.gh = github.FakeGitHub("", "reviewer")
+        ws.show = lambda rev, path: 'feature "app" proof="app"\n'
+        with tempfile.TemporaryDirectory() as fork, tempfile.TemporaryDirectory() as drop:
+            gitutil.run(["init", "-q", "--bare"], cwd=fork)
+            write(os.path.join(drop, "app", "journey.txt"), b"CLI\n$ app\nhello")
+            results = [self.feature(drop, "app")]
+            tip = proofs.publish_evidence(fork, 7, drop, results, "agent", ws.push, head="abc")["commit"]
+            blob = gitutil.run(["hash-object", "-w", "--stdin"], cwd=fork, input_text="x" * (proofs.MAX_FILE + 1)).stdout.strip()
+            tree = gitutil.run(["mktree"], cwd=fork, input_text="100644 blob %s\tunrelated\n" % blob).stdout.strip()
+            env = {"GIT_AUTHOR_NAME": "test", "GIT_AUTHOR_EMAIL": "test@localhost",
+                   "GIT_COMMITTER_NAME": "test", "GIT_COMMITTER_EMAIL": "test@localhost"}
+            parents = []
+            for _ in range(32):
+                parents = ["-p", gitutil.out(["commit-tree", tree, "-m", "prior"] + parents, cwd=fork, env=env)]
+            head = gitutil.out(["commit-tree", tip + "^{tree}", "-m", "proof"] + parents, cwd=fork, env=env)
+            gitutil.run(["update-ref", proofs.evidence_ref(7), head], cwd=fork)
+            pr = {"number": 7, "head_repo_path": fork}
+            comment = proofs.author_summary_line("abc", False, head, results)
+            with mock.patch.object(runner, "author_evidence_text", return_value=comment):
+                run = runner.author_run(ws, pr, "base", "abc", settings.load_text(ws.show("base", "kit-settings")), for_review=True)
+            self.assertIn("app/journey.txt", run.files)
+            for oid in (head, parents[1], blob):
+                self.assertIsNone(gitutil.rev(oid, cwd=ws.git_dir))
+
+    def test_oversized_response_stops_at_the_limit_before_parsing(self):
+        gh = github.RealGitHub(lambda: ("", 1e12), "reviewer")
+        stream = mock.MagicMock()
+        stream.__enter__.return_value = stream
+        stream.read.return_value = b"x" * 8193
+        with mock.patch.object(github.urllib.request, "urlopen", return_value=stream):
+            with self.assertRaisesRegex(errors.KitError, "evidence limit"):
+                gh.evidence_files({"number": 7, "head_repo": "org/fork"}, "c" * 40, ["app"])
+        stream.read.assert_called_once_with(8193)
+
     def test_custom_observations_follow_the_command_into_review_and_cannot_be_swapped(self):
         ws = self.workspace(lambda ref: None)
         with tempfile.TemporaryDirectory() as drop, tempfile.TemporaryDirectory() as packet:
             path = os.path.join(drop, "probe", "observations.txt")
             write(os.path.join(drop, "probe", "journey.txt"), b"claim=Light turns on\naction=Press pad\nobserved=18 lux")
-            write(path, b"t=0 lux=0\nt=1 lux=18\n")
+            samples = "照度 (lux)\nt=0 lux=0\nt=1 lux=18\n".encode()
+            write(path, samples)
             results = [self.feature(drop, "probe")]
             got = proofs.publish_evidence(ws.git_dir, 7, drop, results, "agent", ws.push, head="abc")
             files = proofs.published_captures(ws.git_dir, got["commit"], ["probe"])
-            verified = proofs.verified_journeys(7, "abc", files)
+            verified = proofs.verified_journeys(7, "abc", files, ["probe"])
             summary = proofs.read_author_summary(proofs.author_summary_line("abc", False, got["commit"], results))
             self.assertTrue(proofs.judge_author_proofs({"probe": "probe"}, summary, lambda head: [], verified)["probe"][0])
             review.write_packet(packet, "diff", "rules", "results", "body", author_files=files, runner_files=files)
             for source in ("author", "runner"):
                 with open(os.path.join(packet, source, "probe", "observations.txt"), "rb") as handle:
-                    self.assertEqual(handle.read(), b"t=0 lux=0\nt=1 lux=18\n")
+                    self.assertEqual(handle.read(), samples)
             files["probe/observations.txt"] = b"t=1 lux=1"
-            self.assertEqual(proofs.verified_journeys(7, "abc", files), {})
+            self.assertEqual(proofs.verified_journeys(7, "abc", files, ["probe"]), {})
             del files["probe/observations.txt"]
-            self.assertEqual(proofs.verified_journeys(7, "abc", files), {})
+            self.assertEqual(proofs.verified_journeys(7, "abc", files, ["probe"]), {})
             write(path, b"t=1 lux=1")
             proofs.publish_evidence(ws.git_dir, 7, drop, results, "agent", ws.push, head="abc")
             self.assertEqual(results[0]["journey"], "")
@@ -302,7 +433,7 @@ class PublishEvidenceTest(unittest.TestCase):
             self.assertNotIn("error", got)
             files = proofs.published_captures(ws.git_dir, got["commit"], ["app"])
             self.assertEqual(json.loads(files["summary.json"]), {"pr": 7, "head": "abc", "results": results})
-            self.assertEqual(proofs.verified_journeys(7, "abc", files), {"app": ("app", "CLI")})
+            self.assertEqual(proofs.verified_journeys(7, "abc", files, ["app"]), {"app": ("app", "CLI")})
             names = gitutil.out(["ls-tree", "-r", "--name-only", got["commit"]], cwd=ws.git_dir)
             self.assertNotIn("ignored.json", names)
 
@@ -324,7 +455,7 @@ class PublishEvidenceTest(unittest.TestCase):
         commit = got["commit"]
         names = ["app", "other"]
         original = proofs.published_captures(ws.git_dir, commit, names)
-        self.assertEqual(sorted(proofs.verified_journeys(7, "abc", original)), names)
+        self.assertEqual(sorted(proofs.verified_journeys(7, "abc", original, names)), names)
         entries = git(["ls-tree", commit + ":app"])
         empty = git(["hash-object", "-w", "--stdin"])
         invalid = git(["hash-object", "-w", "--stdin"], "unreadable")
@@ -333,7 +464,7 @@ class PublishEvidenceTest(unittest.TestCase):
                 app = git(["mktree"], entries + "\n%s blob %s\textra.png\n" % (mode, blob))
                 tree = git(["mktree"], git(["ls-tree", commit]).replace(git(["rev-parse", commit + ":app"]), app))
                 files = proofs.published_captures(ws.git_dir, tree, names)
-                verified = proofs.verified_journeys(7, "abc", files)
+                verified = proofs.verified_journeys(7, "abc", files, names)
                 self.assertEqual(verified, {"other": ("other", "CLI")})
                 self.assertEqual(sorted(files), ["other/journey.txt", "summary.json"])
                 summary = proofs.read_author_summary(proofs.author_summary_line("abc", False, tree, results))
@@ -357,7 +488,7 @@ class PublishEvidenceTest(unittest.TestCase):
                 got = proofs.publish_evidence(ws.git_dir, 7, drop, results, "agent", ws.push, head="abc")
                 published = proofs.published_captures(ws.git_dir, got["commit"], [item["feature"] for item in results])
                 self.assertEqual(len(published), 5)
-                verified = proofs.verified_journeys(7, "abc", published)
+                verified = proofs.verified_journeys(7, "abc", published, ["app", "other"])
                 self.assertIn("other", verified)
                 self.assertEqual("app" in verified, not extra)
                 self.assertEqual("feature exceeds 3" in str(got["files"]), extra)
@@ -379,7 +510,7 @@ class PublishEvidenceTest(unittest.TestCase):
             with mock.patch.object(gitutil, "run_bytes", wraps=gitutil.run_bytes) as reads:
                 captures = proofs.published_captures(ws.git_dir, tree, ["one", "two"])
                 self.assertEqual(reads.call_count, 3)
-            self.assertEqual(sorted(proofs.verified_journeys(7, "abc", captures)), ["one", "two"])
+            self.assertEqual(sorted(proofs.verified_journeys(7, "abc", captures, ["one", "two"])), ["one", "two"])
             review.write_captures(packet, "author", captures)
             self.assertEqual(sorted(os.listdir(os.path.join(packet, "author"))), ["one", "two"])
 
@@ -394,7 +525,7 @@ class PublishEvidenceTest(unittest.TestCase):
             got = proofs.publish_evidence(ws.git_dir, 7, drop, results, "agent", ws.push, head="abc")
             self.assertEqual(sum("evidence exceeds 4" in item.get("dropped", "") for item in got["files"]), 6)
             files = proofs.published_captures(ws.git_dir, got["commit"], names)
-            self.assertEqual(sorted(proofs.verified_journeys(7, "abc", files)), names[:4])
+            self.assertEqual(sorted(proofs.verified_journeys(7, "abc", files, names)), names[:4])
 
     def test_the_only_recording_can_be_last_among_more_features_than_captures(self):
         ws = self.workspace(lambda ref: None)
@@ -404,7 +535,7 @@ class PublishEvidenceTest(unittest.TestCase):
             write(os.path.join(drop, last, "journey.txt"), b"CLI\n$ app\nhello")
             got = proofs.publish_evidence(ws.git_dir, 7, drop, [self.feature(drop, last)], "agent", ws.push, head="abc")
             files = proofs.published_captures(ws.git_dir, got["commit"], names)
-            self.assertEqual(proofs.verified_journeys(7, "abc", files), {last: (last, "CLI")})
+            self.assertEqual(proofs.verified_journeys(7, "abc", files, names), {last: (last, "CLI")})
             review.write_captures(packet, "author", files)
             self.assertTrue(os.path.isfile(os.path.join(packet, "author", last, "journey.txt")))
 
@@ -444,7 +575,7 @@ class PublishEvidenceTest(unittest.TestCase):
             write(os.path.join(drop, "zip", "journey.txt"), b"CLI\n$ zip\nhello")
             got = proofs.publish_evidence(ws.git_dir, 7, drop, [self.feature(drop, "zip")], "agent", ws.push, head="abc")
             files = proofs.published_captures(ws.git_dir, got["commit"], ["zip"])
-            self.assertEqual(proofs.verified_journeys(7, "abc", files), {"zip": ("zip", "CLI")})
+            self.assertEqual(proofs.verified_journeys(7, "abc", files, ["zip"]), {"zip": ("zip", "CLI")})
 
     def test_oversized_tree_record_cannot_leave_a_partial_journey(self):
         ws = self.workspace(lambda ref: None)
@@ -473,7 +604,7 @@ class PublishEvidenceTest(unittest.TestCase):
                 tree = git(["mktree"], git(["ls-tree", commit]).replace(git(["rev-parse", commit + ":app"]), app))
                 files = proofs.published_captures(ws.git_dir, tree, ["app"])
                 self.assertEqual(files, {})
-                self.assertEqual(proofs.verified_journeys(7, "abc", files), {})
+                self.assertEqual(proofs.verified_journeys(7, "abc", files, ["app"]), {})
                 review.write_packet(packet, "diff", "rules", "results", "body", author_evidence="claimed", author_files=files)
                 self.assertFalse(os.path.exists(os.path.join(packet, "author")))
                 with open(os.path.join(packet, "author-evidence.md")) as handle:
@@ -519,9 +650,9 @@ class PublishEvidenceTest(unittest.TestCase):
                             journey=interface, capture=digest)]
             got = proofs.publish_evidence(ws.git_dir, 7, drop, results, "agent", ws.push, head="abc")
             files = proofs.published_captures(ws.git_dir, got["commit"], [item["feature"] for item in results])
-            self.assertEqual(proofs.verified_journeys(7, "abc", files), {"Play": ("play", "UI")})
-            self.assertEqual(proofs.verified_journeys(8, "abc", files), {})
-            self.assertEqual(proofs.verified_journeys(7, "other", files), {})
+            self.assertEqual(proofs.verified_journeys(7, "abc", files, ["Play"]), {"Play": ("play", "UI")})
+            self.assertEqual(proofs.verified_journeys(8, "abc", files, ["Play"]), {})
+            self.assertEqual(proofs.verified_journeys(7, "other", files, ["Play"]), {})
             for source in ("author", "runner"):
                 review.write_captures(packet, source, files)
                 for name, data in (("journey.txt", journey), ("screen.png", image), ("recipient.wav", audio)):
@@ -530,11 +661,11 @@ class PublishEvidenceTest(unittest.TestCase):
             for name in ("journey.txt", "screen.png", "recipient.wav"):
                 wrong = files.copy()
                 original = wrong.pop("play/" + name)
-                self.assertEqual(proofs.verified_journeys(7, "abc", wrong), {})
+                self.assertEqual(proofs.verified_journeys(7, "abc", wrong, ["Play"]), {})
                 wrong["other/" + name] = original
-                self.assertEqual(proofs.verified_journeys(7, "abc", wrong), {})
+                self.assertEqual(proofs.verified_journeys(7, "abc", wrong, ["Play"]), {})
                 wrong["play/" + name] = original + b"replaced"
-                self.assertEqual(proofs.verified_journeys(7, "abc", wrong), {})
+                self.assertEqual(proofs.verified_journeys(7, "abc", wrong, ["Play"]), {})
 
     def test_a_good_push_still_returns_the_commit_and_files(self):
         pushed = []
