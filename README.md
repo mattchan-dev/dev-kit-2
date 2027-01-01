@@ -4,6 +4,16 @@
 `kit: compliant`
 <!-- /kit:badge -->
 
+Kit helps coding agents follow project rules and show their work. For a feature change, the author writes or updates a **proof**. Kit runs that script locally with `kit test-drive`. The script exercises the feature and records evidence such as command output, screenshots, or simulation results.
+
+[Walkthrough](docs/HOW_IT_WORKS.md) · [Set up Kit](#set-up-kit) · [Review loop](#how-it-fits-together)
+
+<p align="center">
+  <a href="docs/images/from-code-to-proof.webp"><img src="docs/images/from-code-to-proof.webp" width="680" alt="From Code to Proof. The author follows the project rules and writes a proof. Kit runs it locally. The Runner checks the pull request and a separate reviewer examines the evidence. A watcher can start a session to address open items. At the round limit the Owner decides."></a>
+</p>
+
+## How a change reaches main
+
 One gate between coding agents and `main`: agents open PRs from their fork, a Runner host checks each PR as an unprivileged user, signs a pass certificate for the exact tree, and only the Gatekeeper App merges that tree after the Owner's yes, once the PR's To fix list has nothing that blocks the merge. Anything else that reaches `main` gets a revert PR. The kit sets every preflight mark it can prove (`kit marks`); the Runner writes those lines into the PR body on each poll and keeps the Owner's sign-off box current.
 
 Review loop: the Runner keeps one To fix comment per PR with failed checks, reviewer findings and the Owner's own PR comments. The agent fixes and pushes, or answers an item with `kit answer`. After `option review-rounds` rounds (12 here) the loop stops waking the agent and hands the PR to the Owner.
@@ -16,9 +26,13 @@ What holds the merge: the Owner's items, until the Owner ticks them. A trusted r
 
 A check row with `pick=trace` (this repo's tests row) runs only the tests tied to the edits since its last local pass (`--no-cache` does not turn picking off); `kit check --all-tests` runs them all, and the Runner runs every test. To turn it on in another project: [docs/setup/picked-tests.md](docs/setup/picked-tests.md).
 
-New here, or not an engineer? Start with [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md), a plain-language tour with worked examples.
+## Set up Kit
 
-Set up:
+Each project keeps its rules, proof scripts, and pinned Kit version. The author's machine runs the agent and optional watcher. One Runner host can check many projects using each project's chosen version.
+
+<p align="center">
+  <a href="docs/images/what-lives-where.webp"><img src="docs/images/what-lives-where.webp" width="680" alt="What Lives Where? The project contains the code, rules, tests, scripts, settings and pinned version. The author works in a local copy with an optional watcher. The host runs the launcher, scheduled checks and configured reviewer."></a>
+</p>
 
 - A new machine or project: [docs/setup/start-here.md](docs/setup/start-here.md). One line per role, for example a Runner host: `curl -fsSL https://github.com/<kit-org>/dev-kit-2/releases/latest/download/install.sh | sh -s -- --role host --repo <org>/<repo>` (start-here has the agent and project lines); then `kit setup status` shows what is left.
 - A project by hand: `python3 kit.pyz install --dry-run`, then without `--dry-run`. `python3 kit.pyz --help` lists every command.

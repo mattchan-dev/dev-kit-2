@@ -10,6 +10,7 @@ Newest first. Each PR adds a file in `changelog.d/` with `kit changelog add`; th
 - Show pending checks and unresolved findings before PR approval
 - Skip repeat nightly checks after a clean run and check every project weekly
 - Register a Kit-ready project on the Runners without editing any existing project
+- See how Kit runs a proof and where each part runs in two README illustrations.
 
 ## 2026-12-30
 
