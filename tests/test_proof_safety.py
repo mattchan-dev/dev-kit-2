@@ -75,6 +75,16 @@ class CollectTest(unittest.TestCase):
         for text in ("UI\nclick\nwelcome", "CLI\n$ kit marks\nskipped", "API\nGET /status\n200 OK"):
             self.assertEqual(proofs.journey_format(text), text.splitlines()[0])
 
+    def test_legacy_records_need_a_readable_action_and_result(self):
+        for kind, action in (("UI", "開く"), ("CLI", "$ 表示"), ("API", "GET /状態")):
+            self.assertEqual(proofs.journey_format(f"{kind}\n{action}\n成功\n高さ 8 m"), kind)
+            for broken in ("\u200b", "\u3000", "\x00", "\ufffd", "ok\x00", "\u200b\n\ufeff"):
+                with self.subTest(kind=kind, broken=broken):
+                    self.assertEqual(proofs.journey_format(f"{kind}\n{action}\n{broken}"), "")
+                    self.assertEqual(proofs.journey_format(f"{kind}\n{broken}\n成功"), "")
+        self.assertEqual(proofs.journey_format("CLI\n$ \u200b\nhello"), "")
+        self.assertEqual(proofs.journey_format("API\nGET /status\x00\n200"), "")
+
     def test_readable_text_accepts_measurements_in_any_language(self):
         for sample in ("高さ 8.775 m", "零", "0", "↗"):
             self.assertTrue(proofs.readable_text(sample))
@@ -234,6 +244,27 @@ class PublishEvidenceTest(unittest.TestCase):
         interface, digest = proofs.journey_snapshot(name, proofs.collect(drop, None, [name]))
         return dict(feature=name, kind="feature", ok=True, evidence_dir=name, command=name, required=True,
                     journey=interface, capture=digest)
+
+    def test_unreadable_legacy_results_stay_skipped_after_publication(self):
+        ws = self.workspace(lambda ref: None)
+        with tempfile.TemporaryDirectory() as drop:
+            rows = []
+            for kind, action in (("UI", "Tap"), ("CLI", "$ app"), ("API", "GET /")):
+                for case, outcome in (("bad", b"\xff"), ("nul", b"\x00"), ("blank", "\u200b".encode()), ("ok", "成功".encode())):
+                    folder = kind.lower() + "-" + case
+                    write(os.path.join(drop, folder, "journey.txt"), f"{kind}\n{action}\n".encode() + outcome)
+                    if kind == "UI":
+                        write(os.path.join(drop, folder, "screen.png"), b"\x89PNG\r\n\x1a\nimage")
+                    rows.append(self.feature(drop, folder))
+            got = proofs.publish_evidence(ws.git_dir, 7, drop, rows, "agent", ws.push, head="abc")
+            names = [row["feature"] for row in rows]
+            files = proofs.published_captures(ws.git_dir, got["commit"], names)
+            verified = proofs.verified_journeys(7, "abc", files, names)
+            self.assertEqual(sorted(verified), ["api-ok", "cli-ok", "ui-ok"])
+            for row in rows:
+                evidence = marks.Evidence()
+                evidence.proofs, evidence.evidence_posted = [row], True
+                self.assertEqual(marks.proof_mark(evidence)[0], "applied" if row["feature"] in verified else "skipped")
 
     def test_repeated_or_unexpected_results_never_multiply_snapshot_work(self):
         data = b"CLI\n$ hello\nhi"

@@ -370,12 +370,15 @@ def journey_format(text: str) -> str:
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     if len(lines) < 3:
         return ""
-    if lines[0] == "UI":
-        return "UI"
-    if lines[0] == "CLI" and re.match(r"^\$ \S", lines[1]):
-        return "CLI"
-    if lines[0] == "API" and re.match(r"^[A-Z]+ (?:/|https?://)", lines[1]):
-        return "API"
+    interface, action = lines[:2]
+    if interface in ("UI", "CLI", "API"):
+        if interface == "CLI":
+            if not re.match(r"^\$ \S", action):
+                return ""
+            action = action[2:]
+        if interface == "API" and not re.match(r"^[A-Z]+ (?:/|https?://)", action):
+            return ""
+        return interface if readable_text(action) and readable_text("\n".join(lines[2:])) else ""
     for field, line in zip(("claim", "action", "observed"), lines):
         key, _, value = line.partition("=")
         if key != field or not readable_text(value):
