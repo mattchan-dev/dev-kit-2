@@ -550,7 +550,8 @@ def cmd_audit(args) -> int:
     report = auditmod.run(repos, policy, host, gh)
     if args.all and not args.repo:
         try:
-            auditmod.release_warning(report, policy, gh)
+            from kit import enrollment
+            auditmod.release_warning(report, enrollment.local_policy(host, policy, ws.repo), gh)
         except auditmod.UNAVAILABLE:
             report.pop("command", None)
             report.pop("acknowledgment", None)
@@ -707,6 +708,19 @@ def cmd_generate(args) -> int:
 
 
 from kit import appcmd, autocmd, features, proofcmd, reviewcmd, setupcmd
+
+
+@command("setup enroll", "Ask existing Runners to register a Kit-ready project for future releases",
+         "kit setup enroll --repo my-org/my-app --primary mac",
+         [opt("--repo", required=True, help="new project in the release organization"),
+          opt("--primary", required=True, help="existing Runner to take jobs")], runnable_example=False)
+def cmd_setup_enroll(args) -> int:
+    from kit import enrollment, rollout
+    root = repo_root()
+    policy = settings_here(root)
+    rollout.require(policy.option("release-source") == prcmd.detect_repo(root, policy), "run from the release source")
+    print(enrollment.propose(policy, github.for_role("agent"), args.repo, args.primary))
+    return 0
 
 
 @command("release", "Prepare one certified build and request the Owner's approval for the listed pins and hosts",

@@ -9,7 +9,7 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
-from kit import audit, dashboard, errors, host, hostsetup, launcher, lockfile, osusers, rollout, runner, settings
+from kit import audit, dashboard, enrollment, errors, host, hostsetup, launcher, lockfile, osusers, rollout, runner, settings
 from kit.rollout import require
 
 BOOTSTRAP = "/etc/kit/release.pyz"
@@ -27,7 +27,7 @@ def checked_pins(machine, gh, policy, plan):
         tip = ws.tip()
         rollout.certified(ws.git_dir, repo, tip)
         require(ws.pin_commit() == tip, repo + " has an uncertified pin")
-        target = ws.settings_at(tip)
+        target = enrollment.local_policy(machine, ws.settings_at(tip), repo)
         require(target.role_login("owner") == policy.role_login("owner") and
                 rollout.Release.from_settings(target, plan.commit, plan.tag, plan.checksum) == plan, repo + " has not opted in")
         lock, data = runner.pinned_kit(ws.git_dir, tip, machine.state_dir(), repo)
@@ -41,8 +41,19 @@ def consistent_receipt(receipt):
 
 
 def probe(machine, gh, policy):
+    policy = enrollment.local_policy(machine, policy)
+    if policy.option(enrollment.ISSUE):
+        try:
+            pending = enrollment.probe(machine, gh, policy)
+        except (OSError, errors.KitError, subprocess.CalledProcessError):
+            marker = "<!-- kit:enrollment-check %s -->" % machine.name()
+            gh.upsert_comment(policy.option("release-source"), int(policy.option(enrollment.ISSUE)), marker,
+                              marker + "\nAn enrollment check failed on %s. Check the updater log if registration remains pending." % machine.name())
+            raise
+        if pending is not None:
+            return pending
     source = policy.option("release-source")
-    plan = rollout.published(gh, policy, machine, source)
+    plan = rollout.published(gh, policy, machine, source, bootstrap=True)
     if plan is None:
         return {}
     issue = gh.find_issue(source, rollout.doors.ISSUE_TITLE, [policy.role_login("agent"), policy.role_login("owner")])
@@ -109,7 +120,7 @@ def confirm(policy, machine, record):
     if "acknowledgment" in record:
         ack = public(plan.source, "/issues/comments/%d" % int(record["acknowledgment"]))
         require(ack["user"]["login"] == policy.role_login("owner") and ack["created_at"] == ack["updated_at"]
-                and ack["issue_url"] == reply["issue_url"] and ack["body"].strip() == record["command"]
+                and ack["issue_url"] == reply["issue_url"] and audit.acknowledgment_matches(ack["body"], record["command"])
                 and re.fullmatch(r"kit acknowledge release-audit [0-9a-f]{64}", record["command"]),
                 "Owner acknowledgment does not match")
     require(public(plan.source, "/git/ref/tags/" + plan.tag)["object"]["sha"] == plan.commit and
@@ -296,6 +307,66 @@ def tick():
         fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         recover(LAUNCHER, RECEIPT)
         record = enrolled_probe(account)
-        if record:
+        policy = enrollment.local_policy(machine, policy)
+        if "enrollment" in record:
+            install_membership(policy, machine, record, account)
+        elif record:
             plan = rollout.Release.from_settings(policy, record["commit"], record["tag"], record["checksum"])
             install_approved(policy, machine, record, plan, account)
+
+
+def confirm_membership(policy, machine, record):
+    """Root reconstructs the decision from the administrator's issue, never from a supplied repo or path."""
+    require(policy.option(enrollment.ISSUE), "administrator has not enabled enrollment")
+    source, issue = policy.option("release-source"), int(policy.option(enrollment.ISSUE))
+    comments = []
+    page = 1
+    while True:
+        batch = public(source, "/issues/%d/comments?per_page=100&page=%d" % (issue, page))
+        require(isinstance(batch, list), "invalid enrollment history")
+        for item in batch:
+            require(item["issue_url"] == "https://api.github.com/repos/%s/issues/%d" % (source, issue),
+                    "wrong enrollment issue")
+            comments.append(dict(id=item["id"], author=item["user"]["login"], body=item["body"],
+                                 edited=not item.get("created_at") or item["created_at"] != item.get("updated_at")))
+        if len(batch) < 100:
+            break
+        page += 1
+    intent = enrollment.latest(policy, comments)
+    require(intent and enrollment.intact(intent), "missing intact enrollment request")
+    decision = enrollment.decision_for(policy, machine, intent, record["warning"], record["acknowledgment"])
+    question, approval = enrollment.replies(decision, policy, comments)
+    require(question and approval and enrollment.history(policy, comments).started
+            and (question, approval) == (record["question"], record["approval"])
+            and decision.identity == record["enrollment"], "enrollment approval changed")
+    require(machine.name() == decision.project.primary or enrollment.primary_registered(decision, policy, comments, approval),
+            "waiting for primary registration")
+    require(public(source, "/releases/latest")["tag_name"] == decision.tag, "finish the current release first")
+    return decision
+
+
+def install_membership(policy, machine, record, account):
+    path = Path(host.config_path())
+    original = path.read_bytes()
+    original_policy = Path(POLICY).read_bytes()
+    decision = confirm_membership(policy, machine, record)
+    require(consistent_receipt(RECEIPT) and Path(RECEIPT).is_file(), "verify the current installation receipt")
+    require(enrolled_probe(account) == record and confirm_membership(policy, machine, record) == decision,
+            "enrollment eligibility changed")
+    row = "\nrepo %s target=main enrolled=%s\n" % (decision.project.repo, decision.identity)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
+        temporary = Path(out.name)
+        out.write(original + row.encode())
+        out.flush()
+        os.fsync(out.fileno())
+    try:
+        require(path.read_bytes() == original and Path(POLICY).read_bytes() == original_policy
+                and enrollment.local_policy(host.load(), settings.load(POLICY)).option("release-repos") == policy.option("release-repos"),
+                "administrator changed host configuration")
+        metadata = path.stat()
+        if temporary.stat().st_gid != metadata.st_gid:
+            os.chown(temporary, -1, metadata.st_gid)
+        temporary.chmod(metadata.st_mode & 0o777)
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)

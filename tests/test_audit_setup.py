@@ -237,7 +237,7 @@ class AuditTest(unittest.TestCase):
                 patch.object(commands.github, "for_role") as session, patch.object(commands.runner, "Workspace") as workspace, \
                 patch.object(audit, "run", return_value=report), redirect_stdout(io.StringIO()) as output:
             machine.state_dir.return_value = folder
-            machine.repos.return_value = [Mock(), Mock()]
+            machine.repos.return_value = host.parse_rows("repo org/kit\nrepo org/app")
             workspace.return_value.settings_at.return_value = policy
             session.return_value.find_issue.return_value = 1
             session.return_value.list_comments.side_effect = errors.KitError("HTTP 403")
@@ -251,7 +251,7 @@ class AuditTest(unittest.TestCase):
     def test_scoped_audit_keeps_full_warning_and_merge_block(self):
         from kit import automation, commands, dashboard
         machine = Mock()
-        machine.repos.return_value = [Mock(), Mock()]
+        machine.repos.return_value = host.parse_rows("repo org/a\nrepo org/b")
         full = dict(ok=False, repos={"org/a": [], "org/b": []}, warning="Known access", acknowledgment=1)
         clean = dict(ok=True, repos={"org/a": []})
         with tempfile.TemporaryDirectory() as folder, patch.object(commands.hostmod, "load", return_value=machine), \

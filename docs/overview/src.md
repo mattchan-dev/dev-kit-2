@@ -1,8 +1,8 @@
 # src
 
 covers: src/
-fingerprint: src/=3d2997831a24abc3a46430311d94c57ada4e96c6
-last-confirmed: feat-weekly-safety-check
+fingerprint: src/=6d307f52ff18223eb603142aec4109a4470fd9cb
+last-confirmed: feat-runner-enrollment
 
 The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.8+, standard library only: the Runner's full check runs the tests on its hosts' 3.8; releases test and build on 3.9).
 
@@ -31,6 +31,8 @@ The kit itself, one package `src/kit`, shipped as one file `kit.pyz` (Python 3.8
 - `kit/dashboard.py`: the dark dashboard page, which polls `/status.json`. It shows its kit version; the service starts in the pinned kit and stops when the pin changes, so its service manager restarts it. A strip of queue and host cards sits over side-by-side Open PRs and Logs panes with a draggable splitter. The host card says which Runner host last polled and how long ago: red past five poll intervals, with what to check, and warnings for a poll from a host that is not the active one or a poll time ahead of this clock. Each repo row shows its own poll age and the last poll's checked and merged PRs as counts; a PR that does not merge onto main is counted and shown as needing an update from main, not as failed. On a standby host each repo says the host is not the active Runner: when the status came from the active host's poll (fetched by the standby poll) it names that host and shows its poll age; when it is this host's own old status it says how old it is and which host is active. Both read `updated` and `last_poll.host` from refs/kit/status. Host health (`xcrun simctl`, swap) is looked up in a background thread when `--serve` starts and every 15 s after (a failed lookup shows its error on the card), so `/status.json` answers at once and the card says checking until the first lookup finishes. Log tails read only the last 32 KB of each file and never show the partial line that cut leaves. `kit dashboard` opens it in the browser, serving it first when needed, and always prints the address (reading the service's bookmark with sudo when needed); `--no-open` only prints it, `--print-url` prints only the address, `--remote` opens another machine's dashboard over an ssh tunnel or the tailnet, and the service runs `--serve`. The release 4 repo view lives here too. The repo row also shows PASS or FAIL, tool version and any problem from the last advisory readiness poll.
 
 - `kit/doors.py`: door rows, one-way or two-way (old word ask-first), with their locked command; the Owner's yes read from the "kit: door requests" issue; which release-tag requests the Gatekeeper may honour (release 3).
+
+- `kit/enrollment.py`: checks a project against existing Runner identities, release and signer keys. The release issue carries one enrollment decision and one registration report per computer.
 
 - `kit/features.py`: the optional features in one table (what each does, whether it fits this repo, the kit-settings line that turns it on) and the tour `kit install` ends with and `kit setup features` repeats.
 

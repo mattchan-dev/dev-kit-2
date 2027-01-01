@@ -480,7 +480,7 @@ class RealGitHub(GitHub):
         for c in self._pages("/repos/%s/issues/%d/comments" % (repo, number)):
             stamp = calendar.timegm(time.strptime(c["created_at"], "%Y-%m-%dT%H:%M:%SZ"))
             out.append({"id": c["id"], "author": c["user"]["login"], "body": c.get("body") or "", "created_at": stamp,
-                        "edited": c.get("updated_at", c["created_at"]) != c["created_at"]})
+                        "edited": c.get("updated_at") != c["created_at"]})
         return out
 
     def add_comment(self, repo: str, number: int, body: str) -> int:
