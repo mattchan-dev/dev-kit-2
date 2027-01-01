@@ -130,6 +130,10 @@ class EnrollmentTest(SandboxTest):
             app["name"] = "different"
             self.assertIsNone(enrollment.probe(self.machine, self.gh, self.policy))
             self.assertNotEqual(answer, self.prepare())
+            self.assertFalse(enrollment.history(self.policy, self.comments()).pending)
+            with mock.patch.object(rollout, "remote_ref", return_value="f"*40):
+                enrollment.propose(self.policy, self.agent, NEW, "wsl-a")
+            self.assertIn("f"*40, self.comments()[-1]["body"])
             app["kind"] = "user"
             with self.assertRaisesRegex(errors.KitError, "permission audit"):
                 enrollment.probe(self.machine, self.gh, self.policy)
@@ -223,6 +227,23 @@ class EnrollmentTest(SandboxTest):
             self.agent.edit_own_comment(REPO, later, body)
             self.assertIsNone(enrollment.probe(self.machine, self.gh, self.policy))
             self.assertIsNone(enrollment.history(self.policy, self.comments()).approval)
+            with mock.patch.object(releasehost, "public", side_effect=self.public), self.assertRaises(errors.KitError):
+                releasehost.confirm_membership(self.policy, self.machine, record)
+
+    def test_surviving_question_prevents_deleted_request_from_reviving_an_older_approval(self):
+        self.propose()
+        answer = self.prepare()
+        question = self.comments()[-1]["id"]
+        replacement = enrollment.Request(NEW, "f"*40, "wsl-a")
+        later = self.agent.add_comment(REPO, self.issue, replacement.body())
+        decision = enrollment.decision_for(self.policy, self.machine, self.comments()[-1], "", "")
+        self.gh.add_comment(REPO, self.issue, decision.question())
+        reply = self.owner.add_comment(REPO, self.issue, answer)
+        record = dict(enrollment=answer.split()[-1], question=question, approval=reply, warning="", acknowledgment="")
+        remaining = [c for c in self.comments() if c["id"] != later]
+        with mock.patch.object(self.gh, "list_comments", return_value=remaining):
+            self.assertIsNone(enrollment.probe(self.machine, self.gh, self.policy))
+            self.assertIsNone(enrollment.history(self.policy, remaining).approval)
             with mock.patch.object(releasehost, "public", side_effect=self.public), self.assertRaises(errors.KitError):
                 releasehost.confirm_membership(self.policy, self.machine, record)
 

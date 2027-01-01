@@ -11,6 +11,7 @@ from kit.rollout import require
 ISSUE = "enrollment-issue"
 INTENT = "<!-- kit:enroll-project -->\n"
 QUESTION = "<!-- kit:enroll-question %d -->\n"
+QUESTION_ID = re.compile(QUESTION.replace("%d", "([0-9]+)"))
 RECEIPT = "<!-- kit:enrolled "
 DIGEST = r"[0-9a-f]{64}"
 
@@ -84,6 +85,7 @@ class History(NamedTuple):
 def history(policy, comments):
     """Once approved, finish the same registration even if another Agent already started posting."""
     intent = question = approval = None
+    computers = set(policy.option("release-hosts").split(","))
     pending, reports = set(), {}
     for comment in comments:
         body = comment["body"]
@@ -91,19 +93,24 @@ def history(policy, comments):
             if not pending:
                 intent = comment if intact(comment) else None
                 question = approval = None
-        elif intent and comment["author"] == app(policy) and body.startswith(QUESTION % intent["id"]):
-            if not intact(comment):
+        elif intent and comment["author"] == app(policy) and (marker := QUESTION_ID.match(body)):
+            request_id = int(marker[1])
+            if request_id > intent["id"] and not pending:
+                intent = question = approval = None
+            elif request_id != intent["id"] or (approval and pending != computers):
+                continue
+            elif not intact(comment):
                 if not approval:
                     question = None
             elif not question or body != question["body"]:
                 question, approval = comment, None
+                pending.clear()
         elif question and not approval and comment["author"] == policy.role_login("owner") and intact(comment):
             answer = body.strip()
             if re.fullmatch(r"kit enroll yes " + DIGEST + r"(?:\nkit acknowledge release-audit " + DIGEST + ")?", answer) \
                     and question["body"].endswith("\n```\n" + answer + "\n```"):
                 approval = comment
-                pending = set(policy.option("release-hosts").split(","))
-                reports.clear()
+                pending = computers.copy()
         report = receipt(policy, comment)
         if report and approval and report[1] == approval["body"].split()[3]:
             name, _, projects = report
