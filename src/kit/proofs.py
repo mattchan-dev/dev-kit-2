@@ -49,7 +49,7 @@ import time
 import unicodedata
 import wave
 import zlib
-from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 from kit import errors, github, gitutil, preflight, secretguard
 from kit.settings import Row, Settings, parse_rows
@@ -439,22 +439,165 @@ def movie_payload(data: bytes) -> bool:
     return track and samples and offset == len(data)
 
 
+def jpeg_payload(data: bytes) -> bool:
+    """Walk JPEG segments and scans without decoding pixels or treating metadata as image data."""
+    if not data.startswith(b"\xff\xd8"):
+        return False
+    offset = 2
+    components: Set[int] = set()
+    scanned: Set[int] = set()
+    while offset < len(data):
+        if data[offset] != 0xff:
+            return False
+        while offset < len(data) and data[offset] == 0xff:
+            offset += 1
+        if offset == len(data):
+            return False
+        marker = data[offset]
+        offset += 1
+        if marker == 0xd9:
+            return offset == len(data) and bool(components) and scanned == components
+        if marker < 0xc0 or 0xd0 <= marker <= 0xd8:
+            return False
+        size = int.from_bytes(data[offset:offset + 2], "big")
+        if size < 2 or offset + size > len(data):
+            return False
+        header = data[offset + 2:offset + size]
+        offset += size
+        if 0xc0 <= marker <= 0xcf and marker not in (0xc4, 0xc8, 0xcc):
+            if components or len(header) < 6 or len(header) != 6 + 3 * header[5]:
+                return False
+            components = set(header[6::3])
+            if not all(struct.unpack(">BHHB", header[:6])) or len(components) != header[5]:
+                return False
+        if marker != 0xda:
+            continue
+        if not header or not 1 <= header[0] <= 4 or len(header) != 4 + 2 * header[0]:
+            return False
+        channels = set(header[1:-3:2])
+        if len(channels) != header[0] or not channels <= components:
+            return False
+        scanned.update(channels)
+        interval = offset
+        while True:
+            end = data.find(b"\xff", offset)
+            if end < 0 or end + 1 >= len(data):
+                return False
+            following = data[end + 1]
+            if following == 0:
+                offset = end + 2
+                continue
+            if end == interval:
+                return False
+            if not 0xd0 <= following <= 0xd7:
+                offset = end
+                break
+            interval = offset = end + 2
+    return False
+
+
+def webm_integer(data: memoryview, offset: int, identifier: bool = False) -> Tuple[int, int]:
+    """A variable-length integer retains its width bit only in element IDs."""
+    if offset >= len(data):
+        raise ValueError("missing WebM integer")
+    width = 9 - data[offset].bit_length()
+    if width > (4 if identifier else 8) or offset + width > len(data):
+        raise ValueError("invalid WebM integer width")
+    raw = int.from_bytes(data[offset:offset + width], "big")
+    return (raw if identifier else raw & ((1 << (7 * width)) - 1)), width
+
+
+WEBM_SEGMENT = 0x18538067
+WEBM_CLUSTER = 0x1f43b675
+
+
+def webm_elements(data: memoryview, streaming: int = 0) -> Iterable[Tuple[int, Optional[memoryview]]]:
+    """Bound each child to its parent. Open clusters continue inline until the next segment child."""
+    offset = 0
+    while offset < len(data):
+        kind, width = webm_integer(data, offset, identifier=True)
+        offset += width
+        size, width = webm_integer(data, offset)
+        offset += width
+        if size == (1 << (7 * width)) - 1:
+            if kind != streaming:
+                raise ValueError("unexpected open WebM element")
+            if kind == WEBM_CLUSTER:
+                yield kind, None
+                continue
+            size = len(data) - offset
+        if size > len(data) - offset:
+            raise ValueError("truncated WebM element")
+        yield kind, data[offset:offset + size]
+        offset += size
+
+
+def webm_video_tracks(tracks: memoryview) -> Set[int]:
+    numbers = set()
+    for kind, entry in webm_elements(tracks):
+        if kind != 0xae:
+            continue
+        fields = {tag: body for tag, body in webm_elements(entry) if tag in (0xd7, 0x83, 0x86)}
+        number = fields.get(0xd7, b"")
+        track_type = fields.get(0x83, b"")
+        if (1 <= len(number) <= 8 and len(track_type) <= 8 and int.from_bytes(track_type, "big") == 1
+                and fields.get(0x86, b"")[:2] == b"V_"):
+            numbers.add(int.from_bytes(number, "big"))
+    numbers.discard(0)
+    return numbers
+
+
+def webm_video_block(kind: int, body: memoryview, tracks: Set[int]) -> bool:
+    """A SimpleBlock or BlockGroup must contain more than the track, timecode and flags."""
+    if kind == 0xa0:
+        blocks = (value for tag, value in webm_elements(body) if tag == 0xa1)
+    elif kind == 0xa3:
+        blocks = (body,)
+    else:
+        return False
+    video = False
+    for block in blocks:
+        track, width = webm_integer(block, 0)
+        if len(block) <= width + 3:
+            raise ValueError("empty WebM block")
+        lacing = block[width + 2] & 0x06
+        if track in tracks and not lacing:
+            video = True
+    return video
+
+
 def webm_payload(data: bytes) -> bool:
-    """A finite segment must be complete. Streaming WebM may declare an unknown size."""
-    position = data.find(b"\x18\x53\x80\x67")
-    if not data.startswith(b"\x1aE\xdf\xa3") or position < 0 or position + 4 >= len(data):
+    """Require a complete block from a declared video track, even for streaming recordings."""
+    try:
+        root = iter(webm_elements(memoryview(data), WEBM_SEGMENT))
+        kind, header = next(root)
+        if kind != 0x1a45dfa3:
+            return False
+        document_type = b""
+        for tag, value in webm_elements(header):
+            if tag == 0x4282:
+                document_type = value
+        if document_type != b"webm":
+            return False
+        kind, segment = next(root)
+        if kind != WEBM_SEGMENT or next(root, None) is not None:
+            return False
+        tracks: Set[int] = set()
+        video = streaming = False
+        for kind, body in webm_elements(segment, WEBM_CLUSTER):
+            if kind == 0x1654ae6b:
+                tracks = webm_video_tracks(body)
+                streaming = False
+            elif kind == WEBM_CLUSTER:
+                streaming = body is None
+                if body is not None:
+                    for tag, block in webm_elements(body):
+                        video |= webm_video_block(tag, block, tracks)
+            elif streaming:
+                video |= webm_video_block(kind, body, tracks)
+        return video
+    except (StopIteration, ValueError):
         return False
-    start = position + 4
-    width = 9 - data[start].bit_length()
-    if width > 8 or start + width > len(data):
-        return False
-    mask = (1 << (7 * width)) - 1
-    size = int.from_bytes(data[start:start + width], "big") & mask
-    if size != mask and start + width + size != len(data):
-        return False
-    video = data.find(b"V_", start + width)
-    cluster = data.find(b"\x1f\x43\xb6\x75", video)
-    return video >= 0 and cluster >= 0 and (b"\xa3" in data[cluster + 4:-5] or b"\xa1" in data[cluster + 4:-5])
 
 
 def visual_capture(name: str, data: bytes) -> bool:
@@ -462,7 +605,7 @@ def visual_capture(name: str, data: bytes) -> bool:
     if name.endswith(".png"):
         return png_payload(data)
     if name.endswith((".jpeg", ".jpg")):
-        return data.startswith(b"\xff\xd8\xff") and b"\xff\xda" in data[2:-2] and data.endswith(b"\xff\xd9")
+        return jpeg_payload(data)
     if name.endswith(".gif"):
         return data.startswith((b"GIF87a", b"GIF89a")) and b"," in data[13:-12] and data.endswith(b"\x00;")
     if name.endswith(".webm"):

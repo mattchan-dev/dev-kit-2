@@ -35,6 +35,22 @@ def sample_wav():
     return stream.getvalue()
 
 
+def blue_frame(extension):
+    with open(os.path.join(os.path.dirname(__file__), "fixtures", "blue." + extension), "rb") as stream:
+        return stream.read()
+
+
+def streaming_webm():
+    """Use the same complete frame with streaming lengths for both Segment and Cluster."""
+    data = bytearray(blue_frame("webm"))
+    segment = data.index(b"\x18\x53\x80\x67") + 4
+    cluster = data.index(b"\x1f\x43\xb6\x75") + 4
+    data[segment:segment + 8] = b"\x01" + b"\xff" * 7
+    data[cluster] = 0xff
+    block = data.index(b"\xa3\xab\x81", cluster)
+    return bytes(data), block
+
+
 class MultiLineScrubTest(unittest.TestCase):
     def test_a_multi_line_key_in_proof_output_is_redacted_whole_even_when_the_tail_cuts_its_first_line(self):
         sett = settings.load_text('feature "leaks"  proof="true"\n')
@@ -87,13 +103,48 @@ class CollectTest(unittest.TestCase):
     def test_complete_visual_files_and_their_truncated_copies(self):
         for ext in ("png", "jpg", "gif", "mp4", "mov", "webm"):
             name = "blue." + ext
-            data = harness.PIXEL_PNG
-            if ext != "png":
-                with open(os.path.join(os.path.dirname(__file__), "fixtures", name), "rb") as stream:
-                    data = stream.read()
+            data = harness.PIXEL_PNG if ext == "png" else blue_frame(ext)
             self.assertTrue(proofs.visual_capture(name, data), name)
             for cut in (12, len(data) // 2, len(data) - 1):
                 self.assertFalse(proofs.visual_capture(name, data[:cut]), (name, cut))
+
+    def test_jpeg_needs_a_frame_and_nonempty_scans(self):
+        data = blue_frame("jpg")
+        frame = data.index(b"\xff\xc0")
+        scan = data.index(b"\xff\xda")
+        start = scan + 2 + int.from_bytes(data[scan + 2:scan + 4], "big")
+        for broken in (b"\xff\xd8\xff\xda\xff\xd9", data[:frame] + data[scan:], data[:start] + data[-2:],
+                       data[:frame + 5] + b"\0\0" + data[frame + 7:], data[:scan + 2] + b"\xff\xff" + data[scan + 4:],
+                       data[:start] + b"\xff\xd0\xff\xd9", data[:start] + b"\xff\xe0\x00\x09\xff\xd9"):
+            self.assertFalse(proofs.visual_capture("frame.jpeg", broken))
+        self.assertTrue(proofs.visual_capture("frame.jpeg", data[:start] + b"\xff\x00\xff\xd0" + data[start:]))
+        self.assertTrue(proofs.visual_capture("frame.jpeg", data[:-2] + b"\xff\x00\xff\xd9"))
+        self.assertFalse(proofs.visual_capture("frame.jpeg", data[:frame] + b"\xff\xe1" +
+                                               (len(data) - frame).to_bytes(2, "big") + data[frame:-2] + data[-2:]))
+
+    def test_webm_lengths_must_fit_the_parent(self):
+        self.assertEqual(proofs.webm_integer(memoryview(b"\x40\x89"), 0), (137, 2))
+        self.assertEqual(proofs.webm_integer(memoryview(b"\x40\x89"), 0, identifier=True), (0x4089, 2))
+        for data in (b"\x00", b"\x01\x00", b"\xa3", b"\xa3\xff", b"\xa3\x82a"):
+            with self.assertRaises(ValueError):
+                list(proofs.webm_elements(memoryview(data)))
+
+    def test_streaming_webm_requires_a_whole_block_for_the_declared_video_track(self):
+        data, block = streaming_webm()
+        end = block + 2 + 43
+        self.assertTrue(proofs.visual_capture("stream.webm", data))
+        self.assertTrue(proofs.visual_capture("stream.webm", data[:end]))
+        self.assertTrue(proofs.visual_capture("stream.webm", data[:end] + data[data.index(b"\x1f\x43\xb6\x75"):end]))
+        for cut in range(end):
+            self.assertFalse(proofs.visual_capture("stream.webm", data[:cut]), cut)
+        for broken in (data[:block + 2] + b"\x82" + data[block + 3:], data[:block] + b"\xa3\x84" + data[block + 2:block + 6],
+                       data[:block + 1] + b"\xff" + data[block + 2:], data[:end] + data[block:end - 1],
+                       data.replace(b"V_VP9", b"A_OPU"), data[:block] + b"\x00",
+                       data[:block + 5] + b"\x82" + data[block + 6:], data.replace(b"webm", b"xxxx")):
+            self.assertFalse(proofs.visual_capture("stream.webm", broken))
+        group = b"\xa0\xad\xa1" + data[block + 1:end]
+        self.assertTrue(proofs.visual_capture("stream.webm", data[:block] + group))
+        self.assertFalse(proofs.visual_capture("stream.webm", data[:block] + group[:-1]))
 
     def test_interfaces_need_an_action_and_an_outcome(self):
         for text in ("", "UI\nclick", "tests passed", "CLI\nok\n1", "API\npass\n2"):
@@ -276,10 +327,15 @@ class PublishEvidenceTest(unittest.TestCase):
         ws = self.workspace(lambda ref: None)
         with tempfile.TemporaryDirectory() as drop:
             rows = []
-            for stem, name, data in (("image", "screen.png", harness.PIXEL_PNG), ("audio", "recipient.wav", sample_wav())):
-                journey = (b"UI\nShow pixel\nVisible" if stem == "image" else
+            recording, block = streaming_webm()
+            for stem, name, data, incomplete in (
+                    ("image", "screen.png", harness.PIXEL_PNG, harness.PIXEL_PNG[:12]),
+                    ("jpeg", "screen.jpg", blue_frame("jpg"), b"\xff\xd8\xff\xda\xff\xd9"),
+                    ("video", "screen.webm", recording, recording[:block + 8]),
+                    ("audio", "recipient.wav", sample_wav(), sample_wav()[:12])):
+                journey = (b"UI\nShow pixel\nVisible" if stem != "audio" else
                            b"claim=Signal\naction=Record\nobserved=16 samples")
-                for status, media in (("header", data[:12]), ("cut", data[:-1]), ("full", data)):
+                for status, media in (("incomplete", incomplete), ("cut", data[:-1]), ("full", data)):
                     folder = stem + "-" + status
                     write(os.path.join(drop, folder, "journey.txt"), journey)
                     write(os.path.join(drop, folder, name), media)
@@ -287,7 +343,8 @@ class PublishEvidenceTest(unittest.TestCase):
             names = [row["feature"] for row in rows]
             got = proofs.publish_evidence(ws.git_dir, 7, drop, rows, "agent", ws.push, head="abc")
             published = proofs.published_captures(ws.git_dir, got["commit"], names)
-            self.assertEqual(sorted(proofs.verified_journeys(7, "abc", published, names)), ["audio-full", "image-full"])
+            self.assertEqual(sorted(proofs.verified_journeys(7, "abc", published, names)),
+                             ["audio-full", "image-full", "jpeg-full", "video-full"])
             for row in rows:
                 evidence = marks.Evidence()
                 evidence.proofs, evidence.evidence_posted = [row], True
