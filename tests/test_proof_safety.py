@@ -4,7 +4,6 @@ import contextlib
 import io
 import json
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -85,15 +84,13 @@ class CollectTest(unittest.TestCase):
         self.assertFalse(proofs.valid_wav(b"RIFF" + bytes(4) + b"WAVE" + bytes(64)))
         self.assertFalse(proofs.valid_wav(sample_wav()[:-1]))
 
-    @unittest.skipUnless(shutil.which("ffmpeg"), "needs ffmpeg to create short local fixtures")
     def test_complete_visual_files_and_their_truncated_copies(self):
         for ext in ("png", "jpg", "gif", "mp4", "mov", "webm"):
-            name = "clip." + ext
-            path = os.path.join(self.root, name)
-            subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "color=blue:s=16x16:d=0.20:r=10",
-                            "-frames:v", "1", "-map_metadata", "-1", path], check=True)
-            with open(path, "rb") as stream:
-                data = stream.read()
+            name = "blue." + ext
+            data = harness.PIXEL_PNG
+            if ext != "png":
+                with open(os.path.join(os.path.dirname(__file__), "fixtures", name), "rb") as stream:
+                    data = stream.read()
             self.assertTrue(proofs.visual_capture(name, data), name)
             for cut in (12, len(data) // 2, len(data) - 1):
                 self.assertFalse(proofs.visual_capture(name, data[:cut]), (name, cut))
