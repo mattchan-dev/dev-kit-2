@@ -23,6 +23,10 @@ from kit import appaccess, errors, gitutil
 APP_SUFFIX = "[bot]"
 
 
+class ForkUnavailable(errors.KitError):
+    """GitHub cannot show the private fork itself, not just its evidence ref."""
+
+
 class GitHub:
     """The interface. PR dicts: number, title, body, author, head_sha, head_ref, base, labels, created_at, url."""
 
@@ -368,9 +372,23 @@ class RealGitHub(GitHub):
             return {}
         base = "/repos/%s/git/" % pr["head_repo"]
         ref = proofs.evidence_ref(pr["number"])
-        tip = self._call("GET", base + "ref/" + ref[len("refs/"):], limit=8192)
+        try:
+            tip = self._call("GET", base + "ref/" + ref[len("refs/"):], limit=8192)
+        except appaccess.NotFound:
+            if pr.get("private") and pr["head_repo"] != pr["repo"]:
+                try:
+                    self._call("GET", "/repos/" + pr["head_repo"])
+                except appaccess.NotFound:
+                    raise ForkUnavailable("Private fork unavailable")
+            raise
         if tip["ref"] != ref or tip["object"]["type"] != "commit" or tip["object"]["sha"] != commit:
             return {}
+        return self.evidence_snapshot(pr["head_repo"], commit, features)
+
+    def evidence_snapshot(self, repo: str, commit: str, features: List[str]) -> Dict[str, bytes]:
+        """Only read the selected files at a fixed commit, with the same limits for either repository."""
+        from kit import proofs
+        base = "/repos/%s/git/" % repo
         listing = self._call("GET", base + "trees/" + commit + "?recursive=1", limit=6 * 1024 * 1024)
         if listing["truncated"] is not False:
             return {}
@@ -419,6 +437,7 @@ class RealGitHub(GitHub):
                 "head_repo": (raw["head"].get("repo") or {}).get("full_name"),
                 "head_sha": raw["head"]["sha"], "head_ref": raw["head"]["ref"], "base": raw["base"]["ref"],
                 "base_sha": raw["base"]["sha"], "repo": raw["base"]["repo"]["full_name"],
+                "private": raw["base"]["repo"].get("private") is True,
                 "labels": [l["name"] for l in raw.get("labels", [])], "created_at": raw["created_at"], "url": raw["html_url"],
                 "state": "merged" if raw.get("merged_at") else raw["state"]}
 
@@ -463,13 +482,29 @@ class RealGitHub(GitHub):
 
     def comment_revisions(self, repo: str, comment_id: int) -> List[Dict[str, str]]:
         comment = self._call("GET", "/repos/%s/issues/comments/%d" % (repo, comment_id))
-        query = ("query($id:ID!){node(id:$id){... on IssueComment{author{login} userContentEdits(first:100){nodes{editor{login} diff editedAt}}}}}")
+        query = ("query($id:ID!){node(id:$id){... on IssueComment{userContentEdits(first:100){"
+                 "pageInfo{hasNextPage} nodes{editor{__typename login ... on Bot{id}} diff editedAt}}}}}")
         data = self._call("POST", "/graphql", {"query": query, "variables": {"id": comment["node_id"]}})
-        node = data["data"]["node"]
-        edits = sorted(node["userContentEdits"]["nodes"], key=lambda e: e["editedAt"])
+        history = ((data.get("data") or {}).get("node") or {}).get("userContentEdits") or {}
+        edits = history.get("nodes")
+        if (data.get("errors") or (history.get("pageInfo") or {}).get("hasNextPage") is not False
+                or not isinstance(edits, list) or any(not edit or not edit.get("editedAt") for edit in edits)):
+            return [{"editor": "", "body": ""}]
+        author = comment["user"]
         if not edits:
-            return [{"editor": comment["user"]["login"], "body": comment["body"]}]
-        return [{"editor": (e["editor"] or {}).get("login", ""), "body": e["diff"] or ""} for e in edits]
+            editor = author["login"] if comment["updated_at"] == comment["created_at"] else ""
+            return [{"editor": editor, "body": comment["body"]}]
+
+        def editor_login(editor):
+            """GraphQL omits the REST [bot] suffix. Only the same GitHub Bot node is a self-edit."""
+            if editor.get("__typename") == "Bot":
+                if author.get("type") == "Bot" and editor.get("id") and editor["id"] == author.get("node_id"):
+                    return author["login"]
+                return ""
+            return editor.get("login", "") if editor.get("__typename") == "User" else ""
+
+        return [{"editor": editor_login(edit.get("editor") or {}), "body": edit["diff"] or ""}
+                for edit in sorted(edits, key=lambda e: e["editedAt"])]
 
     def write_identities(self, repo: str) -> List[Dict[str, str]]:
         found = []

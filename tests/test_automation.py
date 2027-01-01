@@ -88,6 +88,11 @@ class ScheduledRunsTest(SandboxTest):
     def test_a_failing_nightly_is_reported(self):
         sb = self.sb
         git(["pull", "-q", "origin", "main"], sb.owner, env={"KIT_FAKE_PUSHER": "owner"})
+        with open(os.path.join(sb.owner, "kit-settings"), encoding="utf-8") as handle:
+            policy = handle.read()
+        passing = "".join('feature "earlier %d" proof="true" required=yes\n' % n for n in range(6))
+        sb.write(sb.owner, "kit-settings", passing + policy)
+        sb.write(sb.owner, "docs/GLOSSARY.md", GLOSSARY + "".join("- earlier %d\n" % n for n in range(6)))
         sb.write(sb.owner, "app/main.py", "print('bye')\n")
         git(["commit", "-qam", "owner-override: try something"], sb.owner)
         git(["push", "-q", "origin", "HEAD:main"], sb.owner, env={"KIT_FAKE_PUSHER": "owner"})
@@ -95,6 +100,8 @@ class ScheduledRunsTest(SandboxTest):
         self.assertFalse(nightly["ok"])
         issue = [i for i in read_state(sb)["issues"] if i["number"] == nightly["report"]][0]
         self.assertIn("proofs", issue["body"])
+        self.assertIn('feature "greets the user": FAILS', issue["body"])
+        self.assertNotIn('feature "earlier', issue["body"])
         self.assertFalse(self.gk("runner", "nightly")["ok"])
 
 

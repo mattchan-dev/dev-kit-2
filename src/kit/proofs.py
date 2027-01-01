@@ -1157,10 +1157,13 @@ def result_stamp(record: Dict[str, Any]) -> str:
 def runner_results(repo: str, gatekeeper: str, number: int, record: Dict[str, Any], comments: List[Dict[str, Any]]) -> str:
     """Use the latest Gatekeeper comments only when they describe this exact head and base."""
     links = []
+    bot = gatekeeper.lower()
+    if not bot.endswith(github.APP_SUFFIX):
+        bot += github.APP_SUFFIX
     for marker, label in ((STATUS_MARKER, "Full check results"), (EVIDENCE_MARKER, "Runner proof and files")):
         if marker == EVIDENCE_MARKER and "proofs" in record and not record["proofs"]:
             continue
-        comment = next((c for c in reversed(comments) if github.same_login(c["author"], gatekeeper)
+        comment = next((c for c in reversed(comments) if c["author"].lower() == bot
                         and github.starts_with_marker(c["body"], marker)), None)
         if comment and not comment.get("tampered") and comment["body"].rstrip().endswith(result_stamp(record)):
             links.append("[%s](%s)" % (label, preflight.comment_url(repo, number, comment["id"])))

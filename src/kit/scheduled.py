@@ -120,7 +120,9 @@ def _nightly(ws: Workspace, settings: Settings, runner_user: Optional[str], forc
         lines = ["The nightly run on `%s` failed." % candidate.commit[:12], ""]
         lines += ["- missing required file: %s" % p for p in missing]
         for r in failed:
-            lines.append("- **%s**: %s" % (r.name, " / ".join(r.lines[:5])))
+            failures = proofs.failed_required(proof_results, runner_side=True) if r.name == "proofs" else []
+            excerpt = proofs.verdict_lines(failures) if failures else r.lines
+            lines.append("- **%s**: %s" % (r.name, " / ".join(excerpt[:5])))
         lines += ["", "Add a backlog ticket for the fix (`kit backlog add`)."]
         out["report"] = report(ws, ISSUE_NIGHTLY % (today(), ws.target), "\n".join(lines))
     history = ws.proof_history()

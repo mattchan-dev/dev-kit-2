@@ -56,6 +56,8 @@ def command_log(args, proc) -> str:
 REVIEWER = """#!/bin/sh
 set -e
 cat > /dev/null
+grep -F 'Runner full check passed (signed) for head ' pr.md >> "$0.packet"
+if grep -Fq 'No Runner results are available' pr.md; then exit 1; fi
 for source in author runner; do
   file="$source/greets-the-user/journey.txt"
   grep -qx 'hello again' "$file"
@@ -134,6 +136,7 @@ def drive(reviewer: str) -> int:
         lines = [line for text in (before, posted) for line in text.splitlines() if "Feature proof with evidence:" in line]
         save(evidence, "journey.txt", "CLI\n" + command_log(pr_args, first) + "\n" + lines[0] + "\n" +
              command_log(drive_args, drive) + command_log(pr_args, opened) + "\n" + lines[-1] + "\n")
+        sb.fake("agent").update_pr("org/app", number, body=proofs.with_runner_results(posted, "No Runner results are available for this revision."))
         sb.poll()
         if not os.path.isfile(reviewer + ".packet"):
             print("The local reviewer double could not read both journeys from its packet")
