@@ -4,10 +4,12 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+import wave
 from unittest import mock
 
 import harness  # puts src/ on the path
@@ -24,6 +26,14 @@ def write(path, data=b"x"):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "wb") as handle:
         handle.write(data)
+
+
+def sample_wav():
+    stream = io.BytesIO()
+    with wave.open(stream, "wb") as audio:
+        audio.setparams((1, 2, 8000, 0, "NONE", "uncompressed"))
+        audio.writeframes(b"\x01\x00" * 16)
+    return stream.getvalue()
 
 
 class MultiLineScrubTest(unittest.TestCase):
@@ -54,7 +64,7 @@ class CollectTest(unittest.TestCase):
         return {f["path"]: f for f in proofs.collect(self.root, self.dest)}
 
     def test_recipient_audio_is_linked_only_when_explicitly_named_and_wav(self):
-        audio = b"RIFF" + bytes(4) + b"WAVE" + bytes(64)
+        audio = sample_wav()
         write(os.path.join(self.root, "f", "recipient.wav"), audio)
         write(os.path.join(self.root, "other", "recipient.wav"), b"test")
         write(os.path.join(self.root, "f", "private.wav"), audio)
@@ -64,10 +74,29 @@ class CollectTest(unittest.TestCase):
         self.assertIn("dropped", files["other/recipient.wav"])
         self.assertIn("dropped", files["f/private.wav"])
 
-    def test_recognizes_screen_recordings(self):
-        self.assertTrue(proofs.visual_capture("call.mp4", bytes(4) + b"ftypisom"))
-        self.assertTrue(proofs.visual_capture("call.webm", b"\x1aE\xdf\xa3"))
-        self.assertFalse(proofs.visual_capture("call.mp4", b"passed"))
+    def test_headers_and_truncated_captures_are_not_media(self):
+        for name, header in (("call.mp4", bytes(4) + b"ftypisom"), ("call.webm", b"\x1aE\xdf\xa3"),
+                             ("call.png", harness.PIXEL_PNG[:8]), ("call.jpg", b"\xff\xd8\xff"), ("call.gif", b"GIF89a")):
+            self.assertFalse(proofs.visual_capture(name, header))
+        self.assertTrue(proofs.png_payload(harness.PIXEL_PNG))
+        self.assertFalse(proofs.png_payload(harness.PIXEL_PNG[:-1]))
+        self.assertFalse(proofs.png_payload(harness.PIXEL_PNG[:43] + bytes(4) + harness.PIXEL_PNG[47:]))
+        self.assertTrue(proofs.valid_wav(sample_wav()))
+        self.assertFalse(proofs.valid_wav(b"RIFF" + bytes(4) + b"WAVE" + bytes(64)))
+        self.assertFalse(proofs.valid_wav(sample_wav()[:-1]))
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "needs ffmpeg to create short local fixtures")
+    def test_complete_visual_files_and_their_truncated_copies(self):
+        for ext in ("png", "jpg", "gif", "mp4", "mov", "webm"):
+            name = "clip." + ext
+            path = os.path.join(self.root, name)
+            subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "color=blue:s=16x16:d=0.20:r=10",
+                            "-frames:v", "1", "-map_metadata", "-1", path], check=True)
+            with open(path, "rb") as stream:
+                data = stream.read()
+            self.assertTrue(proofs.visual_capture(name, data), name)
+            for cut in (12, len(data) // 2, len(data) - 1):
+                self.assertFalse(proofs.visual_capture(name, data[:cut]), (name, cut))
 
     def test_interfaces_need_an_action_and_an_outcome(self):
         for text in ("", "UI\nclick", "tests passed", "CLI\nok\n1", "API\npass\n2"):
@@ -114,7 +143,7 @@ class CollectTest(unittest.TestCase):
 
     def test_direct_recording_can_support_a_nonvisual_claim(self):
         write(os.path.join(self.root, "f", "journey.txt"), b"claim=Tone audible\naction=Play tone\nobserved=440 Hz")
-        write(os.path.join(self.root, "f", "recipient.wav"), b"RIFF" + bytes(4) + b"WAVE" + bytes(64))
+        write(os.path.join(self.root, "f", "recipient.wav"), sample_wav())
         self.assertTrue(proofs.journey_snapshot("f", list(self.collect().values()))[0])
 
     def test_a_ui_journey_needs_its_own_kept_media_even_after_a_successful_preview(self):
@@ -124,7 +153,7 @@ class CollectTest(unittest.TestCase):
         os.symlink(os.path.join(self.root, "other", "screen.png"), path)
         self.assertEqual(proofs.journey_snapshot("f", list(self.collect().values())), ("", ""))
         os.unlink(path)
-        for body, expected in [(b"\x89PNG\r\n\x1a\nimage", "UI"), (b"", ""), (b"tests passed", ""), (b"x" * (proofs.MAX_FILE + 1), "")]:
+        for body, expected in [(harness.PIXEL_PNG, "UI"), (b"", ""), (b"tests passed", ""), (b"x" * (proofs.MAX_FILE + 1), "")]:
             write(path, body)
             self.assertEqual(proofs.journey_snapshot("f", list(self.collect().values()))[0], expected)
 
@@ -163,7 +192,7 @@ class CollectTest(unittest.TestCase):
     def test_unportable_capture_is_dropped_before_publish_and_does_not_earn_credit(self):
         write(os.path.join(self.root, "app", "journey.txt"), b"CLI\n$ app\nwelcome")
         path = "app/" + ("d" * 190 + "/") * 4 + "screen.png"
-        write(os.path.join(self.root, path), b"\x89PNG\r\n\x1a\nimage")
+        write(os.path.join(self.root, path), harness.PIXEL_PNG)
         files = self.collect()
         self.assertIn("review packet", files[path]["dropped"])
         self.assertEqual(proofs.journey_snapshot("app", list(files.values())), ("", ""))
@@ -246,6 +275,27 @@ class PublishEvidenceTest(unittest.TestCase):
         return dict(feature=name, kind="feature", ok=True, evidence_dir=name, command=name, required=True,
                     journey=interface, capture=digest)
 
+    def test_publication_and_verification_require_media_content(self):
+        ws = self.workspace(lambda ref: None)
+        with tempfile.TemporaryDirectory() as drop:
+            rows = []
+            for stem, name, data in (("image", "screen.png", harness.PIXEL_PNG), ("audio", "recipient.wav", sample_wav())):
+                journey = (b"UI\nShow pixel\nVisible" if stem == "image" else
+                           b"claim=Signal\naction=Record\nobserved=16 samples")
+                for status, media in (("header", data[:12]), ("cut", data[:-1]), ("full", data)):
+                    folder = stem + "-" + status
+                    write(os.path.join(drop, folder, "journey.txt"), journey)
+                    write(os.path.join(drop, folder, name), media)
+                    rows.append(self.feature(drop, folder))
+            names = [row["feature"] for row in rows]
+            got = proofs.publish_evidence(ws.git_dir, 7, drop, rows, "agent", ws.push, head="abc")
+            published = proofs.published_captures(ws.git_dir, got["commit"], names)
+            self.assertEqual(sorted(proofs.verified_journeys(7, "abc", published, names)), ["audio-full", "image-full"])
+            for row in rows:
+                evidence = marks.Evidence()
+                evidence.proofs, evidence.evidence_posted = [row], True
+                self.assertEqual(marks.proof_mark(evidence)[0], "applied" if row["feature"].endswith("-full") else "skipped")
+
     def test_unreadable_legacy_results_stay_skipped_after_publication(self):
         ws = self.workspace(lambda ref: None)
         with tempfile.TemporaryDirectory() as drop:
@@ -258,7 +308,7 @@ class PublishEvidenceTest(unittest.TestCase):
                     folder = kind.lower() + "-" + case
                     write(os.path.join(drop, folder, "journey.txt"), f"{kind}\n{action}\n".encode() + outcome)
                     if kind == "UI":
-                        write(os.path.join(drop, folder, "screen.png"), b"\x89PNG\r\n\x1a\nimage")
+                        write(os.path.join(drop, folder, "screen.png"), harness.PIXEL_PNG)
                     rows.append(self.feature(drop, folder))
             got = proofs.publish_evidence(ws.git_dir, 7, drop, rows, "agent", ws.push, head="abc")
             names = [row["feature"] for row in rows]
@@ -422,7 +472,7 @@ class PublishEvidenceTest(unittest.TestCase):
                 ws = self.workspace(lambda ref: None)
                 write(os.path.join(ws.git_dir, "info", rule), contents)
                 write(os.path.join(drop, "app", "journey.txt"), b"UI\nplay\nwelcome")
-                write(os.path.join(drop, "app", "screen.png"), b"\x89PNG\r\n\x1a\nimage")
+                write(os.path.join(drop, "app", "screen.png"), harness.PIXEL_PNG)
                 results = [self.feature(drop, "app")]
                 self.assertEqual(results[0]["journey"], "UI")
                 got = runner.publish_evidence(ws, 7, drop, results)
@@ -441,7 +491,7 @@ class PublishEvidenceTest(unittest.TestCase):
     def test_bad_extra_media_cannot_be_ignored_at_the_end_of_the_command(self):
         with tempfile.TemporaryDirectory() as drop:
             write(os.path.join(drop, "app", "journey.txt"), b"UI\nplay\nwelcome")
-            write(os.path.join(drop, "app", "screen.png"), b"\x89PNG\r\n\x1a\nimage")
+            write(os.path.join(drop, "app", "screen.png"), harness.PIXEL_PNG)
             self.assertEqual(self.feature(drop, "app")["journey"], "UI")
             write(os.path.join(drop, "app", "extra.png"), b"invalid")
             self.assertEqual(self.feature(drop, "app")["journey"], "")
@@ -481,7 +531,7 @@ class PublishEvidenceTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as drop:
             write(os.path.join(drop, "app", "journey.txt"), b"UI\nplay\nwelcome")
-            write(os.path.join(drop, "app", "screen.png"), b"\x89PNG\r\n\x1a\nimage")
+            write(os.path.join(drop, "app", "screen.png"), harness.PIXEL_PNG)
             write(os.path.join(drop, "other", "journey.txt"), b"CLI\n$ app\nhello")
             results = [self.feature(drop, name) for name in ("app", "other")]
             got = proofs.publish_evidence(ws.git_dir, 7, drop, results, "agent", ws.push, head="abc")
@@ -513,7 +563,7 @@ class PublishEvidenceTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as drop:
             write(os.path.join(drop, "app", "journey.txt"), b"UI\nplay\nwelcome")
             write(os.path.join(drop, "other", "journey.txt"), b"CLI\n$ app\nhello")
-            image = b"\x89PNG\r\n\x1a\nimage"
+            image = harness.PIXEL_PNG
             write(os.path.join(drop, "app", "one.png"), image)
             write(os.path.join(drop, "app", "two.png"), image)
             for extra in (False, True):
@@ -628,7 +678,7 @@ class PublishEvidenceTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as drop:
             write(os.path.join(drop, "app", "journey.txt"), b"UI\nplay\nwelcome")
-            write(os.path.join(drop, "app", "screen.png"), b"\x89PNG\r\n\x1a\nimage")
+            write(os.path.join(drop, "app", "screen.png"), harness.PIXEL_PNG)
             got = proofs.publish_evidence(ws.git_dir, 7, drop, [self.feature(drop, "app")], "agent", ws.push, head="abc")
         commit = got["commit"]
         entries = git(["ls-tree", commit + ":app"])
@@ -654,7 +704,7 @@ class PublishEvidenceTest(unittest.TestCase):
                 self.assertFalse(proofs.portable_capture_path(path))
 
     def test_a_packet_write_failure_leaves_no_partial_source_and_the_other_source_still_works(self):
-        captures = {"app/journey.txt": b"UI\nplay\nwelcome", "app/screen.png": b"\x89PNG\r\n\x1a\nimage"}
+        captures = {"app/journey.txt": b"UI\nplay\nwelcome", "app/screen.png": harness.PIXEL_PNG}
         original = open
 
         def refuse_second_file(path, *args, **kwargs):
@@ -676,8 +726,8 @@ class PublishEvidenceTest(unittest.TestCase):
         ws = self.workspace(lambda ref: None)
         with tempfile.TemporaryDirectory() as drop, tempfile.TemporaryDirectory() as packet:
             journey = b"UI\npress play\n" + b"visible\n" * 30
-            image = b"\x89PNG\r\n\x1a\nimage"
-            audio = b"RIFF" + bytes(4) + b"WAVE" + bytes(64)
+            image = harness.PIXEL_PNG
+            audio = sample_wav()
             for name, data in (("journey.txt", journey), ("screen.png", image), ("recipient.wav", audio)):
                 write(os.path.join(drop, "play", name), data)
             interface, digest = proofs.journey_snapshot("play", proofs.collect(drop, None))

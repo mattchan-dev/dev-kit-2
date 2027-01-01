@@ -4,7 +4,7 @@ test-drive pushes nothing and says so; unsafe files never reach the ref; a faile
 import os
 import unittest
 
-from harness import SandboxTest, git
+from harness import WRITE_SCREENSHOT, SandboxTest, git
 
 from kit import proofs
 
@@ -13,7 +13,7 @@ GREET = """#!/bin/sh
 out=$(python3 app/main.py)
 echo "$out" > "$KIT_EVIDENCE_DIR/output.log"
 printf 'CLI\\n$ python3 app/main.py\\n%s\\n' "$out" > "$KIT_EVIDENCE_DIR/journey.txt"
-printf '\\211PNG\\r\\n\\032\\nfake' > "$KIT_EVIDENCE_DIR/screen.png"
+""" + WRITE_SCREENSHOT + """
 [ "$out" = hello ] || { echo "expected hello"; exit 1; }
 """
 REPORT = """#!/bin/sh

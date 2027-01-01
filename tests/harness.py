@@ -1,5 +1,6 @@
 """A whole sandbox on one machine: a fake GitHub (JSON state + bare repos), the Owner's clone, an agent clone in a
 fork, and a Runner host config for the Gatekeeper. Tests drive the real kit.pyz as separate processes."""
+import base64
 import json
 import os
 import shutil
@@ -14,6 +15,9 @@ sys.path.insert(0, os.path.join(ROOT, "src"))
 
 from kit import preflight
 from trace_env import outer_env, python_path
+
+PIXEL_PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGOoBwAAgQCA05RTSgAAAABJRU5ErkJggg==")
+WRITE_SCREENSHOT = """printf '%s' > "$KIT_EVIDENCE_DIR/screen.png" """ % "".join("\\%03o" % byte for byte in PIXEL_PNG)
 
 _BUILT: Dict[str, str] = {}
 # Under /tmp, not $TMPDIR: on macOS that is private to this user, and the sandbox runner user (nobody) must read it.

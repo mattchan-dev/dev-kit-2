@@ -34,6 +34,7 @@ in `kit report tests`. The nightly and release runs drive every feature and coun
 """
 import base64
 import hashlib
+import io
 import json
 import os
 import random
@@ -41,10 +42,13 @@ import re
 import shlex
 import shutil
 import stat
+import struct
 import sys
 import tempfile
 import time
 import unicodedata
+import wave
+import zlib
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from kit import errors, github, gitutil, preflight, secretguard
@@ -391,14 +395,91 @@ def journey_format(text: str) -> str:
     return "claim"
 
 
+def png_payload(data: bytes) -> bool:
+    """Check chunk boundaries and checksums without expanding the image."""
+    if len(data) < 33 or not data.startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"):
+        return False
+    if not all(struct.unpack(">II", data[16:24])):
+        return False
+    offset, compressed = 8, 0
+    while offset + 12 <= len(data):
+        size = int.from_bytes(data[offset:offset + 4], "big")
+        kind = data[offset + 4:offset + 8]
+        end = offset + 8 + size
+        if end + 4 > len(data) or zlib.crc32(data[offset + 4:end]) != int.from_bytes(data[end:end + 4], "big"):
+            return False
+        offset = end + 4
+        if kind == b"IDAT":
+            compressed += size
+        if kind == b"IEND":
+            return size == 0 and compressed > 6 and offset == len(data)
+    return False
+
+
+def movie_payload(data: bytes) -> bool:
+    """Check the declared extents and require both a video track and media data."""
+    offset = 0
+    track = samples = False
+    while offset + 8 <= len(data):
+        size = int.from_bytes(data[offset:offset + 4], "big")
+        kind = data[offset + 4:offset + 8]
+        header = 16 if size == 1 else 8
+        if size == 1:
+            size = int.from_bytes(data[offset + 8:offset + 16], "big")
+        elif size == 0:
+            size = len(data) - offset
+        end = offset + size
+        if size < header or end > len(data):
+            return False
+        if kind == b"moov" and data.find(b"vide", offset + header, end) >= 0:
+            track = True
+        if kind == b"mdat" and size > header:
+            samples = True
+        offset = end
+    return track and samples and offset == len(data)
+
+
+def webm_payload(data: bytes) -> bool:
+    """A finite segment must be complete. Streaming WebM may declare an unknown size."""
+    position = data.find(b"\x18\x53\x80\x67")
+    if not data.startswith(b"\x1aE\xdf\xa3") or position < 0 or position + 4 >= len(data):
+        return False
+    start = position + 4
+    width = 9 - data[start].bit_length()
+    if width > 8 or start + width > len(data):
+        return False
+    mask = (1 << (7 * width)) - 1
+    size = int.from_bytes(data[start:start + width], "big") & mask
+    if size != mask and start + width + size != len(data):
+        return False
+    video = data.find(b"V_", start + width)
+    cluster = data.find(b"\x1f\x43\xb6\x75", video)
+    return video >= 0 and cluster >= 0 and (b"\xa3" in data[cluster + 4:-5] or b"\xa1" in data[cluster + 4:-5])
+
+
 def visual_capture(name: str, data: bytes) -> bool:
-    if name.lower().endswith(IMAGE):
-        return data.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF87a", b"GIF89a"))
-    return name.lower().endswith(VIDEO) and (data[4:8] == b"ftyp" or data.startswith(b"\x1aE\xdf\xa3"))
+    name = name.lower()
+    if name.endswith(".png"):
+        return png_payload(data)
+    if name.endswith((".jpeg", ".jpg")):
+        return data.startswith(b"\xff\xd8\xff") and b"\xff\xda" in data[2:-2] and data.endswith(b"\xff\xd9")
+    if name.endswith(".gif"):
+        return data.startswith((b"GIF87a", b"GIF89a")) and b"," in data[13:-12] and data.endswith(b"\x00;")
+    if name.endswith(".webm"):
+        return webm_payload(data)
+    return name.endswith((".mp4", ".mov")) and data[4:8] == b"ftyp" and movie_payload(data)
 
 
 def valid_wav(data: bytes) -> bool:
-    return data.startswith(b"RIFF") and data[8:12] == b"WAVE" and len(data) > 44
+    if int.from_bytes(data[4:8], "little") + 8 != len(data):
+        return False
+    try:
+        with wave.open(io.BytesIO(data), "rb") as audio:
+            frames = audio.getnframes()
+            size = frames * audio.getnchannels() * audio.getsampwidth()
+            return audio.getframerate() > 0 and frames > 0 and size == len(audio.readframes(frames))
+    except (wave.Error, EOFError, ValueError, OSError, RuntimeError, struct.error):
+        return False
 
 
 def capture_path(path: str) -> bool:

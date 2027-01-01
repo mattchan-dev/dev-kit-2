@@ -7,14 +7,14 @@ import stat
 import tempfile
 import unittest
 
-from harness import Sandbox, SandboxTest, git, require_sudo_nobody
+from harness import WRITE_SCREENSHOT, Sandbox, SandboxTest, git, require_sudo_nobody
 
 GREET = """#!/bin/sh
 # proof: run the app the way a user does and keep what they would see
 out=$(python3 app/main.py)
 echo "$out" > "$KIT_EVIDENCE_DIR/output.log"
 printf 'CLI\\n$ python3 app/main.py\\n%s\\n' "$out" > "$KIT_EVIDENCE_DIR/journey.txt"
-printf '\\211PNG\\r\\n\\032\\nfake' > "$KIT_EVIDENCE_DIR/screen.png"
+""" + WRITE_SCREENSHOT + """
 printf 'flowchart LR\\n  user --> app\\n' > "$KIT_EVIDENCE_DIR/flow.mmd"
 echo "app said: $out"
 [ "$out" = hello ] || { echo "expected hello"; exit 1; }
