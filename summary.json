@@ -1,0 +1,62 @@
+{
+ "pr": 129,
+ "head": "ed70c1cf92a17c6eb8d0b12e533ead04b2eab32a",
+ "results": [
+  {
+   "feature": "overview merges cleanly",
+   "kind": "feature",
+   "required": true,
+   "ok": true,
+   "retried": false,
+   "attempts": 1,
+   "seconds": 9.9,
+   "evidence_dir": "overview-merges-cleanly",
+   "tail": [
+    "ok    both PRs merged, first then second (saw [1, 2])",
+    "ok    the second PR's head did not change (no new push) (saw 1221ef99a6 -> 1221ef99a6)",
+    "ok    main's fingerprint line is the hash of main:app/ (saw fingerprint: app/=b3e1f57d0b3d52612bcde4c1d7340c4694e9a579)",
+    "ok    both overview edits are on main (saw a.py and b.py bullets)",
+    "ok    no notes left on main (saw none)"
+   ],
+   "command": "python3 tests/proofs/overview_merges_cleanly.py",
+   "journey": "claim",
+   "capture": "5bc1b0f08a699ef86ee2f9fcc5a96b0bd05672377808d37aa5ebb1e00238b769",
+   "flaky": false
+  },
+  {
+   "feature": "kit pr posts evidence",
+   "kind": "feature",
+   "required": true,
+   "ok": true,
+   "retried": false,
+   "attempts": 1,
+   "seconds": 14.8,
+   "evidence_dir": "kit-pr-posts-evidence",
+   "tail": [
+    "updated PR #1 in org/app",
+    "updated PR #1 in org/app",
+    "PR #1: refs/kit/evidence/pr-1 on the fork is 4ee64b4; one author-evidence comment links it"
+   ],
+   "command": "python3 tests/proofs/pr_evidence.py",
+   "journey": "CLI",
+   "capture": "d78ab4ad32f08ce2857c379a16430ca75c4da867aab637202901a71a689d57b2",
+   "flaky": false
+  },
+  {
+   "feature": "runner pr lifecycle",
+   "kind": "model",
+   "required": true,
+   "ok": true,
+   "retried": false,
+   "attempts": 1,
+   "seconds": 30.0,
+   "evidence_dir": "runner-pr-lifecycle",
+   "tail": [
+    "runner pr lifecycle: 74858 states, 223772 transitions (pushes <= 2, main moves <= 1, round limit 3)",
+    "all invariants hold: certified, reviewed, locked, cleared, once, approval, carry, no-revert, loop-ends, tidy-once"
+   ],
+   "command": "python3 tests/models/pr_lifecycle.py",
+   "flaky": false
+  }
+ ]
+}
