@@ -48,7 +48,7 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 
 - `proofs/picked_tests.py`: the `picked tests` feature proof: a toy repo with a `pick=trace` tests row and a copy of `run_tests.py`; after the first run each `kit check` logs which tests really ran: an edit inside a function runs only its callers (also through a subprocess), an edit outside functions runs the file's tests, a docs edit runs its suite's `tests=`, a new test runs alone, a failing test reruns until it passes, a runner change and `--all-tests` run all.
 
-- `proofs/pr_evidence.py`: rejects a wrong 3D trajectory, checks corrected samples in both review folders and demonstrates a skipped proof becoming applied after recording a CLI run. The `kit pr posts evidence` feature proof runs `kit test-drive` and `kit pr` against the fake GitHub and keeps the output, the comment, the PR body and the evidence ref as text.
+- `proofs/pr_evidence.py`: rejects a wrong 3D trajectory, checks corrected samples in both review folders and demonstrates a skipped proof becoming applied after recording a CLI run. The `kit pr posts evidence` feature proof keeps the output, comment, PR body and evidence ref from fake GitHub, plus the Runner’s posted marks when fork access changes.
 
 - `proofs/release_door.py`: the `release-door` feature proof: in a scratch repo with a fake GitHub, release-N is tagged only after the Owner's yes, and only once per yes.
 
@@ -140,7 +140,7 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 
 - `test_model_rows.py`: the `model` row kind, the Formal model mark in the review packet before publication, model rows in the hotspots report, and the lifecycle model holding, with each invariant breaking when the kit helper or model rule it rests on is dropped.
 
-- `test_new_feature_proof.py`: the Runner judges the author's posted proof of a feature row new in the PR without running it: the author-summary line, each way a run does not count, the Feature proof mark and its skip reason, the reviewer prompt, and a sandbox PR adding a row (fresh run applied, stale run skipped).
+- `test_new_feature_proof.py`: checks how the Runner judges a new feature from the author's posted proof, including the author summary, skip reasons and reviewer prompt. A sandbox PR shows a fresh proof being applied and the warning in both the PR body and sign-off box when the fork becomes unreadable.
 
 - `test_one_release.py`: exercises an approved release, pin and host update using a local GitHub fixture. It checks the checksum commands and results on the pin PR. Even when GitHub reports an old base commit, the reviewer’s question appears and the same commit gets a follow-up review after the answer. A later poll starts no extra round. The probe tests cover noisy subprocesses and missing, malformed or oversized results. A Mac dashboard timeout rolls back the launcher and a healthy retry completes the update.
 
@@ -156,7 +156,7 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 
 - `test_pr_body_login.py`: covers the order and preservation of PR explanations, optional technical details, reserved lines, preflight marks and the Agent's login. The fake GitHub tests in `test_gate.py` and the PR evidence proof check the posted description.
 
-- `test_proof_safety.py`: covers scrubbed text, quoted log paths, bounded Git records, links, revised proof commands, per-command snapshots, replaced measurements in both review folders, proof history and failed pushes. The media tests use `fixtures/blue.*` to check GIF blocks, JPEG scans, video sample locations and truncated streams through publication and verification without installing a codec. The private fork test follows a screenshot into the reviewer’s folder and checks the skipped mark and access guidance even when the reviewer sees the image.
+- `test_proof_safety.py`: covers scrubbed text, quoted log paths, bounded Git records, links, revised proof commands, per-command snapshots, replaced measurements in both review folders, proof history and failed pushes. The media tests use `fixtures/blue.*` to check GIF blocks, JPEG scans, video sample locations and truncated streams through publication and verification without installing a codec. The private fork test follows a screenshot into the reviewer’s folder and checks that this copy earns no proof credit.
 
 - `test_proof_scope.py`: which proofs a PR runs: only touched features (path spellings, `-m` modules, helpers beside a proof, property rows, round-trip cases over path spellings); an untouched required feature is skipped on the PR and caught by the nightly run; a named feature runs, an unknown name fails, an applied mark naming nothing fails preflight, `kit pr --feature`, a row main changed after the branch point, scheduled runs counted once per commit; new rows named, not run; `kit test-drive --all`; the release run drives every feature and counts toward graduation.
 
