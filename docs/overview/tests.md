@@ -42,7 +42,7 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 
 - `proofs/one_release.py`: saves the release simulation log as evidence.
 
-- `proofs/overview_merges_cleanly.py`: the `overview merges cleanly` feature proof: runs the two-PR scenario of `test_overview_notes.py` on a sandbox and saves the Runner's poll log, status comments and the resulting fingerprint lines to `KIT_EVIDENCE_DIR`.
+- `proofs/overview_merges_cleanly.py`: shows the first layout warning for a combined entry and records two independent overview edits merging without another push in a sandbox.
 
 - `proofs/parallel_checks.py`: the `parallel full checks` feature proof: two PRs with 3-second checks overlap on a 2-slot host and run one after the other on a 1-slot host (helpers in `test_parallel_runner.py`).
 
@@ -156,7 +156,7 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 
 - `test_pr_body_login.py`: covers the order and preservation of PR explanations, optional technical details, reserved lines, preflight marks and the Agent's login. The fake GitHub tests in `test_gate.py` and the PR evidence proof check the posted description.
 
-- `test_proof_safety.py`: covers scrubbed text, quoted log paths, bounded Git records, links, revised proof commands, per-command snapshots, replaced measurements in both review folders, proof history and failed pushes. The media tests use `fixtures/blue.*` to check GIF blocks, JPEG scans, video sample locations and truncated streams through publication and verification without installing a codec. The private fork test follows a screenshot into the reviewer’s folder and checks that this copy earns no proof credit.
+- `test_proof_safety.py`: covers scrubbed text, quoted log paths, bounded Git records, links, revised proof commands, per-command snapshots, replaced measurements in both review folders, proof history and failed pushes. The media tests use `fixtures/blue.*` to check GIF blocks, JPEG scans, video sample locations and truncated streams through publication and verification without installing a codec. The private fork test follows a screenshot into the reviewer’s folder and checks the skipped mark and access guidance even when the reviewer sees the image.
 
 - `test_proof_scope.py`: which proofs a PR runs: only touched features (path spellings, `-m` modules, helpers beside a proof, property rows, round-trip cases over path spellings); an untouched required feature is skipped on the PR and caught by the nightly run; a named feature runs, an unknown name fails, an applied mark naming nothing fails preflight, `kit pr --feature`, a row main changed after the branch point, scheduled runs counted once per commit; new rows named, not run; `kit test-drive --all`; the release run drives every feature and counts toward graduation.
 

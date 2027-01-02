@@ -1006,20 +1006,21 @@ def review_evidence(number: int, head: str, captures: Dict[str, bytes], results:
 
 def judge_author_proofs(new_rows: Dict[str, str], summary: Optional[Dict[str, Any]],
                         changed_since: Callable[[str], Optional[List[str]]],
-                        verified: Dict[str, Tuple[str, str]]) -> Dict[str, Tuple[bool, str]]:
+                        verified: Dict[str, Tuple[str, str]], *, fork_unavailable: bool = False) -> Dict[str, Tuple[bool, str]]:
     """For each feature row new in the PR, which main's kit-settings cannot give the Runner yet: (counts, why), judged
     from the author's posted test-drive without running it. It counts only when that run is fresh for the PR head (an
     ancestor, clean tree, only docs changed since), its evidence commit was published, and the feature passed with
     exactly the command the new row names. The row is in kit-settings, so the Owner approves that command anyway."""
     judged = {}
     for name, command in sorted(new_rows.items()):
-        problem = _author_problem(name, command, summary, changed_since, verified)
+        problem = _author_problem(name, command, summary, changed_since, verified, fork_unavailable)
         judged[name] = (not problem, problem or AUTHOR_CHECKED % str((summary or {}).get("head", ""))[:7])
     return judged
 
 
 def _author_problem(name: str, command: str, summary: Optional[Dict[str, Any]],
-                    changed_since: Callable[[str], Optional[List[str]]], verified: Dict[str, Tuple[str, str]]) -> str:
+                    changed_since: Callable[[str], Optional[List[str]]], verified: Dict[str, Tuple[str, str]],
+                    fork_unavailable: bool) -> str:
     if not summary:
         return "the author posted no test-drive evidence for it"
     if summary.get("dirty"):
@@ -1041,6 +1042,9 @@ def _author_problem(name: str, command: str, summary: Optional[Dict[str, Any]],
         return "it failed in the author's test-drive"
     if missing_journey(result):
         return "no complete proof record was published. " + JOURNEY_HELP
+    if fork_unavailable:
+        return ("the Runner could not read the private fork. A review copy alone cannot verify the run. "
+                "Ask the Owner to check the original evidence or the Runner's access.")
     if verified.get(name) != (command, result["journey"]):
         return "the published files could not verify this run. Run kit test-drive and kit pr again"
     return ""

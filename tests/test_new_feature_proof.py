@@ -75,6 +75,12 @@ class JudgeAuthorProofsTest(unittest.TestCase):
             self.assertFalse(counts)
             self.assertIn("published files", reason)
 
+    def test_unavailable_fork_does_not_hide_a_stale_run(self):
+        counts, reason = proofs.judge_author_proofs(
+            self.rows, summary(), lambda commit: ["app.py"], {}, fork_unavailable=True)["prints the report"]
+        self.assertFalse(counts)
+        self.assertIn("code changed since", reason)
+
     def test_each_way_it_does_not_count_says_why(self):
         cases = [
             (None, docs_only, "posted no test-drive evidence"),

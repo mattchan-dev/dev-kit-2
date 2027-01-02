@@ -92,7 +92,8 @@ def layout_problems(path: str, text: str) -> List[str]:
         match = BULLET.match(line)
         if not match:
             problems.append("%s:%d: start each bullet with one file name in backticks and a colon, like "
-                            "- `cli.py`: what it does (one bullet per file)" % (path, number))
+                            "- `cli.py`: what it does. Use one bullet per file, sort by file name and leave a blank "
+                            "line between bullets." % (path, number))
             continue
         name = match.group(1)
         if previous and name <= previous:
