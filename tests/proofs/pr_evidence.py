@@ -189,8 +189,8 @@ def drive(reviewer: str) -> int:
         nightly = ScheduledRunsTest("test_a_failing_nightly_is_reported")
         for case in (fork, access, nightly):
             case.debug()
-        save(evidence, "private-fork.txt", access.observations)
-        save(evidence, "observations.txt", fork.observations + "\n\n" + nightly.observations)
+        save(evidence, "observations.txt", "Simulated nightly failure\n" + nightly.observations +
+             "\n\n" + fork.observations + "\n\n" + access.observations)
         with open(os.path.join(evidence, "panel.png"), "wb") as image:
             image.write(fork.recovered_image)
         problems = []
