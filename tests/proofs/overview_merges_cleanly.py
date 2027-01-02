@@ -18,6 +18,14 @@ def main() -> int:
     os.makedirs(evidence, exist_ok=True)
     sb = Sandbox(extra_files=FILES)
     try:
+        sb.branch("combined-entry")
+        path = "docs/overview/app.md"
+        sb.commit({path: FILES[path] + "\n- `a.py` and `b.py` share a bullet.\n"}, "Combine two entries")
+        check = sb.kit_run(["check", "--level", "quick-check"], sb.agent, "agent", check=False)
+        warning = next((line for line in check.stdout.splitlines() if "one file name in backticks" in line), "")
+        if check.returncode == 0 or "sort" not in warning or "blank line" not in warning:
+            print(check.stdout, check.stderr)
+            return 1
         result = two_pr_scenario(sb)
         text = area_text(sb)
         main_hash = git(["rev-parse", "main:app"], sb.base)
@@ -45,6 +53,12 @@ def main() -> int:
         report += ["%s  %s (saw %s)" % ("ok  " if ok else "FAIL", label, seen) for label, ok, seen in checks]
         with open(os.path.join(evidence, "fingerprint-lines.txt"), "w") as handle:
             handle.write("\n".join(report) + "\n")
+        with open(os.path.join(evidence, "journey.txt"), "w") as handle:
+            handle.write("claim=The first warning covers all three overview rules.\n"
+                         "action=Run kit check --level quick-check on a combined entry, then merge two valid PRs on fake GitHub.\n"
+                         "observed=" + warning.strip() + "\n")
+        with open(os.path.join(evidence, "observations.txt"), "w") as handle:
+            handle.write(check.stdout + "\n" + "\n".join(report[-len(checks):]) + "\n")
         print("\n".join(report[-len(checks):]))
         return 0 if all(ok for _, ok, _ in checks) else 1
     finally:

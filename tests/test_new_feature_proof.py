@@ -2,13 +2,16 @@
 test-drive of it without running it (docs/plans/new-feature-proof.md): it counts only when the run is fresh for the PR
 head, its evidence is published and the feature passed with exactly the row's command. The sign-off line says why it
 does not count otherwise, and the reviewer is told to check the new row's proof."""
+import io
+import json
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 from harness import SandboxTest, git
 
-from kit import marks, preflight, proofs, review
+from kit import cli, github, marks, preflight, proofs, review
 
 ROW = 'feature "prints the report"  proof="sh tests/proofs/report.sh"\n'
 REPORT = '#!/bin/sh\nprintf "CLI\\n$ python3 app/main.py\\n" > "$KIT_EVIDENCE_DIR/journey.txt"\npython3 app/main.py >> "$KIT_EVIDENCE_DIR/journey.txt"\n'
@@ -74,6 +77,12 @@ class JudgeAuthorProofsTest(unittest.TestCase):
             counts, reason = proofs.judge_author_proofs(self.rows, summary(), docs_only, verified)["prints the report"]
             self.assertFalse(counts)
             self.assertIn("published files", reason)
+
+    def test_unavailable_fork_does_not_hide_a_stale_run(self):
+        counts, reason = proofs.judge_author_proofs(
+            self.rows, summary(), lambda commit: ["app.py"], {}, fork_unavailable=True)["prints the report"]
+        self.assertFalse(counts)
+        self.assertIn("code changed since", reason)
 
     def test_each_way_it_does_not_count_says_why(self):
         cases = [
@@ -165,7 +174,7 @@ class ReviewerPromptTest(unittest.TestCase):
 
 class RunnerJudgesTheAuthorsProofTest(SandboxTest):
     extra_settings = MAIN_ROWS
-    extra_files = {"tests/proofs/greet.sh": GREET}
+    extra_files = {"tests/proofs/greet.sh": GREET, "docs/GLOSSARY.md": "# Glossary\n\n- **greets the user**: the app says hello.\n"}
 
     def open_with_new_row(self, branch, command="sh tests/proofs/report.sh"):
         sb = self.sb
@@ -187,6 +196,26 @@ class RunnerJudgesTheAuthorsProofTest(SandboxTest):
         self.assertIn("applied", line)
         self.assertIn('feature "prints the report": author\'s proof on', line)
         self.assertIn("checked by the Runner (not re-run)", line)
+
+    def test_runner_posts_the_access_problem_when_the_private_fork_becomes_unavailable(self):
+        before = self.proof_line(self.open_with_new_row("private-report"))
+        self.assertIn("applied", before)
+        agent = self.sb.fake("agent")
+        number = agent.list_open_prs("org/app")[0]["number"]
+        args = ["runner", "poll", "--repo", "org/app", "--pr", str(number), "--judged", "--no-merge"]
+        with mock.patch.dict(os.environ, self.sb.env("kit-gatekeeper[bot]"), clear=True), mock.patch("sys.stdout", new_callable=io.StringIO) as output, \
+                mock.patch.object(github.FakeGitHub, "evidence_files", side_effect=github.ForkUnavailable("hidden")):
+            self.assertEqual(cli.main(args), 0)
+        self.assertEqual(json.loads(output.getvalue())["prs"][0]["failing"], [])
+        after = self.proof_line(agent.get_pr("org/app", number)["body"])
+        sign_off = self.proof_line(agent.find_comment("org/app", number, preflight.SIGN_OFF_MARKER)["body"])
+        for text in (after, sign_off):
+            self.assertIn("skipped", text)
+            self.assertIn("could not read the private fork", text)
+            self.assertIn("Ask the Owner", text)
+            self.assertNotIn("test-drive and kit pr again", text)
+        self.observations = "Fake GitHub, readable fork, PR body\n%s\n\nFork unavailable, same revision\n$ kit %s\nPR body\n%s\nSign-off box\n%s\n" % (
+            before, " ".join(args), after, sign_off)
 
     def test_a_removed_evidence_ref_cannot_be_replaced_by_the_original_comment(self):
         self.open_with_new_row("removed")

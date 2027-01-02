@@ -11,6 +11,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from harness import Sandbox, git
 from test_automation import ScheduledRunsTest
+from test_new_feature_proof import RunnerJudgesTheAuthorsProofTest
 from test_proof_safety import PublishEvidenceTest
 
 from kit import cli, commands, github, proofs
@@ -184,10 +185,12 @@ def drive(reviewer: str) -> int:
              command_log(drive_args, drive) + command_log(pr_args, opened) + "\n" + lines[-1] +
              "\n$ kit runner poll --repo org/app\nReviewer input from the simulated PR:\n" + observed + "\n" + links + "\n")
         fork = PublishEvidenceTest("test_private_fork_snapshot_reaches_only_review_and_never_earns_a_mark")
+        access = RunnerJudgesTheAuthorsProofTest("test_runner_posts_the_access_problem_when_the_private_fork_becomes_unavailable")
         nightly = ScheduledRunsTest("test_a_failing_nightly_is_reported")
-        for case in (fork, nightly):
+        for case in (fork, access, nightly):
             case.debug()
-        save(evidence, "observations.txt", fork.observations + "\n\n" + nightly.observations)
+        save(evidence, "observations.txt", "Simulated nightly failure\n" + nightly.observations +
+             "\n\n" + fork.observations + "\n\n" + access.observations)
         with open(os.path.join(evidence, "panel.png"), "wb") as image:
             image.write(fork.recovered_image)
         problems = []

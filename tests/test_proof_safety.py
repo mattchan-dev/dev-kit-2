@@ -545,9 +545,7 @@ class PublishEvidenceTest(unittest.TestCase):
                     self.observations = "Private fork simulation, reviewer received author/app/panel.png (demo repo screenshot)\n" + index.read()
                 self.assertFalse(os.path.exists(os.path.join(packet, "runner")))
             self.assertEqual(sum("/trees/" in path for path in requests), 1)
-            credit, reason = runner.judge_new_feature_rows(ws, pr, head, author)["app"]
-            self.assertFalse(credit)
-            self.observations += "New feature credit after recovery: %s (%s)" % (credit, reason)
+            self.assertFalse(runner.judge_new_feature_rows(ws, pr, head, author)["app"][0])
             files["app/journey.txt"] = b"UI\nopen other panel\nvisible"
             text, captures = runner.author_review_inputs(ws, pr, config, author)
             self.assertIn("no verified capture", text)

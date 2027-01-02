@@ -42,13 +42,13 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 
 - `proofs/one_release.py`: saves the release simulation log as evidence.
 
-- `proofs/overview_merges_cleanly.py`: the `overview merges cleanly` feature proof: runs the two-PR scenario of `test_overview_notes.py` on a sandbox and saves the Runner's poll log, status comments and the resulting fingerprint lines to `KIT_EVIDENCE_DIR`.
+- `proofs/overview_merges_cleanly.py`: shows the first layout warning for a combined entry and records two independent overview edits merging without another push in a sandbox.
 
 - `proofs/parallel_checks.py`: the `parallel full checks` feature proof: two PRs with 3-second checks overlap on a 2-slot host and run one after the other on a 1-slot host (helpers in `test_parallel_runner.py`).
 
 - `proofs/picked_tests.py`: the `picked tests` feature proof: a toy repo with a `pick=trace` tests row and a copy of `run_tests.py`; after the first run each `kit check` logs which tests really ran: an edit inside a function runs only its callers (also through a subprocess), an edit outside functions runs the file's tests, a docs edit runs its suite's `tests=`, a new test runs alone, a failing test reruns until it passes, a runner change and `--all-tests` run all.
 
-- `proofs/pr_evidence.py`: rejects a wrong 3D trajectory, checks corrected samples in both review folders and demonstrates a skipped proof becoming applied after recording a CLI run. The `kit pr posts evidence` feature proof runs `kit test-drive` and `kit pr` against the fake GitHub and keeps the output, the comment, the PR body and the evidence ref as text.
+- `proofs/pr_evidence.py`: rejects a wrong 3D trajectory, checks corrected samples in both review folders and demonstrates a skipped proof becoming applied after recording a CLI run. The `kit pr posts evidence` feature proof keeps the output, comment, PR body and evidence ref from fake GitHub, plus the Runner’s posted marks when fork access changes.
 
 - `proofs/release_door.py`: the `release-door` feature proof: in a scratch repo with a fake GitHub, release-N is tagged only after the Owner's yes, and only once per yes.
 
@@ -140,7 +140,7 @@ Run them with `cd tests && python3 run_tests.py`: every test in parallel (`KIT_C
 
 - `test_model_rows.py`: the `model` row kind, the Formal model mark in the review packet before publication, model rows in the hotspots report, and the lifecycle model holding, with each invariant breaking when the kit helper or model rule it rests on is dropped.
 
-- `test_new_feature_proof.py`: the Runner judges the author's posted proof of a feature row new in the PR without running it: the author-summary line, each way a run does not count, the Feature proof mark and its skip reason, the reviewer prompt, and a sandbox PR adding a row (fresh run applied, stale run skipped).
+- `test_new_feature_proof.py`: checks how the Runner judges a new feature from the author's posted proof, including the author summary, skip reasons and reviewer prompt. A sandbox PR shows a fresh proof being applied and the warning in both the PR body and sign-off box when the fork becomes unreadable.
 
 - `test_one_release.py`: exercises an approved release, pin and host update using a local GitHub fixture. It checks the checksum commands and results on the pin PR. Even when GitHub reports an old base commit, the reviewer’s question appears and the same commit gets a follow-up review after the answer. A later poll starts no extra round. The probe tests cover noisy subprocesses and missing, malformed or oversized results. A Mac dashboard timeout rolls back the launcher and a healthy retry completes the update.
 

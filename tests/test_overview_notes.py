@@ -234,6 +234,8 @@ class LayoutTest(unittest.TestCase):
     def test_a_multi_file_bullet_is_flagged(self):
         problems = overview.layout_problems("x.md", "- `a.py` and `b.py`: both\n")
         self.assertIn("one file name in backticks", problems[0])
+        self.assertIn("sort", problems[0])
+        self.assertIn("blank line", problems[0])
 
     def test_out_of_order_and_repeated_bullets_are_flagged(self):
         self.assertIn("out of order", overview.layout_problems("x.md", "- `b.py`: b\n\n- `a.py`: a\n")[0])

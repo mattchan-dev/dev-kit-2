@@ -969,7 +969,8 @@ def judge_new_feature_rows(ws: Workspace, pr: Dict[str, Any], head: str, author:
         return {}
     summary = author.summary or {}
     verified = proofs.verified_journeys(pr["number"], summary.get("head", ""), author.files, author.new_rows, summary.get("results"))
-    return proofs.judge_author_proofs(author.new_rows, author.summary, changes_to_head(ws, head), verified)
+    return proofs.judge_author_proofs(author.new_rows, author.summary, changes_to_head(ws, head), verified,
+                                      fork_unavailable=author.fork_unavailable)
 
 
 def review_inputs(ws: Workspace, pr: Dict[str, Any], record: Dict[str, Any], settings: Settings, author: AuthorRun):
